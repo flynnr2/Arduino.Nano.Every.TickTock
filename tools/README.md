@@ -57,24 +57,73 @@ data already streams continuously. It does not restart acquisition or change
 firmware settings. Use `--passive` for a strictly listening connection. In that
 mode metadata must arrive from firmware startup or a replay requested elsewhere.
 
+## USB opens and processor resets
+
+The reader requests DTR and RTS off before opening the port. This avoids an
+unnecessary application-requested assertion, but an operating system or USB
+driver can assert the lines during the open. `--passive` suppresses commands;
+it does not guarantee a reset-free connection.
+
+On the tested Nano Every and Mac, fresh opens with PySerial and Arduino's
+serial-monitor backend both caused an UPDI reset. DTR/RTS off and clearing
+`HUPCL` did not prevent it. The packaged Arduino megaAVR 1.8.8 MuxTO bridge
+also requests a processor reset when it accepts serial configuration or a DTR
+assertion; this is separate from the 1200-baud upload sequence. See the
+[bridge source](https://github.com/arduino/ArduinoCore-megaavr/blob/1.8.8/firmwares/MuxTO/MuxTO.ino#L148-L159)
+and [PySerial's open caveat](https://pyserial.readthedocs.io/en/latest/pyserial_api.html#serial.Serial.open).
+
+For uninterrupted acquisition, keep one process and one serial handle open.
+Reconnect displays or start another logical recording through that existing
+reader without reopening or reconfiguring the hardware port. The library's
+`Capture` and `run_capture` accept an existing serial object for this purpose;
+closing a `Capture` closes its output files, not that serial object. A bench
+comparison confirmed advancing uptime and consecutive PPS sequence numbers
+across two sessions on one handle. A fresh open after the handle is closed can
+reset again. The standalone CLI owns its port for its entire run, so stopping
+and restarting it creates a fresh hardware connection. A reset-free fresh open
+on this Mac has not been established; the IDE's apparent behavior should not
+be relied on as a guarantee.
+
 ## Output files
 
-The requested directory receives these six files:
+The requested directory receives these seven files:
 
-| File           | Contents                                                                              |
-| -------------- | ------------------------------------------------------------------------------------- |
-| `PCSW.CSV`     | The nine declared swing fields, in firmware order, with a header row.                 |
-| `PCPS.CSV`     | The eight declared PPS fields, in firmware order, with a header row.                  |
-| `STS.CSV`      | `line_number,status_code,family,payload,raw` for status records.                      |
-| `CFG.CSV`      | `line_number,key,value` for valid configuration metadata.                             |
-| `HDR.CSV`      | `line_number,tag,schema_id,fields,raw` for valid schema declarations.                 |
-| `wire_raw.log` | Every byte received from the serial port, including malformed input and line endings. |
+| File            | Contents                                                                                                                    |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `PCSW.CSV`      | One period per row: host receipt coordinates, five optical edges, sequence and drop counters, and environment (13 columns). |
+| `PCPS.CSV`      | One PPS capture per row with host receipt coordinates, environment and optional UTC labels (15 columns).                    |
+| `STS.CSV`       | `line_number,status_code,family,payload,raw` for status records.                                                            |
+| `CFG.CSV`       | `line_number,key,value` for valid configuration metadata.                                                                   |
+| `HDR.CSV`       | `line_number,tag,schema_id,fields,raw` for valid schema declarations.                                                       |
+| `manifest.json` | Measurement schema, recording session, nominal tick rate and observed timing metadata.                                      |
+| `wire_raw.log`  | Every byte received from the serial port, including malformed input and line endings.                                       |
 
 The raw log is written before parsing. It has no added timestamps or markers.
-The structured data keeps original counter values and field order, with no
-host timestamps or environmental columns. See the
+The measurement CSVs use the **same column names and order as the Pi**:
+
+```csv
+receipt_utc,receipt_mono_ms,seq,edge0_tick,edge1_tick,edge2_tick,edge3_tick,edge4_tick,drop_ir,drop_swing,temperature_C,humidity_pct,pressure_hPa
+```
+
+```csv
+receipt_utc,receipt_mono_ms,seq,edge_tick,pps_state_before,holdover_age_ms,cap16,latency16,now32,drop_pps,temperature_C,humidity_pct,pressure_hPa,pps_utc,pps_utc_source
+```
+
+The host stamps a line when its final serial chunk arrives. Lines completed
+in the same read may have the same receipt timestamps. Counter values are
+preserved and remain the timebase for measurement. The laptop leaves the
+environmental fields blank because it has no attached environmental readings.
+When enabled, the Adafruit firmware can send a PPS UTC label after the capture
+record. The laptop retains the status line and joins it by sequence and capture
+tick while the PCPS row is pending. Both UTC cells remain blank when the label
+is unavailable at timeout or recording end.
+
+Check resets and sequence gaps before combining recordings. For meanings of
+the receipt coordinates and measurement fields, see the
+[Pi recording format](../Raspberry.Pi/DATA_FORMAT.md#measurement-csvs),
+the
 [wire contract](../Docs/Protocol_Wire_Contract.md) for field definitions and
-[clock and swing analysis](../Docs/Clock_Swing_Analysis.md) for interpretation.
+[period and swing analysis](../Docs/Clock_Swing_Analysis.md) for interpretation.
 
 Capture refuses to start if **any** of those target files already exists. Other
 files in the directory are allowed. Choose another directory or remove earlier
@@ -120,6 +169,12 @@ python3 -m pip install -e .
 python3 -m pendulum_analysis.suite ./my-recording
 ```
 
+The suite defaults to a **16 MHz** nominal timer frequency; it does not read
+`nhz` automatically from `CFG.CSV`. If your firmware declares another frequency,
+pass the matching value explicitly, for example `--nominal-hz 8000000` for an
+8 MHz build. Keep `CFG.CSV` and `HDR.CSV` with the recording as its capture
+contract evidence.
+
 No environmental measurements are supplied by this tool. For sensors, OLED,
 web access and managed continuous recording, use the
 [Raspberry Pi receiver](../Raspberry.Pi/README.md).
@@ -127,22 +182,19 @@ web access and managed continuous recording, use the
 The former serial reference logger and Nano ingest example have been replaced
 by this single capture command. Strict protocol checks live in the regression
 tests, including comparison with actual firmware serialization. Fixtures are in
-`tests/fixtures/nano_capture/`. Run the focused tests with:
+`tests/fixtures/nano_capture/`. Use the `capture` component group in the
+[development and validation guide](../Docs/Development_and_Validation.md#existing-test-entry-points)
+for the wire checks and their metrology/Pi consumers.
 
-```bash
-python3 -m pip install -e ".[test]"
-python3 -m pytest tests/test_nano_capture.py tests/test_capture_protocol.py
-```
-
-## Replay the live swing mean and forecast
+## Replay the live period mean and forecast
 
 `swing_forecast_replay.py` uses the same Pi `DisplayEstimator` and optional
-`SwingForecaster` as the live analysis service. Its baseline is the equal-weight
-mean of the latest 300 complete swings; recent RMSE uses the latest 300 scored swings. It has no serial I/O and needs only the
+`PeriodForecaster` as the live analysis service. Its baseline is the equal-weight
+mean of the latest 300 complete periods. Recent RMSE uses the latest 300 scored periods. It has no serial I/O and needs only the
 Python standard library. Its default cycle length is 0 (forecast disabled);
-1 predicts the next full swing from the mean alone, and 2–120 learns an optional
-repeating shape. A 15-swing setting is useful for the evaluated Synchronome;
-the model assumes neither that mechanism nor a two-second swing.
+1 predicts the next period from the mean alone, and 2–120 learns an optional
+repeating shape. A 15-period setting is useful for the evaluated Synchronome;
+the model assumes neither that mechanism nor a two-second period.
 
 ```bash
 python3 tools/swing_forecast_replay.py /path/to/segment/RAW.jsonl \
@@ -168,7 +220,7 @@ python3 tools/swing_forecast_replay.py Data/20260928_multiday_0 \
   --output /path/to/new-result.json
 ```
 
-This merges PPS edges and completed swings in their shared timer domain. It
+This merges PPS edges and completed period records in their shared timer domain. It
 cannot establish original UART delivery order, batching or staleness. The first
 stream edges must be less than half a uint32 wrap apart, and adjacent stream
 gaps must be shorter than half a wrap. Sequence restarts are rejected; a whole

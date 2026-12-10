@@ -149,4 +149,4 @@ def test_complete_report_preserves_old_outputs_and_links_new_diagnostics(tmp_pat
     assert payloads['distributions-e0--data']['Epoch 0']['colors']==list(PHASE_COLORS)
     assert payloads['contributions-e0--data']['colors']==list(PHASE_COLORS)
     assert payloads['motion-e0--plot-data']['phase_colors']==list(PHASE_COLORS)
-    assert 'Full-swing phase colour key' in html
+    assert 'Period phase colour key' in html

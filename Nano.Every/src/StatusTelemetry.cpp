@@ -11,13 +11,12 @@
 #include "StsHeader.h"
 #include "PpsValidator.h"
 #include "FreqDiscipliner.h"
-#include "MemoryTelemetry.h"
 #include "PendulumCore.h"
 #include "ClockSource.h"
 #include "EEPROMConfig.h"
 #include "ResetCauseEarly.h"
 #include "RestartBreadcrumbs.h"
-#include "SwingAssembler.h"
+#include "PeriodAssembler.h"
 
 
 namespace {
@@ -39,8 +38,7 @@ constexpr uint16_t BOOT_SEQ_COOKIE = 0xB007;
 
 // StatusTelemetry formatting concurrency contract:
 // - Non-ISR boot/status emitters invoked from setup/main loop.
-// - May overlap with SerialParser (owner 1), PendulumCore (owner 3), and
-//   MemoryTelemetry (owner 4) formatting attempts.
+// - May overlap with SerialParser (owner 1) and PendulumCore (owner 3) formatting attempts.
 // - This module uses owner id 2 (FormatBufferOwner::StatusTelemetry).
 char* prepareStatusLineBuf() {
   return tryAcquireFormatBuffer(FormatBufferOwner::StatusTelemetry);
@@ -50,25 +48,41 @@ void releaseStatusLineBuf() {
   releaseFormatBuffer(FormatBufferOwner::StatusTelemetry);
 }
 
-void emitBuildHeader() {
+// Both config rows share a field list, with independently bounded payloads.
+int __attribute__((noinline)) formatSampleConfig(char* out, size_t capacity) {
+  return snprintf(out, capacity,
+                  "%s=%u,%s=%lu,%s=%s,%s=%s,%s=%s,%s=%s,fw=%s"
+#if ENABLE_GNSS_CONTROL
+                  ",pps_utc=rmc_v1,pps_utc_min_ms=%u,pps_utc_max_ms=%u"
+#endif
+                  ,
+                  CFG_KEY_PROTOCOL_VERSION, (unsigned int)PROTOCOL_VERSION,
+                  CFG_KEY_NOMINAL_HZ, (unsigned long)MAIN_CLOCK_HZ,
+                  CFG_KEY_CANONICAL_SWING_TAG, TAG_CSW,
+                  CFG_KEY_CANONICAL_SWING_SCHEMA, CANONICAL_SWING_SCHEMA_ID,
+                  CFG_KEY_CANONICAL_PPS_TAG, TAG_CPS,
+                  CFG_KEY_CANONICAL_PPS_SCHEMA, CANONICAL_PPS_SCHEMA_ID,
+                  FW_VERSION
+#if ENABLE_GNSS_CONTROL
+                  , (unsigned int)PPS_UTC_MIN_MS,
+                  (unsigned int)PPS_UTC_MAX_MS
+#endif
+                  );
+}
+
+void emitBuildIdentity() {
   char* line = prepareStatusLineBuf();
   if (!line) return;
-  const int n = snprintf(line,
-                         CSV_PAYLOAD_MAX,
-                         "build,git=%s,dirty=%s,utc=%s,fw=%s,board=NanoEvery,mcu=ATmega4809,f_cpu=%lu,main_clock=%s,main_clock_hz=%lu,baud=%lu",
-                         GIT_SHA,
-                         StsHeader::dirtyField(),
-                         BUILD_UTC,
-                         FW_VERSION,
-                         (unsigned long)F_CPU,
-                         StsHeader::mainClockSourceField(),
-                         (unsigned long)MAIN_CLOCK_HZ,
-                         (unsigned long)SERIAL_BAUD_NANO);
-  if (n > 0) {
+  const int n = snprintf(line, CSV_PAYLOAD_MAX,
+                         "build_id,git=%s,dirty=%s,flags=%04x,pps_utc=%u,stack_canary=%u",
+                         GIT_SHA, StsHeader::dirtyField(),
+                         (unsigned int)StsHeader::identityFlags(),
+                         (unsigned int)StsHeader::ppsUtcField(),
+                         (unsigned int)StsHeader::stackCanaryField());
+  if (n > 0 && n < (int)CSV_PAYLOAD_MAX) {
     sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry,
-                              StatusCode::ProgressUpdate,
-                              line,
-                              EmissionReliability::Required);
+                             StatusCode::ProgressUpdate, line,
+                             EmissionReliability::Required);
   }
   releaseStatusLineBuf();
 }
@@ -94,31 +108,6 @@ void emitSchemaHeader() {
   }
   releaseStatusLineBuf();
 }
-
-void emitFlagsHeader() {
-  char* line = prepareStatusLineBuf();
-  if (!line) return;
-  const int n = snprintf(line,
-                         CSV_PAYLOAD_MAX,
-                         "flags,timebase=%s,sharedReads=%u,disableTcb3=%u,ppsTuning=%u,ppsBase=%u,clockDiagSts=%u,periodicFlush=%u,periodicSerialDiag=%u,ledActivity=%u",
-                         StsHeader::timebaseField(),
-                         (unsigned int)StsHeader::sharedReadsField(),
-                         (unsigned int)StsHeader::disableTcb3Field(),
-                         (unsigned int)StsHeader::ppsTuningTelemetryField(),
-                         (unsigned int)StsHeader::ppsBaselineTelemetryField(),
-                         (unsigned int)StsHeader::clockDiagStsField(),
-                         (unsigned int)StsHeader::periodicFlushField(),
-                         (unsigned int)ENABLE_PERIODIC_SERIAL_DIAG_STS,
-                         (unsigned int)StsHeader::ledActivityField());
-  if (n > 0) {
-    sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry,
-                              StatusCode::ProgressUpdate,
-                              line,
-                              EmissionReliability::Required);
-  }
-  releaseStatusLineBuf();
-}
-
 
 const char* eepromSlotCodeToStr(EepromSlotCode code) {
   switch (code) {
@@ -227,120 +216,30 @@ uint16_t advanceBootSequenceForBoot() {
   return g_boot_seq_noinit;
 }
 
-#if PPS_TUNING_TELEMETRY
-void emitPpsTuningConfigSnapshot() {
-  // Stack-sensitive telemetry section: reuse shared formatter buffer (main-loop only).
-  char* line = prepareStatusLineBuf();
-  if (!line) return;
-  const int n = snprintf(line,
-                         CSV_PAYLOAD_MAX,
-                         "TUNE_CFG,lockR=%u,lockMadTicks=%u,lockN=%u,unlockR=%u,unlockMadTicks=%u,unlockN=%u",
-                         (unsigned int)Tunables::ppsLockRppmActive(),
-                         (unsigned int)Tunables::ppsLockMadTicksActive(),
-                         (unsigned int)Tunables::ppsLockCountActive(),
-                         (unsigned int)Tunables::ppsUnlockRppmActive(),
-                         (unsigned int)Tunables::ppsUnlockMadTicksActive(),
-                         (unsigned int)Tunables::ppsUnlockCountActive());
-  if (n > 0) {
-    sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry,
-                              StatusCode::ProgressUpdate,
-                              line,
-                              EmissionReliability::Required);
-  }
-  releaseStatusLineBuf();
-}
-#else
-void emitPpsTuningConfigSnapshot() {}
-#endif
-
-void emitStatusPpsConfig() {
-  char* line = prepareStatusLineBuf();
-  if (!line) return;
-  const uint32_t ref = (uint32_t)MAIN_CLOCK_HZ;
-  const uint32_t min_ticks = PpsValidator::minOkTicks(ref);
-  const uint32_t max_ticks = PpsValidator::maxOkTicks(ref);
-  int n = snprintf(line,
-                   CSV_PAYLOAD_MAX,
-                   "pps_cfg,ref=%lu,min=%lu,max=%lu,seed_n2_max10=%u,startup_seed_cons100=%u,recovery_seed_cons100=%u,seed_need=%u,reseed_need=%u,hard_ticks=%lu,dup_num10=%u,ok_min_num10=%u,ok_max_num10=%u,gap_num10=%u,ratio_den10=%u",
-                   (unsigned long)ref,
-                   (unsigned long)min_ticks,
-                   (unsigned long)max_ticks,
-                   (unsigned int)PpsValidator::seedNear2xMaxNum10(),
-                   (unsigned int)PpsValidator::startupSeedConsistencyNum100(),
-                   (unsigned int)PpsValidator::recoverySeedConsistencyNum100(),
-                   (unsigned int)PpsValidator::startupSeedRequired(),
-                   (unsigned int)PpsValidator::recoverySeedRequired(),
-                   (unsigned long)PpsValidator::kHardTicks(),
-                   (unsigned int)PpsValidator::dupNum10(),
-                   (unsigned int)PpsValidator::okMinNum10(),
-                   (unsigned int)PpsValidator::okMaxNum10(),
-                   (unsigned int)PpsValidator::gapNum10(),
-                   (unsigned int)PpsValidator::ratioDen10());
-  if (n > 0) sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry, StatusCode::ProgressUpdate, line);
-
-  n = snprintf(line,
-               CSV_PAYLOAD_MAX,
-               "pps_freshness,%s=queued_sample_processing,%s=isr_edge_activity",
-               PARAM_PPS_STALE_MS,
-               PARAM_PPS_ISR_STALE_MS);
-  if (n > 0) sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry, StatusCode::ProgressUpdate, line);
-
-#if ENABLE_DIAGNOSTIC_TELEMETRY && ENABLE_PROFILING && DUAL_PPS_PROFILING
-  DualPpsRuntimeCounters dual = {};
-  getDualPpsRuntimeCounters(dual);
-  n = snprintf(line,
-               CSV_PAYLOAD_MAX,
-               "DUAL_PPS_SUMMARY,matched_pairs=%lu,unpaired_tcb1_rising=%lu,unpaired_tcb2_rising=%lu,skipped_pairs=%lu",
-               (unsigned long)dual.matched_pairs,
-               (unsigned long)dual.unpaired_tcb1_rising,
-               (unsigned long)dual.unpaired_tcb2_rising,
-               (unsigned long)dual.skipped_pairs);
-  if (n > 0) sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry, StatusCode::ProgressUpdate, line);
-#endif
-  releaseStatusLineBuf();
-}
-
 void emitStatusSampleConfig() {
   char* line = prepareStatusLineBuf();
   if (!line) return;
-  // The same capture contract is advertised in STS cfg and standalone CFG.
-  const int n = snprintf(line,
-                         CSV_PAYLOAD_MAX,
-                         "%s,%s=%u,%s=%lu,%s=%s,%s=%s,%s=%s,%s=%s,fw=%s",
-                         STS_FAMILY_CFG,
-                         CFG_KEY_PROTOCOL_VERSION, (unsigned int)PROTOCOL_VERSION,
-                         CFG_KEY_NOMINAL_HZ, (unsigned long)MAIN_CLOCK_HZ,
-                         CFG_KEY_CANONICAL_SWING_TAG, TAG_CSW,
-                         CFG_KEY_CANONICAL_SWING_SCHEMA, CANONICAL_SWING_SCHEMA_ID,
-                         CFG_KEY_CANONICAL_PPS_TAG, TAG_CPS,
-                         CFG_KEY_CANONICAL_PPS_SCHEMA, CANONICAL_PPS_SCHEMA_ID,
-                         FW_VERSION);
-  if (n > 0) sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry, StatusCode::ProgressUpdate, line);
 
-  const int cfg_n = snprintf(line,
-                             CSV_PAYLOAD_MAX,
-                             "%s=%u,%s=%lu,%s=%s,%s=%s,%s=%s,%s=%s,fw=%s",
-                             CFG_KEY_PROTOCOL_VERSION, (unsigned int)PROTOCOL_VERSION,
-                             CFG_KEY_NOMINAL_HZ, (unsigned long)MAIN_CLOCK_HZ,
-                             CFG_KEY_CANONICAL_SWING_TAG, TAG_CSW,
-                             CFG_KEY_CANONICAL_SWING_SCHEMA, CANONICAL_SWING_SCHEMA_ID,
-                             CFG_KEY_CANONICAL_PPS_TAG, TAG_CPS,
-                             CFG_KEY_CANONICAL_PPS_SCHEMA, CANONICAL_PPS_SCHEMA_ID,
-                             FW_VERSION);
-  if (cfg_n > 0) {
-    const size_t payload_len = strnlen(line, CSV_PAYLOAD_MAX);
-    constexpr size_t cfg_tag_len = sizeof(TAG_CFG) - 1U;
-    constexpr size_t cfg_prefix_len = cfg_tag_len + 1U; // "CFG,"
-    if (payload_len < CSV_PAYLOAD_MAX &&
-        cfg_prefix_len + payload_len + 1U < CSV_LINE_MAX) {
-      memmove(line + cfg_prefix_len, line, payload_len);
-      memcpy(line, TAG_CFG, cfg_tag_len);
-      line[cfg_tag_len] = ',';
-      const size_t tagged_len = cfg_prefix_len + payload_len;
-      line[tagged_len] = '\n';
-      line[tagged_len + 1U] = '\0';
-      queueCSVLine(line, static_cast<int>(tagged_len + 1U), EmissionReliability::Required);
-    }
+  constexpr size_t stsFamilyLen = sizeof(STS_FAMILY_CFG);
+  memcpy(line, STS_FAMILY_CFG, stsFamilyLen - 1U);
+  line[stsFamilyLen - 1U] = ',';
+  if (formatSampleConfig(line + stsFamilyLen, CSV_PAYLOAD_MAX - stsFamilyLen) > 0) {
+    sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry, StatusCode::ProgressUpdate, line);
+  }
+
+  // STS framing modifies the buffer, so format the standalone row afresh.
+  constexpr size_t cfgPrefixLen = sizeof(TAG_CFG);
+  static_assert(cfgPrefixLen + CSV_PAYLOAD_MAX < CSV_LINE_MAX, "CFG row must fit the format buffer");
+  memcpy(line, TAG_CFG, cfgPrefixLen - 1U);
+  line[cfgPrefixLen - 1U] = ',';
+  const int formatted = formatSampleConfig(line + cfgPrefixLen, CSV_PAYLOAD_MAX);
+  if (formatted > 0) {
+    const size_t payloadLen = formatted < static_cast<int>(CSV_PAYLOAD_MAX)
+                                  ? static_cast<size_t>(formatted) : CSV_PAYLOAD_MAX - 1U;
+    const size_t len = cfgPrefixLen + payloadLen + 1U;
+    line[len - 1U] = '\n';
+    line[len] = '\0';
+    queueCSVLine(line, static_cast<int>(len), EmissionReliability::Required);
   }
   releaseStatusLineBuf();
 }
@@ -430,8 +329,8 @@ void emitStatusSerialDiagnostics() {
                          (unsigned long)serialPartialWrites(),
                          (unsigned long)serialPartialWriteCompletions(),
                          (unsigned long)serialPartialWriteFences(),
-                         (unsigned long)swingAssemblerEmitAttemptFailedCount(),
-                         (unsigned long)swingAssemblerTransportDropCount());
+                         (unsigned long)periodAssemblerEmitAttemptFailedCount(),
+                         (unsigned long)periodAssemblerTransportDropCount());
   if (n > 0) {
     sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry,
                               StatusCode::ProgressUpdate,
@@ -442,38 +341,27 @@ void emitStatusSerialDiagnostics() {
 }
 
 // REQUIRED protocol replay contract:
-// Always emit these rows even when diagnostics are compiled out. Hosts that
-// attach late rely on this set to discover protocol/schema and parse CSW/CPS.
+// Always emit these rows even when diagnostics are compiled out.
+// Startup replay also identifies the compiled source/profile independently of
+// verbose diagnostics. Metadata-only replay keeps its existing CFG/SCH scope.
 void emitStatusProtocolReplayRequired() {
+  emitBuildIdentity();
   emitSchemaHeader();
   emitStatusSampleConfig();
 }
 
-// DIAGNOSTIC/forensic replay contract:
-// Rich startup visibility (build flags, reset breadcrumbs, tunables, etc.).
-// This is optional and compile-time gated by ENABLE_DIAGNOSTIC_TELEMETRY.
+// Retained forensic tools have independent opt-in gates; standard builds omit them.
 void emitStatusBootDiagnostics() {
-#if ENABLE_DIAGNOSTIC_TELEMETRY
-  emitBuildHeader();
-  emitFlagsHeader();
-  char* line = prepareStatusLineBuf();
 #if ENABLE_RESTART_BREADCRUMBS
+  char* line = prepareStatusLineBuf();
   if (line && restartBreadcrumbsFormatPrevBootLine(line, CSV_PAYLOAD_MAX)) {
     sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry,
-                              StatusCode::ProgressUpdate,
-                              line,
-                              EmissionReliability::Required);
+                             StatusCode::ProgressUpdate, line,
+                             EmissionReliability::Required);
   }
-#endif
   releaseStatusLineBuf();
-#if ENABLE_MEMORY_TELEMETRY_STS
-  emitStatusMemoryTelemetry(false);
 #endif
   emitStatusClockDiagnostics();
-  emitStatusSerialDiagnostics();
-  emitStatusTunables();
-  emitStatusPpsConfig();
-#endif
 }
 
 void emitStatusBootHeaders() {
@@ -549,87 +437,23 @@ void emitSetupEntryNoneIfLatchedResetFlagsNone() {
   releaseStatusLineBuf();
 }
 
-void emitStatusTunables() {
-  char* line = prepareStatusLineBuf();
-  if (!line) return;
-  int n = snprintf(line,
-                   CSV_PAYLOAD_MAX,
-                   "%s,%u,%s,%u,%s,%u,%s,%u,%s,%u",
-                   PARAM_PPS_FAST_SHIFT,
-                   (unsigned int)Tunables::ppsFastShiftActive(),
-                   PARAM_PPS_SLOW_SHIFT,
-                   (unsigned int)Tunables::ppsSlowShiftActive(),
-                   PARAM_PPS_BLEND_LO_PPM,
-                   (unsigned int)Tunables::ppsBlendLoPpmActive(),
-                   PARAM_PPS_BLEND_HI_PPM,
-                   (unsigned int)Tunables::ppsBlendHiPpmActive(),
-                   PARAM_PPS_LOCK_R_PPM,
-                   (unsigned int)Tunables::ppsLockRppmActive());
-  if (n > 0) sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry, StatusCode::ProgressUpdate, line);
-
-  n = snprintf(line,
-               CSV_PAYLOAD_MAX,
-               "%s,%u,%s,%u,%s,%u,%s,%u,%s,%u",
-               PARAM_PPS_LOCK_MAD_TICKS,
-               (unsigned int)Tunables::ppsLockMadTicksActive(),
-               PARAM_PPS_UNLOCK_R_PPM,
-               (unsigned int)Tunables::ppsUnlockRppmActive(),
-               PARAM_PPS_UNLOCK_MAD_TICKS,
-               (unsigned int)Tunables::ppsUnlockMadTicksActive(),
-               PARAM_PPS_LOCK_COUNT,
-               (unsigned int)Tunables::ppsLockCountActive(),
-               PARAM_PPS_UNLOCK_COUNT,
-               (unsigned int)Tunables::ppsUnlockCountActive());
-  if (n > 0) sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry, StatusCode::ProgressUpdate, line);
-
-  n = snprintf(line,
-               CSV_PAYLOAD_MAX,
-               "%s,%u,%s,%u,%s,%u,%s,%u,%s,%u",
-               PARAM_PPS_HOLDOVER_MS,
-               (unsigned int)Tunables::ppsHoldoverMsActive(),
-               PARAM_PPS_STALE_MS,
-               (unsigned int)Tunables::ppsStaleMsActive(),
-               PARAM_PPS_ISR_STALE_MS,
-               (unsigned int)Tunables::ppsIsrStaleMsActive(),
-               PARAM_PPS_CFG_REEMIT_DELAY_MS,
-               (unsigned int)Tunables::ppsConfigReemitDelayMsActive(),
-               PARAM_PPS_ACQUIRE_MIN_MS,
-               (unsigned int)Tunables::ppsAcquireMinMsActive());
-  if (n > 0) sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry, StatusCode::ProgressUpdate, line);
-
-  n = snprintf(line,
-               CSV_PAYLOAD_MAX,
-               "%s,%lu",
-               PARAM_PPS_METROLOGY_GRACE_MS,
-               (unsigned long)Tunables::ppsMetrologyGraceMsActive());
-  if (n > 0) sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry, StatusCode::ProgressUpdate, line);
-  releaseStatusLineBuf();
-}
-
-
 void emitEepromLoadStatus() {
   char* line = prepareStatusLineBuf();
   if (!line) return;
   const EepromLoadDiag& d = getEepromLoadDiag();
-  int n = 0;
+  char sequence[11] = "-";
   if (d.hasSequence) {
-    n = snprintf(line,
-                 CSV_PAYLOAD_MAX,
-                 "eep,src=%c,a=%s,b=%s,seq=%lu,sch=%u",
-                 d.source,
-                 eepromSlotCodeToStr(d.slotA),
-                 eepromSlotCodeToStr(d.slotB),
-                 (unsigned long)d.sequence,
-                 (unsigned int)d.schema);
-  } else {
-    n = snprintf(line,
-                 CSV_PAYLOAD_MAX,
-                 "eep,src=%c,a=%s,b=%s,seq=-,sch=%u",
-                 d.source,
-                 eepromSlotCodeToStr(d.slotA),
-                 eepromSlotCodeToStr(d.slotB),
-                 (unsigned int)d.schema);
+    snprintf(sequence, sizeof(sequence), "%lu", (unsigned long)d.sequence);
   }
+  const int n = snprintf(line,
+                         CSV_PAYLOAD_MAX,
+                         "eep,src=%c,a=%s,b=%s,seq=%s,sch=%u,loaded=%u,migrate=%u,protected=%u",
+                         d.source,
+                         eepromSlotCodeToStr(d.slotA),
+                         eepromSlotCodeToStr(d.slotB),
+                         sequence,
+                         (unsigned int)d.schema, (unsigned)d.loadedSchema,
+                         (unsigned)d.migrationPending, (unsigned)d.writeProtected);
   if (n > 0) {
     sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry,
                               StatusCode::ProgressUpdate,

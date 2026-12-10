@@ -1,0 +1,32 @@
+References,Quantity per carrier,Mounting,Value or part,KiCad footprint,Manufacturer,Design MPN,Selected manufacturer,Selected MPN,JLCPCB selected part,Assembly notes
+A1,2,THT,1 × 15 2.54 mm female socket strip,Carrier:Nano_Every_Sockets,Samtec,SSW-115-01-G-S,Samtec,SSW-115-01-G-S,C6501666,Fit two female 1 × 15 socket strips in the single A1 footprint. The Nano is a plug-in item.
+"C1, C3, C5, C7, C11, C14, C15, C17",8,SMD,100n,Carrier:C_0805_2012Metric,Murata,GRM21BR71H104KA01L,Yageo,CC0805KRX7R9BB104,C49678,
+"C2, C6, C8, C9, C10, C12, C13, C33",8,SMD,1u,Carrier:C_0805_2012Metric,Murata,GRM21BR71C105KA01L,Samsung Electro-Mechanics,CL21B105KBFNNNE,C28323,
+"C4, C34",2,SMD,4.7u,Carrier:C_1206_3216Metric,Fenghua Advanced,1206B475K500NT,Fenghua Advanced,1206B475K500NT,C29823,"4.7 µF ±10%, 50 V X7R, 1206. Check C4 effective capacitance for U7 stability. Use >0.5 µF effective at C34 for U14."
+C16,1,SMD,10u,Carrier:C_0805_2012Metric,Murata,GRM21BR61C106KE15L,Samsung Electro-Mechanics,CL21A106KAYNNNE,C15850,
+D1,1,SMD,TPD2E2U06QDCKRQ1,Carrier:SOT-323_SC-70,Texas Instruments,TPD2E2U06QDCKRQ1,Texas Instruments,TPD2E2U06QDCKRQ1,C915089,Confirm SC-70/DCK pin orientation and MSL 2 handling.
+J1,1,THT,PENDULUM / SCREW,Carrier:Wurth_691210910005,Wurth Elektronik,691210910005,Cixi Kefa Elec,KF128-2.54-5P,C474923,"Cutout, finished-hole and conductor checks apply to the conditional KEFA alternative."
+"J2, JP2, JP8, JP9, JP10, JP12",6,THT,1 × 3 2.54 mm vertical header,Carrier:PinHeader_1x03_P2.54mm_Vertical,Samtec,TSW-103-07-T-S,Samtec,TSW-103-07-T-S,C6292175,
+"J3, J4",2,THT,3.5 mm switched TRS jack,Carrier:Jack_3.5mm_CUI_SJ1-3535NG_Horizontal_CircularHoles,Same Sky,SJ1-3535NG,Same Sky,SJ1-3535NG,C4991610,Check jack seating and ring-normal switching at both positions.
+J5,1,THT,1 × 5 2.54 mm vertical header,Carrier:PinHeader_1x05_P2.54mm_Vertical,Samtec,TSW-105-07-T-S,Samtec,TSW-105-07-T-S,C5967238,
+"JP3, JP4, JP5, JP6, JP7, JP11, JP13",7,THT,1 × 2 2.54 mm vertical header,Carrier:PinHeader_1x02_P2.54mm_Vertical,Samtec,TSW-102-07-T-S,Samtec,TSW-102-07-T-S,C3337281,
+R1,1,SMD,22R,Carrier:R_0805_2012Metric,Yageo,RC0805FR-0722RL,UNI-ROYAL,0805W8F220JT5E,C17561,
+R2,1,SMD,33R,Carrier:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder,Yageo,RC1206FR-0733RL,FOJAN,FRC1206F33R0TS,C2907384,
+R3,1,SMD,150R,Carrier:R_1206_3216Metric,Yageo,RC1206FR-07150RL,Yageo,RC1206FR-07150RL,C137387,
+R4,1,SMD,0R,Carrier:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder,Yageo,RC1206JR-070RL,UNI-ROYAL,1206W4F0000T5E,C17888,
+"R5, R14, R16",3,SMD,10k,Carrier:R_0805_2012Metric,Yageo,RC0805FR-0710KL,UNI-ROYAL,0805W8F1002T5E,C17414,
+"R6, R8",2,SMD,100R,Carrier:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder,Yageo,RC1206FR-07100RL,UNI-ROYAL,1206W4F1000T5E,C17901,
+R7,1,SMD,10k,Carrier:R_1206_3216Metric_Pad1.30x1.75mm_HandSolder,Yageo,RC1206FR-0710KL,UNI-ROYAL,1206W4F1002T5E,C17902,
+R9,1,SMD,226k,Carrier:R_0805_2012Metric,Yageo,RC0805FR-07226KL,SAE,1RC0805F2263,C54532092,"226 kΩ ±1%, 0805. Sets the combined jack-tip limit to about 120 mA nominal."
+R10,1,SMD,88.7k,Carrier:R_0805_2012Metric,Yageo,RC0805FR-0788K7L,FOJAN,FRC0805F8872TS,C5121549,
+"R11, R12",2,SMD,47k,Carrier:R_0805_2012Metric,Yageo,RC0805FR-0747KL,UNI-ROYAL,0805W8F4702T5E,C17713,
+R13,1,SMD,100k,Carrier:R_0805_2012Metric,Yageo,RC0805FR-07100KL,UNI-ROYAL,0805W8F1003T5E,C149504,
+R15,1,SMD,1k,Carrier:R_0805_2012Metric,Yageo,RC0805FR-071KL,UNI-ROYAL,0805W8F1001T5E,C17513,
+R17,1,SMD,100R,Carrier:R_0805_2012Metric,Yageo,RC0805FR-07100RL,UNI-ROYAL,0805W8F1000T5E,C17408,
+U1,1,SMD,74AHCT2G125DC,Carrier:Nexperia_SOT765_1_VSSOP8,Nexperia,"74AHCT2G125DC,125",Nexperia,"74AHCT2G125DC,125",C554633,"Nexperia SOT765-1 VSSOP-8, 0.5 mm pitch. Check pin 1."
+"U2, U4",2,SMD,TPS2553DBVR,Carrier:SOT-23-6,Texas Instruments,TPS2553DBVR,Texas Instruments,TPS2553DBVR,C55266,
+"U3, U6",2,SMD,TC7SET17F,Carrier:SOT-23-5,Toshiba,"TC7SET17F,LJ(CT",Toshiba,"TC7SET17F,LJ(CT",C5981387,"Toshiba SMV/SOT-23-5, non-inverting Schmitt buffer. Check pin 1."
+U5,1,SMD,TXU0202DCUR,Carrier:TI_DCU0008A_VSSOP-8_2.3x2mm_P0.5mm,Texas Instruments,TXU0202DCUR,Texas Instruments,TXU0202DCUR,C5186957,"TI DCU VSSOP-8, 0.5 mm pitch. Check pin 1."
+U7,1,SMD,TPS7A2033PDBVR,Carrier:SOT-23-5,Texas Instruments,TPS7A2033PDBVR,Texas Instruments,TPS7A2033PDBVR,C2862740,"Use specified TPS7A2033P, including active output discharge."
+U14,1,SMD,TLV1117LV33DCYR,Carrier:SOT-223-3_TabPin2,Texas Instruments,TLV1117LV33DCYR,Texas Instruments,TLV1117LV33DCYR,C15578,"SOT-223 tab is 3.3 V output, pin 2. Check clearance to mounting hardware."
+X1,1,SMD,ASTX-H11-16.000MHZ-I25-T,Carrier:TCXO_Abracon_ASTX_H11_3225,Abracon,ASTX-H11-16.000MHZ-I25-T,Abracon,ASTX-H11-16.000MHZ-I25-T,C2007320,"16 MHz, 3.3 V HCMOS TCXO, 3.2 × 2.5 mm. Match pin 1 to the board."

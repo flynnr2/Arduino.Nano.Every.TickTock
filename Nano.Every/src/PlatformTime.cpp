@@ -51,6 +51,25 @@ uint32_t platformMillis() {
 #endif
 }
 
+// Serial progress deadlines must use the active capture timebase: Arduino's
+// micros() stops advancing when the production build disables core TCB3.
+// Convert the extended counter before narrowing, so a 32-bit timer wrap is
+// not mistaken for a 32-bit microsecond wrap.
+__attribute__((noinline)) uint32_t platformMicros() {
+#if USE_ARDUINO_TIMEBASE
+  return micros();
+#else
+  const uint64_t ticks=platformTicks64();
+#if (MAIN_CLOCK_HZ % 1000000UL) == 0
+  return (uint32_t)(ticks / (MAIN_CLOCK_HZ / 1000000UL));
+#else
+  // Preserve non-integer-MHz custom clocks without overflowing ticks * 1e6.
+  return (uint32_t)((ticks / MAIN_CLOCK_HZ) * 1000000ULL
+      + ((ticks % MAIN_CLOCK_HZ) * 1000000ULL) / MAIN_CLOCK_HZ);
+#endif
+#endif
+}
+
 uint32_t platformMillisBackstepCount() {
 #if USE_ARDUINO_TIMEBASE
   return 0;

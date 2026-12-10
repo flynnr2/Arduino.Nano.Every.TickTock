@@ -10,7 +10,7 @@ import pytest
 
 from pendulum_pi.common import atomic_json
 from pendulum_pi.config import Settings
-from pendulum_pi.phase import PPS_LIMIT, SWING_LIMIT, PhaseSnapshots, capture_tail, phase_statistics
+from pendulum_pi.phase import PPS_LIMIT, PERIOD_LIMIT, PhaseSnapshots, capture_tail, phase_statistics
 from pendulum_analysis.suite.common import Settings as AnalysisSettings
 from pendulum_analysis.suite.swings import analyze_swings
 from pendulum_analysis.pps.timescale import TimescaleConfig, build_timescale
@@ -82,9 +82,9 @@ def test_phase_tail_stays_unambiguous_after_timer_wraps():
     swing, pps = captures(2000)
     # The older 4000-PPS tail spans an additional counter wrap and ties two
     # possible alignments, even though all capture records are valid.
-    assert phase_statistics(packed(swing.tail(SWING_LIMIT)), packed(pps.tail(4000)), 16_000_000)['eligible'] == 0
-    data = phase_statistics(packed(swing.tail(SWING_LIMIT)), packed(pps.tail(PPS_LIMIT)), 16_000_000)
-    assert data['eligible'] == SWING_LIMIT
+    assert phase_statistics(packed(swing.tail(PERIOD_LIMIT)), packed(pps.tail(4000)), 16_000_000)['eligible'] == 0
+    data = phase_statistics(packed(swing.tail(PERIOD_LIMIT)), packed(pps.tail(PPS_LIMIT)), 16_000_000)
+    assert data['eligible'] == PERIOD_LIMIT - 1  # first midpoint lacks a preceding blocked passage
 
 
 def test_latest_epoch_not_pooled_and_sequence_wrap_keeps_phase():

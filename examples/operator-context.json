@@ -1,0 +1,11 @@
+{
+  "schema": "pendulum-operator-context.v1",
+  "events": [
+    {
+      "receipt_utc": "2001-02-03T12:00:40Z",
+      "approximate": true,
+      "kind": "adjustment",
+      "event": "Synthetic rating adjustment"
+    }
+  ]
+}

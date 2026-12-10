@@ -76,8 +76,8 @@ def status(now=0):
                 time_health={'status': 'synchronized', 'fresh': True}, connected=True, ready=True,
                 logging={'active': True}, environment={'temperature_C': 20, 'humidity_pct': 45, 'pressure_hPa': 1001,
                 'sht4x': {'ok': True, 'fresh': True}, 'bmp280': {'ok': True, 'fresh': True}},
-                display={'timebase': 'PPS', 'rows': ['P 2000000us', 'BPM 30.000000', 'GAIN 0.000s/d', 'dB 10us', 'MEAN 300 swings', 'LOCKED'],
-                         'window': {'window_swings': 300}, 'forecast': {'enabled': False, 'cycle_length': 0},
+                display={'timebase': 'PPS', 'rows': ['P 2000000us', 'BPM 60.000000', 'GAIN 0.000s/d', 'dB 10us', 'MEAN 300 periods', 'LOCKED'],
+                         'window': {'window_periods': 300}, 'forecast': {'enabled': False, 'cycle_length': 0},
                          'pps': {'status': 'LOCKED', 'initialized': True, 'last_accepted_monotonic': now - 1, 'record_age_seconds': 1, 'holdover_age_ms': 0, 'gps_status': 2,
                                  'fast_hz': 16000029.347, 'slow_hz': 16000029.347, 'blended_hz': 16000029.347}})
 
@@ -90,10 +90,20 @@ def test_uno_information_and_rotation_with_fractional_timebase():
     assert lines[7] == 'STATUS: OK' and not lines.invert_header
     lines = oled_lines(status(30), 30, 0)
     assert lines[1:7] == ['T:20.0C RH:45.0%', 'P:1001.0hPa', 'GPS:LCK AGE:1s',
-                          'TIMEBASE:PPS', 'LOG:ON SD:OK S:R B:R', 'MEAN 300 swings']
+                          'TIMEBASE:PPS', 'LOG:ON SD:OK S:R B:R', 'MEAN 300 periods']
     lines = oled_lines(status(45), 45, 0)
     assert lines[1:7] == ['TIMEBASE Hz', 'EST   16000029.347000', '20s   16000029.347000',
                           '1h    16000029.347000', '', 'PPS LOCKED']
+
+
+def test_legacy_oled_rows_keep_period_and_wait_for_explicit_beat_rate():
+    data = status()
+    display = data['display']
+    display['available'] = True
+    display['rows'][1] = 'B 30.000000BPM'
+    display['window'] = {'period_us': 2_000_000, 'bpm': 30}
+    lines = oled_lines(data, 0, 0)
+    assert lines[1:3] == ['P 2.000000000s', 'B: --']
 
 
 def test_uninitialized_timebase_has_placeholders_and_stale_estimate_is_labelled():
@@ -137,7 +147,7 @@ def test_body_throttle_transitions_and_configuration_changes():
     data['environment']['temperature_C'] = 21
     assert view.lines(data, 31, 0)[1] == 'T:20.0C RH:45.0%'
     data['display']['forecast'].update(enabled=True, cycle_length=15)
-    assert view.lines(data, 31, 0)[6] == 'MEAN 300 swings FC:15'
+    assert view.lines(data, 31, 0)[6] == '300 periods FC:15'
     data['updated_monotonic'] = 45
     assert view.lines(data, 45, 0)[1] == 'TIMEBASE Hz'
 
@@ -243,19 +253,19 @@ def test_utc_header_holds_between_15_second_slots():
 
 def test_feed_fault_thresholds_and_priority_match_uno():
     data = status(3)
-    data['display'].update(last_swing_monotonic=0, stale=False)
+    data['display'].update(last_period_monotonic=0, stale=False)
     data['display']['pps']['record_age_seconds'] = 3
     view = OledView()
-    assert view.lines(data, 3, 0)[0] == '! SWING FEED STALE'
+    assert view.lines(data, 3, 0)[0] == '! PERIOD FEED STALE'
     assert view.lines(data, 5, 0)[0] == '! PPS FEED STALE'
     assert '! PERIOD STALE' not in view.faults
 
 
 @pytest.mark.parametrize('swing_at,pps_at,expected', [
     (19., 19., ()),
-    (17., 19., ('! SWING FEED STALE',)),
+    (17., 19., ('! PERIOD FEED STALE',)),
     (19., 17., ('! PPS FEED STALE',)),
-    (17., 17., ('! SWING FEED STALE', '! PPS FEED STALE')),
+    (17., 17., ('! PERIOD FEED STALE', '! PPS FEED STALE')),
     (None, None, ()),
 ])
 def test_saved_analysis_delay_does_not_age_received_feeds(tmp_path, swing_at, pps_at, expected):
@@ -266,7 +276,7 @@ def test_saved_analysis_delay_does_not_age_received_feeds(tmp_path, swing_at, pp
     capture['logging']['session'] = 'recording'
     atomic_json(tmp_path/'status.json', capture)
     display = capture['display']
-    display['last_swing_monotonic'] = 12.
+    display['last_period_monotonic'] = 12.
     display['pps']['record_age_seconds'] = 7.
     atomic_json(tmp_path/'analysis.json', dict(published_monotonic=20., result=dict(
         boot_id='boot', logging={'session': 'recording'}, updated_monotonic=15., display=display)))
@@ -280,6 +290,40 @@ def test_saved_analysis_delay_does_not_age_received_feeds(tmp_path, swing_at, pp
                     last_pps_received_monotonic=25.)
     view.lines(combined, 25., 0.)
     assert view.faults == ('! PERIOD STALE',)
+
+
+def test_feed_warning_does_not_age_a_delayed_acquisition_snapshot():
+    data = status(102.)
+    data.update(last_swing_received_monotonic=100., last_pps_received_monotonic=101.)
+    view = OledView()
+    # A new two-second period may arrive before the next status publication.
+    view.lines(data, 103.1, 0.)
+    assert view.faults == ()
+    data.update(updated_monotonic=103.2, last_swing_received_monotonic=102.001,
+                last_pps_received_monotonic=103.)
+    view.lines(data, 104.1, 0.)
+    assert view.faults == ()
+    # A fresh publication certifying a real period stall still raises its fault.
+    data.update(updated_monotonic=106., last_pps_received_monotonic=106.)
+    view.lines(data, 106.1, 0.)
+    assert view.faults == ('! PERIOD FEED STALE',)
+    # A stopped publisher has its own warning, even with recent saved receipts.
+    view.lines(data, 111., 0.)
+    assert view.faults == ('! ACQUISITION STALE',)
+
+
+@pytest.mark.parametrize('swing_at,pps_at,expected', [
+    (17.001, 19., ()),
+    (17., 19., ('! PERIOD FEED STALE',)),
+    (19., 17.001, ()),
+    (19., 17., ('! PPS FEED STALE',)),
+])
+def test_fresh_snapshot_retains_three_second_feed_stall_threshold(swing_at, pps_at, expected):
+    data = status(20.)
+    data.update(last_swing_received_monotonic=swing_at, last_pps_received_monotonic=pps_at)
+    view = OledView()
+    view.lines(data, 21.8, 0.)
+    assert view.faults == expected
 
 
 def test_new_diagnostic_errors_enqueue_once_and_expire():

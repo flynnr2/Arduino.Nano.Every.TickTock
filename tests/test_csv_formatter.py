@@ -14,8 +14,8 @@ def test_csv_integer_formatting(tmp_path):
     if not compiler:
         pytest.skip("A host C++ compiler is required for firmware regression tests")
     source = (ROOT / "Nano.Every/src/SerialParser.cpp").read_text()
-    helpers = source[source.index("bool appendChar("):
-                     source.index("constexpr uint32_t TX_TAIL_BUDGET")]
+    helpers = source[source.index("bool appendCommaU32("):
+                     source.index("bool finishCanonicalSample(")]
     (tmp_path / "csv_formatter_under_test.inc").write_text(helpers)
     binary = tmp_path / "csv_formatter_test"
     subprocess.run([

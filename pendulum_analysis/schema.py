@@ -121,7 +121,6 @@ CANONICAL_SWING_REQUIRED_COLUMNS: List[str] = [
     CANONICAL_SWING.edge3_tcb0,
     CANONICAL_SWING.edge4_tcb0,
     CANONICAL_SWING.drop_ir,
-    CANONICAL_SWING.drop_pps,
     CANONICAL_SWING.drop_swing,
 ]
 

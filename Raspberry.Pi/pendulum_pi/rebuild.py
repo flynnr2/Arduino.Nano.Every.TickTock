@@ -103,11 +103,14 @@ def legacy_inputs(roots, identity, info):
         pass
     changes = deque(sorted(changes, key=lambda change: change[0]))
     with ExitStack() as stack:
-        captures, expected = {}, {}
+        from .measurement_csv import recorded_wire_columns
+        captures, expected, columns = {}, {}, {}
         for tag, name in (('CSW', 'PCSW.CSV'), ('CPS', 'PCPS.CSV')):
             raw = stack.enter_context(member(roots, identity, name))
-            captures[tag] = iter(recorded_csv(raw, info, name))
-            expected[tag] = next(captures[tag], None)
+            reader = recorded_csv(raw, info, name)
+            columns[tag] = recorded_wire_columns(tag, reader.fieldnames or [])
+            captures[tag] = iter(reader)
+            expected[tag] = next(reader, None)
         stream = stack.enter_context(member(roots, identity, 'RAW.jsonl'))
         limit = info.get('committed_bytes', {}).get('RAW.jsonl', info['files']['RAW.jsonl']['bytes'])
         for raw, offset in committed_lines(stream, limit):
@@ -126,7 +129,8 @@ def legacy_inputs(roots, identity, info):
             row = expected[record.tag]
             # RAW includes rejected/duplicate records. Only replay captures
             # which match the independently recorded accepted CSV row.
-            if row is None or any(int(row[key]) != value for key, value in record.values.items()):
+            if row is None or any(int(row[name]) != record.values[key]
+                                  for key, name in columns[record.tag].items()):
                 continue
             expected[record.tag] = next(captures[record.tag], None)
             env = {}

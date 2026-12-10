@@ -11,12 +11,17 @@ flowchart LR
     Capture --> Journal[Durable capture files and analysis journal]
     Journal --> Analysis[Independent causal analysis]
     Analysis --> SQLite[Saved state, cursor and sampled history]
-    SQLite --> Views[Scheduled and cached analysis views]
     SQLite --> Consumers[Website, OLED and ThingSpeak]
-    Views --> Consumers
+    Journal --> Backup[Verified off-device evidence copy]
+    Backup --> Offline[Workstation historical analysis]
+    Offline --> Prepared[Validated prepared response artifact]
+    Prepared --> Viewer[Standalone offline HTML viewer]
 ```
 
 ## Services and responsibilities
+
+Six application services run alongside the bounded I²C recovery helper. The
+retrospective saved-view worker is retired; historical computations are offline.
 
 - `pendulum-acquire` owns the serial port, protocol validation, command handling
   and coordinated recording. Its receive queue is bounded. A small independent
@@ -36,24 +41,26 @@ flowchart LR
   warm-up the channel is not healthy and any retained reading keeps its old
   timestamp. Sensor recovery repeats the same warm-up.
 - `pendulum-analyze` follows `ANALYSIS.jsonl` in recording order. It owns the PPS
-  clock, 300-swing mean, causal forecast and history. Results, complete model
+  clock, 300-period mean, causal forecast and history. Results, complete model
   state and replay offsets are saved in one SQLite transaction per batch.
-- `pendulum-views` schedules retrospective phase calculations independently of
-  visitors. It processes environmental range jobs from a bounded eight-job
-  queue and retains at most 32 cached results. Live environmental ranges share
-  complete minute cuts; responses identify both requested and calculated cuts.
-- `pendulum-web` reads saved results and bounded history queries. It retains the
-  existing restricted configuration/command interfaces. Downloads remain bounded.
+- `pendulum-web` reads saved results and bounded history queries. Its six tabs
+  are Overview, History, Cycle shape, Configuration, Data & storage and Health.
+  Cycle shape uses the live median optical-motion profile already present in
+  normal status updates, without separate queries or retrospective fitting.
+  Detailed response preparation and viewing stay offline; `/api/response` is
+  absent and returns 404. Existing restricted configuration/command interfaces
+  remain available, and downloads remain bounded.
 - `pendulum-oled` reads the same saved measurements and current health.
 - `pendulum-storage` compresses, archives and retires completed segments only
   after analysis has acknowledged their committed journal frontier.
+- `pendulum-i2c-recovery` is a separate privileged helper for bounded sensor/OLED
+  bus recovery; it does not own scientific analysis or serial capture.
 - The optional `pendulum-thingspeak` timer reads the same saved result and
   uploads the latest eligible point approximately hourly. Failed network requests
   cannot block capture or analysis; the next timer invocation tries the latest
   eligible result. There is no upload backlog or immediate retry.
 
-Analysis, saved-view and web services have lower scheduling priority than
-capture. All services still share the Pi's CPU, memory and storage.
+Analysis and web services have lower scheduling priority than capture. All services still share the Pi's CPU, memory and storage.
 
 ## Time, durability and recovery
 
@@ -93,16 +100,16 @@ still masks measurements when their boot or recording session does not match.
 The OLED also samples its rendering time after reading combined status.
 
 Web workers share a file lock for settings updates and command queue bounds.
-Saved-view requests, result publication, job removal and cache eviction share
-their queue lock. Serial readiness checks and reconnects share a connection lock;
-commands retain the generation validated by acquisition throughout queueing.
+HTTP reads never queue historical response work. Serial readiness checks and
+reconnects share a connection lock; commands retain the generation validated by
+acquisition throughout queueing.
 
 Capture health, the recorder's written/durable frontier and the analysis frontier
 are separate. Status exposes received candidates, queue occupancy, written and
 committed capture identities, result time and processing lag. A received candidate
 has not yet passed protocol validation. Result timestamps remain Pi receipt time,
-not exact Nano edge UTC. Retrospective phase analysis remains a separate method
-from the causal estimator and identifies its durable capture frontier.
+not exact Nano edge UTC. Offline retrospective phase analysis remains a separate
+method from the causal estimator and identifies its durable capture frontier.
 
 ## Storage and compatibility
 
@@ -118,22 +125,38 @@ and older recordings are not automatically recomputed. The new replay journal
 is generated from installation onward and follows measurement retention, with
 verified archival required before local expiry.
 
-Charts refresh every ten seconds. Phase calculations refresh at most once per
-minute; environmental fits are cached for a minute. Small capture-health requests
-continue every second. Slow or unavailable analysis leaves saved history readable.
-Pausing recording also pauses new saved measurement results.
+Live History ranges refresh only while both the History tab and browser page
+are visible: every ten seconds below a day, thirty seconds for a day, and sixty
+seconds for longer ranges. Fixed historical selections do not poll. Range changes
+and zoom request data immediately; the previous plot is labelled while loading.
+Small capture-health requests continue every second. Slow or unavailable causal
+analysis leaves saved history readable. Pausing recording also pauses new saved
+measurement results.
 
 Long chart ranges use minute extrema, with separate indexed seeks for partial
 edge minutes. Session labels use a covering time/session/source index rather
-than loading every observation payload. The dashboard requests only its nine
-displayed series, with a maximum of 1,200 chart observations per response. Environmental fits average sensor history over each 300-swing estimate’s measured
-duration in one ordered scan, retaining only active windows and at most 2,000 paired averages.
-The views worker advances the scan in batches of 512 observations and yields
-between segment fits, continuing phase and health publication between steps.
-The four-second SQLite budget applies to each step rather than the whole range,
-so 24-hour and seven-day jobs can finish over multiple steps. Missing, stale or
-sparse readings still invalidate their trailing windows; segments and sessions
-remain separate. The panel distinguishes calculation failures from empty data.
+than loading every observation payload. The dashboard requests only its displayed
+series, with a maximum of 1,200 chart observations per response. History uses the
+compact `chart-v2` projection, with low-effort gzip for responses of at least
+1 KiB when accepted by the browser. The read path groups numeric extrema in one
+SQLite scan and extracts only chart values before decoding JSON in Python.
+Optional display fields are explicitly nullable; missing historical learning
+flags retain their learning defaults. Full provenance reads and stored capture
+bytes are unchanged. Seven vertically stacked, synchronised charts
+retain period or rate, tick/tock velocity, tick/tock semi-amplitude, temperature,
+pressure, both air-density formulae and humidity.
+
+Historical response calibration, phase fitting, environmental regressions and
+earthquake processing run on a computer using a verified complete evidence copy.
+The enriched capture records, environmental associations, RAW receipts and frozen
+scientific reference state remain authoritative; a date-range dashboard download
+is not a complete backup. Offline preparation preserves input hashes, exact
+period/session identity, reference lineage, gaps, validity and original extrema.
+The bounded prepared artifact and its standalone HTML viewer stay on the
+computer. The Pi has no prepared-response viewer or HTTP lookup route, and this
+workflow requires no result transfer or import to it. Previously imported derived
+artifacts remain preserved; they are not inputs to the live Cycle shape tab.
+See [OFFLINE_RESPONSE.md](OFFLINE_RESPONSE.md).
 
 The finite receive queue and shared SD card remain practical limits. Recording
 errors, receiver overflow, analysis errors and storage pressure stay visible;
@@ -141,18 +164,31 @@ this architecture does not promise capture through arbitrary disk outages.
 
 ## Installation and local exercises
 
-The existing installer installs both new services and preserves configuration,
-recordings, history and ThingSpeak commissioning state:
+Establish a verified [off-device recovery backup](BACKUP.md) before changing the
+installed application. Source changes are committed and merged, then pulled through
+Git on the Pi. The [clean installer](INSTALL.md) builds a fresh versioned environment,
+retains resolved wheels, records source/file/dependency inventories and validates
+configuration before any service stop:
 
 ```sh
-sudo bash Raspberry.Pi/deploy/install.sh
+sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only
 ```
 
-For local demo/replay, run `analyze` and `views` alongside acquisition and `web`,
-using the same configuration. Demo/replay results never prime the real serial
+After refreshing and verifying the recovery backup, activate the printed release
+ID. The activation gate requires a fresh same-host verified receipt. Cutover swaps
+the stable environment symlink, installs matching units and retains the old
+environment, configuration and units for rollback. No dependency build or
+historical replay runs inside the recording gap. Existing golden recordings and
+enriched data formats are preserved. The live environment installs the identical
+shared air-density and operator-context modules with stdlib-only live APIs rather
+than the full scientific stack.
+
+For local demo/replay, run `analyze` alongside acquisition and `web`, using the
+same configuration. Run from the repository root with the Pi package installed;
+the shared lightweight analysis module is then available from source. There is
+no saved-view process to launch. Demo/replay results never prime the real serial
 mean checkpoint and cannot be published to ThingSpeak.
 
 ```sh
-Raspberry.Pi/.venv/bin/pendulum-pi analyze --config .cache/pi-demo/config.json
-Raspberry.Pi/.venv/bin/pendulum-pi views --config .cache/pi-demo/config.json
+Raspberry.Pi/.venv/bin/python -m pendulum_pi analyze --config .cache/pi-demo/config.json
 ```

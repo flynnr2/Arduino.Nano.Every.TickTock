@@ -1,6 +1,6 @@
 [Unit]
 Description=Durable Pendulum host health and reboot diagnostics
-After=local-fs.target
+After=local-fs.target systemd-pstore.service
 
 [Service]
 Type=simple
@@ -15,6 +15,8 @@ IOSchedulingClass=idle
 UMask=0027
 LogsDirectory=pendulum-health
 LogsDirectoryMode=0750
+RuntimeDirectory=pendulum-health-live
+RuntimeDirectoryMode=0750
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

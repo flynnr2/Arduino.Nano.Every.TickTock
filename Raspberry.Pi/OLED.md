@@ -2,33 +2,32 @@
 
 The SSD1306 uses the same information grouping as the deprecated Uno:
 30 seconds of rating, 15 seconds of supplemental status, then 15 seconds of
-PPS timebase. Rating uses the same canonical PPS-calibrated 300-swing
-mean as the HTTP dashboard and ThingSpeak publisher. Each completed swing's four
+PPS timebase. Rating uses the same canonical PPS-calibrated 300-period
+mean as the HTTP dashboard and ThingSpeak publisher. Each completed period's four
 component durations use the unchanged PPS dual EWMA available at observation;
 period, BPM, gain/loss and balance all share that one window. OLED text only
 rounds those values to fit 21 characters; it performs no second calculation.
 
-| Row | Rating                       | Supplemental status                | Timebase                  |
-| --- | ---------------------------- | ---------------------------------- | ------------------------- |
-| 0   | UTC or highlighted fault     | UTC or highlighted fault           | UTC or highlighted fault  |
-| 1   | Mean full period (seconds)   | T:valueC RH:value%                 | TIMEBASE Hz               |
-| 2   | Mean full-swing BPM          | Pressure                           | Blended frequency         |
-| 3   | Gain(+)/loss(-), seconds/day | GPS:state AGE/HAG:seconds          | 20-second frequency       |
-| 4   | Signed open difference dO    | TIMEBASE:PPS/HOLD/WAIT/STL         | 1-hour frequency          |
-| 5   | Signed block difference dB   | Logging and SHT/BMP health         | Blank                     |
-| 6   | MEAN300sw filling/timebase   | MEAN 300 swings; optional FC:cycle | PPS status                |
-| 7   | Warnings/transient losses    | Warnings/transient losses          | Warnings/transient losses |
+| Row | Rating                       | Supplemental status                  | Timebase                  |
+| --- | ---------------------------- | ------------------------------------ | ------------------------- |
+| 0   | UTC or highlighted fault     | UTC or highlighted fault             | UTC or highlighted fault  |
+| 1   | Mean full period (seconds)   | T:valueC RH:value%                   | TIMEBASE Hz               |
+| 2   | Mean beat rate (beats/min)   | Pressure                             | Blended frequency         |
+| 3   | Gain(+)/loss(-), seconds/day | GPS:state AGE/HAG:seconds            | 20-second frequency       |
+| 4   | Signed open difference dO    | TIMEBASE:PPS/HOLD/WAIT/STL           | 1-hour frequency          |
+| 5   | Signed block difference dB   | Logging and SHT/BMP health           | Blank                     |
+| 6   | MEAN300per filling/timebase  | MEAN 300 periods or 300 periods FC:K | PPS status                |
+| 7   | Warnings/transient losses    | Warnings/transient losses            | Warnings/transient losses |
 
-The rating mean is provisional while collecting 300 fresh complete swings. A missing target gives `R: --`; stale or unavailable measurement values
+The rating mean is provisional while collecting 300 fresh complete periods. A missing target gives `R: --`; stale or unavailable measurement values
 are replaced by explicit stale/waiting rows. There is no nominal clock-frequency
 fallback. Expired PPS calibration masks current values; recovery retains prior
-measured observations while provisionally refilling 300 fresh complete swings. Period is
-a full swing; signed `dO` and `dB` compare tick minus tock open and blocked
+measured observations while provisionally refilling 300 fresh complete periods. The beat rate counts two beats per period (60 BPM at 2 s). Signed `dO` and `dB` compare tick minus tock open and blocked
 durations respectively. Positive rate is gaining; negative is losing.
 
-The status page labels `MEAN 300 swings` and, when the optional individual-swing
-forecast is enabled, its configured cycle length as `FC:15` for example. Forecast
-predictions and errors are shown on the HTTP dashboard; they do not change the
+The status page labels `MEAN 300 periods` and, when the optional individual-period
+forecast is enabled, `300 periods FC:15` for a 15-period forecast cycle.
+The API exposes forecast predictions and errors separately from the
 OLED rating or the published gain/loss. See [configuration](CONFIGURATION.md) for
 cycle lengths and the [dashboard reference](OBSERVATORY.md) for metric meanings.
 
@@ -54,10 +53,14 @@ The bundled ASCII subset retains the upstream BSD license.
 Rating and timebase bodies update every two seconds, status every ten seconds.
 Screen transitions and forecast cycle changes refresh the body immediately.
 Fault banners update independently, including canonical feed staleness at
-three seconds and period staleness at ten seconds. Swing and PPS feed warnings
+three seconds and period staleness at ten seconds. Period and PPS feed warnings
 use acquisition's latest accepted, nonduplicate CSW and CPS receipt timestamps,
-independently of the saved analysis publication cadence. Recovery clears those
-timestamps until fresh validated captures arrive. A delayed or unavailable saved
+independently of the saved analysis publication cadence. Feed age is evaluated
+at the fresh acquisition snapshot's own observation time, so publication/render
+delay cannot make a healthy feed appear stale. A fresh snapshot certifying a
+three-second feed gap still warns; a five-second-old acquisition snapshot raises
+`! ACQUISITION STALE`. Recovery clears the receipt timestamps until fresh validated
+captures arrive. A delayed or unavailable saved
 analysis result still produces the separate period-stale warning. The header and
 warning ticker are evaluated each worker tick without network requests.
 

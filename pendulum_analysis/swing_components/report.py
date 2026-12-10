@@ -1,4 +1,4 @@
-"""Integrate independent swing components from the already calibrated frame."""
+"""Integrate independent pendulum components from the already calibrated frame."""
 from html import escape
 import json
 import numpy as np
@@ -21,7 +21,7 @@ def render_components(swing,cfg,directory,table_renderer):
         events=frame_events(frame,cfg)
         phase_note=''
         if cfg.impulse_alignment:
-            phase_note=('Impulse-aligned phases: phase 0 contains the impulse-associated half pair.'
+            phase_note=('Impulse-aligned phases: phase 0 contains the pair of impulse-associated swings.'
                         if frame.impulse_aligned.all() else
                         'Warning: impulse alignment unavailable in this epoch; phases are sequence-based.')
         def annotate(spec):
@@ -40,7 +40,7 @@ def render_components(swing,cfg,directory,table_renderer):
             spec['title']=f'Epoch {epoch}: '+spec['title'];specs.append(annotate(spec))
         try:spec=variation.render(events,cycle,epoch,directory,cfg,table_renderer)
         except ValueError as error:
-            spec=dict(title='Swing variation and stability',html='<p>'+escape(str(error))+'.</p>',markdown=str(error)+'\n',plots=[],checks=dict(status=str(error)))
+            spec=dict(title='Period variation and stability',html='<p>'+escape(str(error))+'.</p>',markdown=str(error)+'\n',plots=[],checks=dict(status=str(error)))
         checks[f'e{epoch}_variation']=spec.pop('checks')
         spec['title']=f'Epoch {epoch}: '+spec['title'];specs.append(annotate(spec))
         from .motion import render as render_motion

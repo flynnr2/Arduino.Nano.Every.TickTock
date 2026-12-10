@@ -131,3 +131,107 @@ def test_nonmonotonic_first_edge_cannot_corrupt_overlap_search():
 def test_empty_pps_has_explicit_error():
     with pytest.raises(ValueError, match='no data records'):
         build_timescale(pd.DataFrame())
+
+
+def labelled_pps(t, **kwargs):
+    frame = pps(t, **kwargs)
+    frame['pps_utc'] = (pd.Timestamp('2026-11-02T00:00:00Z') +
+                        pd.to_timedelta(t, unit='s')).strftime('%Y-%m-%dT%H:%M:%SZ')
+    frame['pps_utc_source'] = 'nmea_rmc'
+    return frame
+
+
+def test_edge_utc_uses_all_five_existing_ticks_across_multiple_wraps():
+    t = np.arange(700)
+    scale = build_timescale(labelled_pps(t, start=U32-20_000_000))
+    starts = np.arange(2.125, 696, 2)
+    out = scale.calibrate_ticks(edges(starts, start=U32-20_000_000))
+    assert out.utc_valid.all()
+    assert out.utc_basis.eq('pps_utc:nmea_rmc').all()
+    for j in range(5):
+        expected = pd.Timestamp('2026-11-02T00:00:00Z') + pd.to_timedelta(starts+j*.5, unit='s')
+        # Quantisation is at the original capture tick, around 62.5 ns.
+        error_ns = (out[f'edge{j}_utc'].array.asi8 - expected.astype('datetime64[ns, UTC]').asi8)
+        assert abs(error_ns).max() <= 32
+    assert scale.metadata['utc_labelled_captures'] == 700
+    assert scale.metadata['utc_valid_intervals'] == 699
+
+
+def test_edge_utc_does_not_depend_on_pi_receipt_or_frequency_lock():
+    frame = labelled_pps(np.arange(30))
+    frame['gps_status'] = 1
+    frame['receipt_utc'] = '1999-01-01T00:00:00Z'
+    out = build_timescale(frame).calibrate_ticks(edges([4.25, 6.25]))
+    assert not out.calibration_valid.any()
+    assert out.utc_valid.all()
+    assert out.edge0_utc.iloc[0] == pd.Timestamp('2026-11-02T00:00:04.250Z')
+
+
+@pytest.mark.parametrize('bad_label', ['', 'invalid', '2026-11-02T00:00:10',
+                                      '2026-11-02T00:00:10.500Z', '1234567890',
+                                      '3000-01-01T00:00:10Z', '1600-01-01T00:00:10Z',
+                                      '2026-11-02T00:00:60Z', '2026-11-02T00:00:61Z',
+                                      '2026-02-30T00:00:10Z'])
+def test_missing_or_malformed_utc_is_blank_without_bridging(bad_label):
+    frame = labelled_pps(np.arange(30))
+    frame.loc[10, 'pps_utc'] = bad_label
+    out = build_timescale(frame).calibrate_ticks(edges([8.25, 10.25, 12.25]))
+    assert out.utc_valid.tolist() == [False, False, True]
+    assert pd.isna(out.edge2_utc.iloc[0])  # 9.25 s, before the missing label
+    assert pd.isna(out.edge0_utc.iloc[1])  # 10.25 s, after the missing label
+    assert out.edge0_utc.iloc[0] == pd.Timestamp('2026-11-02T00:00:08.250Z')
+    assert out.calibration_valid.all()  # UTC absence does not remove metrology
+
+
+def test_older_recordings_without_labels_keep_calibration_and_blank_utc():
+    out = build_timescale(pps(np.arange(30))).calibrate_ticks(edges([4, 6]))
+    assert out.calibration_valid.all()
+    assert not out.utc_valid.any()
+    assert out.filter(regex=r'^edge\d_utc$').isna().all().all()
+    assert out.utc_reason.eq('no_utc_labels').all()
+
+
+@pytest.mark.parametrize('field,value', [('pps_utc_source', ''), ('pps_utc_source', 'unknown'),
+                                        ('pps_utc', '2026-11-02T00:00:11Z'),
+                                        ('now32', 0)])
+def test_bad_pps_anchor_source_second_or_capture_blocks_utc(field, value):
+    frame = labelled_pps(np.arange(30))
+    frame.loc[10, field] = value
+    out = build_timescale(frame).calibrate_ticks(edges([8.25, 10.25, 12.25]))
+    assert out.utc_valid.tolist() == [False, False, True]
+
+
+def test_utc_does_not_bridge_missing_pulse_or_capture_drops():
+    frame = labelled_pps(np.r_[np.arange(10), np.arange(11, 30)])
+    out = build_timescale(frame).calibrate_ticks(edges([8.25, 10.25, 12.25]))
+    assert out.utc_valid.tolist() == [False, False, True]
+    frame = labelled_pps(np.arange(30))
+    frame.loc[10:, 'drop_pps'] = 1
+    out = build_timescale(frame).calibrate_ticks(edges([8.25, 10.25, 12.25]))
+    assert out.utc_valid.tolist() == [False, True, True]
+
+
+def test_utc_has_no_extrapolation_or_ambiguous_reset_guess():
+    frame = labelled_pps(np.arange(30))
+    out = build_timescale(frame).calibrate_ticks(edges([-2, 28, 30]))
+    assert not out.utc_valid.any()
+    assert pd.isna(out.edge4_utc.iloc[1])
+    repeated = pd.concat([frame, frame], ignore_index=True)
+    out = build_timescale(repeated).calibrate_ticks(edges([4, 6]))
+    assert not out.utc_valid.any()
+    assert out.utc_reason.eq('ambiguous_hardware_overlap').all()
+
+
+def test_exact_labelled_edge_can_use_preceding_supported_interval():
+    frame = labelled_pps(np.arange(30))
+    frame.loc[11, 'pps_utc'] = ''
+    out = build_timescale(frame).calibrate_ticks(edges([8]))
+    assert out.edge4_utc.iloc[0] == pd.Timestamp('2026-11-02T00:00:10Z')
+    assert out.utc_valid.all()
+
+
+def test_short_labelled_capture_can_supply_utc_without_a_frequency_fit():
+    out = build_timescale(labelled_pps(np.arange(3))).calibrate_ticks(edges([0]))
+    assert out.utc_valid.all()
+    assert not out.calibration_valid.any()
+    assert out.edge4_utc.iloc[0] == pd.Timestamp('2026-11-02T00:00:02Z')

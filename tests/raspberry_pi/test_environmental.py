@@ -114,7 +114,7 @@ def test_uncertainty_requires_continuous_sufficient_history_and_variable_respons
 
 
 def add(connection, second, *, segment='a', session='s', temperature=None, humidity=50., pressure=1000., learning=False, gap=None):
-    payload = dict(quality=dict(window_learning=learning,timebase='PPS'),gap_reason=gap,settings=dict(window_swings=300))
+    payload = dict(quality=dict(window_learning=learning,timebase='PPS'),gap_reason=gap,settings=dict(window_periods=300))
     connection.execute('''INSERT INTO observations
         (time,session,segment,source,payload,temperature_C,humidity_pct,pressure_hPa,window_period_s)
         VALUES (?,?,?,?,?,?,?,?,?)''', (BASE+second,session,segment,'demo',json.dumps(payload),
@@ -137,15 +137,15 @@ def test_trailing_environmental_alignment_complete_cases_and_no_future_readings(
     assert p['time'] == BASE+625
     # Future observations at 660+ must never affect this fit; warm-up readings
     # before selected range are required, even while period was learning.
-    assert result['environmental_window_swings'] == 300
+    assert result['environmental_window_periods'] == 300
 
 
 @pytest.mark.parametrize('period', [1., 3.])
-def test_environmental_window_follows_measured_300_swing_duration(tmp_path, period):
+def test_environmental_window_follows_measured_300_period_duration(tmp_path, period):
     span = 300*period
     connection = _connect(tmp_path/DATABASE)
     payload = json.dumps(dict(quality=dict(window_learning=False, timebase='PPS'),
-                              settings=dict(window_swings=300)))
+                              settings=dict(window_periods=300)))
     with connection:
         for second in range(0, int(span)+101, 10):
             connection.execute('''INSERT INTO observations
@@ -278,7 +278,7 @@ def test_streaming_windows_match_independent_complete_case_reference(tmp_path):
 
 def test_seven_days_complete_across_budgeted_steps_without_loading_raw_rows(tmp_path, monkeypatch):
     connection = _connect(tmp_path / DATABASE)
-    payload = json.dumps(dict(quality=dict(window_learning=False, timebase='PPS'), settings=dict(window_swings=300)))
+    payload = json.dumps(dict(quality=dict(window_learning=False, timebase='PPS'), settings=dict(window_periods=300)))
     count = 7 * 8640
     with connection:
         connection.executemany('''INSERT INTO observations

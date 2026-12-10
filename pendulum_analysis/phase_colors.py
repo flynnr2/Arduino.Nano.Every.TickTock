@@ -1,7 +1,7 @@
 """One sequence-phase colour contract for static and interactive reports.
 
 Preserve the tab20 ordering originally used by Pendulum behaviour over time.
-Both half phases of a full swing inherit its colour; shape/style identifies side.
+Both swing phases of a period inherit its colour; shape/style identifies side.
 """
 import numpy as np
 
@@ -40,10 +40,10 @@ def phase_legend(fig):
     from matplotlib.patches import Patch
     fig.legend(handles=[Patch(facecolor=c, label=str(p)) for p, c in enumerate(PHASE_COLORS)],
                ncol=15, loc='upper center', frameon=False, fontsize=8,
-               title='Full-swing phase · tick ○ / tock △ share the same colour')
+               title='Period phase · tick ○ / tock △ share the same colour')
 
 
 def phase_legend_html():
     chips = ''.join(f'<span style="white-space:nowrap"><i style="display:inline-block;width:14px;height:12px;background:{c};margin-right:4px"></i>{p}</span>'
                     for p, c in enumerate(PHASE_COLORS))
-    return '<p class="meta">Full-swing phase colours are shared throughout this report. Half phases 2p (tick ○) and 2p+1 (tock △) inherit phase p. Complete-cycle averages combine all 15 colours; heatmap shading represents the labelled numerical value.</p><div aria-label="Full-swing phase colour key" style="display:flex;flex-wrap:wrap;gap:8px 16px">'+chips+'</div>'
+    return '<p class="meta">Period phase colours are shared throughout this report. Swing positions 2p and 2p+1 share the colour of period position p. Circles identify tick and triangles identify tock, including when impulse alignment reverses their order. Complete-cycle averages combine all 15 colours; heatmap shading represents the labelled numerical value.</p><div aria-label="Period phase colour key" style="display:flex;flex-wrap:wrap;gap:8px 16px">'+chips+'</div>'

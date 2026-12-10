@@ -125,15 +125,15 @@ def build_payload(snapshot, settings, *, now=None, include_humidity=True):
     sample_now = observed_mono if observed_mono is not None else now
     display = _mapping(snapshot.get('display'))
     window = _mapping(display.get('window'))
-    swing_age = _age(sample_now, display.get('last_swing_monotonic'))
+    period_age = _age(sample_now, display.get('last_period_monotonic'))
     period_us = window.get('period_us')
     if (display.get('available') is not True or display.get('stale') is not False or
-            window.get('learning') is not False or swing_age is None or swing_age >= 10 or
+            window.get('learning') is not False or period_age is None or period_age >= 10 or
             not _number(period_us) or period_us <= 0 or
-            type(window.get('window_swings')) is not int or window['window_swings'] != 300 or
+            type(window.get('window_periods')) is not int or window['window_periods'] != 300 or
             type(window.get('count')) is not int or window['count'] != 300 or
             not _number(window.get('window_seconds')) or window['window_seconds'] <= 0):
-        return None, '300-swing mean unavailable, stale or learning'
+        return None, '300-period mean unavailable, stale or learning'
     pps = _mapping(display.get('pps'))
     pps_age = _age(sample_now, pps.get('last_accepted_monotonic'))
     if (display.get('timebase') != 'PPS' or pps.get('status') != 'LOCKED' or
@@ -146,7 +146,7 @@ def build_payload(snapshot, settings, *, now=None, include_humidity=True):
         return None, 'target period or derived rate invalid'
     # All views consume the rated saved analysis result; publication must not
     # maintain another estimator or independently round/recalculate its rate.
-    rate, bpm = window.get('gain_seconds_per_day'), window.get('bpm')
+    rate, bpm = window.get('gain_seconds_per_day'), window.get('beats_per_minute')
     if not _number(rate) or not _number(bpm) or bpm <= 0:
         return None, 'target period or derived rate invalid'
     payload = {'field1': f'{rate:.6f}', 'field2': f'{period_s:.6f}'}
@@ -158,7 +158,7 @@ def build_payload(snapshot, settings, *, now=None, include_humidity=True):
     motion = _mapping(display.get('motion'))
     if (motion.get('available') is True and motion.get('stale') is False and
             motion.get('learning') is False and
-            type(motion.get('window_swings')) is int and motion['window_swings'] == 300 and
+            type(motion.get('window_periods')) is int and motion['window_periods'] == 300 and
             type(motion.get('count')) is int and motion['count'] == 300):
         means = _mapping(motion.get('mean'))
         for field, quantity in (('field6', 'velocity_mm_s'), ('field7', 'amplitude_deg')):
@@ -195,7 +195,7 @@ def build_payload(snapshot, settings, *, now=None, include_humidity=True):
             observed = parsed.astimezone(timezone.utc).isoformat(timespec='seconds')
         except (ValueError, OverflowError):
             utc_good = False
-    payload['status'] = (f'schema=4;estimator=mean;window_swings=300;window_seconds={window["window_seconds"]:.9g};target_s={target:.15g};'
+    payload['status'] = (f'schema=5;estimator=mean;window_periods=300;window_seconds={window["window_seconds"]:.9g};target_s={target:.15g};'
                          f'pps=LOCKED;learning=false;observation_utc={observed};'
                          f'pi_utc={"synchronized" if utc_good else "unknown"};snapshot_age_s={result_age:.3f}')
     return payload, 'eligible'

@@ -91,3 +91,26 @@ def test_default_polar_layout_has_medians_above_untrimmed_jitter(tmp_path,monkey
     monkeypatch.setattr(report,"finish",inspect)
     assert report.plot_calibrated_phase_polars(swing,0,tmp_path/"polars.png")
     assert captured
+
+
+def test_requested_98_percentile_range_counts_extremes_and_keeps_zero():
+    values = np.r_[np.linspace(1, 2, 200), 1000., np.nan]
+    before = values.copy()
+    fig, ax = plt.subplots()
+    side, bounds = flag_offscale(ax, np.arange(len(values)), values,
+                                quantiles=(0., .98), zero=True)
+    assert bounds[0] == 0
+    assert bounds[1] < 3
+    assert side[-2:].tolist() == [1, 0]
+    assert ax.collections[0].get_offsets()[0, 0] == 200
+    np.testing.assert_equal(values, before)
+    plt.close(fig)
+
+
+def test_98_percentile_union_keeps_shorter_epoch_visible():
+    values = np.r_[np.linspace(-1, 1, 5000), 1000+np.linspace(-1, 1, 25)]
+    groups = np.r_[np.zeros(5000), np.ones(25)]
+    values[0] = -500
+    bounds = time_series_limits(values, groups, quantiles=(.01, .99))
+    assert bounds[0] > -500
+    assert bounds[1] > values[groups == 1].max()

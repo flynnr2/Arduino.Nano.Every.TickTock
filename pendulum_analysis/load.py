@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from .io import sha256_file
+from .measurement_csv import normalize_capture_frame
 from .schema import (
     CANONICAL_PPS,
     CANONICAL_PPS_REQUIRED_COLUMNS,
@@ -38,6 +39,7 @@ def load_csv(path: Path) -> LoadResult:
 
     data = pd.read_csv(path)
     original_columns = list(data.columns)
+    data = normalize_capture_frame(data)
     missing = [column for column in CANONICAL_SWING_REQUIRED_COLUMNS if column not in data.columns]
     if missing:
         raise ValueError(f"Input CSV is missing required PCSW/CSW column(s): {', '.join(missing)}")
@@ -94,7 +96,6 @@ def _add_swing_intervals(data: pd.DataFrame, path: Path, warnings: List[str]) ->
     result[INPUT.tock_block] = result[DERIVED.block_B]
     result[INPUT.dropped] = (
         (result[CANONICAL_SWING.drop_ir] != 0)
-        | (result[CANONICAL_SWING.drop_pps] != 0)
         | (result[CANONICAL_SWING.drop_swing] != 0)
     ).astype(int)
     result[INPUT.swing_index] = result[CANONICAL_SWING.seq]
@@ -105,10 +106,10 @@ def _add_swing_intervals(data: pd.DataFrame, path: Path, warnings: List[str]) ->
     pps_path = _find_sibling_pps(path)
     if pps_path is None:
         result[INPUT.gps_status] = 0
-        warnings.append("Canonical swing input has no sibling PCPS.CSV/CPS.CSV; gps_status defaulted to 0")
+        warnings.append("Canonical period-record input has no sibling PCPS.CSV/CPS.CSV; gps_status defaulted to 0")
         return result
 
-    pps = pd.read_csv(pps_path)
+    pps = normalize_capture_frame(pd.read_csv(pps_path))
     missing_pps = [column for column in CANONICAL_PPS_REQUIRED_COLUMNS if column not in pps.columns]
     if missing_pps:
         result[INPUT.gps_status] = 0
@@ -126,7 +127,6 @@ def _add_swing_intervals(data: pd.DataFrame, path: Path, warnings: List[str]) ->
             "_pps_edge_unwrapped": pps_key,
             INPUT.gps_status: pps[CANONICAL_PPS.gps_status],
             INPUT.holdover_age_ms: pps[CANONICAL_PPS.holdover_age_ms],
-            "_pps_drop_pps": pps[CANONICAL_PPS.drop_pps],
         }
     )
     merged = pd.merge_asof(
@@ -139,8 +139,7 @@ def _add_swing_intervals(data: pd.DataFrame, path: Path, warnings: List[str]) ->
 
     result[INPUT.gps_status] = merged[INPUT.gps_status].fillna(0).astype(int).to_numpy()
     result[INPUT.holdover_age_ms] = merged[INPUT.holdover_age_ms].to_numpy()
-    result[INPUT.dropped] = (result[INPUT.dropped].astype(bool) | (merged["_pps_drop_pps"].fillna(0) != 0).to_numpy()).astype(int)
-    warnings.append(f"Loaded canonical swing input and aligned gps_status from sibling {pps_path.name}")
+    warnings.append(f"Loaded canonical period-record input and aligned gps_status from sibling {pps_path.name}")
     return result
 
 

@@ -7,7 +7,7 @@ from .common import U32, uint_valid, timeline, stats, half_phases
 from ..pps.timescale import TimescaleConfig, build_timescale
 
 EDGES=tuple(f"edge{i}_tcb0" for i in range(5))
-DROPS=("drop_ir","drop_pps","drop_swing")
+DROPS=("drop_ir","drop_swing")
 REQUIRED=("seq",)+EDGES+DROPS
 COMPONENTS={"tick_open":(0,1),"tick_blocked":(1,2),"tick_half":(0,2),
             "tock_open":(2,3),"tock_blocked":(3,4),"tock_half":(2,4),"full":(0,4)}
@@ -108,7 +108,7 @@ def analyze_swings(d,clock,cfg):
     f["tick_blocked_fraction"]=blocked_fraction[:,0]
     f["tock_blocked_fraction"]=blocked_fraction[:,1]
     # A full period can remain close to 2 s even while the sensor no longer
-    # defines normal half-swings. These are profile-specific metrology guards,
+    # defines normal swings. These are profile-specific metrology guards,
     # not a global outlier filter that might delete the repeating impulse.
     optical_suspect=np.zeros(len(f),bool)
     if cfg.profile=="synchronome":
@@ -121,7 +121,7 @@ def analyze_swings(d,clock,cfg):
     drop_change=np.zeros(len(f),bool)
     for c in DROPS:
         a=f[c].to_numpy(float)
-        change=np.r_[a[0],np.diff(a)%U32]
+        change=np.r_[0,np.diff(a)%U32]
         drop_change |= change>0
     chronology_valid=~f.ambiguous.to_numpy()&(f.seq_step.to_numpy()!=0)
     eligible=valid&ordered&plausible&~bad_chain&~drop_change&~optical_suspect&chronology_valid
@@ -140,20 +140,30 @@ def analyze_swings(d,clock,cfg):
     for name in ("frequency_hz", "counter_segment", "alignment_reason"):
         f["calibration_"+name] = calibration[name].to_numpy()
     if not cal_ok.any():
-        calibration_reason = "No swing has unambiguous alignment and complete valid PPS fit coverage."
+        calibration_reason = "No period has unambiguous alignment and complete valid PPS fit coverage."
     f["calibrated_valid"]=cal_ok
     for name,a in calibrated.items(): f[name+"_pps_s"]=np.where(cal_ok,a,np.nan)
-    source_frame=None
+    # UTC stays attached to the original hardware edges through timing projection
+    # and impulse alignment, just like the corresponding TCB0 fields.
+    utc_columns = [f"edge{i}_utc" for i in range(len(EDGES))]
+    for name in (*utc_columns, "utc_valid", "utc_basis", "utc_reason"):
+        f[name] = calibration[name].array
+    capture_utc = dict(records_with_all_edges=int(f.utc_valid.sum()),
+                       records_with_any_edge=int(f.utc_basis.ne("").sum()))
+    source_frame=f.copy()
+    source_frame["timing_reference"]="exit"
     alignment_tables={}
     alignment_metadata=dict(requested=False,status="disabled",warnings=[])
     if cfg.impulse_alignment:
         from .impulse_alignment import align_impulse
-        source_frame=f
         f,alignment_tables,alignment_metadata=align_impulse(f,cfg)
-        raw={name:f[name+"_s"].to_numpy() for name in COMPONENTS}
-        calibrated={name:f[name+"_pps_s"].to_numpy() for name in COMPONENTS}
-        eligible=f.raw_valid.to_numpy(bool)
-        cal_ok=f.calibrated_valid.to_numpy(bool)
+    alignment_metadata["anchor_timing_reference"]="exit"
+    from .timing import select_timing_reference, METHOD
+    f=select_timing_reference(f,source_frame,cfg.timing_reference,cfg.nominal_hz)
+    raw={name:f[name+"_s"].to_numpy() for name in COMPONENTS}
+    calibrated={name:f[name+"_pps_s"].to_numpy() for name in COMPONENTS}
+    eligible=f.raw_valid.to_numpy(bool)
+    cal_ok=f.calibrated_valid.to_numpy(bool)
     tables15,weekly,totals=phase_tables(f,raw,eligible,cfg,"raw")
     cp,cw,ct=phase_tables(f,calibrated,cal_ok,cfg,"pps_calibrated")
     phase=pd.concat([tables15,cp],ignore_index=True)
@@ -183,6 +193,14 @@ def analyze_swings(d,clock,cfg):
                 pps_mean_s=("full_pps_s","mean"),pps_median_s=("full_pps_s","median"),pps_std_s=("full_pps_s","std")).reset_index()
         aggregate.append(("swing_"+label,a))
     tables=dict(aggregate)
+    comparison=[]
+    for reference in ("exit","midpoint"):
+        for suffix,basis,validity in (("_s","raw","raw_valid"),("_pps_s","pps_calibrated","calibrated_valid")):
+            for epoch,group in f.groupby("epoch"):
+                for metric in ("tick_half","tock_half","full"):
+                    values=group.loc[group[reference+"_"+validity],reference+"_"+metric+suffix]
+                    comparison.append(dict(reference=reference,basis=basis,epoch=int(epoch),metric=metric,**stats(values)))
+    tables["swing_timing_comparison"]=pd.DataFrame(comparison)
     breaks=np.r_[True,(optical_suspect[1:]!=optical_suspect[:-1])|(f.epoch.to_numpy()[1:]!=f.epoch.to_numpy()[:-1])|(f.seq_step.to_numpy()[1:]!=1)]
     run_id=np.cumsum(breaks)
     sensor=capture.loc[optical_suspect].copy()
@@ -205,12 +223,14 @@ def analyze_swings(d,clock,cfg):
             if side+suffix in f:examples[side+suffix]=f[side+suffix].iloc[example_ids].to_numpy()
     tables["swing_bin_examples"]=examples
     summary=dict(records=len(f),epochs=int(f.epoch.nunique()),raw_eligible=int(eligible.sum()),pps_calibrated_eligible=int(cal_ok.sum()),
+        timing_reference=cfg.timing_reference,timing_method=METHOD,
         missing_sequence_records=int(np.maximum(0,f.seq_step.fillna(1)-1).sum()),
         event_counts={k:int(np.sum(v)) for k,v in reasons.items()},phase_origin=cfg.phase_origin,profile=cfg.profile,
-        sensor_clearance_rule="Synchronome: reject either blocked fraction > configured limit or half duration outside configured nominal tolerance; possible swing-down/optical clearance loss, not a hardware diagnosis.",
+        sensor_clearance_rule="Synchronome: reject either blocked fraction > configured limit or swing duration outside configured nominal tolerance; possible loss of amplitude or optical clearance, not a hardware diagnosis.",
         unassigned_phase_records=int((f.phase15<0).sum()),
         calibration_unavailable_reason=calibration_reason,
-        phase_convention="p=(extended swing seq-origin)%15; tick=2p, tock=2p+1. Epochs are never pooled.",
+        capture_utc=capture_utc,
+        phase_convention="p=(extended period seq-origin)%15; tick=2p, tock=2p+1. Epochs are never pooled.",
         timescale=scale.metadata,
         impulse_alignment=alignment_metadata,
         alignment_assumption="Shared TCB0 timestamp range overlap; parser epoch numbers are local metadata. Ambiguous counter-run or whole-wrap matches are excluded.")
@@ -231,7 +251,7 @@ def analyze_swings(d,clock,cfg):
         tables["swing_autocorrelation"] = cycle_autocorrelation(blocks)
     if cfg.impulse_alignment:
         summary["phase_convention"]="Per-epoch impulse-aligned phases where the anchor is clear and stable; otherwise original sequence phases. See impulse_alignment and swing_impulse_anchors. Tick/tock retain capture identity; an odd anchor re-pairs tock(n)+tick(n+1). Epochs are never pooled."
-        summary["time_series"]["cycle_definition"]="Complete consecutive phase-0..14 groups using each epoch's frozen analysis origin; both halves of all reconstructed periods must be eligible. No gap filling."
+        summary["time_series"]["cycle_definition"]="Complete consecutive phase-0..14 groups using each epoch's frozen analysis origin; both swings of all reconstructed periods must be eligible. No gap filling."
         summary["time_series"]["evolution_definition"]="Mean full period by analysis phase within complete cycles; subtract equal-phase mean of each time bin. Alignment status is per epoch; physical left/right remains unassigned."
-        summary["motion"]["phase_population"]="Complete 15-swing cycles; half phases use the per-epoch alignment status. Tick/tock retain their original acquisition identity; physical left/right remains unassigned."
+        summary["motion"]["phase_population"]="Complete 15-period cycles; swing phases use the per-epoch alignment status. Tick/tock retain their original acquisition identity; physical left/right remains unassigned."
     return SwingResult(f,tables,summary,source_frame)

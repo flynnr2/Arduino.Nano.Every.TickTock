@@ -13,6 +13,7 @@ import threading
 import time
 
 from . import __version__
+from .acquisition_diagnostics import AcquisitionDiagnostics, Stage, staged
 from .commands import Commands
 from .common import atomic_json, read_json, utc_now, notify_watchdog, boot_id
 from .config import HOT_FIELDS, load_settings, settings_to_dict
@@ -20,8 +21,9 @@ from .display import MEAN_MODEL
 from .forecast import MODEL as FORECAST_MODEL, VERSION as FORECAST_VERSION, HALF_LIFE_SECONDS
 from .gps_health import GPSHealthCollector
 from .time_health import UTCHealthCollector
-from .protocol import Contract, ContractChanged, ProtocolError, decode, sequence_step
+from .protocol import Contract, ContractChanged, ProtocolError, decode, decode_pps_utc, sequence_step
 from .recording import Recorder
+from .timing_diagnostics import TimingDiagnostics, TRANSITIONS
 from .transport import Reader
 
 
@@ -61,11 +63,13 @@ class Acquisition:
         self.settings = settings
         self.config_path = Path(config_path) if config_path else None
         self.reader = reader or Reader(settings)
+        self.diagnostic_stage = Stage()
         self.settings.runtime_dir.mkdir(parents=True, exist_ok=True)
         self.recorder = Recorder(settings)
         self.contract = Contract()
         self.time_health = UTCHealthCollector()
         self.gps_health = GPSHealthCollector()
+        self.timing_diagnostics = TimingDiagnostics()
         self.commands = Commands(settings.runtime_dir, self.reader)
         self.stop = threading.Event()
         self.latest = {}
@@ -77,6 +81,8 @@ class Acquisition:
         self.last_swing_received_monotonic = self.last_pps_received_monotonic = None
         self.start_mono = time.monotonic()
         self.boot_id = boot_id()
+        self.diagnostics = AcquisitionDiagnostics(settings.runtime_dir, self.boot_id,
+            self.diagnostic_stage, self.recorder.diagnostic_stage, self.reader.diagnostic_stage)
         self.config_error = None
         self.recorded_display_configuration = None
         self.last_periodic = self.last_diagnostic = 0.0
@@ -85,19 +91,24 @@ class Acquisition:
                              accepted_CPS=0, storage_lost_CSW=0, storage_lost_CPS=0)
         self.counters.update(not_logged_disabled_CSW=0, not_logged_disabled_CPS=0)
 
+    @staged('recover')
     def recover(self, reason, new_session=True):
         self.reader.ready.clear()
         self.contract = Contract()
         self.latest.clear()
         self.previous_seq.clear()
         self.previous_drops.clear()
+        self.timing_diagnostics.clear()
         self.last_swing_received_monotonic = self.last_pps_received_monotonic = None
         self.commands.interrupted(reason)
         if new_session:
             self.recorder.start(reason)
+        else:
+            self.recorder.finish_pps_utc()
         self.recorder.event('acquisition', 'recovery', reason, 'Awaiting fresh CFG and both SCH declarations; no missing captures are replayed.')
         self._record_display_configuration()
 
+    @staged('process')
     def process(self, event):
         if event.generation != self.generation:
             self.recover('serial_reconnected' if self.generation else f'{self.reader.source}_connected', bool(self.generation))
@@ -135,7 +146,26 @@ class Acquisition:
             return
         if record.tag == 'STS':
             self.recorder.status_line(event.raw, event.mono)
+            try:
+                pps_utc = decode_pps_utc(record.fields)
+            except ProtocolError as error:
+                self.counters['malformed'] += 1
+                self.recorder.event('protocol', 'rejected', 'PPS_UTC', str(error),
+                                    received_mono=event.mono, epoch=event.epoch)
+                return
+            if pps_utc is not None:
+                if self.contract.ready:
+                    self.recorder.label_pps_utc(*pps_utc, event.mono)
+                return
             self.commands.observe(record, event)
+            diagnostic = self.timing_diagnostics.observe(
+                record.fields, generation=event.generation, session=self.recorder.session,
+                received_mono=event.mono, epoch=event.epoch, line_number=self.counters['lines'])
+            if diagnostic is not None and (diagnostic['kind'] in TRANSITIONS or
+                                           diagnostic['decode_status'] in {'malformed', 'unsupported_version'}):
+                self.recorder.event('nano.timing', diagnostic['kind'], diagnostic['decode_status'],
+                                    json.dumps(diagnostic, allow_nan=False, separators=(',', ':')),
+                                    received_mono=event.mono, epoch=event.epoch)
             return
         if record.tag in {'CFG', 'SCH'}:
             self.recorder.event('metadata', record.tag, '', event.raw.decode('ascii').strip())
@@ -183,7 +213,8 @@ class Acquisition:
             self.last_swing_received_monotonic = event.mono
         else:
             self.last_pps_received_monotonic = event.mono
-        environment = environment_snapshot(self.settings, now=event.mono, source=self.reader.source)
+        with self.diagnostic_stage.operation('environment_as_of'):
+            environment = environment_snapshot(self.settings, now=event.mono, source=self.reader.source)
         # Never attach an environmental sample obtained after this capture arrived.
         if self.reader.source != 'demo':
             for device, names in (('sht4x', ('temperature_C', 'humidity_pct')), ('bmp280', ('pressure_hPa',))):
@@ -224,6 +255,7 @@ class Acquisition:
                                json.dumps(detail, allow_nan=False, separators=(',', ':'))):
             self.recorded_display_configuration = identity
 
+    @staged('reload_settings')
     def reload_settings(self):
         if not self.config_path:
             return
@@ -236,6 +268,7 @@ class Acquisition:
         except (OSError, ValueError, TypeError) as error:
             self.config_error = str(error)
 
+    @staged('snapshot')
     def snapshot(self):
         environment = environment_snapshot(self.settings, source=self.reader.source)
         time_health = self.time_health.snapshot()
@@ -255,13 +288,19 @@ class Acquisition:
             'last_pps_received_monotonic': self.last_pps_received_monotonic,
             'logging': self.recorder.snapshot(), 'counters': dict(self.counters),
             'contract': self.contract.snapshot(), 'latest': dict(self.latest),
+            'nano_tunables': self.commands.tunables_snapshot(
+                generation=transport['generation'], connected=transport['connected'],
+                ready=self.contract.ready and self.generation == transport['generation'], now=now),
             'time_health': time_health,
             'gps_health': gps_health,
+            'timing_diagnostics': self.timing_diagnostics.snapshot(
+                include=self.generation == transport['generation']),
             'environment': environment,
             'oled': read_json(self.settings.runtime_dir / 'oled.json', {}),
             'config_error': self.config_error,
         }
 
+    @staged('periodic')
     def periodic(self, force=False):
         now = time.monotonic()
         self.recorder.tick()
@@ -276,10 +315,17 @@ class Acquisition:
             self.recorder.event('receiver.loss', 'queue_drops', dropped - self.last_queue_drops,
                                 f'total_bytes={self.reader.dropped_bytes}')
             self.last_queue_drops = dropped
+        # Optional configuration reads yield to the primary capture stream. Wait
+        # for accepted period records and PPS to be flowing, and pause reads if either stalls.
+        captures_flowing = all(received is not None and 0 <= now - received < limit
+                               for received, limit in (
+                                   (self.last_swing_received_monotonic, 5),
+                                   (self.last_pps_received_monotonic, 3)))
         self.commands.poll(self.contract.ready and self.generation == self.reader.generation,
-                           generation=self.generation)
+                           generation=self.generation, automatic_readback=captures_flowing)
         snapshot = self.snapshot()
-        atomic_json(self.settings.runtime_dir / 'status.json', snapshot)
+        with self.diagnostic_stage.operation('publish_status'):
+            atomic_json(self.settings.runtime_dir / 'status.json', snapshot)
         notify_watchdog()
         if now - self.last_diagnostic >= 30:
             self.last_diagnostic = now
@@ -288,6 +334,7 @@ class Acquisition:
                 'logging': snapshot['logging'], 'environment': snapshot['environment'],
                 'time_health': snapshot['time_health'],
                 'gps_health': snapshot['gps_health'],
+                'timing_diagnostics': snapshot['timing_diagnostics']['current'],
                 'config_error': self.config_error,
             }, allow_nan=False, separators=(',', ':')))
 
@@ -295,9 +342,16 @@ class Acquisition:
         # This small publisher can keep reporting the finite receive queue while
         # the recording loop waits for storage. It never touches the UART.
         while not self.stop.is_set():
+            diagnostic_error = None
+            try:
+                self.diagnostics.publish()
+            except Exception as error:
+                # Optional evidence must never suppress the existing receiver health.
+                diagnostic_error = type(error).__name__
             try:
                 atomic_json(self.settings.runtime_dir / 'receiver.json',
                             {'boot_id': self.boot_id, 'updated_monotonic': time.monotonic(),
+                             'diagnostic_schema': 1, 'diagnostic_error': diagnostic_error,
                              'transport': self.reader.snapshot()})
             except OSError:
                 pass
@@ -310,17 +364,18 @@ class Acquisition:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise RuntimeError('another acquisition service owns this runtime directory') from error
+            receiver_health = threading.Thread(target=self.receiver_health, name="receiver-health", daemon=True)
+            receiver_health.start()
             self.recorder.start(f'service_start_{self.reader.source}')
             self._record_display_configuration()
             try:
                 self.time_health.start()
                 self.gps_health.start()
                 self.reader.start()
-                receiver_health = threading.Thread(target=self.receiver_health, name="receiver-health", daemon=True)
-                receiver_health.start()
                 while not self.stop.is_set():
                     try:
-                        event = self.reader.events.get(timeout=0.1)
+                        with self.diagnostic_stage.operation('queue_wait'):
+                            event = self.reader.events.get(timeout=0.1)
                     except queue.Empty:
                         if self.reader.done.is_set():
                             if self.reader.error:

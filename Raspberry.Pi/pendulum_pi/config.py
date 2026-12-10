@@ -139,7 +139,7 @@ def load_settings(path: Path) -> Settings:
     path = Path(path).resolve()
     with path.open(encoding="utf-8") as stream:
         data = json.load(stream)
-    # Retired swing horizons may occur in an installed configuration. Discard
+    # Retired period-estimator horizons may occur in an installed configuration. Discard
     # them on load; current writes reject them and no EWMA state is recreated.
     if isinstance(data, dict):
         data = {key: value for key, value in data.items() if key not in ('short_minutes', 'long_minutes')}

@@ -1,0 +1,144 @@
+'use strict';
+// Exercise the shipped script entrypoint and tab/administrative flows without a browser.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const directory=path.resolve(__dirname,'../../Raspberry.Pi/pendulum_pi/static'),html=fs.readFileSync(path.join(directory,'index.html'),'utf8');
+class Element{
+ constructor(id=''){this.id=id;this.value='';this.textContent='';this.hidden=false;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.clientWidth=900;this.clientHeight=190;}
+ append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;}add(item){this.children.push(item);}
+ setAttribute(name,value){this.attributes[name]=value;}addEventListener(name,fn){this.listeners[name]=fn;}focus(){this.focused=true;}
+ querySelectorAll(selector){return selector==='input'?this.children.flatMap(item=>item.children||[]).filter(item=>item.tagName==='input'):[];}
+ getContext(){return new Proxy({},{get:()=>()=>{},set:()=>true});}
+}
+const nodes=Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element(m[1])]));
+for(const m of html.matchAll(/<(?:section|form|input|select|div|p|span|button|a|nav)[^>]*id="([^"]+)"[^>]*>/g)){
+ nodes[m[1]].hidden=/\bhidden\b/.test(m[0]);
+}
+const tabs=['overview','history','cycle','configuration','data','health'].map(name=>{const node=nodes[`tab-${name}`];node.dataset.view=name;return node;});
+const ranges=[...html.matchAll(/data-range="(\d+)"/g)].map(([,range])=>{const e=new Element();e.dataset.range=range;return e;});
+for(const [id,value] of Object.entries({'rate-unit':'day','chart-axis':'host','chart-metric':'rate','chart-scale':'full','action':'get','parameter':'ppsFastShift'}))nodes[id].value=value;
+const requests=[],intervals=[];let statusFailure=false;
+const state={source:'serial',healthy:true,connected:true,ready:true,capture_stale:false,last_capture_age_seconds:.2,logging:{enabled:true,active:true},display:{available:true,timebase:'PPS',target_period_s:2,window:{period_us:2000000,beats_per_minute:60,gain_seconds_per_day:.2,count:300,learning:false}},environment:{}};
+const document={getElementById(id){assert(nodes[id],`Missing shipped DOM element: ${id}`);return nodes[id];},createElement(tag){const e=new Element();e.tagName=tag;return e;},querySelectorAll(selector){if(selector==='[data-view]')return tabs;if(selector==='[data-range]')return ranges;if(selector==='[data-go]')return [];throw Error(selector);}};
+const context=vm.createContext({document,window:{devicePixelRatio:1},location:{hash:''},history:{replaceState(){}},ResizeObserver:class{observe(){}},Option:class{constructor(text,value){this.text=text;this.value=value;}},URLSearchParams,Date,AbortSignal:{timeout:()=>undefined},setInterval(fn){intervals.push(fn);return intervals.length;},setTimeout(fn){Promise.resolve().then(fn);},fetch:async(url,options)=>{
+ requests.push({url,options});let data;
+ if(url==='/api/status'){if(statusFailure)throw Error('Synthetic disconnected dashboard');data=state;}
+ else if(url==='/api/config')data=options.method==='POST'?{saved:true}:{settings:{target_period_s:2,logging_enabled:true},editable:['target_period_s','logging_enabled'],nano_parameters:{ppsFastShift:{min:1,max:15,label:'Fast PPS shift',description:'Synthetic tunable description.'}},administration_enabled:true};
+ else if(url.startsWith('/api/history?'))data={points:[],sessions:[]};
+ else if(url.startsWith('/api/files?'))data={entries:[{name:'PCSW.CSV',path:'synthetic/segment-000001/PCSW.CSV',directory:false,bytes:1234,modified:1,label:'Pendulum periods',description:'Individual period records for analysis.',recording_start_utc:'2026-11-10T12:00:00Z',recording_end_utc:'2026-11-10T13:00:00Z',coverage_scope:'segment',recording_state:'closed'}],next_cursor:null};
+ else if(url.startsWith('/api/catalogue?'))data={segments:[],total:0,next_cursor:null};
+ else if(url==='/api/commands')data={id:'a'.repeat(32),state:'queued'};
+ else if(url.startsWith('/api/commands/'))data={state:'ok',command:'get ppsFastShift',response:'STS,OK,get,ppsFastShift,3'};
+ else throw Error(`Unexpected endpoint: ${url}`);
+ return {ok:true,json:async()=>data};
+}});
+for(const name of ['charts.js','cycle.js','motion.js','app.js'])vm.runInContext(fs.readFileSync(path.join(directory,name),'utf8'),context,{filename:name});
+const settle=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
+module.exports=(async()=>{
+ await settle();
+ assert.equal(nodes['window-period'].textContent,'2.000000 s');
+ state.display.motion={available:true,count:300,learning:false,cycle:{complete_cycles:20,points:Array.from({length:30},(_,phase)=>({phase,side:phase%2?'tock':'tick',count:20,velocity_mm_s:200+phase,amplitude_deg:3+phase/100}))}};
+ await context.refreshStatus();assert.equal(nodes['cycle-badge'].textContent,'Fresh');assert.equal(nodes['cycle-plots'].hidden,false);
+ state.display.stale=true;
+ state.analysis={service_stale:true,data_through_utc:'2026-11-08T12:00:00Z',processing_lag_seconds:90};
+ await context.refreshStatus();
+ assert.equal(nodes['health'].textContent,'Acquisition healthy');
+ assert.equal(nodes['freshness'].textContent,'Recent captures','Saved-analysis staleness must not mark fresh acquisition stale');
+ assert.match(nodes['capture-age'].textContent,/Last capture: 0.2 s ago.*Saved results through.*Analysis 90.0 s behind/);
+ assert.equal(nodes['window-period'].textContent,'Stale');assert.equal(nodes['window-rate'].textContent,'Unavailable');
+ assert.equal(nodes['cycle-badge'].textContent,'Stale');assert.equal(nodes['cycle-plots'].hidden,true);
+ assert.equal(nodes['motion-state'].textContent,'Stale');assert.equal(nodes['timebase'].textContent,'Unavailable');
+ assert.equal(nodes['overview-freshness'].textContent,'Readings stale · check Health');
+ delete state.display.stale;state.analysis={};
+ const freshCapture={service_stale:false,stopped:false,capture_stale:false,connected:true,ready:true,healthy:true};
+ for(const [flag,value] of [['service_stale',true],['stopped',true],['capture_stale',true],['connected',false],['ready',false]]){
+  Object.assign(state,freshCapture,{[flag]:value,healthy:false});await context.refreshStatus();
+  assert.equal(nodes['cycle-badge'].textContent,'Stale');assert.equal(nodes['cycle-plots'].hidden,true);
+  assert.equal(nodes['freshness'].textContent,'Stale / unavailable',`${flag} must affect capture freshness`);
+  assert.equal(nodes['window-period'].textContent,'Stale',`${flag} must mask displayed measurements`);
+ }
+ Object.assign(state,freshCapture);await context.refreshStatus();
+ assert.equal(nodes['freshness'].textContent,'Recent captures');assert.equal(nodes['window-period'].textContent,'2.000000 s');
+
+ assert.equal(nodes['backup-notice'].textContent,'No verified backup status available.');
+ assert.equal(nodes['backup-status'].children.length,0);
+ const boundary=new Date(Date.now()-3*3600000).toISOString();
+ state.backup={state:'verified',verified_utc:'2026-11-08T12:00:00Z',snapshot_boundary_utc:boundary,physical_restore:'deferred',verified_files:1234,verified_bytes:2*1024**3,recovery_check:'hashes+sqlite+enriched-records+analysis-offsets',original_evidence_modified:false,manifest_sha256:'private-digest-sentinel',snapshot_id:'private-snapshot-sentinel',repository:'/synthetic/private/repository',enriched_samples:[{path:'/synthetic/private/sample',rows_decoded:99}],databases:['/synthetic/private/database']};
+ await context.refreshStatus();
+ assert.match(nodes['backup-notice'].textContent,/Backup verification recorded.*protected through.*Later recordings are not covered/);
+ const backupFields=()=>Object.fromEntries(nodes['backup-status'].children.reduce((pairs,node,index,list)=>index%2 ? pairs : [...pairs,[node.textContent,list[index+1].textContent]],[]));
+ let backup=backupFields();
+ assert.equal(backup['Age of protected boundary'],'3 hours old');
+ assert.equal(backup['Verified files'],(1234).toLocaleString());
+ assert.equal(backup['Verified data'],'2 GiB');
+ assert.equal(backup['Physical recovery test'],'Deferred; no physical recovery test recorded');
+ assert.equal(backup['Source recordings'],'Unchanged by backup');
+ assert.match(backup['Recovery checks'],/Restored files, databases, enriched recordings and replay positions checked/);
+ assert(!/private|sha256|snapshot.id|enriched.samples|rows.decoded|repository/.test(nodes['backup-status'].children.map(node=>node.textContent).join(' ')),'Normal backup summary must not expose implementation details');
+ state.backup={state:'verified',snapshot_boundary_utc:new Date(Date.now()-2*86400000).toISOString()};
+ await context.refreshStatus();backup=backupFields();
+ assert.equal(backup['Age of protected boundary'],'2 days old');
+ assert.equal(backup['Recovery checks'],'Not recorded');assert.equal(backup['Source recordings'],'Not recorded');
+ state.backup={state:'unknown',message:'Private internal detail /synthetic/private/unavailable'};
+ await context.refreshStatus();
+ assert.equal(nodes['backup-notice'].textContent,'No verified backup status available.');assert.equal(nodes['backup-status'].children.length,0);
+ state.backup={state:'verified',snapshot_boundary_utc:'invalid'};await context.refreshStatus();
+ assert.match(nodes['backup-notice'].textContent,/boundary is unavailable.*coverage is unknown/);assert.equal(backupFields()['Age of protected boundary'],'Not recorded');
+ state.backup={state:'verified',snapshot_boundary_utc:new Date(Date.now()+86400000).toISOString()};await context.refreshStatus();
+ assert.match(backupFields()['Age of protected boundary'],/future/);assert.match(nodes['backup-notice'].textContent,/coverage needs checking/);
+ assert.equal(nodes['view-overview'].hidden,false);assert.equal(nodes['view-history'].hidden,true);
+ assert(!requests.some(r=>r.url.startsWith('/api/history')),'Overview does not load hidden history');
+ nodes['tab-history'].onclick();await settle();assert.equal(nodes['view-history'].hidden,false);assert.equal(nodes['view-overview'].hidden,true);
+ assert(requests.some(r=>r.url.startsWith('/api/history?')));
+ const dayToggle=nodes['days-toggle'],daysForm=nodes['history-days'],dayCount=nodes['history-day-count'];
+ const historySpan=()=>{const query=new URL(requests.filter(r=>r.url.startsWith('/api/history?')).at(-1).url,'http://test').searchParams;return Number(query.get('end'))-Number(query.get('start'));};
+ const submit={preventDefault(){}};
+ assert.equal(daysForm.hidden,true);
+ dayToggle.onclick();assert.equal(daysForm.hidden,false);assert(dayCount.focused);
+ assert.equal(dayToggle.attributes['aria-expanded'],'true');
+ nodes['custom-toggle'].onclick();assert.equal(daysForm.hidden,true);assert.equal(nodes['history-custom'].hidden,false);
+ dayToggle.onclick();assert.equal(nodes['history-custom'].hidden,true);
+ for(const invalid of [NaN,0,1.5,367]){
+  const beforeInvalid=requests.length;
+  dayCount.valueAsNumber=invalid;daysForm.onsubmit(submit);
+  assert.equal(requests.length,beforeInvalid,'Invalid day counts do not load history');
+ }
+ dayCount.valueAsNumber=1;daysForm.onsubmit(submit);await settle();
+ assert.equal(daysForm.hidden,true);assert.equal(dayToggle.attributes['aria-expanded'],'false');
+ assert.equal(dayToggle.attributes['data-selected'],'true');
+ assert.equal(ranges.find(button=>button.dataset.range==='86400').attributes['aria-pressed'],'false');
+ assert.match(nodes['history-live'].textContent,/last 1 day$/);assert.equal(historySpan(),86400);
+ dayToggle.onclick();dayCount.valueAsNumber=366;daysForm.onsubmit(submit);await settle();
+ assert.match(nodes['history-live'].textContent,/last 366 days$/);assert.equal(historySpan(),366*86400);
+ nodes['zoom-in'].onclick();await settle();assert.equal(historySpan(),183*86400);
+ nodes['return-live'].onclick();await settle();assert.equal(historySpan(),366*86400);
+ ranges[0].listeners.click();await settle();assert.equal(historySpan(),900);
+ assert.equal(dayToggle.attributes['data-selected'],'false');
+ delete state.display.motion;await context.refreshStatus();
+ const requestCount=requests.length;
+ nodes['tab-cycle'].onclick();await settle();assert.equal(nodes['cycle-state'].textContent,'Waiting for 15 fresh calibrated periods (0/15).');assert.equal(nodes['cycle-plots'].hidden,true);
+ assert.equal(requests.length,requestCount,'Cycle tab uses existing status snapshot without an additional read');
+ const before=requests.filter(r=>r.url.startsWith('/api/history?')).length;
+ intervals.find(fn=>String(fn).includes('view-history'))();await settle();
+ assert.equal(requests.filter(r=>r.url.startsWith('/api/history?')).length,before,'Hidden history has no recurring reads');
+ nodes['tab-cycle'].onkeydown({key:'End',preventDefault(){}});assert.equal(nodes['view-health'].hidden,false);assert(nodes['tab-health'].focused);
+ nodes['tab-health'].onkeydown({key:'Home',preventDefault(){}});assert.equal(nodes['view-overview'].hidden,false);
+ assert(!requests.some(r=>r.url==='/api/commands'),'Status refresh and page loads never submit Nano reads from the browser');
+ nodes['token'].value='local-test-token';
+ await nodes['command-form'].listeners.submit({preventDefault(){},submitter:{disabled:false}});
+ const command=requests.find(r=>r.url==='/api/commands');assert.equal(command.options.headers.Authorization,undefined,'Nano reads need no token');assert.equal(JSON.parse(command.options.body).command,'get ppsFastShift');assert.match(nodes['command-result'].textContent,/ok: get ppsFastShift/);
+ nodes['action'].value='set';nodes['value'].value='4';
+ await nodes['command-form'].listeners.submit({preventDefault(){},submitter:{disabled:false}});
+ const write=requests.filter(r=>r.url==='/api/commands').at(-1);assert.equal(write.options.headers.Authorization,'Bearer local-test-token');assert.equal(JSON.parse(write.options.body).command,'set ppsFastShift 4');
+ state.nano_tunables={fresh:true,complete:true,values:{ppsFastShift:4},errors:{}};await context.refreshStatus();
+ assert.match(nodes['nano-settings-state'].textContent,/1\/1 current Nano values read/);assert.equal(nodes['nano-settings'].children[0].children[1].textContent,'4');
+ state.service_stale=true;await context.refreshStatus();assert.equal(nodes['nano-settings'].children[0].children[1].textContent,'Waiting','Stale acquisition cannot claim current tunables');state.service_stale=false;
+ await context.refreshStatus();statusFailure=true;await context.refreshStatus();assert.equal(nodes['nano-settings'].children[0].children[1].textContent,'Waiting','Disconnected dashboard must hide cached current values');nodes['value'].value='99';context.nanoInputSelection();assert.equal(nodes['value'].value,'99','Stale values cannot seed Nano changes');statusFailure=false;
+ state.nano_tunables={fresh:false,complete:false,state:'partial',values:{},errors:{ppsFastShift:'Synthetic read failure'}};await context.refreshStatus();assert.match(nodes['nano-settings-state'].textContent,/0\/1 Nano values read.*could not be read.*Get parameter/);
+ state.nano_tunables.automatic_stopped=true;await context.refreshStatus();assert.match(nodes['nano-settings-state'].textContent,/Automatic reading paused.*protect capture.*Get parameter/);
+ state.nano_tunables={fresh:false,state:'waiting',values:{}};await context.refreshStatus();assert.match(nodes['nano-settings-state'].textContent,/Waiting for fresh period and PPS captures/);
+ nodes['tab-data'].onclick();await settle();
+ const file=nodes['files'].children[0];assert.equal(file.children[0].children[0].textContent,'Pendulum periods');assert.equal(file.children[0].children[1].textContent,'PCSW.CSV');assert.match(file.children[1].textContent,/2026-11-10 12:00:00 UTC.*2026-11-10 13:00:00 UTC.*Enclosing recording segment/);
+ assert.equal(context.recordedCoverage({modified:1}),'Coverage not recorded','Modification time is never recording coverage');
+ assert(!requests.some(r=>/earthquake|phase|temperature|environment/.test(r.url.split('?')[0])));
+ console.log('PASS: six tabs, lazy reads, keyboard navigation, rolling day ranges, status-driven cycle and authorized Nano changes.');
+})().catch(error=>{console.error(error);throw error;});

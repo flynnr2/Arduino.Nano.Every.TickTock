@@ -2,25 +2,61 @@
 // functions. Only capture I/O, serial emission, and wall-clock reads are mocked.
 #include <cassert>
 #include <deque>
+#include <string>
 #include <vector>
 #include "Config.h"
+#include "DiagnosticEventQueue.h"
 #include "PendulumProtocol.h"
 #include "PendulumCapture.h"
+#include "PpsDiagnostics.h"
 #include "PpsValidator.h"
 #include "PpsEdgeFilter.h"
 #include "FreqDiscipliner.h"
-#include "DisciplinedTime.h"
 #include "PpsFreshness.h"
+#include "SerialParser.h"
 
 static uint32_t test_ms, seen;
+static bool test_reference_allowed = true;
+static uint16_t test_reference_failures = 0;
+static unsigned discarded;
+bool referencePpsAllowed() { return test_reference_allowed; }
+uint16_t referenceFailureMask() { return test_reference_failures; }
 static std::deque<PpsCapture> queue;
 static std::vector<CanonicalPpsSample> raw;
-struct Baseline { uint32_t interval; PpsValidator::SampleClass cls; };
-static std::vector<Baseline> baseline;
+#if ENABLE_GNSS_CONTROL
+void referenceNotePpsCapture(uint32_t seq, uint32_t tick, uint32_t now) {
+  assert(!raw.empty() && raw.back().seq == seq && raw.back().edge_tcb0 == tick && now == test_ms);
+}
+#endif
+static std::vector<std::string> diagnostics;
+static bool diagnostic_buffer_available, diagnostic_tx_available, diagnostic_buffer_owned;
+static unsigned diagnostic_tx_attempts;
+static char diagnostic_buffer[CSV_LINE_MAX];
+char* tryAcquireFormatBuffer(FormatBufferOwner owner) {
+  assert(owner == FormatBufferOwner::PendulumCore && !diagnostic_buffer_owned);
+  if (!diagnostic_buffer_available) return nullptr;
+  diagnostic_buffer_owned = true;
+  return diagnostic_buffer;
+}
+void releaseFormatBuffer(FormatBufferOwner owner) {
+  assert(owner == FormatBufferOwner::PendulumCore && diagnostic_buffer_owned);
+  diagnostic_buffer_owned = false;
+}
+bool trySendStatusFromOwnedBuffer(FormatBufferOwner owner, StatusCode code, char* line) {
+  assert(owner == FormatBufferOwner::PendulumCore && diagnostic_buffer_owned);
+  assert(code == StatusCode::ProgressUpdate && line == diagnostic_buffer);
+  assert(std::string(line).size() < CSV_PAYLOAD_MAX);
+  ++diagnostic_tx_attempts;
+  if (!diagnostic_tx_available) return false;
+  diagnostics.emplace_back(line);
+  return true;
+}
 uint32_t platformMillis() { return test_ms; }
 uint32_t capturePpsSeen() { return seen; }
 uint32_t captureDroppedPpsEvents() { return 0; }
+void periodAssemblerReset() {}
 void captureResetAndReinit() { queue.clear(); seen = 0; }
+void captureDiscardPendingPps() { ++discarded; queue.clear(); }
 bool captureTryPopPps(PpsCapture* cap) {
   if (queue.empty()) return false;
   *cap = queue.front();
@@ -33,11 +69,6 @@ bool sendCanonicalPpsSample(const CanonicalPpsSample& cap) {
 }
 void emitMetadataNow() {}
 void emitStartupNow() {}
-void emit_pps_baseline_telemetry(uint32_t, uint32_t, uint32_t interval,
-                                PpsValidator::SampleClass cls, bool,
-                                const FreqDiscipliner&, uint16_t, uint16_t) {
-  baseline.push_back(Baseline{interval, cls});
-}
 
 #include "pps_runtime_under_test.inc"
 
@@ -45,9 +76,18 @@ static const uint64_t Hz = MAIN_CLOCK_HZ;
 static void reset() {
   resetRuntimeStateAfterTunablesChange();
   raw.clear();
-  baseline.clear();
+  diagnostics.clear();
+  pps_diagnostic_events = {};
+  pps_diagnostic_current.seq = 0;
+  last_pps_diagnostic_ms = 0;
+  pps_diagnostic_retry_pending = false;
+  diagnostic_buffer_available = diagnostic_tx_available = true;
+  diagnostic_buffer_owned = false;
+  diagnostic_tx_attempts = 0;
   test_ms = 0;
   startup_output_ready = true;
+  test_reference_allowed = true;
+  test_reference_failures = 0;
 }
 static void feed(uint64_t tick) {
   PpsCapture cap{};
@@ -59,6 +99,7 @@ static void feed(uint64_t tick) {
   test_ms = (uint32_t)(tick * 1000 / Hz);
   queue.push_back(cap);
   process_pps(8);
+  servicePpsDiagnostics(test_ms);
   assert(last_pps_processed_ms == test_ms);
   assert(raw.size() == seen);
   assert(raw.back().seq == cap.seq);
@@ -77,23 +118,213 @@ static uint64_t warm(uint64_t start = 0) {
 }
 static void extra_capture(uint32_t offset, uint64_t start = 0) {
   uint64_t t = warm(start);
+  const uint32_t event_seq = pps_diagnostic_current.seq;
   feed(t + offset);
   assert(gPpsValidator.referenceTicks() == Hz);
   assert(gFreqDiscipliner.state() == FreqDiscipliner::DiscState::DISCIPLINED);
   assert(gFreqDiscipliner.fast() == Hz && gFreqDiscipliner.slow() == Hz);
-#if ENABLE_PPS_BASELINE_TELEMETRY
-  assert(baseline.back().interval == offset);
-  assert(baseline.back().cls != PpsValidator::SampleClass::OK);
-#endif
+  assert(pps_diagnostic_current.seq == event_seq);
   feed(t + Hz);
   assert(gPpsValidator.okStreak() > 60);
   assert(gPpsValidator.isValid());
   assert(gFreqDiscipliner.fast() == Hz && gFreqDiscipliner.slow() == Hz);
-#if ENABLE_PPS_BASELINE_TELEMETRY
-  assert(baseline.back().interval == Hz - offset);
+}
+
+static void expectDiagnostic(const std::string& expected_fragment) {
+  assert(!diagnostics.empty());
+  assert(diagnostics.back().find(expected_fragment) != std::string::npos);
+}
+
+static void testFreshnessDiagnostics() {
+  reset();
+  test_ms = Tunables::ppsIsrStaleMsActive();
+  process_pps(0);
+  assert(pps_diagnostic_current.seq == 0);
+  ++test_ms;
+  process_pps(0);
+  servicePpsDiagnostics(test_ms);
+  expectDiagnostic(",fail=21,lost=0,to=0");
+  expectDiagnostic(",isr_age=2201,proc_age=-1,dt=0,cls=255,streak=0,hg=0,prev=20,from=0");
+
+  // Let both timers cross their limit on the first poll after lock. The
+  // snapshot keeps the streak that was erased by the validator reset.
+  uint64_t t = warm();
+  test_ms += Tunables::ppsStaleMsActive() + 1U;
+  process_pps(8);
+  servicePpsDiagnostics(test_ms);
+  expectDiagnostic(",fail=23,lost=0,to=3");
+  expectDiagnostic(",isr_age=2201,proc_age=2201,dt=0,cls=255,streak=70,hg=0,prev=00,from=2");
+  assert(gPpsValidator.okStreak() == 0);
+  const uint32_t event_seq = pps_diagnostic_current.seq;
+  ++test_ms;
+  process_pps(8);
+  servicePpsDiagnostics(test_ms);
+  assert(pps_diagnostic_current.seq == event_seq);
+  feed(t + 3 * Hz);
+  expectDiagnostic(",fail=20,lost=0,to=3");
+  expectDiagnostic(",isr_age=0,proc_age=0,dt=0,cls=255,streak=0,hg=0,prev=23,from=3");
+
+  // ISR freshness and foreground processing can fail independently.
+  t = warm();
+  const auto old_processing_limit = Tunables::ppsStaleMs;
+  Tunables::ppsStaleMs = 4500;
+  test_ms += 2201U;
+  process_pps(8);
+  servicePpsDiagnostics(test_ms);
+  expectDiagnostic(",fail=21,lost=0,to=3");
+  expectDiagnostic(",prev=00,from=2");
+  Tunables::ppsStaleMs = old_processing_limit;
+
+  t = warm();
+  test_ms += 2201U;
+  ++seen;
+  process_pps(0);
+  servicePpsDiagnostics(test_ms);
+  expectDiagnostic(",fail=22,lost=0,to=3");
+  expectDiagnostic(",isr_age=0,proc_age=2201,");
+  expectDiagnostic(",prev=00,from=2");
+  ++test_ms;
+  process_pps(0);
+  assert(ppsDiagnosticFailureMask() == (PpsFailure::ProcessingStale | PpsFailure::AwaitingValidStreak));
+
+  // Both timestamps use unsigned subtraction across the millis rollover.
+  warm((UINT32_MAX - 71000ULL) * Hz / 1000U);
+  test_ms += 2201U;
+  process_pps(8);
+  servicePpsDiagnostics(test_ms);
+  expectDiagnostic(",ms=1200,fail=23,");
+  expectDiagnostic(",isr_age=2201,proc_age=2201,");
+
+#if ENABLE_GNSS_CONTROL
+  // A late poll can pass through HOLDOVER and expire it in one foreground pass.
+  warm();
+  test_ms += 300000U;
+  process_pps(8);
+  servicePpsDiagnostics(test_ms);
+  expectDiagnostic(",ms=370000,fail=23,lost=0,to=3");
+  expectDiagnostic(",streak=70,hg=0,prev=00,from=2");
+  servicePpsDiagnostics(test_ms);
+  expectDiagnostic(",ms=370000,fail=23,lost=0,to=0");
+  expectDiagnostic(",streak=70,hg=0,prev=23,from=3");
 #endif
 }
+
+static void testIntervalDiagnostics() {
+  uint64_t t = warm();
+  feed(t + 2 * Hz);
+  expectDiagnostic(",fail=24,lost=0,to=3");
+  expectDiagnostic(",dt=32000000,cls=1,streak=0,hg=0,prev=00,from=2");
+  for (unsigned i = 3; i < 7; ++i) feed(t + i * Hz);
+  assert(ppsDiagnosticFailureMask() == (PpsFailure::FilteredIntervalGap | PpsFailure::AwaitingValidStreak));
+  feed(t + 7 * Hz);
+  expectDiagnostic(",fail=00,lost=0,to=1");
+  expectDiagnostic(",prev=24,from=3");
+
+  t = warm();
+  const uint64_t hard = Hz + PpsValidator::kHardTicks() + 1U;
+  const uint32_t event_seq = pps_diagnostic_current.seq;
+  feed(t + hard);
+  assert(gPpsValidator.isValid() && pps_diagnostic_current.seq == event_seq);
+  feed(t + 2 * hard);
+  expectDiagnostic(",fail=28,lost=0,to=3");
+  expectDiagnostic(",dt=16020001,cls=3,streak=0,hg=2,prev=00,from=2");
+  for (unsigned i = 1; i <= PpsValidator::kValid(); ++i) feed(t + 2 * hard + i * Hz);
+  expectDiagnostic(",fail=08,lost=0,to=3");
+  expectDiagnostic(",prev=28,from=3");
+  for (unsigned i = PpsValidator::kValid() + 1; i < PpsValidator::W_RATE; ++i) {
+    feed(t + 2 * hard + i * Hz);
+  }
+  assert(ppsDiagnosticFailureMask() == 0 && gPpsValidator.hardGlitches() == 1);
+
+  // Exercise the existing reseed path directly. The live edge filter rejects
+  // these short intervals against the deliberately inflated test reference.
+  PpsValidator validator;
+  const uint32_t startup_interval = PpsValidator::maxOkTicks(Hz);
+  for (unsigned i = 0; i < PpsValidator::startupSeedRequired(); ++i) {
+    validator.observe(PpsValidator::SampleClass::OK, startup_interval, 0);
+  }
+  for (unsigned i = 0; i < 11000 && validator.referenceTicks() <= Hz + Hz / 2; ++i) {
+    const auto dt = validator.referenceTicks() + PpsValidator::kHardTicks();
+    assert(validator.classify(dt, false) == PpsValidator::SampleClass::OK);
+    validator.observe(PpsValidator::SampleClass::OK, dt, 0);
+  }
+  assert(validator.referenceTicks() > Hz + Hz / 2);
+  for (unsigned i = 0; i < PpsValidator::recoverySeedRequired(); ++i) {
+    validator.observe(validator.classify(Hz, false), Hz, 0);
+  }
+  assert(validator.referenceTicks() == Hz);
+  assert(validator.diagnosticFailureMask() ==
+         (PpsFailure::RecoveryReseed | PpsFailure::HardGlitchLimit | PpsFailure::AwaitingValidStreak));
+  for (unsigned i = 0; i < PpsValidator::W_RATE; ++i) {
+    validator.observe(PpsValidator::SampleClass::OK, Hz, 0);
+  }
+  assert(validator.isValid() && validator.diagnosticFailureMask() == 0);
+}
+
+static void testDiagnosticDelivery() {
+  reset();
+  servicePpsDiagnostics(4999);
+  assert(diagnostic_tx_attempts == 0);
+  diagnostic_tx_available = false;
+  servicePpsDiagnostics(5000);
+  servicePpsDiagnostics(5001);
+  assert(diagnostic_tx_attempts == 1);
+  diagnostic_tx_available = true;
+  servicePpsDiagnostics(10000);
+  expectDiagnostic("PPS_DIAG,v=1,seq=0,ms=10000,fail=20,lost=0,state=0");
+  expectDiagnostic(",proc_age=-1,dt=0,cls=255,streak=0,hg=0");
+  assert(diagnostics.back().find(",prev=") == std::string::npos);
+
+  const PpsDiagnosticRecord maximum{UINT32_MAX, UINT32_MAX, 0, 0, UINT32_MAX,
+      UINT16_MAX, UINT16_MAX, PpsValidator::W_RATE, PPS_DIAGNOSTIC_NO_SAMPLE,
+      0x7F, 3, true, 0x7F, 3};
+  assert(emitPpsDiagnostic(maximum, true));
+  expectDiagnostic("PPS_EVT,v=1,seq=4294967295,ms=4294967295,fail=7F");
+  expectDiagnostic(",ref=FFFF,isr_age=4294967295,proc_age=4294967295,dt=4294967295");
+  expectDiagnostic(",cls=255,streak=65535,hg=60,prev=7F,from=3");
+
+#if ENABLE_GNSS_CONTROL
+  warm();
+  const uint32_t base_seq = pps_diagnostic_current.seq;
+  const unsigned base_tx_attempts = diagnostic_tx_attempts;
+  const size_t base_received = diagnostics.size();
+  diagnostic_tx_available = false;
+  for (unsigned i = 0; i < 6; ++i) {
+    ++test_ms;
+    test_reference_allowed = (i % 2 != 0);
+    test_reference_failures = test_reference_allowed ? 0 : 0x0411;
+    process_pps(0);
+    servicePpsDiagnostics(test_ms);
+  }
+  assert(pps_diagnostic_current.seq == base_seq + 6 && pps_diagnostic_events.lost() == 3);
+  assert(diagnostic_tx_attempts == base_tx_attempts + 1 && diagnostics.size() == base_received);
+  assert(gFreqDiscipliner.state() == FreqDiscipliner::DiscState::DISCIPLINED);
+  diagnostic_buffer_available = false;
+  servicePpsDiagnostics(test_ms + 100U);
+  assert(diagnostic_tx_attempts == base_tx_attempts + 1);
+  diagnostic_buffer_available = diagnostic_tx_available = true;
+  servicePpsDiagnostics(test_ms + 199U);
+  assert(diagnostic_tx_attempts == base_tx_attempts + 1);
+  servicePpsDiagnostics(test_ms + 200U);
+  expectDiagnostic("PPS_EVT,v=1,seq=" + std::to_string(base_seq + 1) + ",ms=70001");
+  expectDiagnostic(",fail=40,lost=3,to=2,ref=0411,isr_age=1,proc_age=1,dt=0,cls=255");
+  expectDiagnostic(",prev=00,from=2");
+  servicePpsDiagnostics(test_ms + 200U);
+  expectDiagnostic("PPS_EVT,v=1,seq=" + std::to_string(base_seq + 2) + ",ms=70002");
+  servicePpsDiagnostics(test_ms + 200U);
+  expectDiagnostic("PPS_EVT,v=1,seq=" + std::to_string(base_seq + 3) + ",ms=70003");
+  assert(!pps_diagnostic_events.front());
+  servicePpsDiagnostics(test_ms + 5000U);
+  expectDiagnostic("PPS_DIAG,v=1,seq=" + std::to_string(base_seq + 6));
+  expectDiagnostic(",fail=00,lost=3,state=2,ref=0000");
+#endif
+}
+
 int main() {
+  testFreshnessDiagnostics();
+  testIntervalDiagnostics();
+  testDiagnosticDelivery();
+
   // Every raw capture is emitted, including rejected extras and counter wraps.
   for (uint32_t offset : {0U, 1U, 16000U, 3200000U, 6400000U, 9600000U,
                           14400000U, 15979999U}) {
@@ -155,7 +386,10 @@ int main() {
   test_ms += 300000;
   process_pps(8);
   assert(!pps_primed);
-  assert(gpsStatus == GpsStatus::NO_PPS);
+  assert(gpsStatus == GpsStatus::NO_PPS); // 300s already exceeds holdover.
+#if ENABLE_GNSS_CONTROL
+  assert(gFreqDiscipliner.state()==FreqDiscipliner::DiscState::FREE_RUN);
+#endif
   feed(t + 300 * Hz);
   assert(!gPpsValidator.isValid());
   for (unsigned i = 301; i <= 310; ++i) feed(t + i * Hz);
@@ -170,4 +404,63 @@ int main() {
   assert(gPpsValidator.okStreak() == 1);
   for (unsigned i = 2; i <= 8; ++i) feed(resumed + i * Hz);
   assert(gPpsValidator.referenceTicks() == Hz && gPpsValidator.isValid());
+#if ENABLE_GNSS_CONTROL
+  // A stable unqualified source can establish pulse continuity from cold boot,
+  // but must never drive the frequency discipliner into acquisition.
+  reset();test_reference_allowed=false;
+  for(unsigned i=0;i<=70;++i)feed(i*Hz);
+  assert(pps_primed && gPpsValidator.isValid());
+  assert(gFreqDiscipliner.state()==FreqDiscipliner::DiscState::FREE_RUN);
+  assert(gpsStatus!=GpsStatus::LOCKED);
+
+  // Source eligibility gates the discipliner only: the same stable pulse
+  // stream continues through the existing interval-health algorithm.
+  t=warm();const uint32_t last_fast=gFreqDiscipliner.fast();
+  const uint32_t last_slow=gFreqDiscipliner.slow();
+  const auto old_streak=gPpsValidator.okStreak();
+  test_reference_allowed=false;
+  feed(t+Hz);assert(gpsStatus==GpsStatus::HOLDOVER);
+  assert(pps_primed && gPpsValidator.isValid());
+  assert(gPpsValidator.okStreak()>=old_streak);
+  assert(gFreqDiscipliner.fast()==last_fast && gFreqDiscipliner.slow()==last_slow);
+  feed(t+2*Hz);assert(raw.back().gps_status==GpsStatus::HOLDOVER);
+  assert(gPpsValidator.isValid() && pps_primed);
+  const unsigned hold_s=Tunables::ppsHoldoverMsActive()/1000+3;
+  for(unsigned i=3;i<=hold_s;++i)feed(t+uint64_t(i)*Hz);
+  assert(gpsStatus==GpsStatus::NO_PPS);
+  assert(gFreqDiscipliner.state()==FreqDiscipliner::DiscState::FREE_RUN);
+  assert(gPpsValidator.isValid() && pps_primed);
+  assert(gFreqDiscipliner.fast()==last_fast && gFreqDiscipliner.slow()==last_slow);
+
+  // Requalification neither drops queued captures nor resets interval health;
+  // the next valid PPS returns the discipliner to ordinary acquisition.
+  t=warm();test_reference_allowed=false;feed(t+Hz);
+  assert(gpsStatus==GpsStatus::HOLDOVER && gPpsValidator.isValid());
+  PpsCapture queued{};queued.seq=++seen;queued.edge32=uint32_t(t+2*Hz);queue.push_back(queued);
+  const size_t raw_before=raw.size();const unsigned discarded_before=discarded;
+  const auto streak_before=gPpsValidator.okStreak();
+  test_reference_allowed=true;test_ms+=1000;process_pps(8);
+  assert(queue.empty() && discarded==discarded_before && raw.size()==raw_before+1);
+  assert(raw.back().seq==queued.seq && raw.back().gps_status==GpsStatus::HOLDOVER);
+  assert(pps_primed && gPpsValidator.isValid() && gPpsValidator.okStreak()>=streak_before);
+  assert(gFreqDiscipliner.state()==FreqDiscipliner::DiscState::ACQUIRE);
+
+  // A settings/source reset discards pending PPS and resets only PPS state;
+  // monotonic time and the ISR capture count do not restart.
+  t=warm();const uint32_t previous_seen=seen, previous_time=test_ms;
+  queued.seq=seen+1;queue.push_back(queued);const unsigned reset_discards=discarded;
+  resetPpsRuntimeAfterSettingsChange();
+  servicePpsDiagnostics(test_ms);
+  assert(queue.empty() && discarded==reset_discards+1);
+  assert(seen==previous_seen && test_ms==previous_time && pps_seen_prev==seen);
+  assert(!pps_primed && gpsStatus==GpsStatus::NO_PPS);
+  expectDiagnostic(",fail=20,lost=0,to=0");
+  expectDiagnostic(",proc_age=0,dt=0,cls=255,streak=70,hg=0,prev=00,from=2");
+
+  // Continued foreground servicing during a long outage must expire holdover.
+  t=warm();for(unsigned i=1;i<=3000;++i){test_ms+=100;process_pps(8);}
+  assert(gpsStatus==GpsStatus::NO_PPS);
+  assert(gFreqDiscipliner.state()==FreqDiscipliner::DiscState::FREE_RUN);
+#endif
+
 }

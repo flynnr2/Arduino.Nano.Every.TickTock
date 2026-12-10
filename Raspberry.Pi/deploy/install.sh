@@ -1,28 +1,36 @@
 #!/usr/bin/env bash
-# Install on the Pi, from any checkout location. Never changes boot/GPIO settings.
+# Build a verified fresh release before the short, reversible service cutover.
+# Never changes boot/GPIO settings or existing recording contents.
 set -Eeuo pipefail
-
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SOURCE_DIR=$(cd -- "$SCRIPT_DIR/.." && pwd)
 source "$SCRIPT_DIR/thingspeak-setup.sh"
-SERVICES=(pendulum-i2c-recovery pendulum-acquire pendulum-analyze pendulum-views pendulum-sensors pendulum-oled pendulum-web pendulum-storage)
+SERVICES=(pendulum-i2c-recovery pendulum-acquire pendulum-analyze pendulum-sensors pendulum-oled pendulum-web pendulum-storage)
+RETIRED_UNITS=(pendulum-views.service)
 THINGSPEAK_UNITS=(pendulum-thingspeak.timer pendulum-thingspeak.service)
-
+MANAGED_UNITS=("${SERVICES[@]/%/.service}" "${RETIRED_UNITS[@]}" "${THINGSPEAK_UNITS[@]}")
+ROOT=/opt/pendulum
 usage() {
     cat <<'EOF'
-Usage: sudo bash Raspberry.Pi/deploy/install.sh [--revision COMMIT_OR_TAG] [--rebuild-history] [--history-max-mb MIB]
+Usage: sudo bash Raspberry.Pi/deploy/install.sh [--revision COMMIT] [--prepare-only]
+       sudo bash Raspberry.Pi/deploy/install.sh --prepare-only --upgrade-dependencies [--revision COMMIT]
+       sudo bash Raspberry.Pi/deploy/install.sh --activate RELEASE_ID [--revision COMMIT] [--skip-recovery-backup]
+       sudo bash Raspberry.Pi/deploy/install.sh --install-prerequisites
        bash Raspberry.Pi/deploy/install.sh --check
-       bash Raspberry.Pi/deploy/install.sh --help
 
-Install/update the local application on Raspberry Pi OS Lite (Python >=3.11).
-Creates /opt/pendulum/venv, /var/lib/pendulum/config.json and systemd units.
-Existing configuration and recordings are preserved. Services stop during update.
-Seven application services plus an I2C recovery helper start automatically; ThingSpeak is optional and initially off.
-An enabled ThingSpeak timer resumes only with a previously validated current key.
-Initial web binding is 0.0.0.0:8080 (trusted LAN); no boot configuration is edited.
---check checks installer inputs without installing, changing files, or using sudo.
-Git installations require a clean checkout; --revision also requires matching HEAD.
---history-max-mb explicitly changes the display-history disk budget (8–4096 MiB).
+Build a fresh versioned environment without interrupting capture, then activate.
+--prepare-only builds and validates only; never runs apt or changes services.
+--upgrade-dependencies requires --prepare-only and resolves newer compatible Python
+  dependencies in a fresh environment; the previous baseline is retained for review.
+--activate verifies the prepared release and a fresh root-owned recovery receipt
+  at /var/lib/pendulum/backup-status.json (snapshot and verification both within the last hour).
+--skip-recovery-backup requires --activate and an explicit operator waiver;
+  skips only the backup gate and records the waiver with the rollback baseline.
+Six application services plus the I2C helper run; historical workers stay off.
+--install-prerequisites explicitly installs OS build tools, then exits.
+--history-max-mb MIB explicitly selects a history budget, bounded to 8–4096 MiB.
+Existing recordings and configuration are preserved. No boot settings are edited.
+Git sources must be committed and clean. Source pulls alone do not install code.
 EOF
 }
 
@@ -30,7 +38,8 @@ check_inputs() {
     bash -n "$SCRIPT_DIR/install.sh"
     bash -n "$SCRIPT_DIR/enable-thingspeak.sh"
     bash -n "$SCRIPT_DIR/thingspeak-setup.sh"
-    python3 -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text())' "$SCRIPT_DIR/source_revision.py"
+    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SOURCE_DIR/../scripts/components.py"
+    python3 "$SCRIPT_DIR/runtime_support.py" "$SOURCE_DIR/.." --check
     python3 - "$SOURCE_DIR" <<'PY'
 import ast
 from configparser import ConfigParser
@@ -44,10 +53,10 @@ for name in ('pyproject.toml', 'pendulum_pi/__main__.py', 'deploy/pendulum.conf'
     if not (root / name).is_file():
         raise SystemExit(f'Missing installation input: {name}')
 ast.parse((root / 'pendulum_pi/__main__.py').read_text())
-for name in ('pyproject.toml', 'README.md', 'pendulum_analysis/suite/swings.py'):
+for name in ('pyproject.toml', 'pendulum_analysis/air_density.py', 'pendulum_analysis/operator_context.py', 'scripts/components.py'):
     if not (root.parent / name).is_file():
-        raise SystemExit(f'Missing swing-analysis installation input: {name}; use the complete repository')
-for action in ('acquire', 'analyze', 'views', 'sensors', 'oled', 'web', 'storage'):
+        raise SystemExit(f'Missing shared runtime installation input: {name}; use the complete repository')
+for action in ('acquire', 'analyze', 'sensors', 'oled', 'web', 'storage'):
     unit = root / 'deploy' / f'pendulum-{action}.service'
     config = ConfigParser(interpolation=None, strict=False)
     config.read(unit)
@@ -80,190 +89,330 @@ print('Installer syntax and packaged service commands are valid. No changes made
 PY
 }
 
+# Preserve the baseline for review even when its pins are explicitly not applied.
+# Keep this policy separate from environment construction so the active environment
+# is used only as an input, never as a pip installation destination.
+prepare_dependency_policy() {
+    local deployment=$1
+    local constraints="$deployment/baseline-constraints.txt"
+    dependency_constraints=(--constraint "$constraints")
+    if ((upgrade_dependencies)); then
+        dependency_constraints=()
+        python3 - "$deployment/dependency-policy.json" "$constraints" <<'PY_POLICY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+policy = {'schema': 'pendulum-dependency-policy.v1',
+          'policy': 'upgrade-compatible', 'opt_in': '--upgrade-dependencies',
+          'baseline_constraints_applied': False,
+          'baseline_constraints': 'baseline-constraints.txt',
+          'baseline_constraints_sha256': hashlib.sha256(Path(sys.argv[2]).read_bytes()).hexdigest(),
+          'compatibility_source': 'pi/pyproject.toml'}
+Path(sys.argv[1]).write_text(json.dumps(policy, indent=2, sort_keys=True) + '\n')
+PY_POLICY
+    fi
+}
+
 expected_revision=''
-rebuild_requested=0
 history_max_mb=''
+prepare_only=0
+upgrade_dependencies=0
+check_only=0
+activate=''
+prerequisites=0
+skip_recovery_backup=0
 while [[ $# -gt 0 ]]; do
-case "$1" in
-    --help|-h) usage; exit 0 ;;
-    --check) check_inputs; exit 0 ;;
-    --revision)
-        [[ $# -ge 2 && -n $2 ]] || { usage >&2; exit 2; }
-        expected_revision=$2
-        shift 2
-        ;;
-    --rebuild-history) rebuild_requested=1; shift ;;
-    --history-max-mb)
-        [[ $# -ge 2 && $2 =~ ^[0-9]{1,4}$ ]] || { echo 'History budget must be 8–4096 MiB.' >&2; exit 2; }
-        history_max_mb=$((10#$2))
-        ((history_max_mb >= 8 && history_max_mb <= 4096)) || { echo 'History budget must be 8–4096 MiB.' >&2; exit 2; }
-        shift 2
-        ;;
-    *) usage >&2; exit 2 ;;
-esac
+    case "$1" in
+        --help|-h) usage; exit 0 ;;
+        --check) check_only=1; shift ;;
+        --upgrade-dependencies) upgrade_dependencies=1; shift ;;
+        --prepare-only) prepare_only=1; shift ;;
+        --install-prerequisites) prerequisites=1; shift ;;
+        --skip-recovery-backup) skip_recovery_backup=1; shift ;;
+        --revision|--activate)
+            [[ $# -ge 2 && -n $2 ]] || { usage >&2; exit 2; }
+            if [[ $1 == --revision ]]; then expected_revision=$2; else activate=$2; fi
+            shift 2 ;;
+        --history-max-mb)
+            [[ $# -ge 2 && $2 =~ ^[0-9]{1,4}$ ]] || { echo 'History budget must be 8–4096 MiB.' >&2; exit 2; }
+            history_max_mb=$((10#$2))
+            ((history_max_mb >= 8 && history_max_mb <= 4096)) || { echo 'History budget must be 8–4096 MiB.' >&2; exit 2; }
+            shift 2 ;;
+        *) usage >&2; exit 2 ;;
+    esac
 done
-if [[ $(uname -s) != Linux ]]; then
-    echo 'Install only on the Raspberry Pi running Linux; use --check elsewhere.' >&2
-    exit 1
+if ((skip_recovery_backup)) && [[ -z $activate || $prepare_only -ne 0 || $prerequisites -ne 0 || $check_only -ne 0 ]]; then
+    echo '--skip-recovery-backup requires --activate and cannot be combined with preparation, prerequisites or --check.' >&2
+    exit 2
 fi
-if [[ $EUID -ne 0 ]]; then
-    echo 'Run this installer with sudo on the Pi.' >&2
-    exit 1
+if ((upgrade_dependencies)) && [[ $prepare_only -ne 1 || $prerequisites -ne 0 || $check_only -ne 0 || -n $activate ]]; then
+    echo '--upgrade-dependencies requires --prepare-only and cannot be combined with --activate, --install-prerequisites or --check.' >&2
+    exit 2
 fi
-if [[ ! -d /run/systemd/system ]]; then
-    echo 'A running systemd installation is required.' >&2
-    exit 1
+((prepare_only == 0 || prerequisites == 0)) || { echo '--prepare-only never installs OS prerequisites.' >&2; exit 2; }
+[[ -z $activate || ( $prepare_only -eq 0 && -z $history_max_mb ) ]] || { echo 'Activate an existing release without build options.' >&2; exit 2; }
+if ((check_only)); then check_inputs; exit 0; fi
+[[ $(uname -s) == Linux && $EUID -eq 0 ]] || { echo 'Run with sudo on the Raspberry Pi; use --check elsewhere.' >&2; exit 1; }
+[[ -d /run/systemd/system ]] || { echo 'A running systemd installation is required.' >&2; exit 1; }
+if ((prerequisites)); then
+    apt-get update
+    apt-get install -y python3-venv python3-dev build-essential i2c-tools libjpeg-dev zlib1g-dev
+    echo 'Prerequisites installed. Prepare the application separately.'
+    exit 0
 fi
-for command in apt-get systemctl systemd-tmpfiles python3 runuser; do
+for command in systemctl systemd-tmpfiles python3 runuser flock; do
     command -v "$command" >/dev/null || { echo "Missing required command: $command" >&2; exit 1; }
 done
 check_inputs
-# Reject ambiguous Git sources before apt or service changes. Copy-based installs
-# remain supported, but cannot claim a Git revision or use --revision.
 source_revision=$(python3 "$SCRIPT_DIR/source_revision.py" "$SOURCE_DIR/.." "$expected_revision")
+[[ $source_revision =~ ^[a-f0-9]{40}$ ]] || { echo 'A committed Git checkout is required.' >&2; exit 1; }
 umask 077
+for directory in "$ROOT" "$ROOT/releases" /var/lib/pendulum /var/lib/pendulum/data /run/pendulum /run/pendulum-i2c; do
+    [[ ! -L $directory ]] || { echo "Refusing symlink at managed path: $directory" >&2; exit 1; }
+done
+install -d -m 0755 -o root -g root "$ROOT" "$ROOT/releases"
+exec 9>"$ROOT/install.lock"
+flock -n 9 || { echo 'Another Pendulum installation is in progress.' >&2; exit 1; }
 staging=''
-services_stopped=0
+cutover=0
+old_venv=''
+old_venv_kind=absent
+venv_swapped=0
+baseline_moved=0
+rollback=''
+active_units=()
+enabled_units=()
+runtime_enabled_units=()
 thingspeak_was_enabled=0
 cleanup() {
     local result=$?
-    if [[ -n $staging && -d $staging ]]; then
-        rm -rf -- "$staging"
+    trap - EXIT
+    set +e
+    if ((result != 0 && cutover)); then
+        echo 'Activation failed; restoring the previous environment, units and configuration.' >&2
+        systemctl stop "${MANAGED_UNITS[@]}" >/dev/null 2>&1 || true
+        local restore_ok=1 item
+        rm -f -- "$ROOT/venv.next"
+        if ((venv_swapped || baseline_moved)); then
+            rm -f -- "$ROOT/venv"
+            case "$old_venv_kind" in
+                symlink) ln -s -- "$old_venv" "$ROOT/venv" || restore_ok=0 ;;
+                directory) mv -- "$old_venv" "$ROOT/venv" || restore_ok=0 ;;
+            esac
+        fi
+        for item in source-revision.txt requirements-installed.txt installed-manifest.json web-activation.json web-installed-manifest.json analysis-activation.json analysis-installed-manifest.json; do
+            rm -f -- "$ROOT/$item"
+            if [[ -e $rollback/$item || -L $rollback/$item ]]; then cp -a -- "$rollback/$item" "$ROOT/$item" || restore_ok=0; fi
+        done
+        rm -f -- /etc/systemd/system/pendulum-web.service.d/90-pendulum-web-release.conf
+        if [[ -f $rollback/web-release.conf ]]; then
+            install -d -m 0755 /etc/systemd/system/pendulum-web.service.d
+            cp -p -- "$rollback/web-release.conf" /etc/systemd/system/pendulum-web.service.d/90-pendulum-web-release.conf || restore_ok=0
+        fi
+        rm -f -- /etc/systemd/system/pendulum-analyze.service.d/90-pendulum-analysis-release.conf
+        if [[ -f $rollback/analysis-release.conf ]]; then
+            install -d -m 0755 /etc/systemd/system/pendulum-analyze.service.d
+            cp -p -- "$rollback/analysis-release.conf" /etc/systemd/system/pendulum-analyze.service.d/90-pendulum-analysis-release.conf || restore_ok=0
+        fi
+        for item in "${MANAGED_UNITS[@]}"; do
+            rm -f -- "/etc/systemd/system/$item"
+            if [[ -e $rollback/units/$item || -L $rollback/units/$item ]]; then cp -a -- "$rollback/units/$item" "/etc/systemd/system/$item" || restore_ok=0; fi
+        done
+        if [[ -f $rollback/config.json ]]; then cp -p -- "$rollback/config.json" /var/lib/pendulum/config.json || restore_ok=0
+        else rm -f -- /var/lib/pendulum/config.json; fi
+        if [[ -f $rollback/pendulum.conf ]]; then cp -p -- "$rollback/pendulum.conf" /etc/tmpfiles.d/pendulum.conf || restore_ok=0; fi
+        systemctl daemon-reload || restore_ok=0
+        systemctl disable "${MANAGED_UNITS[@]}" >/dev/null 2>&1 || true
+        if ((${#enabled_units[@]})); then systemctl enable "${enabled_units[@]}" || restore_ok=0; fi
+        if ((${#runtime_enabled_units[@]})); then systemctl enable --runtime "${runtime_enabled_units[@]}" || restore_ok=0; fi
+        if ((restore_ok)) && ((${#active_units[@]})); then
+            systemctl start "${active_units[@]}" || restore_ok=0
+            for item in "${active_units[@]}"; do systemctl is-active --quiet "$item" || restore_ok=0; done
+        fi
+        if ((restore_ok)); then echo 'Previous installation restored. The recording gap requires review.' >&2
+        else
+            systemctl stop "${MANAGED_UNITS[@]}" >/dev/null 2>&1 || true
+            echo "ROLLBACK BLOCKED: services stopped; recover using $rollback and the preserved environment $old_venv." >&2
+        fi
     fi
-    if [[ $result -ne 0 && $services_stopped -eq 1 ]]; then
-        # A failed start may have started some units; leave one consistent state.
-        systemctl stop "${SERVICES[@]}" >/dev/null 2>&1 || true
-        systemctl stop "${THINGSPEAK_UNITS[@]}" >/dev/null 2>&1 || true
-        echo 'Installation failed after services were stopped. Configuration and recordings remain in /var/lib/pendulum.' >&2
-        echo 'Resolve the error and rerun this installer; services have not been deliberately restarted with a partial update.' >&2
-    fi
+    [[ -z $staging ]] || rm -rf -- "$staging"
     exit "$result"
 }
 trap cleanup EXIT
-
-# Install build prerequisites before interrupting an existing capture.
-apt-get update
-# piwheels NumPy links to the system OpenBLAS runtime; pip cannot install it.
-apt-get install -y python3-venv python3-dev build-essential i2c-tools libjpeg-dev zlib1g-dev libopenblas0-pthread
-
-for group in pendulum dialout i2c; do
-    if ! getent group "$group" >/dev/null; then
-        groupadd --system "$group"
+if [[ -z $activate ]]; then
+    release_id="${source_revision:0:12}-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    release="$ROOT/releases/$release_id"
+    install -d -m 0755 "$release" "$release/deployment"
+    staging=$(mktemp -d /tmp/pendulum-install.XXXXXXXX)
+    mkdir "$staging/pi"
+    cp "$SOURCE_DIR/pyproject.toml" "$staging/pi/"
+    cp -R "$SOURCE_DIR/pendulum_pi" "$staging/pi/"
+    # Only byte-identical shared runtime modules; scientific analysis stays offline.
+    python3 "$SCRIPT_DIR/runtime_support.py" "$SOURCE_DIR/.." "$staging/runtime"
+    for service in "${SERVICES[@]}"; do cp "$SCRIPT_DIR/$service.service" "$release/deployment/"; done
+    for unit in "${THINGSPEAK_UNITS[@]}"; do cp "$SCRIPT_DIR/$unit" "$release/deployment/"; done
+    cp "$SCRIPT_DIR/pendulum.conf" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/runtime_support.py" "$release/deployment/"
+    # Capture the current runtime drivers/frameworks for every update. Apply the
+    # frozen pins by default; an explicit preparation-only upgrade retains them
+    # as evidence while resolving within the committed project requirements.
+    constraints="$release/deployment/baseline-constraints.txt"
+    if [[ -e $ROOT/venv || -L $ROOT/venv ]]; then
+        [[ -x $ROOT/venv/bin/python ]] || { echo 'Existing environment cannot provide dependency constraints.' >&2; exit 1; }
+        "$ROOT/venv/bin/python" -I "$SCRIPT_DIR/release_manifest.py" constraints "$constraints"
+    else
+        : > "$constraints"
     fi
-done
-if ! id pendulum >/dev/null 2>&1; then
-    useradd --system --gid pendulum --home-dir /var/lib/pendulum --no-create-home --shell /usr/sbin/nologin pendulum
+    prepare_dependency_policy "$release/deployment"
+    cp -R "$release/deployment" "$staging/deployment"
+    [[ $(python3 "$SCRIPT_DIR/source_revision.py" "$SOURCE_DIR/.." "$expected_revision") == "$source_revision" ]] || { echo 'Source changed while staging.' >&2; exit 1; }
+    python3 -m venv "$release/venv"
+    "$release/venv/bin/python" -m pip install --upgrade pip
+    # Guard the empty array expansion for Bash 3 nounset compatibility as well.
+    "$release/venv/bin/python" -m pip wheel ${dependency_constraints[@]+"${dependency_constraints[@]}"} --wheel-dir "$release/wheels" "$staging/pi[hardware]" "$staging/runtime"
+    "$release/venv/bin/python" -m pip install --no-index --find-links "$release/wheels" 'pendulum-pi[hardware]' pendulum-runtime-support
+    "$release/venv/bin/python" -m pip check
+    "$release/venv/bin/python" -I -c 'import pendulum_pi.web, pendulum_pi.service, pendulum_analysis.air_density, pendulum_analysis.operator_context; import importlib.util; assert all(importlib.util.find_spec(name) is None for name in ("numpy", "scipy", "obspy"))'
+    chmod -R a+rX "$release/venv" "$release/wheels"
+    "$release/venv/bin/python" -I "$SCRIPT_DIR/release_manifest.py" create "$release" --revision "$source_revision" --source "$staging"
+    chmod 0644 "$release/manifest.json" "$release/source-revision.txt" "$release/requirements-installed.txt" "$release/deployment/"*
+else
+    [[ $activate =~ ^[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]] || { echo 'Invalid prepared release ID.' >&2; exit 2; }
+    release_id=$activate
+    release="$ROOT/releases/$release_id"
+    [[ -d $release && ! -L $release && -x $release/venv/bin/python ]] || { echo 'Prepared release not found.' >&2; exit 1; }
 fi
-usermod --append --groups dialout,i2c pendulum
-
-for directory in /opt/pendulum /opt/pendulum/venv /var/lib/pendulum /var/lib/pendulum/data /run/pendulum /run/pendulum-i2c /run/pendulum/thingspeak /var/lib/pendulum/thingspeak; do
-    if [[ -L $directory ]]; then
-        echo "Refusing symlink at managed installation path: $directory" >&2
-        exit 1
-    fi
-done
-install -d -m 0755 -o root -g root /opt/pendulum
-install -d -m 0750 -o pendulum -g pendulum /var/lib/pendulum /var/lib/pendulum/data
-install -m 0644 -o root -g root "$SCRIPT_DIR/pendulum.conf" /etc/tmpfiles.d/pendulum.conf
-systemd-tmpfiles --create /etc/tmpfiles.d/pendulum.conf
-
-# Missing units on first install are normal. Only stop units systemd knows about.
-services_stopped=1
-thingspeak_stop_for_upgrade
-for service in "${SERVICES[@]}"; do
-    if [[ $(systemctl show "$service.service" --property=LoadState --value) != not-found ]]; then
-        systemctl stop "$service.service"
-    fi
-done
-
-# Build from a private copy; installed services never depend on the checkout.
-staging=$(mktemp -d /tmp/pendulum-install.XXXXXXXX)
-cp "$SOURCE_DIR/pyproject.toml" "$staging/pyproject.toml"
-cp -R "$SOURCE_DIR/pendulum_pi" "$staging/pendulum_pi"
-mkdir "$staging/analysis"
-cp "$SOURCE_DIR/../pyproject.toml" "$SOURCE_DIR/../README.md" "$staging/analysis/"
-cp -R "$SOURCE_DIR/../pendulum_analysis" "$staging/analysis/pendulum_analysis"
-# Catch checkout changes during staging instead of recording a misleading HEAD.
-[[ $(python3 "$SCRIPT_DIR/source_revision.py" "$SOURCE_DIR/.." "$expected_revision") == "$source_revision" ]] || {
-    echo 'Source revision changed during installation.' >&2
-    exit 1
-}
-python3 -m venv /opt/pendulum/venv
-/opt/pendulum/venv/bin/python -m pip install --upgrade pip
-/opt/pendulum/venv/bin/python -m pip install --upgrade "$staging[hardware]"
-/opt/pendulum/venv/bin/python -m pip install --upgrade "$staging/analysis"
-/opt/pendulum/venv/bin/python -m pip freeze > /opt/pendulum/requirements-installed.txt
-# Freeze records versions for later diagnosis, without an obsolete staging URL.
-/opt/pendulum/venv/bin/python - <<'PY'
-from importlib.metadata import version
-from pathlib import Path
-path = Path('/opt/pendulum/requirements-installed.txt')
-lines = path.read_text().splitlines()
-for name in ('pendulum-pi', 'pendulum-analysis'):
-    lines = [name + '==' + version(name) if line.startswith(name + ' @ ') else line for line in lines]
-path.write_text('\n'.join(lines) + '\n')
-PY
-printf '%s\n' "$source_revision" > /opt/pendulum/source-revision.txt
-chmod -R a+rX /opt/pendulum/venv
-chown -R root:root /opt/pendulum/venv
-
-# Check the installed packages as the service account, without checkout imports.
-runuser -u pendulum -- /opt/pendulum/venv/bin/python -I -c \
-    'from pendulum_pi.phase import PhaseSnapshots; from pendulum_analysis.suite.swings import analyze_swings; from pendulum_analysis.pps.timescale import build_timescale'
-
-if [[ -L /var/lib/pendulum/config.json ]]; then
-    echo 'Refusing symlink at /var/lib/pendulum/config.json' >&2
-    exit 1
-fi
-if [[ ! -e /var/lib/pendulum/config.json ]]; then
-    /opt/pendulum/venv/bin/python - <<'PY'
+python3 "$SCRIPT_DIR/release_manifest.py" verify "$release" --revision "$source_revision"
+"$release/venv/bin/python" -m pip check
+# Validate current configuration using the candidate before touching services.
+# A budget override is staged and only applied inside the reversible cutover.
+[[ ! -L /var/lib/pendulum/config.json ]] || { echo 'Refusing symlink configuration.' >&2; exit 1; }
+if [[ -z $activate ]]; then
+"$release/venv/bin/python" -I - "$release" "$history_max_mb" <<'PY'
 from dataclasses import replace
+import hashlib
 from pathlib import Path
 import secrets
-from pendulum_pi.config import Settings, save_settings
-path = Path('/var/lib/pendulum/config.json')
-save_settings(path, replace(Settings(), data_dir=Path('/var/lib/pendulum/data'),
-                           runtime_dir=Path('/run/pendulum'), web_host='0.0.0.0',
-                           api_token=secrets.token_urlsafe(32)))
-path.chmod(0o600)
+import sys
+from pendulum_pi.config import Settings, load_settings, save_settings, validate
+release = Path(sys.argv[1]); current = Path('/var/lib/pendulum/config.json')
+if current.exists():
+    settings = validate(load_settings(current))
+    raw = current.read_bytes()
+    (release / 'config-input.sha256').write_text(hashlib.sha256(raw).hexdigest())
+    (release / 'config.json').write_bytes(raw)
+else:
+    settings = validate(replace(Settings(), data_dir=Path('/var/lib/pendulum/data'),
+                                runtime_dir=Path('/run/pendulum'), web_host='0.0.0.0',
+                                api_token=secrets.token_urlsafe(32)))
+    save_settings(release / 'config.json', settings)
+    (release / 'config-input.sha256').write_text('absent')
+if sys.argv[2]:
+    save_settings(release / 'config.json', validate(replace(settings, history_max_mb=int(sys.argv[2]))))
+(release / 'config.json').chmod(0o600)
 PY
 fi
-if [[ -n $history_max_mb ]]; then
-    /opt/pendulum/venv/bin/python - "$history_max_mb" <<'PY'
-from dataclasses import replace
+if ((prepare_only)); then
+    echo "Prepared release: $release_id"
+    echo 'Capture and system services have not been changed. Verify a fresh recovery backup, then activate:'
+    echo "sudo bash Raspberry.Pi/deploy/install.sh --revision $source_revision --activate $release_id"
+    exit 0
+fi
+validate_candidate_settings() {
+"$release/venv/bin/python" -I - "$release" <<'PY'
+import hashlib
 from pathlib import Path
 import sys
-from pendulum_pi.config import load_settings, save_settings, validate
-path = Path('/var/lib/pendulum/config.json')
-settings = validate(replace(load_settings(path), history_max_mb=int(sys.argv[1])))
-save_settings(path, settings)
-print(f'Display-history disk budget: {settings.history_max_mb} MiB')
+from pendulum_pi.config import load_settings, validate
+release = Path(sys.argv[1]); current = Path('/var/lib/pendulum/config.json')
+actual = hashlib.sha256(current.read_bytes()).hexdigest() if current.exists() else 'absent'
+if actual != (release / 'config-input.sha256').read_text():
+    raise SystemExit('Configuration changed since preparation; prepare a new release before activating')
+validate(load_settings(release / 'config.json'))
 PY
+}
+validate_candidate_settings
+# A receipt certifies its recorded boundary, not all writes made since that time.
+check_recovery_backup() {
+    if ((skip_recovery_backup)); then
+        echo 'Operator waived the fresh recovery backup for this activation; existing backup receipts are unchanged.' >&2
+    else
+        python3 "$SCRIPT_DIR/release_manifest.py" backup-check /var/lib/pendulum/backup-status.json
+    fi
+}
+check_recovery_backup
+for group in pendulum dialout i2c; do getent group "$group" >/dev/null || groupadd --system "$group"; done
+id pendulum >/dev/null 2>&1 || useradd --system --gid pendulum --home-dir /var/lib/pendulum --no-create-home --shell /usr/sbin/nologin pendulum
+usermod --append --groups dialout,i2c pendulum
+install -d -m 0750 -o pendulum -g pendulum /var/lib/pendulum /var/lib/pendulum/data
+runuser -u pendulum -- "$release/venv/bin/python" -I -c 'import pendulum_pi.web, pendulum_pi.service, pendulum_analysis.air_density, pendulum_analysis.operator_context'
+rollback="$ROOT/rollback-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+install -d -m 0700 "$rollback" "$rollback/units"
+if ((skip_recovery_backup)); then
+    printf 'Operator waived recovery backup for revision %s at %s\n' "$source_revision" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$rollback/recovery-backup-waiver.txt"
 fi
-chown pendulum:pendulum /var/lib/pendulum/config.json
-chmod 0600 /var/lib/pendulum/config.json
-runuser -u pendulum -- /opt/pendulum/venv/bin/python -m pendulum_pi check-config --config /var/lib/pendulum/config.json >/dev/null
-
-for service in "${SERVICES[@]}"; do
-    install -m 0644 -o root -g root "$SCRIPT_DIR/$service.service" "/etc/systemd/system/$service.service"
+for unit in "${MANAGED_UNITS[@]}"; do
+    [[ ! -e /etc/systemd/system/$unit && ! -L /etc/systemd/system/$unit ]] || cp -a "/etc/systemd/system/$unit" "$rollback/units/"
+    if systemctl is-active --quiet "$unit"; then active_units+=("$unit"); fi
+    case "$(systemctl is-enabled "$unit" 2>/dev/null || true)" in
+        enabled) enabled_units+=("$unit");;
+        enabled-runtime) runtime_enabled_units+=("$unit");;
+    esac
 done
-for unit in "${THINGSPEAK_UNITS[@]}"; do
-    install -m 0644 -o root -g root "$SCRIPT_DIR/$unit" "/etc/systemd/system/$unit"
+for item in source-revision.txt requirements-installed.txt installed-manifest.json web-activation.json web-installed-manifest.json analysis-activation.json analysis-installed-manifest.json; do
+    [[ ! -e $ROOT/$item && ! -L $ROOT/$item ]] || cp -a "$ROOT/$item" "$rollback/"
 done
+web_override=/etc/systemd/system/pendulum-web.service.d/90-pendulum-web-release.conf
+[[ ! -e $web_override ]] || cp -p -- "$web_override" "$rollback/web-release.conf"
+analysis_override=/etc/systemd/system/pendulum-analyze.service.d/90-pendulum-analysis-release.conf
+[[ ! -e $analysis_override ]] || cp -p -- "$analysis_override" "$rollback/analysis-release.conf"
+[[ ! -f /var/lib/pendulum/config.json ]] || cp -p /var/lib/pendulum/config.json "$rollback/config.json"
+[[ ! -f /etc/tmpfiles.d/pendulum.conf ]] || cp -p /etc/tmpfiles.d/pendulum.conf "$rollback/pendulum.conf"
+if [[ -L $ROOT/venv ]]; then old_venv_kind=symlink; old_venv=$(readlink "$ROOT/venv")
+elif [[ -d $ROOT/venv ]]; then old_venv_kind=directory; old_venv="$rollback/venv-baseline"
+elif [[ -e $ROOT/venv ]]; then echo 'Unexpected existing environment path.' >&2; exit 1; fi
+printf '%s\n' "${active_units[@]}" > "$rollback/active-units.txt"
+printf '%s\n' "${enabled_units[@]}" > "$rollback/enabled-units.txt"
+printf '%s\n' "${runtime_enabled_units[@]}" > "$rollback/runtime-enabled-units.txt"
+printf '%s\n' "$old_venv_kind" "$old_venv" > "$rollback/previous-environment.txt"
+cutover=1
+thingspeak_stop_for_upgrade
+loaded_units=()
+for unit in "${MANAGED_UNITS[@]}"; do
+    [[ $(systemctl show "$unit" --property=LoadState --value) == not-found ]] || loaded_units+=("$unit")
+done
+if ((${#loaded_units[@]})); then systemctl stop "${loaded_units[@]}"; fi
+# A full activation reunifies all service versions. Its rollback restores the
+# prior web/analysis overrides and provenance if the full cutover does not complete.
+rm -f -- "$web_override" "$ROOT/web-activation.json" "$ROOT/web-installed-manifest.json"
+rm -f -- "$analysis_override" "$ROOT/analysis-activation.json" "$ROOT/analysis-installed-manifest.json"
+# Capture the final configuration after its web writer has stopped. Refuse a
+# candidate prepared against different settings; rollback preserves the latest.
+[[ ! -f /var/lib/pendulum/config.json ]] || cp -p /var/lib/pendulum/config.json "$rollback/config.json"
+validate_candidate_settings
+# No dependency installation or historical replay occurs inside this gap.
+if [[ $old_venv_kind == directory ]]; then mv -- "$ROOT/venv" "$old_venv"; baseline_moved=1; fi
+ln -s "$release/venv" "$ROOT/venv.next"
+mv -Tf "$ROOT/venv.next" "$ROOT/venv"
+venv_swapped=1
+for item in source-revision.txt requirements-installed.txt; do ln -sfn "$release/$item" "$ROOT/$item"; done
+ln -sfn "$release/manifest.json" "$ROOT/installed-manifest.json"
+install -m 0600 -o pendulum -g pendulum "$release/config.json" /var/lib/pendulum/config.json
+install -m 0644 -o root -g root "$release/deployment/pendulum.conf" /etc/tmpfiles.d/pendulum.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/pendulum.conf
+for service in "${SERVICES[@]}"; do install -m 0644 -o root -g root "$release/deployment/$service.service" "/etc/systemd/system/$service.service"; done
+for unit in "${THINGSPEAK_UNITS[@]}"; do install -m 0644 -o root -g root "$release/deployment/$unit" "/etc/systemd/system/$unit"; done
+systemctl disable "${RETIRED_UNITS[@]}" >/dev/null 2>&1 || true
+for unit in "${RETIRED_UNITS[@]}"; do rm -f "/etc/systemd/system/$unit"; done
 systemctl daemon-reload
 systemctl enable "${SERVICES[@]}"
-if [[ $rebuild_requested -eq 1 ]]; then
-    # Resume durable capture while potentially lengthy historical replay runs.
-    # Readers and publishers stay stopped until the new database is installed.
-    systemctl start pendulum-acquire pendulum-sensors
-    runuser -u pendulum -- /opt/pendulum/venv/bin/python -m pendulum_pi rebuild-history --config /var/lib/pendulum/config.json
-fi
 systemctl start "${SERVICES[@]}"
-services_stopped=0
-# This local readiness check does not contact ThingSpeak or create test entries.
-# An optional publisher problem must never take the seven local services down.
+sleep 3
+for service in "${SERVICES[@]}"; do systemctl is-active --quiet "$service"; done
+cutover=0
 thingspeak_resume_after_upgrade
-printf '%s\n' 'Installed and started seven Pendulum services.' \
-    'Configuration: /var/lib/pendulum/config.json (administrator token is not printed).' \
-    'Initial LAN dashboard: http://<pi-hostname>:8080/' \
-    'Follow Raspberry.Pi/WIRING.md and HARDWARE_TESTS.md to verify the physical setup.'
+printf '%s\n' "Installed release: $release_id" \
+    'Started six application services and the I2C recovery helper.' \
+    "Installed file/source/dependency record: $ROOT/installed-manifest.json" \
+    "Preserved rollback baseline: $rollback" \
+    'Verify fresh recording counters, environment samples and local dashboard separately.'

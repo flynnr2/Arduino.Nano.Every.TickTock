@@ -1,1 +1,1 @@
-"""Independent single-dataset swing diagnostic components."""
+"""Independent single-dataset pendulum diagnostic components."""

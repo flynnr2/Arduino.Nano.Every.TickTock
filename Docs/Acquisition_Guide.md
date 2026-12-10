@@ -1,6 +1,6 @@
 # Acquisition Guide
 
-The firmware emits captured swing and GPS PPS timestamps on one free-running
+The firmware emits captured optical-edge and GPS PPS timestamps on one free-running
 TCB0 timeline. This is the canonical acquisition format.
 
 Hosts read `CFG` metadata, validate `SCH` declarations, and record `CSW` and

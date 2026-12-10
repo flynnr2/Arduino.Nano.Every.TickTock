@@ -2,7 +2,7 @@
   'use strict';
   const spec=JSON.parse(document.getElementById('plot-data').textContent);
   const nominal=spec.nominal || 2;
-  const names=['sampling','units','scale','start','duration','apply','two','context','all','earlier','later','status','hover','selected-stats','rolling-chart'];
+  const names=['sampling','units','scale','extent','start','duration','apply','two','context','all','earlier','later','status','hover','selected-stats','rolling-chart'];
   const ui=Object.fromEntries(names.map(id=>[id,document.getElementById(id)]));
   const canvas=ui['rolling-chart'],ctx=canvas.getContext('2d');
   try {
@@ -30,10 +30,14 @@
       return ui.units.value==='frequency'?(nominal/(nominal+s.low[i]/1e6)-nominal/(nominal+(s.low[i]+s.range[i])/1e6))*1e6:s.range[i];
     }
     function bounds(s,a,b,value,zero){
-      let min=zero?0:Infinity,max=zero?0:-Infinity;
-      for(let i=a;i<b;i++){const v=value(s,i);if(Number.isFinite(v)){min=Math.min(min,v);max=Math.max(max,v);}}
-      if(!Number.isFinite(min)||!Number.isFinite(max))return [0,1];
-      const pad=Math.max(.001,(max-min)*.08,Math.abs(max)*.002);
+      const values=[];
+      for(let i=a;i<b;i++){const v=value(s,i);if(Number.isFinite(v))values.push(v);}
+      if(!values.length)return [0,1];
+      values.sort((a,b)=>a-b);
+      const quantile=p=>{const i=(values.length-1)*p,j=Math.floor(i);return values[j]+(values[Math.min(j+1,values.length-1)]-values[j])*(i-j);};
+      const central=ui.extent.value==='central'&&values.length>=20;
+      const min=zero?0:central?quantile(.01):values[0],max=central?quantile(zero ? .98 : .99):values[values.length-1];
+      const pad=Math.max(.001,(max-min)*.1);
       return [zero?0:min-pad,max+pad];
     }
     function summary(s,a,b){
@@ -49,6 +53,7 @@
       const rows=[['Averaged-period points',number(n)],['Mean period offset (µs)',number(mean)],
         ['Peak-to-peak of selected means (µs)',number(max-min)],['RMS about selected mean (µs)',number(Math.sqrt(yy/n))],
         ['Linear slope (µs/hour)',n>=3?number(slope*3600):'insufficient points'],
+        ['Linear trend R²',n>=3&&ssx>0&&yy>0?number(Math.min(1,xy*xy/(ssx*yy))):'unavailable'],
         ['Linear-detrended RMS (µs)',n>=3?number(residual):'insufficient points'],['Discontinuities inside selection',number(breaks)]];
       ui['selected-stats'].innerHTML='<div class="table"><table><tbody>'+rows.map(r=>'<tr><th>'+r[0]+'</th><td>'+r[1]+'</td></tr>').join('')+'</tbody></table></div>';
     }
@@ -71,6 +76,19 @@
       }
       flush();ctx.stroke();
       if(b-a<100){ctx.fillStyle=color;for(let i=a;i<b;i++){const v=value(s,i);if(Number.isFinite(v)){ctx.beginPath();ctx.arc(X(s.t[i]),Y(v),2,0,2*Math.PI);ctx.fill();}}}
+    }
+    function offscale(s,a,b,value,X,domain,upper,lower){
+      let above=0,below=0;
+      ctx.strokeStyle='#111';ctx.lineWidth=1.4;ctx.beginPath();
+      for(let i=a;i<b;i++){
+        const v=value(s,i);if(!Number.isFinite(v)||v>=domain[0]&&v<=domain[1])continue;
+        const high=v>domain[1],x=X(s.t[i]),y=high?upper:lower;
+        if(high)above++;else below++;
+        ctx.moveTo(x-3,y-3);ctx.lineTo(x+3,y+3);ctx.moveTo(x-3,y+3);ctx.lineTo(x+3,y-3);
+      }
+      ctx.stroke();
+      if(above||below){ctx.fillStyle='#111';ctx.fillText(`Black X: ${above} above, ${below} below`,L+8,upper+15);}
+      return {above,below};
     }
     function draw(){
       const s=series[ui.sampling.value],a=find(s.t,lo),b=find(s.t,hi);
@@ -106,6 +124,7 @@
       ctx.fillText(ui.units.value==='period'?'Trailing two-minute range (µs)':'Trailing two-minute frequency range (ppm)',L,280);
       ctx.save();ctx.beginPath();ctx.rect(L,T1,width-L-R,B1-T1);ctx.clip();drawLine(s,a,b,top,X,Y1,'#307c94');ctx.restore();
       ctx.save();ctx.beginPath();ctx.rect(L,T2,width-L-R,B2-T2);ctx.clip();drawLine(s,a,b,bottom,X,Y2,'#bd6a34');ctx.restore();
+      const topFlags=offscale(s,a,b,top,X,upper,T1,B1),bottomFlags=offscale(s,a,b,bottom,X,lower,T2,B2);
       ctx.fillStyle='#283e4b';ctx.font='12px system-ui';
       const ticks=width<500?2:4;
       for(let j=0;j<=ticks;j++){
@@ -114,9 +133,9 @@
       }
       ctx.restore();
       const available=Array.prototype.reduce.call(s.range.subarray(a,b),(n,v)=>n+Number.isFinite(v),0);
-      ui.status.textContent=`${stamp(lo)} — ${stamp(hi)} · ${(b-a).toLocaleString('en-GB')} averaged periods · ${available.toLocaleString('en-GB')} complete trailing ranges · ${full?'whole-dataset scales':'scales fitted to this interval'}${focus?' · gold: detail interval':''}`;
+      ui.status.textContent=`${stamp(lo)} — ${stamp(hi)} · ${(b-a).toLocaleString('en-GB')} averaged periods · ${available.toLocaleString('en-GB')} complete trailing ranges · ${full?'whole-dataset scales':'visible-interval scales'} · ${ui.extent.value==='central'?'98% display':'full range'} · black X: ${topFlags.above+topFlags.below} mean points, ${bottomFlags.above+bottomFlags.below} range points${focus?' · gold: detail interval':''}`;
       ui.start.value=(lo/86400).toFixed(6);ui.duration.value=((hi-lo)/60).toFixed(3);
-      geometry={s,a,b,X};summary(s,a,b);
+      geometry={s,a,b,X,upper,lower};summary(s,a,b);
     }
     function setWindow(start,end,preserveFocus=false){
       const endOfData=series.dense.t[series.dense.t.length-1]+2;
@@ -135,18 +154,19 @@
     ui.all.onclick=()=>setWindow(0,series.dense.t[series.dense.t.length-1]+2);
     ui.earlier.onclick=()=>setWindow(lo-(hi-lo)/2,hi-(hi-lo)/2);
     ui.later.onclick=()=>setWindow(lo+(hi-lo)/2,hi+(hi-lo)/2);
-    ui.sampling.onchange=draw;ui.units.onchange=draw;ui.scale.onchange=draw;
+    ui.sampling.onchange=draw;ui.units.onchange=draw;ui.scale.onchange=draw;ui.extent.onchange=draw;
     function inspect(event){
       if(!geometry)return;
       const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left;
       if(x<L||x>width-R)return;
-      const t=lo+(x-L)/(width-L-R)*(hi-lo),{s,a,b}=geometry;
+      const t=lo+(x-L)/(width-L-R)*(hi-lo),{s,a,b,upper,lower}=geometry;
       let i=Math.max(a,Math.min(b-1,find(s.t,t)));
       if(i>a&&Math.abs(s.t[i-1]-t)<Math.abs(s.t[i]-t))i--;
       const tolerance=ui.sampling.value==='dense'?3:18;
       if(Math.abs(s.t[i]-t)>tolerance){ui.hover.textContent=stamp(t)+' · no eligible averaged period at this position';return;}
       const left=find(s.t,s.t[i]-120),count=i-left+1-(s.t[left]===s.t[i]-120?1:0);
-      ui.hover.textContent=`${stamp(s.t[i])} · support sequences ${s.seq[i]-14}–${s.seq[i]} · mean offset ${number(s.mean[i])} µs · trailing range ${number(s.range[i])} µs${Number.isFinite(s.range[i])?' · '+count+' points in the range window':''}`;
+      const outside=top(s,i)<upper[0]||top(s,i)>upper[1]||bottom(s,i)<lower[0]||bottom(s,i)>lower[1];
+      ui.hover.textContent=`${stamp(s.t[i])} · support sequences ${s.seq[i]-14}–${s.seq[i]} · mean offset ${number(s.mean[i])} µs · trailing range ${number(s.range[i])} µs${Number.isFinite(s.range[i])?' · '+count+' points in the range window':''}${outside?' · outside displayed y-axis range (actual values shown)':''}`;
     }
     canvas.onpointermove=inspect;canvas.onclick=inspect;
     let pending;

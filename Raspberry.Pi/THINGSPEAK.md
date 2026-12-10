@@ -32,20 +32,20 @@ omitted independently; they are never replaced by zero or an earlier upload.
 
 Fields 6 and 7 use `(tick mean + tock mean) / 2` from `display.motion.mean` in
 the same saved analysis result, sampled at publication time. These are the
-latest 300-swing means, not the latest individual passage or an hourly average.
+latest 300-period means, not the latest individual passage or an hourly average.
 Velocity is optical passage speed in mm/s; amplitude is the estimated harmonic
 semi-amplitude in degrees (centre to peak). Both use the dashboard's provisional
 3.79 mm effective optical path and 1242 mm pivot-to-beam distance. They are
 derived from the same optical captures and are not independent measurements.
 Six uploaded decimals preserve numerical detail without claiming that accuracy.
 
-Motion must be available, fresh and outside learning with all 300 swings.
+Motion must be available, fresh and outside learning with all 300 periods.
 An absent, stale or refilling motion estimate omits fields 6 and 7 while other
 eligible fields continue to publish. Each field also requires finite, positive
 values for both tick and tock; it never substitutes a single direction or zero.
 Motion publication does not depend on environmental sensors being enabled.
 
-The rate uses the target full period and the PPS-calibrated 300-swing mean
+The rate uses the target full period and the PPS-calibrated 300-period mean
 from the same saved analysis result used by the OLED and HTTP dashboard. Positive means gaining time; negative means losing time.
 Set the target period explicitly in the receiver configuration or dashboard:
 there is no automatic assumption of two seconds. A two-second target with a
@@ -57,42 +57,43 @@ are not measurement-accuracy claims. Rate is calculated from the unrounded perio
 estimate before either field is formatted. Changing chart rounding must not
 change the upload units or precision.
 
-The swing estimate is the arithmetic mean of completed swings in a fixed
-300-swing window. Each swing's four component durations are
+The period estimate is the arithmetic mean of completed periods in a fixed
+300-period window. Each period's four component durations are
 normalized using the unchanged PPS dual EWMA available when it is received. The
 same window supplies period, BPM and estimated gain/loss; the publisher performs
-no additional smoothing or rate calculation. It requires 300 fresh complete swings and skips provisional values during filling. Passing that
+no additional smoothing or rate calculation. It requires 300 fresh complete periods and skips provisional values during filling. Passing that
 state does not establish convergence or accuracy.
 
-A published point is a snapshot of the continuous 300-swing estimator,
+A published point is a snapshot of the continuous 300-period estimator,
 sampled approximately hourly. It is not an hourly average. There is no nominal
-clock-frequency fallback for the current swing estimate. Expired PPS calibration
-masks its values; following recovery, another 300 fresh complete swings
+clock-frequency fallback for the current period estimate. Expired PPS calibration
+masks its values; following recovery, another 300 fresh complete periods
 are needed before publication. Previously measured observations remain
 available to the provisional mean during refilling.
 
 For the current clock, use this channel description:
 
 > Synchronome pendulum with a nominal 2-second full period, swinging NE ↔ SW.
-> Period and gain/loss use a PPS-calibrated 300-swing mean. Snapshots uploaded
+> Period and gain/loss use a PPS-calibrated 300-period mean. Snapshots uploaded
 > approximately hourly. Estimated gain/loss is in seconds/day: positive means
 > gaining; negative means losing.
 
 Use this gain/loss chart title:
 
-> 300-swing mean estimated gain(+)/loss(-) (seconds/day)
+> 300-period mean estimated gain(+)/loss(-) (seconds/day)
 
 These are channel setup instructions, not an automatic change to a live channel.
 For another pendulum, change the clock description and configure its target full
 period; the mean estimator itself is independent of clock type. The optional
-individual-swing forecast is diagnostic only and never enters these fields.
+individual-period forecast is diagnostic only and never enters these fields.
 
 ThingSpeak assigns the entry timestamp on receipt. The chart axis is upload time
-for a fresh snapshot. Entry status includes bounded measurement context: `schema=4`,
-`estimator=mean`, `window_swings=300`, actual `window_seconds`, target, PPS and learning state, saved-result
+for a fresh snapshot. Entry status includes bounded measurement context: `schema=5`,
+`estimator=mean`, `window_periods=300`, actual `window_seconds`, target, PPS and learning state, saved-result
 age and Pi UTC quality. The observation timestamp describes the saved result;
-it does not advance merely because a page was opened. Schema 4 adds optional
-motion fields to the schema-3 300-swing mean contract. Earlier schema-1 entries retain their original EWMA
+it does not advance merely because a page was opened. Schema 5 names the period count `window_periods`.
+Schema 4 used `window_swings` for the same count and added optional
+motion fields to the schema-3 300-period mean contract. Earlier schema-1 entries retain their original EWMA
 half-life semantics; the change does not rewrite public history. The
 observation UTC timestamp is included only when fresh synchronized Pi UTC health
 is available. Unknown Pi UTC alone does not suppress a fresh PPS-corrected rate.
@@ -223,7 +224,7 @@ prevents overlapping invocations. The publisher has no serial or sensor access.
 
 Uploads require a recent snapshot from the current Linux boot, real serial
 acquisition, ready metadata, fresh capture, a valid target, a positive finite
-300-swing mean outside learning, a finite shared gain/loss value and positive
+300-period mean outside learning, a finite shared gain/loss value and positive
 finite BPM, and a fresh locked PPS timebase. Freshness is
 recomputed using monotonic time; cached “fresh” flags cannot keep a stopped
 producer eligible. Sensor freshness is checked independently. Recording may be
@@ -268,7 +269,7 @@ sudo systemctl daemon-reload
 sudo systemctl restart pendulum-thingspeak.timer
 ```
 
-Changing the timer does not change the fixed 300-swing estimator window.
+Changing the timer does not change the fixed 300-period estimator window.
 
 ## Live commissioning checklist
 
@@ -277,7 +278,7 @@ Before making the channel public:
 - Compare one real entry with its source snapshot and read back raw field values
   to verify six decimals, rate sign and period units. Check chart rounding
   separately. Allow for the status-only commissioning entry having no fields.
-- Confirm field labels, target period, 300-swing mean window, upload cadence,
+- Confirm field labels, target period, 300-period mean window, upload cadence,
   sensor placement and rate sign in the channel description. Include the clock's
   confirmed model/pendulum details and a project link.
 - Exercise network loss, stopped acquisition, stale or missing sensors and a Pi

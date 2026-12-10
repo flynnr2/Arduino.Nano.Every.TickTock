@@ -1,0 +1,39 @@
+Pendulum response: prepare and view on your computer
+
+1. Start from a verified complete copy of enriched recordings and archives.
+   Preserve the original bytes, capture identities, environment readings and
+   frozen reference cache. The normal dashboard date-range export does not
+   promise a complete analysis bundle. Obtain the complete verified backup,
+   including data/.response-history/captures.sqlite3, before preparing output.
+
+2. On your computer, with the repository and Pi dependencies installed:
+
+   python -m pendulum_pi.response_history prepare \
+     --data-root COPY/data --archive-root COPY/archive \
+     --cache-dir WORK/response \
+     --reference-cache COPY/data/.response-history/captures.sqlite3 \
+     --start 2001-02-03T12:00:00Z --end 2001-02-04T12:00:00Z \
+     --target-period 2.0 --output WORK/response.json
+
+   Replace the synthetic dates with your exact recording range. Use the original
+   frozen reference cache. If your station has a clean-period declaration, add
+   --station-reference FILE with a copy of it to label coverage in the result.
+   An explicit --new-reference starts a different scientific lineage and must
+   not silently substitute for missing frozen evidence. Work only on copies.
+
+3. From the repository on your computer, render a new self-contained viewer:
+
+   python scripts/render_prepared_response.py WORK/response.json \
+     --output WORK/response.html
+
+   Open WORK/response.html in your browser. It needs no network or server. The
+   viewer validates and displays the preserved results without refitting or
+   changing the JSON. Existing output files are not overwritten. Hover inspects
+   measurements; drag zooms both plots; reset returns to the prepared interval.
+
+4. Keep the JSON, HTML, complete source backup and frozen reference state on the
+   computer. No import to the Pi is needed. Its Cycle shape tab uses the existing
+   live median optical-motion profile, not this detailed historical response.
+
+An operator's clean-period declaration is context. Capture-validity, calibration
+and continuity checks still apply.

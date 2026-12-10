@@ -7,6 +7,9 @@ This directory is the entry point for maintained project documentation. Implemen
 ## Start Here
 
 - Complete system layout: [repository README](../README.md)
+- Nano firmware clone, compile, flash and first recording: [quick start](Nano_Every_Quick_Start.md)
+- Nano tool/library setup, IDE options, build variants and hardware companion: [full setup guide](Nano_Every_Setup.md)
+- A.9 PCB setup and first recording: [Quick Start Steps](Quick_Start_A9.md)
 - Minimal laptop serial capture: [Nano capture tool](../tools/README.md)
 - Development environments, builds and checks: [Development_and_Validation.md](Development_and_Validation.md)
 - Deprecated Uno receiver setup and documentation: [Uno.R4.Deprecated/README.md](../Uno.R4.Deprecated/README.md)
@@ -25,8 +28,10 @@ This directory is the entry point for maintained project documentation. Implemen
 - Acquisition responsibilities: [Acquisition_Guide.md](Acquisition_Guide.md)
 - Wire protocol and emitted records: [Protocol_Wire_Contract.md](Protocol_Wire_Contract.md)
 - Pendulum record semantics: [Pendulum_Data_Record_Guide.md](Pendulum_Data_Record_Guide.md)
-- Clock and swing analysis, phase charts and validation: [Clock_Swing_Analysis.md](Clock_Swing_Analysis.md)
+- Clock and pendulum analysis, phase charts and validation: [Clock_Swing_Analysis.md](Clock_Swing_Analysis.md)
 - Firmware architecture: [Implementation_Overview.md](Implementation_Overview.md)
+- Firmware settings and reference update checklist: [Firmware_Updates.md](Firmware_Updates.md)
+- Board-arrival firmware validation: [ordered bench checklist](Firmware_Updates.md#board-acceptance-on-arrival)
 - Host parser behavior: [Host_Parser_State_Machine.md](Host_Parser_State_Machine.md)
 - Command interface: [Command_Interface_Contract.md](Command_Interface_Contract.md)
 - Compile-time configuration: [Config_Defines_Guide.md](Config_Defines_Guide.md)
@@ -35,26 +40,27 @@ This directory is the entry point for maintained project documentation. Implemen
 
 ## Canonical Owners
 
-| Topic                                                               | Owner                                                                                                                      | Status                     |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| Pi recordings, summaries, manifests and receiver recovery           | [Raspberry.Pi/DATA_FORMAT.md](../Raspberry.Pi/DATA_FORMAT.md)                                                              | Canonical                  |
-| Pi rotation, archive, retention and export policy                   | [Raspberry.Pi/STORAGE.md](../Raspberry.Pi/STORAGE.md)                                                                      | Canonical                  |
-| Pi settings, defaults, validation and reload                        | [Raspberry.Pi/CONFIGURATION.md](../Raspberry.Pi/CONFIGURATION.md)                                                          | Reference                  |
-| Pi HTTP requests, responses and access                              | [Raspberry.Pi/HTTP_API.md](../Raspberry.Pi/HTTP_API.md)                                                                    | Reference                  |
-| Pi dashboard estimates and live views                               | [Raspberry.Pi/OBSERVATORY.md](../Raspberry.Pi/OBSERVATORY.md)                                                              | Operating guide            |
-| Pi UTC/GPS monitoring and OS commissioning                          | [Raspberry.Pi/TIMEKEEPING.md](../Raspberry.Pi/TIMEKEEPING.md)                                                              | Operating guide            |
-| Pi installation, service management and receiver wiring             | [Raspberry.Pi/INSTALL.md](../Raspberry.Pi/INSTALL.md), [Raspberry.Pi/WIRING.md](../Raspberry.Pi/WIRING.md)                 | Operating guide            |
-| Serial wire records, tags, schema versions, CFG keys                | [Protocol_Wire_Contract.md](Protocol_Wire_Contract.md)                                                                     | Normative                  |
-| Pendulum row interpretation and common pitfalls                     | [Pendulum_Data_Record_Guide.md](Pendulum_Data_Record_Guide.md)                                                             | Normative                  |
-| Python clock and swing suite, outputs, phase mapping and validation | [Clock_Swing_Analysis.md](Clock_Swing_Analysis.md)                                                                         | Canonical                  |
-| High-level firmware module architecture                             | [Implementation_Overview.md](Implementation_Overview.md)                                                                   | Informational              |
-| Common readiness and consumer-specific parser policies              | [Host_Parser_State_Machine.md](Host_Parser_State_Machine.md)                                                               | Implemented host contracts |
-| Runtime command grammar and acknowledgements                        | [Command_Interface_Contract.md](Command_Interface_Contract.md)                                                             | Normative                  |
-| Build-time defines and defaults                                     | [Config_Defines_Guide.md](Config_Defines_Guide.md)                                                                         | Normative                  |
-| Capture timer, EVSYS, PPS discipliner details                       | [Capture_Timebase_Architecture.md](Capture_Timebase_Architecture.md), [PPS_Discipliner_Guide.md](PPS_Discipliner_Guide.md) | Informational              |
-| Memory/telemetry design decision                                    | [Memory_and_Telemetry_Budget.md](Memory_and_Telemetry_Budget.md)                                                           | Accepted ADR               |
-| Development setup, test entry points and build prerequisites        | [Development_and_Validation.md](Development_and_Validation.md)                                                             | Operating guide            |
-| Historical material and prompt-removal note                         | [Historical/](Historical/)                                                                                                 | Historical, non-normative  |
+| Topic                                                                  | Owner                                                                                                                      | Status                     |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| Pi recordings, summaries, manifests and receiver recovery              | [Raspberry.Pi/DATA_FORMAT.md](../Raspberry.Pi/DATA_FORMAT.md)                                                              | Canonical                  |
+| Pi rotation, archive, retention and export policy                      | [Raspberry.Pi/STORAGE.md](../Raspberry.Pi/STORAGE.md)                                                                      | Canonical                  |
+| Pi settings, defaults, validation and reload                           | [Raspberry.Pi/CONFIGURATION.md](../Raspberry.Pi/CONFIGURATION.md)                                                          | Reference                  |
+| Pi HTTP requests, responses and access                                 | [Raspberry.Pi/HTTP_API.md](../Raspberry.Pi/HTTP_API.md)                                                                    | Reference                  |
+| Pi dashboard estimates and live views                                  | [Raspberry.Pi/OBSERVATORY.md](../Raspberry.Pi/OBSERVATORY.md)                                                              | Operating guide            |
+| Pi UTC/GPS monitoring and OS commissioning                             | [Raspberry.Pi/TIMEKEEPING.md](../Raspberry.Pi/TIMEKEEPING.md)                                                              | Operating guide            |
+| Pi installation, service management and receiver wiring                | [Raspberry.Pi/INSTALL.md](../Raspberry.Pi/INSTALL.md), [Raspberry.Pi/WIRING.md](../Raspberry.Pi/WIRING.md)                 | Operating guide            |
+| Serial wire records, tags, schema versions, CFG keys                   | [Protocol_Wire_Contract.md](Protocol_Wire_Contract.md)                                                                     | Normative                  |
+| Pendulum row interpretation and common pitfalls                        | [Pendulum_Data_Record_Guide.md](Pendulum_Data_Record_Guide.md)                                                             | Normative                  |
+| Python clock and pendulum suite, outputs, phase mapping and validation | [Clock_Swing_Analysis.md](Clock_Swing_Analysis.md)                                                                         | Canonical                  |
+| High-level firmware module architecture                                | [Implementation_Overview.md](Implementation_Overview.md)                                                                   | Informational              |
+| Common readiness and consumer-specific parser policies                 | [Host_Parser_State_Machine.md](Host_Parser_State_Machine.md)                                                               | Implemented host contracts |
+| Runtime command grammar and acknowledgements                           | [Command_Interface_Contract.md](Command_Interface_Contract.md)                                                             | Normative                  |
+| Build-time defines and defaults                                        | [Config_Defines_Guide.md](Config_Defines_Guide.md)                                                                         | Normative                  |
+| Capture timer, EVSYS, PPS discipliner details                          | [Capture_Timebase_Architecture.md](Capture_Timebase_Architecture.md), [PPS_Discipliner_Guide.md](PPS_Discipliner_Guide.md) | Informational              |
+| Memory/telemetry design decision                                       | [Memory_and_Telemetry_Budget.md](Memory_and_Telemetry_Budget.md)                                                           | Accepted ADR               |
+| Development setup, test entry points and build prerequisites           | [Development_and_Validation.md](Development_and_Validation.md)                                                             | Operating guide            |
+| Nano firmware installation and hardware-guide handoff                  | [Nano_Every_Quick_Start.md](Nano_Every_Quick_Start.md), [Nano_Every_Setup.md](Nano_Every_Setup.md)                         | Startup guides             |
+| Historical material and prompt-removal note                            | [Historical/](Historical/)                                                                                                 | Historical, non-normative  |
 
 ## Navigation Rules
 

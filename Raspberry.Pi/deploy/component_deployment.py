@@ -1,0 +1,338 @@
+"""Read-only deployment impact and verified active release discovery.
+
+Validation consumers and runtime ownership share scripts/components.py. Runtime
+impact does not expand validation dependencies or grant new activation rights.
+The established activators remain responsible for their compatibility contracts,
+backup gates, service lifecycle and rollback.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import sys
+
+sys.dont_write_bytecode = True
+_spec = importlib.util.spec_from_file_location(
+    '_pendulum_deployment_components', Path(__file__).resolve().parents[2] / 'scripts/components.py')
+_registry = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_registry)
+COMPONENTS = _registry.COMPONENTS
+SERVICE_NAMES = _registry.SERVICE_NAMES
+DEPLOYMENT_ROUTES = _registry.DEPLOYMENT_ROUTES
+source_owners = _registry.source_owners
+ID = re.compile(r'[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z-[0-9]+')
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def dispatch_legacy(route, release_id, revision, *, check_only=False):
+    """Keep existing CLI spellings, with the same component recovery enforcement."""
+    if route not in {'web', 'analysis-web'}:
+        raise ValueError('Unsupported legacy selective deployment route')
+    path = Path(__file__).with_name('deploy-components.py')
+    spec = importlib.util.spec_from_file_location('_component_deployment_cli', path)
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    cli.main(['--release', release_id, '--revision', revision, '--route', route,
+              '--check' if check_only else '--activate'])
+
+
+def regular(entry):
+    return (isinstance(entry, dict) and set(entry) == {'sha256', 'size'}
+            and isinstance(entry['sha256'], str) and re.fullmatch(r'[a-f0-9]{64}', entry['sha256'])
+            and type(entry['size']) is int and entry['size'] >= 0)
+
+
+def source_path(name):
+    """Map release staging paths, including generated build copies, to ownership."""
+    for prefix, canonical in (('pi/build/lib/', 'pi/'), ('runtime/build/lib/', 'runtime/')):
+        if name.startswith(prefix):
+            name = canonical + name[len(prefix):]
+            break
+    if name.startswith('pi/pendulum_pi/'):
+        return 'Raspberry.Pi/' + name[3:]
+    if name.startswith(('runtime/pendulum_analysis/', 'pi/pendulum_analysis/')):
+        return name.split('/', 1)[1]
+    if name == 'pi/pyproject.toml':
+        return 'Raspberry.Pi/pyproject.toml'
+    return None
+
+
+def _constraints(manifest):
+    entry = manifest['deployment'].get('baseline-constraints.txt')
+    return bool(regular(entry) and manifest['source'].get('deployment/baseline-constraints.txt') == entry)
+
+
+def compatible_build_platform(left, right):
+    """Ignore only a Linux kernel patch in otherwise identical build metadata.
+
+    platform.platform() records the running build host's kernel, not the Python
+    ABI. Keep the kernel family, distribution suffix, machine and libc exact;
+    interpreter and installed runtime inventories are checked independently.
+    Unknown platform formats retain the original exact-match requirement.
+    """
+    if left == right:
+        return True
+    if not isinstance(left, str) or not isinstance(right, str):
+        return False
+    pattern = r'Linux-(\d+)\.(\d+)\.\d+([A-Za-z0-9.+_-]*)-(armv7l|aarch64)-with-glibc(\d+\.\d+)'
+    first, second = re.fullmatch(pattern, left), re.fullmatch(pattern, right)
+    return bool(first and second and first.groups() == second.groups())
+
+
+def generated_dependency_policy(manifest):
+    """Recognize exactly the optional install.sh dependency-build receipt.
+
+    Its bytes are reproducible from the recorded constraint digest. Checking
+    their hash and size validates the complete fixed schema without trusting an
+    arbitrary paired JSON file. This grants no dependency/runtime exception.
+    """
+    entry = manifest['deployment'].get('dependency-policy.json')
+    staged = manifest['source'].get('deployment/dependency-policy.json')
+    if ('dependency-policy.json' not in manifest['deployment'] and
+            'deployment/dependency-policy.json' not in manifest['source']):
+        return True
+    if not _constraints(manifest) or not regular(entry) or staged != entry:
+        return False
+    policy = {'schema': 'pendulum-dependency-policy.v1',
+              'policy': 'upgrade-compatible', 'opt_in': '--upgrade-dependencies',
+              'baseline_constraints_applied': False,
+              'baseline_constraints': 'baseline-constraints.txt',
+              'baseline_constraints_sha256': manifest['deployment']['baseline-constraints.txt']['sha256'],
+              'compatibility_source': 'pi/pyproject.toml'}
+    raw = (json.dumps(policy, indent=2, sort_keys=True) + '\n').encode()
+    return entry == {'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw)}
+
+
+def _changes(baseline, candidate):
+    """Return owned source changes and reasons requiring the full installer."""
+    paths, blockers = set(), set()
+    for key in ('python', 'dependencies'):
+        if baseline[key] != candidate[key]:
+            blockers.add(f'{key} changed')
+    if not compatible_build_platform(baseline['platform'], candidate['platform']):
+        blockers.add('platform changed')
+    if not all(generated_dependency_policy(manifest) for manifest in (baseline, candidate)):
+        blockers.add('Invalid generated dependency policy inventory')
+    for section in ('source', 'environment', 'deployment'):
+        left, right = baseline[section], candidate[section]
+        for name in left.keys() | right.keys():
+            if left.get(name) == right.get(name):
+                continue
+            if (section, name) in {('source', 'deployment/dependency-policy.json'),
+                                   ('deployment', 'dependency-policy.json')}:
+                if generated_dependency_policy(baseline) and generated_dependency_policy(candidate):
+                    continue
+            if (section, name) in {('source', 'deployment/baseline-constraints.txt'),
+                                   ('deployment', 'baseline-constraints.txt')}:
+                if _constraints(baseline) and _constraints(candidate):
+                    continue
+            if section == 'source':
+                if name == 'pi/pendulum_pi.egg-info/SOURCES.txt' and all(
+                    regular(manifest['source'].get(name)) for manifest in (baseline, candidate)
+                ):
+                    continue
+                canonical = source_path(name)
+                generated = name.startswith(('pi/build/lib/', 'runtime/build/lib/'))
+                if generated:
+                    prefix = 'pi/build/lib/' if name.startswith('pi/') else 'runtime/build/lib/'
+                    staged = ('pi/' if name.startswith('pi/') else 'runtime/') + name[len(prefix):]
+                    if any(manifest['source'].get(name) is not None and (
+                        not regular(manifest['source'][name]) or
+                        manifest['source'][name] != manifest['source'].get(staged)
+                    ) for manifest in (baseline, candidate)):
+                        blockers.add(f'Generated source does not match canonical source: {name}')
+            elif section == 'environment':
+                if '/site-packages/' not in name:
+                    if re.fullmatch(r'bin/python(?:\d+(?:\.\d+)?)?', name):
+                        blockers.add(f'Interpreter changed: {name}')
+                    continue  # Environment relocation/build launchers, as in existing activators.
+                relative = name.split('/site-packages/', 1)[1]
+                if '.dist-info/' in relative and relative.rsplit('/', 1)[1] in {'RECORD', 'direct_url.json'}:
+                    continue
+                canonical = source_path('pi/' + relative)
+            else:
+                canonical = None
+            if canonical is None:
+                blockers.add(f'Unclassified {section} input changed: {name}')
+            elif any(entry is not None and not regular(entry) for entry in (left.get(name), right.get(name))):
+                blockers.add(f'Changed runtime source must be a regular file: {name}')
+            else:
+                paths.add(canonical)
+    return paths, blockers
+
+
+def validate_manifest(manifest):
+    if (not isinstance(manifest, dict) or manifest.get('schema') != 1 or
+            not re.fullmatch(r'[a-f0-9]{40}', str(manifest.get('source_revision', '')))):
+        raise ValueError('Expected a versioned release manifest with a committed source revision')
+    for field in ('source', 'environment', 'deployment'):
+        if not isinstance(manifest.get(field), dict):
+            raise ValueError(f'Missing release inventory: {field}')
+        for name in manifest[field]:
+            path = PurePosixPath(name)
+            if path.is_absolute() or '..' in path.parts or path.as_posix() != name:
+                raise ValueError(f'Invalid release inventory path: {name}')
+    if not isinstance(manifest.get('dependencies'), list) or any(
+        not isinstance(manifest.get(field), str) for field in ('python', 'platform')
+    ):
+        raise ValueError('Missing interpreter/platform/dependency inventory')
+
+
+def plan_deployment(baseline, candidate, active=None):
+    """Plan from actual per-service inventories, never a checkout-only Git diff.
+
+    This pure function does not certify installed file bytes or runtime readiness.
+    Active manifests must be verified against receipts before executing its plan.
+    """
+    active = active or {}
+    if set(active) - set(SERVICE_NAMES):
+        raise ValueError('Unknown active service manifest')
+    for manifest in (baseline, candidate, *active.values()):
+        validate_manifest(manifest)
+    affected, components, routes, reasons, blockers = set(), set(), set(), [], set()
+    for service in SERVICE_NAMES:
+        current = active.get(service, baseline)
+        paths, failures = _changes(current, candidate)
+        blockers.update(f'{service}: {failure}' for failure in failures)
+        for path in sorted(paths):
+            owners = source_owners(path)
+            if not owners:
+                blockers.add(f'Unclassified packaged source: {path}')
+            for owner in owners:
+                deployment = COMPONENTS[owner].get('deployment')
+                if deployment is None:
+                    blockers.add(f'No deployment contract declared for {owner}')
+                    continue
+                if (deployment['route'] not in DEPLOYMENT_ROUTES or
+                        set(deployment['services']) - set(SERVICE_NAMES)):
+                    raise ValueError(f'Invalid deployment contract for {owner}')
+                if not deployment['services']:
+                    blockers.add(f'Packaged runtime source has no deployment contract: {path}')
+                    continue
+                if service not in deployment['services']:
+                    continue
+                affected.add(service)
+                components.add(owner)
+                routes.add(deployment['route'])
+                reasons.append(dict(service=service, path=path, component=owner,
+                                    current_revision=current['source_revision']))
+    if blockers or 'full' in routes:
+        route = 'full'
+    elif not affected:
+        route = 'none'
+    elif routes <= {'web'} and affected <= {'web'}:
+        route = 'web'
+    elif routes <= {'web', 'analysis-web'} and affected <= {'analyze', 'web'}:
+        route = 'analysis-web'
+    else:
+        route = 'full'
+        blockers.add('The affected services have no approved selective activation contract')
+    if 'full' in routes:
+        blockers.add('Affected components require the existing full installer')
+    policy = DEPLOYMENT_ROUTES[route]
+    result = dict(
+        schema=1, route=route, candidate_revision=candidate['source_revision'],
+        producer_revision=baseline['source_revision'],
+        service_revisions={service: active.get(service, baseline)['source_revision'] for service in SERVICE_NAMES},
+        components=[name for name in COMPONENTS if name in components],
+        affected_services=[service for service in SERVICE_NAMES if service in affected],
+        restart_services=list(policy['restarts']),
+        protected_services=[service for service in SERVICE_NAMES if service not in policy['restarts']],
+        optional_services=['thingspeak'], capture_interruption='acquire' in policy['restarts'],
+        backup_policy=_registry.backup_requirements(components, route=route)['policy'],
+        backup_requirements=_registry.backup_requirements(components, route=route),
+        reasons=reasons, full_reasons=sorted(blockers),
+        contract_status='not_checked',
+        inventory_fingerprints={
+            'producer': fingerprint(baseline), 'candidate': fingerprint(candidate),
+            **{service: fingerprint(manifest) for service, manifest in active.items()}},
+    )
+    result['plan_id'] = fingerprint(result)
+    return result
+
+
+def release_path(root, name):
+    if not isinstance(name, str) or not ID.fullmatch(name):
+        raise ValueError('Invalid versioned release ID')
+    path = root / 'releases' / name
+    if root.is_symlink() or (root / 'releases').is_symlink() or path.is_symlink():
+        raise ValueError('Refusing symlink at managed release directory')
+    return path
+
+
+def override_text(release, service, config):
+    if service == 'web':
+        comment, action = 'activate-web.py', 'web'
+    elif service == 'analyze':
+        comment, action = 'activate-logbook.py', 'analyze'
+    else:
+        raise ValueError('No established release override contract for service: ' + service)
+    return (f'# Managed by {comment}; full activation removes this override.\n'
+            '[Service]\nExecStart=\n'
+            f'ExecStart={release}/venv/bin/python -I -m pendulum_pi {action} --config {config}\n')
+
+
+def service_release(service, baseline_release, baseline, *, root, config, units, verify):
+    """Resolve only supported, complete and internally consistent overrides."""
+    label = 'analysis' if service == 'analyze' else service
+    if service not in {'web', 'analyze'}:
+        raise ValueError('Unsupported service override')
+    drop = '90-pendulum-' + ('analysis' if service == 'analyze' else 'web') + '-release.conf'
+    directory = units / f'pendulum-{service}.service.d'
+    override = directory / drop
+    receipt = root / f'{label}-activation.json'
+    pointer = root / f'{label}-installed-manifest.json'
+    if directory.is_symlink() or override.is_symlink() or receipt.is_symlink():
+        raise ValueError(f'Unexpected symlink in {service} activation metadata')
+    if directory.exists() and any(path != override for path in directory.iterdir()):
+        raise ValueError(f'Unmanaged {service} service overrides must be reviewed first')
+    present = [path.exists() or path.is_symlink() for path in (override, receipt, pointer)]
+    if not any(present):
+        return baseline_release, baseline, None
+    if not all(present) or not pointer.is_symlink():
+        raise ValueError(f'Incomplete previous {service} activation provenance')
+    prior = json.loads(receipt.read_text())
+    if not isinstance(prior, dict):
+        raise ValueError(f'Invalid {service} activation receipt')
+    revision = prior.get(f'{label}_revision')
+    if not isinstance(revision, str) or not re.fullmatch(r'[a-f0-9]{40}', revision):
+        raise ValueError(f'Missing or invalid {service} activation revision')
+    release = release_path(root, prior.get('release_id'))
+    if (os.readlink(pointer) != str(release / 'manifest.json') or
+            override.read_bytes() != override_text(release, service, config).encode() or
+            prior.get('producer_revision') != baseline['source_revision'] or
+            prior.get('manifest_sha256') != hashlib.sha256((release / 'manifest.json').read_bytes()).hexdigest()):
+        raise ValueError(f'Previous {service} activation provenance does not match its override')
+    manifest = verify(release, revision)
+    if manifest.get('source_revision') != revision:
+        raise ValueError(f'Verified {service} release differs from its activation revision')
+    return release, manifest, str(override)
+
+
+def installed_state(*, root, config, units, verify):
+    """Read verified producer and active service releases without creating paths."""
+    pointer = root / 'installed-manifest.json'
+    baseline_path = pointer.resolve(strict=True)
+    baseline_release = release_path(root, baseline_path.parent.name)
+    if baseline_path != baseline_release / 'manifest.json':
+        raise ValueError('Installed manifest must identify a versioned producer release')
+    if (root / 'venv').resolve(strict=True) != baseline_release / 'venv':
+        raise ValueError('Shared producer environment differs from installed manifest')
+    unknown = [path.name for path in root.glob('*-activation.json')
+               if path.name not in {'web-activation.json', 'analysis-activation.json'}]
+    if unknown:
+        raise ValueError('Unrecognised active service provenance: ' + ', '.join(sorted(unknown)))
+    baseline = verify(baseline_release)
+    active, releases = {}, {}
+    for service in ('web', 'analyze'):
+        release, manifest, _ = service_release(
+            service, baseline_release, baseline, root=root, config=config, units=units, verify=verify)
+        active[service], releases[service] = manifest, release
+    return dict(producer_release=baseline_release, producer=baseline, active=active, releases=releases)

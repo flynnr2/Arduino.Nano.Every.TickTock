@@ -145,13 +145,14 @@ def test_swing_components_and_half_parity_after_deletion():
     seq=np.array([i for i in range(100) if i not in (4,5,35)])
     d=swings_frame(seq)
     s=analyze_swings(d,c,Settings())
-    assert s.summary["raw_eligible"]==len(seq)
+    assert s.frame.exit_raw_valid.all()
+    assert s.summary["raw_eligible"]==len(seq)-3  # start and two missing predecessor blocks
     t=s.tables["swing_phase"]
     raw=t[(t.basis=="raw")&(t.bin_count==30)&(t.metric=="open")]
     for p in range(15):
         assert raw.loc[raw.phase==2*p,"mean"].iloc[0]==pytest.approx((15000000+p*10)/16000000)
         assert raw.loc[raw.phase==2*p+1,"mean"].iloc[0]==pytest.approx(16100000/16000000)
-    assert raw["count"].sum()==2*len(seq)
+    assert raw["count"].sum()==2*s.summary["raw_eligible"]
     assert not np.array_equal(s.frame.phase15.to_numpy(),np.arange(len(seq))%15)
     assert s.summary["event_counts"]["edge_chain_mismatch"]==0
 
@@ -188,7 +189,9 @@ def test_swing_drop_change_not_all_later_rows():
     d.loc[40:,"drop_swing"]=1
     s=analyze_swings(d,c,Settings())
     assert not s.frame.raw_valid.iloc[40]
-    assert s.frame.raw_valid.iloc[41:].all()
+    assert not s.frame.raw_valid.iloc[41]  # previous boundary block was excluded
+    assert s.frame.raw_valid.iloc[42:].all()
+    assert s.frame.exit_raw_valid.iloc[41:].all()
 
 
 def test_abnormal_terminal_swing_does_not_disable_earlier_calibration():
@@ -198,7 +201,8 @@ def test_abnormal_terminal_swing_does_not_disable_earlier_calibration():
         d.loc[99,f"edge{i}_tcb0"]=(d.loc[99,f"edge{i}_tcb0"]+i*8000000)%U32
     s=analyze_swings(d,c,Settings())
     assert not s.frame.raw_valid.iloc[-1]
-    assert s.frame.calibrated_valid.iloc[:-1].all()
+    assert s.frame.calibrated_valid.iloc[1:-1].all()
+    assert s.frame.exit_calibrated_valid.iloc[:-1].all()
     assert s.summary["epochs"]==1
 
 
@@ -209,11 +213,12 @@ def test_synchronome_rejects_sensor_obstruction_despite_plausible_full_period():
     # A much longer blocked component exposes the distorted optical measurement.
     d.loc[40:43,"edge1_tcb0"]=(d.loc[40:43,"edge2_tcb0"]-8000000)%U32
     s=analyze_swings(d,c,Settings())
-    assert s.frame.full_s.iloc[40:44].between(1.99,2.01).all()
+    assert s.frame.exit_full_s.iloc[40:44].between(1.99,2.01).all()
     assert s.frame.optical_clearance_suspect.iloc[40:44].all()
     assert not s.frame.raw_valid.iloc[40:44].any()
     assert not s.frame.calibrated_valid.iloc[40:44].any()
-    assert s.frame.raw_valid.iloc[44:].all()
+    assert not s.frame.raw_valid.iloc[44]
+    assert s.frame.raw_valid.iloc[45:].all()
     assert s.tables["swing_sensor_runs"].iloc[0].records==4
     generic=analyze_swings(d,c,Settings(profile="generic"))
     assert generic.frame.raw_valid.iloc[40:44].all()
@@ -227,7 +232,9 @@ def test_sequence_reset_rejects_ambiguous_whole_wrap_alignment():
     assert s.summary["epochs"]==2
     assert not s.frame.calibrated_valid.iloc[:50].any()
     assert s.frame.calibration_alignment_reason.iloc[:50].eq("ambiguous_hardware_overlap").all()
-    assert s.frame.calibrated_valid.iloc[50:].all()
+    assert not s.frame.calibrated_valid.iloc[50]
+    assert s.frame.calibrated_valid.iloc[51:].all()
+    assert s.frame.exit_calibrated_valid.iloc[50:].all()
 
 
 def test_jitter_measures_within_bin_spread_not_phase_offsets():
@@ -291,7 +298,7 @@ def test_report_smoke(tmp_path):
     result=run(tmp_path,tmp_path/"result",Settings(diagnostics=True),progress=lambda _:None)
     assert result["complete"] and result["swings"] is None
     report=(tmp_path/"result"/"report.html").read_text()
-    assert "Clock and swing analysis" in report
+    assert "PPS capture analysis" in report
     assert "Environmental fit methods" in report
     markdown=(tmp_path/"result"/"report.md").read_text()
     for title in ("PPS data quality", "GPS status counts", "GPS lock and holdover",
@@ -361,8 +368,8 @@ def test_swing_summary_report_preserves_existing_sections(tmp_path,monkeypatch):
         text=(tmp_path/name).read_text()
         for label in ("Clock result","Environmental fit methods","Mechanical phase",
                       "Mechanical phase, validity and methods","Existing clock chart","Existing swing chart","Data exports",
-                      "Swing summary tables","Raw swing characteristics","PPS-calibrated swing characteristics",
-                      "Full swing","Half A","Half B","Edge 0→1 (open)","Edge 1→2 (blocked)","Edge 2→3 (open)","Edge 3→4 (blocked)",
+                      "Pendulum timing summary tables","Raw pendulum timing characteristics","PPS-calibrated pendulum timing characteristics",
+                      "Period","Tick swing","Tock swing","Edge 0→1 (open)","Edge 1→2 (blocked)","Edge 2→3 (open)","Edge 3→4 (blocked)",
                       "Std dev (µs)","Robust spread (µs)","P05 (ms)","P95 (ms)"):
             assert label in text
     pd.testing.assert_frame_equal(s.tables["swing_component_summary"],before)
@@ -370,7 +377,7 @@ def test_swing_summary_report_preserves_existing_sections(tmp_path,monkeypatch):
     assert len(saved)==14
     assert saved.loc[0,"p05"]==pytest.approx(before.loc[0,"p05"])
     for name in {**c.tables,**s.tables}:
-        suffix = ".csv.gz" if name == "swing_motion_observations" else ".csv"
+        suffix = ".csv.gz" if name in {"swing_motion_observations", "swing_motion_pairs"} else ".csv"
         assert (tmp_path/"csv"/(name+suffix)).exists()
 
 
@@ -386,3 +393,16 @@ def test_sparse_swing_phase_plot_preserves_missing_bins(tmp_path, jitter):
     assert output.stat().st_size>0
     assert table["std"].isna().all()
     assert table["mean"].isna().sum()==14
+
+
+def test_pps_drop_excludes_calibration_without_excluding_raw_swing():
+    cfg = Settings(timing_reference="exit")
+    pps = clock_frame()
+    pps.loc[50:, "drop_pps"] = 1
+    clock = analyze_clock(pps, cfg)
+    swings = swings_frame(range(5, 75)).drop(columns="drop_pps")
+    result = analyze_swings(swings, clock, cfg).frame
+    crossing = result.loc[result.seq.eq(24)].iloc[0]
+    assert crossing.raw_valid
+    assert not crossing.calibrated_valid
+    assert result.loc[result.seq.eq(25), "calibrated_valid"].item()

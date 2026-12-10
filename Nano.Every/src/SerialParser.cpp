@@ -13,17 +13,22 @@
 #include "PendulumCore.h"
 #include "TunableCommands.h"
 #include "SerialHelp.h"
+#include "TimingReference.h"
+#include "PlatformTime.h"
 
 constexpr size_t CMD_BUFFER_SIZE = 64;      // serial command buffer length
 // Buffer for accumulating one incoming command line.
 static char cmdBuf[CMD_BUFFER_SIZE];
 static uint8_t cmdIdx = 0;
+#if ENABLE_BUFFER_DIAGNOSTICS
+static uint8_t commandPeak;
+static uint16_t formatPeak;
+#endif
 static bool cmdOverflowed = false;
 // Central non-ISR formatting scratch buffer ownership:
 // - SerialParser main loop formatter: owner id 1 (SerialParser)
 // - Boot/status telemetry formatter: owner id 2 (StatusTelemetry)
 // - PendulumCore telemetry formatter: owner id 3 (PendulumCore)
-// - Memory telemetry formatter: owner id 4 (MemoryTelemetry)
 // These contexts run on the main loop and may interleave, so ownership is
 // arbitrated with tryAcquireFormatBuffer()/releaseFormatBuffer().
 static char sharedFormatBuf[CSV_LINE_MAX];
@@ -39,58 +44,52 @@ static volatile uint32_t s_partialWriteFenced = 0;
 
 namespace {
 
-bool appendChar(char* out, size_t outLen, size_t& pos, char c) {
-  if (!out || outLen == 0 || pos + 1 >= outLen) return false;
-  out[pos++] = c;
-  out[pos] = '\0';
-  return true;
-}
-
-bool appendCStr(char* out, size_t outLen, size_t& pos, const char* s) {
-  if (!out || !s || outLen == 0) return false;
-  while (*s) {
-    if (pos + 1 >= outLen) return false;
-    out[pos++] = *s++;
-  }
-  out[pos] = '\0';
-  return true;
-}
-
-bool appendLit(char* out, size_t outLen, size_t& pos, const char* s) {
-  return appendCStr(out, outLen, pos, s);
-}
-
-bool u32ToDec(char* out, size_t outLen, uint32_t v) {
-  if (!out || outLen < 2U) return false;
-
+bool appendCommaU32(char* out, size_t outLen, size_t& pos, uint32_t value) {
+  if (!out || pos >= outLen) return false;
   // CSV integer fields fit in 32 bits; avoid costly AVR 64-bit division.
-  char rev[11];  // max uint32_t: 10 digits + NUL
-  size_t n = 0;
+  char digits[10];
+  char* const end = digits + sizeof(digits);
+  char* start = end;
   do {
-    rev[n++] = static_cast<char>('0' + (v % 10UL));
-    v /= 10UL;
-  } while (v != 0U && n < sizeof(rev));
+    *--start = static_cast<char>('0' + value % 10U);
+    value /= 10U;
+  } while (value != 0U);
+  const size_t n = end - start;
+  if (outLen - pos <= n + 1U) return false;
 
-  if (n + 1U > outLen) return false;
-  for (size_t i = 0; i < n; ++i) {
-    out[i] = rev[n - 1U - i];
-  }
-  out[n] = '\0';
+  out[pos++] = ',';
+  memcpy(out + pos, start, n);
+  pos += n;
+  out[pos] = '\0';
   return true;
 }
 
-bool appendU32(char* out, size_t outLen, size_t& pos, uint32_t v) {
-  char numBuf[11];
-  if (!u32ToDec(numBuf, sizeof(numBuf), v)) return false;
-  return appendCStr(out, outLen, pos, numBuf);
+bool finishCanonicalSample(char* line, size_t pos) {
+  if (pos + 1U >= CSV_LINE_MAX) return false;
+  line[pos++] = '\n';
+  line[pos] = '\0';
+  return queueCSVLine(line, static_cast<int>(pos));
 }
 
-bool appendU16(char* out, size_t outLen, size_t& pos, uint16_t v) {
-  return appendU32(out, outLen, pos, static_cast<uint32_t>(v));
-}
+template <size_t TagSize, size_t IdSize, size_t FieldSize>
+void printSchemaDeclaration(char* line, const char (&tag)[TagSize],
+                            const char (&id)[IdSize], const char (&fields)[FieldSize]) {
+  constexpr size_t tagPos = sizeof(TAG_SCH);
+  constexpr size_t idPos = tagPos + TagSize;
+  constexpr size_t fieldsPos = idPos + IdSize;
+  constexpr size_t len = fieldsPos + FieldSize;
+  static_assert(len < CSV_LINE_MAX, "SCH declaration must fit the format buffer");
 
-bool appendComma(char* out, size_t outLen, size_t& pos) {
-  return appendChar(out, outLen, pos, ',');
+  memcpy(line, TAG_SCH, tagPos - 1U);
+  line[tagPos - 1U] = ',';
+  memcpy(line + tagPos, tag, TagSize - 1U);
+  line[idPos - 1U] = ',';
+  memcpy(line + idPos, id, IdSize - 1U);
+  line[fieldsPos - 1U] = ',';
+  copyFlashToRam(line + fieldsPos, fields, FieldSize - 1U);
+  line[len - 1U] = '\n';
+  line[len] = '\0';
+  queueCSVLine(line, static_cast<int>(len), EmissionReliability::Required);
 }
 
 constexpr uint32_t TX_TAIL_BUDGET_US_BEST_EFFORT = 250U;
@@ -113,46 +112,53 @@ inline uint32_t txFenceBudgetUs(EmissionReliability reliability) {
 size_t boundedTailWrite(const uint8_t* buf, size_t len, EmissionReliability reliability) {
   if (!buf || len == 0U) return 0U;
 
-  size_t written = DATA_SERIAL.write(buf, len);
-  if (written >= len) return len;
-
-  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { s_partialWrites++; }
-
-  const uint32_t startUs = micros();
+  size_t written = 0U;
+  bool shortWrite = false;
+  // Use the capture clock: core micros() freezes when TCB3 is disabled.
+  uint32_t progressUs = platformMicros();
   const uint32_t budgetUs = txTailBudgetUs(reliability);
   while (written < len) {
-    if ((uint32_t)(micros() - startUs) >= budgetUs) break;
-
-    size_t remaining = len - written;
+    // Only pump receiver bytes: full referenceService() can emit telemetry and
+    // reenter the formatter whose buffer this synchronous writer may own.
+    referenceDrainRx();
     const int canWrite = DATA_SERIAL.availableForWrite();
-    if (canWrite <= 0) continue;
-    if ((size_t)canWrite < remaining) {
-      remaining = (size_t)canWrite;
+    if (canWrite > 0) {
+      size_t remaining = len - written;
+      if ((size_t)canWrite < remaining) remaining = (size_t)canWrite;
+      // The core's buffer write blocks if asked for more than the free ring
+      // space, even with interrupts enabled. Never enter that blocking path.
+      const size_t tailWritten = DATA_SERIAL.write(buf + written, remaining);
+      if (tailWritten < remaining) shortWrite = true;
+      if (tailWritten > 0U) {
+        written += tailWritten;
+        // This is a no-progress timeout, not a whole-line wire-time budget:
+        // required schemas/rows must survive normal UART pacing past 63 bytes.
+        progressUs = platformMicros();
+        continue;
+      }
     }
-    const size_t tailWritten = DATA_SERIAL.write(buf + written, remaining);
-    if (tailWritten == 0U) continue;
-    written += tailWritten;
+    if ((uint32_t)(platformMicros() - progressUs) >= budgetUs) break;
   }
 
-  if (written >= len) {
-    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { s_partialWriteCompleted++; }
+  if (shortWrite || written < len) {
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+      s_partialWrites++;
+      if (written >= len) s_partialWriteCompleted++;
+    }
   }
   return written;
 }
 
 bool emitNewlineFence(EmissionReliability reliability) {
   const uint8_t nl = '\n';
-  size_t fenced = DATA_SERIAL.write(&nl, 1U);
-  if (fenced == 1U) return true;
-
-  const uint32_t startUs = micros();
+  const uint32_t startUs = platformMicros();
   const uint32_t budgetUs = txFenceBudgetUs(reliability);
-  while (fenced == 0U) {
-    if ((uint32_t)(micros() - startUs) >= budgetUs) break;
-    if (DATA_SERIAL.availableForWrite() <= 0) continue;
-    fenced = DATA_SERIAL.write(&nl, 1U);
-  }
-  return fenced == 1U;
+  do {
+    referenceDrainRx();
+    if (DATA_SERIAL.availableForWrite() > 0 && DATA_SERIAL.write(&nl, 1U) == 1U) return true;
+    if ((uint32_t)(platformMicros() - startUs) >= budgetUs) break;
+  } while (true);
+  return false;
 }
 
 char* tryAcquireFormatBufferInternal(FormatBufferOwner owner, EmissionReliability reliability) {
@@ -183,11 +189,26 @@ char* tryAcquireFormatBuffer(FormatBufferOwner owner) {
 
 void releaseFormatBuffer(FormatBufferOwner owner) {
   const uint8_t expected = static_cast<uint8_t>(owner);
+#if ENABLE_BUFFER_DIAGNOSTICS
+  if (sharedFormatBufOwner == expected) {
+    const uint16_t used = strnlen(sharedFormatBuf, sizeof sharedFormatBuf - 1U) + 1U;
+    if (used > formatPeak) formatPeak = used;
+  }
+#endif
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     if (sharedFormatBufOwner == expected) {
       sharedFormatBufOwner = 0U;
     }
   }
+}
+
+void serialBufferHighWater(uint8_t& commandChars, uint16_t& formatBytes) {
+#if ENABLE_BUFFER_DIAGNOSTICS
+  commandChars = commandPeak;
+  formatBytes = formatPeak;
+#else
+  commandChars = 0; formatBytes = 0;
+#endif
 }
 
 void processSerialCommands() {
@@ -196,12 +217,17 @@ void processSerialCommands() {
     cmdOverflowed = false;
   };
 
-  while (CMD_SERIAL.available()) {
+  // Keep a command flood from monopolising the foreground. Partial lines and
+  // overflow resynchronisation retain their state until the next invocation.
+  uint8_t bytesRemaining = 32U;
+  bool completedCommand = false;
+  while (bytesRemaining && !completedCommand && CMD_SERIAL.available()) {
+    --bytesRemaining;
     char c = CMD_SERIAL.read();
     if (c == '\r') continue;
     if (c == '\n') {
+      completedCommand = true;
       if (cmdOverflowed) {
-        CMD_SERIAL.println(F("ERROR: command too long"));
         sendStatus(StatusCode::InvalidValue, "command too long");
         resetCommandState();
         continue;
@@ -212,9 +238,8 @@ void processSerialCommands() {
       if (token) {
         noteSerialCommandActivity();
         bool stopProcessingCommand = false;
-        auto rejectExtraArgs = [&](const __FlashStringHelper* message, const char* statusDetail) {
+        auto rejectExtraArgs = [&](const char* statusDetail) {
           if (strtok_r(NULL, " ", &save)) {
-            CMD_SERIAL.println(message);
             sendStatus(StatusCode::InvalidParam, statusDetail);
             return true;
           }
@@ -222,8 +247,7 @@ void processSerialCommands() {
         };
         if (equalsIgnoreCaseAscii(token, CMD_HELP) || strcmp(token, "?") == 0) {
           char* arg1 = strtok_r(NULL, " ", &save);
-          if (arg1 && rejectExtraArgs(F("ERROR: help takes at most one argument"),
-                                      "help takes at most one argument")) {
+          if (arg1 && rejectExtraArgs("help takes at most one argument")) {
             stopProcessingCommand = true;
           }
           if (!stopProcessingCommand) {
@@ -236,8 +260,7 @@ void processSerialCommands() {
             stopProcessingCommand = true;
           }
           if (!stopProcessingCommand &&
-              rejectExtraArgs(F("ERROR: get requires exactly one parameter"),
-                              "get requires exactly one parameter")) {
+              rejectExtraArgs("get requires exactly one parameter")) {
             stopProcessingCommand = true;
           }
           if (!stopProcessingCommand) {
@@ -248,22 +271,34 @@ void processSerialCommands() {
           char *name = strtok_r(NULL, " ", &save);
           char *val  = strtok_r(NULL, " ", &save);
           if (name && val &&
-              rejectExtraArgs(F("ERROR: set requires exactly <param> <value>"),
-                              "set requires exactly <param> <value>")) {
+              rejectExtraArgs("set requires exactly <param> <value>")) {
             stopProcessingCommand = true;
           }
           if (!stopProcessingCommand) {
             handleSetCommand(name, val);
           }
 #else
-          CMD_SERIAL.println(F("ERROR: set is disabled by build policy"));
           sendStatus(StatusCode::InvalidParam, "set disabled by build policy");
 #endif
+        } else if (equalsIgnoreCaseAscii(token, "reference")) {
+          char* action=strtok_r(NULL," ",&save);
+          if (!action || (!equalsIgnoreCaseAscii(action,"status") && !equalsIgnoreCaseAscii(action,"restart"))) {
+            sendStatus(StatusCode::InvalidParam,"reference requires status or restart");
+          } else if (!rejectExtraArgs("reference takes one action")) {
+            if(equalsIgnoreCaseAscii(action,"status")) emitReferenceStatus();
+            else {
+#if CLI_ALLOW_MUTATIONS
+              referenceBegin();
+              sendStatus(StatusCode::Ok,"reference,restart");
+#else
+              sendStatus(StatusCode::InvalidParam,"reference restart disabled by build policy");
+#endif
+            }
+          }
         } else if (equalsIgnoreCaseAscii(token, "repair")) {
 #if CLI_ALLOW_MUTATIONS
           char *action = strtok_r(NULL, " ", &save);
-          if (!rejectExtraArgs(F("ERROR: repair requires exactly eeprom"),
-                               "repair requires exactly eeprom")) {
+          if (!rejectExtraArgs("repair requires exactly eeprom")) {
             handleRepairCommand(action);
           }
 #else
@@ -273,31 +308,25 @@ void processSerialCommands() {
 #if CLI_ALLOW_MUTATIONS
           char *action = strtok_r(NULL, " ", &save);
           if (action &&
-              rejectExtraArgs(F("ERROR: reset requires exactly one action"),
-                              "reset requires exactly one action")) {
+              rejectExtraArgs("reset requires exactly one action")) {
             stopProcessingCommand = true;
           }
           if (!stopProcessingCommand) {
             handleResetCommand(action);
           }
 #else
-          CMD_SERIAL.println(F("ERROR: reset is disabled by build policy"));
           sendStatus(StatusCode::InvalidParam, "reset disabled by build policy");
 #endif
         } else if (equalsIgnoreCaseAscii(token, CMD_EMIT)) {
           char *sub = strtok_r(NULL, " ", &save);
           if (!sub) {
-            CMD_SERIAL.println(F("ERROR: emit requires subcommand"));
             sendStatus(StatusCode::InvalidParam, "emit requires subcommand");
           } else if (!equalsIgnoreCaseAscii(sub, CMD_EMIT_META) &&
                      !equalsIgnoreCaseAscii(sub, CMD_EMIT_STARTUP)) {
-            CMD_SERIAL.print(F("ERROR: unknown emit subcommand: "));
-            CMD_SERIAL.println(sub);
             sendStatus(StatusCode::UnknownCommand, sub);
           } else {
             char *extra = strtok_r(NULL, " ", &save);
             if (extra) {
-              CMD_SERIAL.println(F("ERROR: emit <meta|startup> takes no arguments"));
               sendStatus(StatusCode::InvalidParam, "emit <meta|startup> takes no arguments");
             } else {
               sendStatus(StatusCode::Ok,
@@ -311,13 +340,15 @@ void processSerialCommands() {
             }
           }
         } else {
-          CMD_SERIAL.println(F("ERROR: unknown command"));
           sendStatus(StatusCode::UnknownCommand, token);
         }
       }
       resetCommandState();
     } else if (cmdIdx < sizeof(cmdBuf)-1) {
       cmdBuf[cmdIdx++] = c;
+#if ENABLE_BUFFER_DIAGNOSTICS
+      if (cmdIdx > commandPeak) commandPeak = cmdIdx;
+#endif
     } else {
       cmdOverflowed = true;
     }
@@ -494,36 +525,38 @@ uint32_t serialPartialWriteFences() {
   }
   return value;
 }
-void sendStatusFromOwnedBuffer(FormatBufferOwner owner, StatusCode code, char* textBuf, EmissionReliability reliability) {
-  if (!textBuf) return;
-  if (textBuf != sharedFormatBuf) return;
+static bool sendStatusFromOwnedBufferImpl(FormatBufferOwner owner, StatusCode code, char* textBuf, EmissionReliability reliability) {
+  if (!textBuf) return false;
+  if (textBuf != sharedFormatBuf) return false;
   const uint8_t expectedOwner = static_cast<uint8_t>(owner);
-  if (expectedOwner == 0U || sharedFormatBufOwner != expectedOwner) return;
+  if (expectedOwner == 0U || sharedFormatBufOwner != expectedOwner) return false;
 
   const char* codeStr = statusCodeToStr(code);
   const size_t textLen = strnlen(textBuf, CSV_PAYLOAD_MAX);
-  if (textLen >= CSV_PAYLOAD_MAX) return;
+  if (textLen >= CSV_PAYLOAD_MAX) return false;
 
-  char prefix[CSV_STS_WRAP_MAX];
-  const int prefixLen = snprintf(prefix, sizeof(prefix), "%s,%s,", TAG_STS, codeStr);
-  if (prefixLen <= 0 || prefixLen >= static_cast<int>(CSV_STS_WRAP_MAX)) return;
-
-  const size_t totalLen = static_cast<size_t>(prefixLen) + textLen + 1U;
-  if (totalLen >= CSV_LINE_MAX) return;
-
-  if (textLen == 0U) {
-    memcpy(textBuf, prefix, static_cast<size_t>(prefixLen));
-    textBuf[prefixLen - 1] = '\n'; // replace trailing comma with newline
-    textBuf[prefixLen] = '\0';
-    queueCSVLine(textBuf, prefixLen, reliability);
-    return;
-  }
+  constexpr size_t tagLen = sizeof(TAG_STS) - 1U;
+  const size_t codeLen = strlen(codeStr);
+  const size_t prefixLen = tagLen + codeLen + 2U;
+  if (prefixLen >= CSV_STS_WRAP_MAX || prefixLen + textLen + 1U >= CSV_LINE_MAX) return false;
 
   memmove(textBuf + prefixLen, textBuf, textLen);
-  memcpy(textBuf, prefix, static_cast<size_t>(prefixLen));
-  textBuf[prefixLen + textLen] = '\n';
-  textBuf[prefixLen + textLen + 1U] = '\0';
-  queueCSVLine(textBuf, static_cast<int>(prefixLen + textLen + 1U), reliability);
+  memcpy(textBuf, TAG_STS, tagLen);
+  textBuf[tagLen] = ',';
+  memcpy(textBuf + tagLen + 1U, codeStr, codeLen);
+  textBuf[prefixLen - 1U] = ',';
+  const size_t len = prefixLen + (textLen == 0U ? 0U : textLen + 1U);
+  textBuf[len - 1U] = '\n';
+  textBuf[len] = '\0';
+  return queueCSVLine(textBuf, static_cast<int>(len), reliability);
+}
+
+void sendStatusFromOwnedBuffer(FormatBufferOwner owner, StatusCode code, char* textBuf, EmissionReliability reliability) {
+  (void)sendStatusFromOwnedBufferImpl(owner, code, textBuf, reliability);
+}
+
+bool trySendStatusFromOwnedBuffer(FormatBufferOwner owner, StatusCode code, char* textBuf) {
+  return sendStatusFromOwnedBufferImpl(owner, code, textBuf, EmissionReliability::BestEffort);
 }
 
 void sendStatus(StatusCode code, const char* text, EmissionReliability reliability) {
@@ -550,53 +583,26 @@ void printCsvHeader() {
   }
   if (!lineBuf) return;
 
-  char canonicalSwingSchema[sizeof(CANONICAL_SWING_SCHEMA)];
-  char canonicalPpsSchema[sizeof(CANONICAL_PPS_SCHEMA)];
-  copyFlashToRam(canonicalSwingSchema, CANONICAL_SWING_SCHEMA, sizeof(CANONICAL_SWING_SCHEMA));
-  copyFlashToRam(canonicalPpsSchema, CANONICAL_PPS_SCHEMA, sizeof(CANONICAL_PPS_SCHEMA));
-  int len = snprintf(lineBuf,
-                     CSV_LINE_MAX,
-                     "%s,%s,%s,%s\n",
-                     TAG_SCH,
-                     TAG_CSW,
-                     CANONICAL_SWING_SCHEMA_ID,
-                     canonicalSwingSchema);
-  if (len > 0 && len < static_cast<int>(CSV_LINE_MAX)) {
-    queueCSVLine(lineBuf, len, EmissionReliability::Required);
-  }
-  len = snprintf(lineBuf,
-                 CSV_LINE_MAX,
-                 "%s,%s,%s,%s\n",
-                 TAG_SCH,
-                 TAG_CPS,
-                 CANONICAL_PPS_SCHEMA_ID,
-                 canonicalPpsSchema);
-  if (len > 0 && len < static_cast<int>(CSV_LINE_MAX)) {
-    queueCSVLine(lineBuf, len, EmissionReliability::Required);
-  }
+  printSchemaDeclaration(lineBuf, TAG_CSW, CANONICAL_SWING_SCHEMA_ID, CANONICAL_SWING_SCHEMA);
+  printSchemaDeclaration(lineBuf, TAG_CPS, CANONICAL_PPS_SCHEMA_ID, CANONICAL_PPS_SCHEMA);
   releaseFormatBuffer(FormatBufferOwner::SerialParser);
 }
 
-bool sendCanonicalSwingSample(const CanonicalSwingSample& s) {
+bool sendCanonicalPeriodSample(const CanonicalSwingSample& s) {
   char* lineBuf = tryAcquireFormatBuffer(FormatBufferOwner::SerialParser);
   if (!lineBuf) return false;
-  size_t pos = 0;
-  bool ok = appendLit(lineBuf, CSV_LINE_MAX, pos, TAG_CSW) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.seq) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.edge0_tcb0) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.edge1_tcb0) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.edge2_tcb0) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.edge3_tcb0) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.edge4_tcb0) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.drop_ir) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.drop_pps) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.drop_swing) &&
-            appendChar(lineBuf, CSV_LINE_MAX, pos, '\n');
-  const int len = static_cast<int>(pos);
-  bool sent = false;
-  if (ok && len > 0 && len < (int)CSV_LINE_MAX) {
-    sent = queueCSVLine(lineBuf, len);
-  }
+  size_t pos = sizeof(TAG_CSW) - 1U;
+  memcpy(lineBuf, TAG_CSW, pos);
+  const bool sent = appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.seq) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.edge0_tcb0) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.edge1_tcb0) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.edge2_tcb0) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.edge3_tcb0) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.edge4_tcb0) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.drop_ir) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.drop_pps) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.drop_swing) &&
+                    finishCanonicalSample(lineBuf, pos);
   releaseFormatBuffer(FormatBufferOwner::SerialParser);
   return sent;
 }
@@ -604,22 +610,17 @@ bool sendCanonicalSwingSample(const CanonicalSwingSample& s) {
 bool sendCanonicalPpsSample(const CanonicalPpsSample& s) {
   char* lineBuf = tryAcquireFormatBuffer(FormatBufferOwner::SerialParser);
   if (!lineBuf) return false;
-  size_t pos = 0;
-  bool ok = appendLit(lineBuf, CSV_LINE_MAX, pos, TAG_CPS) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.seq) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.edge_tcb0) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU16(lineBuf, CSV_LINE_MAX, pos, s.gps_status) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.holdover_age_ms) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU16(lineBuf, CSV_LINE_MAX, pos, s.cap16) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU16(lineBuf, CSV_LINE_MAX, pos, s.latency16) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.now32) &&
-            appendComma(lineBuf, CSV_LINE_MAX, pos) && appendU32(lineBuf, CSV_LINE_MAX, pos, s.drop_pps) &&
-            appendChar(lineBuf, CSV_LINE_MAX, pos, '\n');
-  const int len = static_cast<int>(pos);
-  bool sent = false;
-  if (ok && len > 0 && len < (int)CSV_LINE_MAX) {
-    sent = queueCSVLine(lineBuf, len);
-  }
+  size_t pos = sizeof(TAG_CPS) - 1U;
+  memcpy(lineBuf, TAG_CPS, pos);
+  const bool sent = appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.seq) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.edge_tcb0) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.gps_status) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.holdover_age_ms) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.cap16) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.latency16) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.now32) &&
+                    appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.drop_pps) &&
+                    finishCanonicalSample(lineBuf, pos);
   releaseFormatBuffer(FormatBufferOwner::SerialParser);
   return sent;
 }

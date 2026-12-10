@@ -27,11 +27,22 @@ GENERATED_NAMES = {".DS_Store", "__MACOSX"}
 # exception exact so an unexpected third copy is still reported.
 INTENTIONAL_DUPLICATE_FILES = {
     frozenset({
+        Path("Hardware/NanoEveryCarrierA9/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrierA11/Reviewed/LICENSE-KiCad-libraries.txt"),
+    }),
+    frozenset({
         Path("Hardware/NanoEveryCarrier/validation/connectivity.txt"),
         Path("Hardware/NanoEveryCarrier/WiredSchematic/validation/connectivity.txt"),
     }),
     frozenset({
         Path("Hardware/NanoEveryCarrier/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrierA9/LICENSE-KiCad-libraries.txt"),
+    }),
+    frozenset({
+        Path("Hardware/NanoEveryCarrier/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrierA10/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrierA11/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrierA11/Reviewed/LICENSE-KiCad-libraries.txt"),
         Path("Hardware/NanoEveryCarrierA9/LICENSE-KiCad-libraries.txt"),
     }),
     frozenset({
@@ -43,7 +54,7 @@ GENERATED_REFERENCE_PREFIXES = ("report/", "metadata/", "pcsw/", "pcps/", "combi
 # These inline-code paths describe files on the deployed Pi, not this checkout.
 # Actual Markdown links still go through check_markdown_links without exemptions.
 PI_DEPLOYMENT_PREFIXES = ("/boot/", "/opt/pendulum/", "/var/lib/pendulum/", "/run/pendulum/",
-                          "/run/pendulum-i2c/", "runtime_dir/")
+                          "/var/lib/pendulum-diagnostics/", "/run/pendulum-i2c/", "runtime_dir/")
 STALE_REFERENCES = [
     "Docs/IMPLEMENTATION.md",
     "Docs/Pendulum_CSV_Semantics.md",

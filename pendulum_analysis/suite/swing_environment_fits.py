@@ -1,4 +1,4 @@
-"""Descriptive environmental associations for complete calibrated swing cycles."""
+"""Descriptive environmental associations for complete calibrated pendulum cycles."""
 import numpy as np
 import pandas as pd
 
@@ -96,7 +96,7 @@ def swing_environment_fits(frame, blocks, cfg):
             period_error_us=("period_error_us", "mean"), start_s=("start_s", "min"),
             end_s=("end_s", "max")).reset_index()
         hourly["channel"] = channel
-        # Half an hour of complete cycles at the configured nominal swing period.
+        # Half an hour of complete cycles at the configured nominal pendulum period.
         hourly["eligible"] = hourly.cycles * 15 * cfg.swing_period_s >= 1800
         hours.append(hourly)
     hourly = pd.concat(hours, ignore_index=True) if hours else pd.DataFrame(

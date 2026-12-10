@@ -4,8 +4,10 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import asdict
 import fcntl
+import gzip
 from functools import wraps
 import hmac
+import json
 import math
 import os
 from pathlib import Path
@@ -22,19 +24,49 @@ from pendulum_analysis.air_density import density_values, MODEL, CO2_PPM
 from flask import Flask, Response, abort, jsonify, request
 
 from .common import atomic_json, read_json
-from .commands import validate_command
+from .commands import NANO_TUNABLES, validate_command
 from .config import HOT_FIELDS, load_settings, save_settings, update_settings
-from .exports import ExportError, catalogue, plan_export, select_segments, coverage_metadata, timestamp, TIME_NOTE
+from .exports import ExportError, catalogue, plan_export, select_segments, coverage_metadata, timestamp, TIME_NOTE, describe_recorded_files
 from .storage import storage_lock
-from .history import query_history
-from .correlation import query_temperature_correlation
-from .views import request_environment
+from .history import SERIES as HISTORY_SERIES, query_history
 from .results import saved_status
+from .logbook import (LogbookError, connection_context, create_event, get_event,
+                      list_events, revise_event)
+from pendulum_analysis.operator_context import (
+    STATION_REFERENCE_FILENAME, load_operator_context, load_station_reference,
+)
 
 HOT_SETTINGS = HOT_FIELDS
 LOG_NAMES = frozenset({"PCSW.CSV", "PCPS.CSV", "STS.CSV", "PI.CSV", "RAW.jsonl", "ANALYSIS.jsonl", "SUMMARY.CSV", "manifest.json", "catalogue.json"})
 LOG_NAMES |= frozenset(name + ".gz" for name in LOG_NAMES if name.endswith((".CSV", ".jsonl")))
 _COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\Z")
+
+
+# The chart endpoint exposes the values and identity needed to render and inspect
+# traces. Full captured provenance remains in the untouched history database and
+# recordings; repeating sensor/UTC diagnostic dictionaries in every chart point
+# needlessly dominates transfer and JSON encoding on small Pis.
+_HISTORY_CHART_FIELDS = (
+    'id', 'time', 'monotonic', 'elapsed_seconds', 'session', 'recording_session',
+    'source', 'segment', 'boundary', 'continuity', 'gap_reason', 'config_revision',
+    *HISTORY_SERIES, 'density_kg_m3', 'density_legacy_kg_m3', 'density_extrapolated',
+)
+_HISTORY_CHART_NESTED = {
+    'quality': ('timebase', 'calibration_age_seconds', 'window_learning', 'motion_learning'),
+    'settings': ('target_period_s', 'estimator_model'),
+    # Old observations without per-trace continuity use these loss counters to
+    # decide whether a narrowly identified diagnostic boundary can be joined.
+    'capture': ('drop_ir', 'drop_swing'),
+}
+
+
+def _history_chart_point(point):
+    result = {key: point[key] for key in _HISTORY_CHART_FIELDS if key in point}
+    for key, fields in _HISTORY_CHART_NESTED.items():
+        value = point.get(key)
+        if isinstance(value, dict):
+            result[key] = {field: value[field] for field in fields if field in value}
+    return result
 
 
 def _parts(value: str, *, file: bool = False) -> list[str]:
@@ -88,6 +120,22 @@ def _snapshot_file(root: Path, value: str):
         raise
 
 
+def _read_dashboard_context(path):
+    """Read a small optional external verification/context record, never a device."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, 'rb') as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None
+            raw = stream.read(65537)
+        if len(raw) > 65536:
+            return None
+        value = json.loads(raw)
+        return value if isinstance(value, dict) else None
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
 @contextmanager
 def _read_storage(root):
     """Maintenance can be slow; fail promptly instead of occupying web workers."""
@@ -109,6 +157,20 @@ def create_app(config_path: str | Path) -> Flask:
     def settings():
         return load_settings(config_path)
 
+    def attach_station_reference(data):
+        path = config_path.parent / STATION_REFERENCE_FILENAME
+        data['reference_boundary'] = None
+        try:
+            path.lstat()
+            value = _read_dashboard_context(path)
+            if value is None:
+                raise ValueError('Invalid or unreadable station reference')
+            data['reference_boundary'] = load_station_reference(value)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            data['reference_boundary_error'] = 'Station reference is unavailable or invalid'
+
     @contextmanager
     def mutation():
         # Separate web processes must share settings and queue-bound checks.
@@ -119,26 +181,143 @@ def create_app(config_path: str | Path) -> Flask:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 yield
 
+    def require_administrator():
+        token = settings().api_token
+        if not token:
+            abort(403, "Administration is disabled; configure an API token on the Pi")
+        supplied = request.headers.get("Authorization", "")
+        if not hmac.compare_digest(supplied.encode(), ("Bearer " + token).encode()):
+            abort(401, "An administrator token is required")
+
+    def check_origin_json():
+        origin = request.headers.get("Origin")
+        if origin:
+            try:
+                parsed = urlsplit(origin)
+            except ValueError:
+                abort(403, "Invalid request origin")
+            if parsed.scheme != request.scheme or parsed.netloc != request.host or parsed.path or parsed.query or parsed.fragment:
+                abort(403, "Cross-origin changes are not allowed")
+        if request.headers.get("Sec-Fetch-Site") == "cross-site":
+            abort(403, "Cross-site changes are not allowed")
+        if not request.is_json:
+            abort(415, "Send application/json")
+
     def protected(fn):
         @wraps(fn)
         def wrapped(*args, **kwargs):
-            token = settings().api_token
-            if not token:
-                abort(403, "Administration is disabled; configure an API token on the Pi")
-            supplied = request.headers.get("Authorization", "")
-            if not hmac.compare_digest(supplied.encode(), ("Bearer " + token).encode()):
-                abort(401, "An administrator token is required")
-            origin = request.headers.get("Origin")
-            if origin:
-                parsed = urlsplit(origin)
-                if parsed.scheme != request.scheme or parsed.netloc != request.host or parsed.path or parsed.query or parsed.fragment:
-                    abort(403, "Cross-origin changes are not allowed")
-            if request.headers.get("Sec-Fetch-Site") == "cross-site":
-                abort(403, "Cross-site changes are not allowed")
-            if not request.is_json:
-                abort(415, "Send application/json")
+            require_administrator()
+            check_origin_json()
             return fn(*args, **kwargs)
         return wrapped
+
+    def logbook_write(fn):
+        """A LAN observation is not an administrator command or a login."""
+        @wraps(fn)
+        def wrapped(*args, **kwargs):
+            origin = request.headers.get('Origin')
+            if origin:
+                try:
+                    parsed = urlsplit(origin)
+                except ValueError:
+                    abort(403, 'Invalid logbook origin')
+                if (parsed.scheme != request.scheme or parsed.netloc != request.host
+                        or parsed.path or parsed.query or parsed.fragment):
+                    abort(403, 'Cross-origin logbook changes are not allowed')
+            if request.headers.get('Sec-Fetch-Site') == 'cross-site':
+                abort(403, 'Cross-site logbook changes are not allowed')
+            if not request.is_json:
+                abort(415, 'Send application/json')
+            return fn(*args, **kwargs)
+        return wrapped
+
+    def logbook_context():
+        return connection_context(request.remote_addr, request.headers.get('User-Agent', ''),
+                                  proxy_headers=bool(request.headers.get('Forwarded') or
+                                                     request.headers.get('X-Forwarded-For')))
+
+    def logbook_snapshot():
+        current = saved_status(settings())
+        # Preserve the values/definitions visible at the intervention, rather
+        # than suggesting this instant is a daily rate comparison.
+        display = current.get('display') if isinstance(current.get('display'), dict) else {}
+        result = {key: current[key] for key in ('updated_utc', 'source', 'environment',
+                                               'measurement_environment', 'time_health',
+                                               'measurement_time_health', 'measurement_observed_utc',
+                                               'connected', 'ready', 'capture_stale',
+                                               'last_capture_age_seconds') if key in current}
+        result['measurement'] = {key: display[key] for key in
+                                 ('available', 'stale', 'timebase', 'estimate_revision', 'window')
+                                 if key in display}
+        logging = current.get('logging') if isinstance(current.get('logging'), dict) else {}
+        result['logging'] = {key: logging[key] for key in ('session', 'enabled', 'active', 'error') if key in logging}
+        analysis = current.get('analysis') if isinstance(current.get('analysis'), dict) else {}
+        result['analysis'] = {key: analysis[key] for key in ('service_stale', 'result_age_seconds',
+                              'matches_capture_session', 'data_through_utc') if key in analysis}
+        result['target_period_s'] = settings().target_period_s
+        result['comparison'] = 'Instantaneous saved dashboard context; not a 24-hour average'
+        return result
+
+    @app.errorhandler(LogbookError)
+    def logbook_error(error):
+        return jsonify(error=str(error)), error.status
+
+    @app.get('/api/logbook/context')
+    def get_logbook_context():
+        return jsonify(logbook_context())
+
+    @app.get('/api/logbook')
+    def get_logbook():
+        if set(request.args) - {'start', 'end', 'limit'}:
+            abort(400, 'Unsupported logbook query parameter')
+        try:
+            def query_time(name):
+                value = request.args.get(name)
+                if value is not None:
+                    try:
+                        return float(value)
+                    except ValueError:
+                        return value
+                return None
+            try:
+                limit = int(request.args.get('limit', 500))
+            except ValueError:
+                abort(400, 'Invalid logbook limit')
+            data = list_events(settings().data_dir, query_time('start'), query_time('end'), limit=limit)
+            attach_station_reference(data)
+            return jsonify(data)
+        except (OSError, sqlite3.Error):
+            abort(503, 'Logbook is temporarily unavailable; acquisition can continue')
+
+    @app.get('/api/logbook/events/<ident>')
+    def get_logbook_event(ident):
+        if set(request.args) - {'revisions'} or request.args.get('revisions', '0') not in {'0', '1'}:
+            abort(400, 'Use revisions=1 to include correction history')
+        try:
+            return jsonify(event=get_event(settings().data_dir, ident,
+                                           revisions=request.args.get('revisions') == '1'))
+        except (OSError, sqlite3.Error):
+            abort(503, 'Logbook is temporarily unavailable; acquisition can continue')
+
+    @app.post('/api/logbook/events')
+    @logbook_write
+    def post_logbook_event():
+        try:
+            event = create_event(settings().data_dir, request.get_json(),
+                                 observed=logbook_context()['observed'], snapshot=logbook_snapshot())
+            return jsonify(event=event), 201
+        except (OSError, sqlite3.Error):
+            abort(503, 'Logbook could not be saved; acquisition can continue')
+
+    @app.patch('/api/logbook/events/<ident>')
+    @logbook_write
+    def patch_logbook_event(ident):
+        try:
+            event = revise_event(settings().data_dir, ident, request.get_json(),
+                                 observed=logbook_context()['observed'])
+            return jsonify(event=event)
+        except (OSError, sqlite3.Error):
+            abort(503, 'Logbook correction could not be saved; acquisition can continue')
 
     @app.after_request
     def security_headers(response):
@@ -185,6 +364,11 @@ def create_app(config_path: str | Path) -> Flask:
         storage["snapshot_age_seconds"] = storage_age
         storage["stale"] = storage_age is None or not 0 <= storage_age <= max(15, 3 * current.storage_interval_seconds)
         data["storage"] = storage
+        # This is recorded external verification, not an assertion by the dashboard.
+        backup_path = config_path.parent / 'backup-status.json'
+        backup = _read_dashboard_context(backup_path)
+        data['backup'] = backup if isinstance(backup, dict) else {
+            'state': 'unknown', 'message': 'No verified backup status available.'}
         environment = dict(data.get('environment') or {})
         qualified = fresh and not environment.get('stale') and all(
             environment.get(k, {}).get('fresh', environment.get('simulated', False))
@@ -203,6 +387,8 @@ def create_app(config_path: str | Path) -> Flask:
                                       status='unavailable', fix_mode=None, fix_status=None,
                                       satellites_visible=None, satellites_used=None, hdop=None,
                                       error='Acquisition status is stale')
+        if (not fresh or data.get('stopped') or not data.get('connected') or not data.get('ready')) and isinstance(data.get('nano_tunables'), dict):
+            data['nano_tunables'] = dict(data['nano_tunables'], fresh=False, state='unavailable')
         logging = data.get("logging", {})
         recording_expected = logging.get("enabled", current.logging_enabled)
         data["healthy"] = bool(fresh and not data.get("stopped")
@@ -210,17 +396,6 @@ def create_app(config_path: str | Path) -> Flask:
                                and not data.get("capture_stale", True)
                                and not data.get("config_error") and not logging.get("error")
                                and (not recording_expected or logging.get("active")))
-        return jsonify(data)
-
-    @app.get('/api/phase')
-    def phase():
-        if request.args:
-            abort(400, 'The phase view uses the latest recording segment')
-        data = read_json(settings().runtime_dir / 'phase.json',
-                         {'charts': [], 'state': 'waiting', 'message': 'Waiting for saved phase analysis.'})
-        if data.get('published_monotonic') is not None and time.monotonic() - data['published_monotonic'] > 10:
-            data = dict(data, stale=True, updating=False, live=False,
-                        message='Saved-view service is unavailable; showing its last result.')
         return jsonify(data)
 
     @app.get('/api/history')
@@ -246,55 +421,38 @@ def create_app(config_path: str | Path) -> Flask:
         if not history_queries.acquire(blocking=False):
             abort(429, 'Two history queries are running; try again shortly')
         try:
-            return jsonify(query_history(settings().data_dir, start, end,
-                                         session=session, series=series, max_points=budget))
+            data = query_history(settings().data_dir, start, end,
+                                 session=session, series=series, max_points=budget, chart=True)
+            data['points'] = [_history_chart_point(point) for point in data['points']]
+            data['representation'] = 'chart-v2'
+            attach_station_reference(data)
+            # Operator observations annotate plots; they never change capture continuity.
+            context_path = config_path.parent / 'operator-context.json'
+            context = None
+            try:
+                if context_path.exists():
+                    value = _read_dashboard_context(context_path)
+                    if value is None:
+                        raise ValueError('Invalid or oversized operator context')
+                    context = load_operator_context(value)
+            except (OSError, ValueError, TypeError):
+                data['operator_context_error'] = 'Operator context is unavailable or invalid'
+            if context:
+                context['events'] = [event for event in context['events']
+                                     if start <= timestamp(event['receipt_utc']).timestamp() <= end]
+                data['operator_context'] = context
+            response = jsonify(data)
+            response.vary.add('Accept-Encoding')
+            if request.accept_encodings['gzip'] > 0 and len(response.data) >= 1024:
+                # Low compression effort keeps Pi work small while avoiding
+                # repeated long chart transfers over slower LAN connections.
+                response.set_data(gzip.compress(response.data, compresslevel=1, mtime=0))
+                response.headers['Content-Encoding'] = 'gzip'
+            return response
         except ValueError as error:
             abort(400, str(error))
         except (OSError, sqlite3.Error):
             abort(503, 'History is temporarily unavailable; acquisition can continue')
-        finally:
-            history_queries.release()
-
-    @app.get('/api/history/environment')
-    def environmental_relationships():
-        if set(request.args) - {'start', 'end', 'session'}:
-            abort(400, 'Unsupported environmental query parameter')
-        try:
-            end = float(request.args.get('end', time.time()))
-            start = float(request.args.get('start', end - 3600))
-        except (TypeError, ValueError, OverflowError):
-            abort(400, 'Invalid environmental comparison range')
-        if not history_queries.acquire(blocking=False):
-            abort(429, 'Two history queries are running; try again shortly')
-        try:
-            return jsonify(request_environment(
-                settings(), start, end, session=request.args.get('session') or None))
-        except ValueError as error:
-            abort(400, str(error))
-        except (OSError, sqlite3.Error):
-            abort(503, 'Environmental comparison is temporarily unavailable; try a shorter range')
-        finally:
-            history_queries.release()
-
-    @app.get('/api/history/temperature')
-    def temperature_correlation():
-        if set(request.args) - {'start', 'end', 'session', 'estimate'}:
-            abort(400, 'Unsupported temperature query parameter')
-        try:
-            end = float(request.args.get('end', time.time()))
-            start = float(request.args.get('start', end - 3600))
-        except (TypeError, ValueError, OverflowError):
-            abort(400, 'Invalid temperature comparison range')
-        if not history_queries.acquire(blocking=False):
-            abort(429, 'Two history queries are running; try again shortly')
-        try:
-            return jsonify(query_temperature_correlation(
-                settings().data_dir, start, end, session=request.args.get('session') or None,
-                estimate=request.args.get('estimate', 'window')))
-        except ValueError as error:
-            abort(400, str(error))
-        except (OSError, sqlite3.Error):
-            abort(503, 'Temperature comparison is temporarily unavailable; try a shorter range')
         finally:
             history_queries.release()
 
@@ -304,7 +462,9 @@ def create_app(config_path: str | Path) -> Flask:
         data = asdict(current)
         data.pop("api_token", None)
         data = {k: str(v) if isinstance(v, Path) else v for k, v in data.items()}
-        return jsonify(settings=data, editable=sorted(HOT_SETTINGS), administration_enabled=bool(current.api_token))
+        return jsonify(settings=data, editable=sorted(HOT_SETTINGS),
+                       nano_parameters=NANO_TUNABLES,
+                       administration_enabled=bool(current.api_token))
 
     @app.post("/api/config")
     @protected
@@ -321,7 +481,6 @@ def create_app(config_path: str | Path) -> Flask:
         return jsonify(saved=True, applies="within one second")
 
     @app.post("/api/commands")
-    @protected
     def command():
         body = request.get_json()
         text = body.get("command") if isinstance(body, dict) and set(body) == {"command"} else None
@@ -329,6 +488,12 @@ def create_app(config_path: str | Path) -> Flask:
             text = validate_command(text)
         except ValueError as error:
             abort(400, str(error))
+        # Reading one documented tunable is available with monitoring. All
+        # other commands retain administrator authentication and origin checks.
+        parts = text.split()
+        if not (parts[0] == 'get' and parts[1] in NANO_TUNABLES):
+            require_administrator()
+        check_origin_json()
         with mutation():
             runtime = settings().runtime_dir
             queue = runtime / "commands"
@@ -479,6 +644,7 @@ def create_app(config_path: str | Path) -> Flask:
             abort(404)
         except OSError:
             abort(404)
+        entries_out = describe_recorded_files(settings().data_dir, entries_out)
         return jsonify(path=path, entries=entries_out, next_cursor=next_cursor)
 
     @app.get("/api/download/<path:value>")

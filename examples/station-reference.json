@@ -1,0 +1,5 @@
+{
+  "schema": "pendulum-station-reference.v1",
+  "occurred_at": "2001-02-03T12:00:00Z",
+  "notes": "Synthetic example: controlled test period begins."
+}

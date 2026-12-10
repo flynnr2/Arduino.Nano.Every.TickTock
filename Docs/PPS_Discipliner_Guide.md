@@ -6,7 +6,6 @@ Authoritative implementation:
 - `Nano.Every/src/PpsEdgeFilter.h`
 - `Nano.Every/src/PpsValidator.cpp`
 - `Nano.Every/src/FreqDiscipliner.cpp`
-- `Nano.Every/src/DisciplinedTime.cpp`
 - `Nano.Every/src/Config.h`
 - `Nano.Every/src/TunableRegistry.cpp`
 
@@ -133,48 +132,22 @@ streak/dwell checks. The actual unlock gate is `r_ppm > ppsUnlockRppm`,
 unlock streak check. Equality does not pass the strict lock comparisons or
 breach the strict unlock comparisons.
 
-The legacy residual history uses applied-estimate residuals during acquisition
-and slow-estimate residuals while disciplined. Telemetry masks (`lg` / `ub`)
-additionally expose separate slow/applied errors and MADs. They are diagnostic
-context, not the exact Boolean state-transition gates; every displayed metric
-need not pass for lock, and a displayed breach need not itself cause unlock.
+The residual history uses applied-estimate residuals during acquisition and
+slow-estimate residuals while disciplined.
 
----
+## 5) Historical PPS development reports
 
-## 5) Export behavior (`DisciplinedTime`)
+Earlier firmware could emit `PPS_BASE`, `TUNE_CFG`, `TUNE_WIN`, `TUNE_EVT` and
+`METRO_MODE_EVT`. In archived recordings, the extra masks (`lg` / `ub`)
+compare separate slow/applied metrics.
+The transitions use the operational thresholds above, so the historical masks
+do not directly encode the lock or unlock decision.
 
-For optional tuning telemetry, `DisciplinedTime` maps state -> export mode.
-This diagnostic estimate does not calibrate capture records, and its runtime
-state is only allocated when `PPS_TUNING_TELEMETRY=1`:
+For new recordings, use raw CPS intervals alongside compact `ref`, `REF_EVT`
+and `PPS_EVT` evidence to investigate PPS health. The host derives capture
+calibration from the captured PPS edges.
 
-
-- FREE_RUN -> `NOMINAL`
-- ACQUIRE -> `BLEND_TRACK` (or temporary `SLOW_GRACE`)
-- DISCIPLINED -> `SLOW_TRACK`
-- HOLDOVER -> `SLOW_HOLDOVER`
-
-`SLOW_GRACE` behavior:
-- on mild `DISCIPLINED -> ACQUIRE` transition with PPS still valid, the export can temporarily hold a previous slow anchor.
-- grace length is tunable via `ppsMetrologyGraceMs`.
-
-This mechanism helps reduce metrology churn during short unlock events.
-
----
-
-## 6) ENABLE_PROFILING and diagnostics
-
-`ENABLE_PROFILING` influences optional diagnostics defaults:
-
-- when `0`: lower telemetry overhead defaults
-- when `1`: richer diagnostics defaults (`TUNE_*`, `PPS_BASE`, etc., depending on build flags)
-
-Recommended use:
-- tuning campaigns: profiling-enabled build
-- operational steady runs: profiling-off build unless diagnostics are required
-
----
-
-## 7) Practical tuning workflow
+## 6) Practical tuning workflow
 
 1. Confirm stable PPS input and freshness (`ppsStaleMs`, `ppsIsrStaleMs`).
 2. Start from defaults:
@@ -183,7 +156,7 @@ Recommended use:
    - lock/unlock thresholds from current `Config.h`.
 3. Observe:
    - lock/unlock chatter
-   - `lg` and `ub` masks
+   - raw CPS continuity and compact PPS/reference transition status
    - holdover entry/exit behavior
 4. If too twitchy:
    - increase `ppsSlowShift`
@@ -199,24 +172,22 @@ Recommended use:
 
 ---
 
-## 8) State interpretation reminder
+## 7) State interpretation reminder
 
 - ACQUIRE: converging, not yet trusted as long-term stable
 - DISCIPLINED: stable PPS-referenced operation
 - HOLDOVER: no valid PPS, using last known-good slow estimate
 - FREE_RUN: no PPS discipline active
 
-For downstream analysis, always persist `gps_status` and related diagnostics with interval data.
+For downstream analysis, preserve raw CPS data with its `gps_status` and the
+recorded PPS/reference status records.
 
-## 9) Firmware regression checks
+## 8) Firmware regression checks
 
-With a host C++ compiler installed, run:
-
-```sh
-python -m pytest tests/test_pps_firmware.py
-```
-
-This compiles the production PPS processing function and timing components with
+Use the `firmware-host` group in the
+[development and validation guide](Development_and_Validation.md#existing-test-entry-points)
+with a host C++ compiler installed. Its PPS checks compile the production PPS
+processing function and timing components with
 capture, serial, and wall-clock substitutes. Cases cover raw capture retention,
 extra edges, repeated anomalies, startup, missing pulses, tolerance endpoints,
 32-bit timestamp wrap, and stale recovery. An Arduino Nano Every build remains necessary to check
@@ -224,39 +195,37 @@ the target compiler and memory budget; these checks do not exercise hardware.
 
 ## Runtime tunable reference
 
-These are Nano settings, persisted in the existing schema 6 slots. The expected
+These are Nano settings, persisted in the schema 7 slots. The expected
 edge gate (20,000 ticks once seeded), health ring length (60 observations), and
 validator seeding rules are fixed firmware constants, not holdover tunables.
 `ppsUnlockCount` cannot override validator invalidation on a genuine gap or two
 hard glitches. Early extras now bypass that validator health accounting while
 remaining present in raw telemetry.
 
-| Setting             | Default | Accepted range | Effect                                                   |
-| ------------------- | ------- | -------------- | -------------------------------------------------------- |
-| ppsFastShift        | 3       | 1–15           | Fast frequency EWMA shift                                |
-| ppsSlowShift        | 8       | 1–15           | Slow frequency EWMA shift; must be at least fast         |
-| ppsBlendLoPpm       | 50      | 0–20000        | Lower blend threshold                                    |
-| ppsBlendHiPpm       | 150     | 1–20000        | Upper blend threshold; must exceed lower                 |
-| ppsLockRppm         | 175     | 0–20000        | Frequency agreement required for lock                    |
-| ppsUnlockRppm       | 300     | 0–20000        | Unlock threshold; must be at least lock                  |
-| ppsLockMadTicks     | 600     | 0–20000        | Residual MAD required for lock                           |
-| ppsUnlockMadTicks   | 900     | 0–20000        | Unlock MAD threshold; must be at least lock              |
-| ppsLockCount        | 30      | 1–60           | Consecutive qualifying observations for lock             |
-| ppsUnlockCount      | 5       | 1–60           | Consecutive unlock breaches                              |
-| ppsHoldoverMs       | 60000   | 1–65535        | Maximum discipliner holdover, in milliseconds            |
-| ppsStaleMs          | 2200    | 1–30000        | Main-loop PPS capture processing freshness, milliseconds |
-| ppsIsrStaleMs       | 2200    | 1–30000        | ISR PPS capture freshness, milliseconds                  |
-| ppsCfgReemitDelayMs | 2000    | 1–65535        | One-time metadata re-emission delay after boot           |
-| ppsAcquireMinMs     | 60000   | 1–65535        | Minimum acquisition dwell before lock, milliseconds      |
-| ppsMetrologyGraceMs | 120000  | 1–86400000     | Optional diagnostic export grace, milliseconds           |
+| Setting             | Default | Accepted range | Effect                                                                           |
+| ------------------- | ------- | -------------- | -------------------------------------------------------------------------------- |
+| ppsFastShift        | 3       | 1–15           | Fast frequency EWMA shift                                                        |
+| ppsSlowShift        | 8       | 1–15           | Slow frequency EWMA shift; must be at least fast                                 |
+| ppsBlendLoPpm       | 50      | 0–20000        | Lower blend threshold                                                            |
+| ppsBlendHiPpm       | 150     | 1–20000        | Upper blend threshold; must exceed lower                                         |
+| ppsLockRppm         | 175     | 0–20000        | Frequency agreement required for lock                                            |
+| ppsUnlockRppm       | 300     | 0–20000        | Unlock threshold; must be at least lock                                          |
+| ppsLockMadTicks     | 600     | 0–20000        | Residual MAD required for lock                                                   |
+| ppsUnlockMadTicks   | 900     | 0–20000        | Unlock MAD threshold; must be at least lock                                      |
+| ppsLockCount        | 30      | 1–60           | Consecutive qualifying observations for lock                                     |
+| ppsUnlockCount      | 5       | 1–60           | Consecutive unlock breaches                                                      |
+| ppsHoldoverMs       | 60000   | 1–65535        | Maximum discipliner holdover, in milliseconds                                    |
+| ppsStaleMs          | 2200    | 1–30000        | Main-loop PPS capture processing freshness, milliseconds                         |
+| ppsIsrStaleMs       | 2200    | 1–30000        | ISR PPS capture freshness, milliseconds                                          |
+| ppsCfgReemitDelayMs | 2000    | 1–65535        | One-time metadata re-emission delay after boot                                   |
+| ppsAcquireMinMs     | 60000   | 1–65535        | Minimum acquisition dwell before lock, milliseconds                              |
+| ppsMetrologyGraceMs | 120000  | 1–86400000     | Inactive compatibility field, previously diagnostic export grace in milliseconds |
 
 Zero is not a timer-disable value. Lock comparisons are strict: a zero lock
 threshold prevents successful lock. The 16-bit holdover and acquire timers have
 a 65.535-second ceiling; extending this requires a deliberate persistence-schema
-change. The firmware rejects `set ppsMetrologyGraceMs ...` when
-`PPS_TUNING_TELEMETRY=0`, because the diagnostic export state does not exist in
-that build. Reading the saved value is still supported. It does not control the
-Pi's period estimates, holdover, or raw capture timestamps.
+change. `ppsMetrologyGraceMs` remains readable for EEPROM compatibility and
+`set` returns `INVALID_VALUE` for this inactive field.
 
 Validated setting changes apply to the running discipliner without resetting
 its filters. `reset defaults` deliberately resets acquisition as well as saving

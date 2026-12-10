@@ -45,6 +45,16 @@ def test_six_cycle_effect_is_an_edge_shift_not_a_latency_rule():
     assert result.summary["event_counts"]["large_latency"] == 1
 
 
+def test_pps_analysis_preserves_optional_utc_label_text():
+    data = captures()
+    labels = pd.date_range('2026-11-02T00:00:00Z', periods=len(data), freq='s')
+    data['pps_utc'] = labels.strftime('%Y-%m-%dT%H:%M:%SZ')
+    data['pps_utc_source'] = 'nmea_rmc'
+    result = analyze_frame(data)
+    pd.testing.assert_series_equal(result.frame.pps_utc, data.pps_utc)
+    pd.testing.assert_series_equal(result.frame.pps_utc_source, data.pps_utc_source)
+
+
 def test_wrap_and_multiwrap_gap_are_reconstructed_without_frequency_bridge():
     start = U32 - 200
     data = captures(edges=[start, start + 16_000_016, start + 601 * 16_000_016], seq=[100, 101, 701])
@@ -158,7 +168,7 @@ def test_unattended_cli_eventless_report_and_provenance(tmp_path):
     source = tmp_path / "PCPS.CSV"
     captures().to_csv(source, index=False)
     out = tmp_path / "report"
-    completed = subprocess.run([sys.executable, "-m", "pendulum_analysis.pps.historical_main", str(source), "--out", str(out)], capture_output=True, text=True)
+    completed = subprocess.run([sys.executable, "-m", "pendulum_analysis.pps.historical_main", str(source), "--out", str(out), "--collection-mode", "separate"], capture_output=True, text=True)
     assert completed.returncode == 0, completed.stderr
     summary = json.loads((out / "summary.json").read_text())
     assert summary["complete"]
@@ -174,10 +184,14 @@ def test_unattended_cli_eventless_report_and_provenance(tmp_path):
     import base64
     import re
     html = (out / "report.html").read_text()
-    images = re.findall(r"src='data:image/png;base64,([^']+)'", html)
-    assert images
+    images = re.findall(r"src=[\"']data:image/png;base64,([^\"']+)[\"']", html)
+    assert len(images) == 3
+    assert {base64.b64decode(data) for data in images} == {p.read_bytes() for p in (out / "plots").glob("*.png")}
     assert all(base64.b64decode(data).startswith(b"\x89PNG\r\n\x1a\n") for data in images)
     assert "src='plots/" not in html
+    assert "Full-fit R²" in html and "Full-fit RMSE (ppm)" in html
+    assert "not computed for this temperature-only fit" in html
+    assert "environment_fit_quality.py" in summary["provenance"]["presentation_source_sha256"]
     for filename in ("report.html", "report.md"):
         report = (out / filename).read_text()
         assert "PPS timing characteristics" in report
@@ -271,3 +285,26 @@ def test_historical_67days_baseline():
     assert s["swing_association"]["large_latency_since_edge4_us"]["min"] == pytest.approx(697, abs=1)
     assert s["swing_association"]["large_latency_since_edge4_us"]["max"] == pytest.approx(990, abs=1)
     assert s["temperature_fit"]["slope_ppm_per_C"] == pytest.approx(.0217, abs=.0001)
+
+
+def test_historical_temperature_quality_evaluates_stored_coefficients_only():
+    from types import SimpleNamespace
+    from pendulum_analysis.pps.report import temperature_fit_quality
+    # The fifth hour lacks support. The supplied coefficients intentionally stay fixed.
+    hourly = pd.DataFrame(dict(adjusted_count=[2]*5, temperature_count=[2, 2, 2, 2, 1],
+        temperature_C=[1., 2., 3., 4., 100.], temperature_frequency_mean_cycles=[3., 5., 8., 9., -999.]))
+    summary = dict(temperature_fit=dict(hours=4, slope_cycles_per_second_per_C=2.,
+                                       intercept_cycles_per_second=1.))
+    result = SimpleNamespace(summary=summary, config=PpsConfig(min_hourly_samples=2),
+                             tables=dict(hourly_frequency=hourly))
+    original = hourly.copy(deep=True)
+    quality = temperature_fit_quality(result)
+    assert quality['Matched temperature/frequency captures'] == 8
+    assert quality['Full-fit RMSE (ppm)'] == pytest.approx(.03125)
+    assert quality['Full-fit R²'] == pytest.approx(1-1/22.75)
+    assert 'not computed' in quality['Chronological holdout']
+    pd.testing.assert_frame_equal(hourly, original)
+    result.summary['temperature_fit']['slope_cycles_per_second_per_C'] = None
+    assert temperature_fit_quality(result)['Full-fit RMSE (ppm)'] == 'Unavailable'
+    result.summary['temperature_fit']['hours'] = 99
+    assert temperature_fit_quality(result)['Matched temperature/frequency captures'] == 'Unavailable'

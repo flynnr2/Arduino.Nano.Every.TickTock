@@ -84,7 +84,7 @@ def find_anchors(frame, cfg):
                          stability_windows=len(exposed), matching_windows=matching,
                          ambiguous_windows=len(exposed)-len(clear), conflicting_windows=conflicts,
                          window_coverage=coverage, clear_window_coverage=clear_coverage, reason=reason,
-                         pairing=('tock(n) + tick(n+1)' if anchor % 2 else 'tick(n) + tock(n)') if accepted else 'original source full swings'))
+                         pairing=('tock(n) + tick(n+1)' if anchor % 2 else 'tick(n) + tock(n)') if accepted else 'original source periods'))
         diagnostics.extend(audits)
     return pd.DataFrame(rows), pd.DataFrame(diagnostics, columns=[
         'epoch', 'window', 'start_s', 'training', 'candidate_anchor_phase30',

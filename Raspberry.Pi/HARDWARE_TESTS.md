@@ -11,6 +11,11 @@ The installer does not configure gpsd/chrony. The dashboard reports cached
 chrony and gpsd diagnostics; use [TIMEKEEPING.md](TIMEKEEPING.md) and OS
 diagnostics for physical timekeeping acceptance. The checks below are future
 acceptance requirements, not claims of completed hardware validation.
+For the planned A.8 Nano-owned receiver variant, apply the dedicated
+[receive-only monitor checks](#a8-receive-only-gps-monitor-acceptance) in place
+of older Pi-TX-to-GPS-RX instructions. The recorded operating baseline and
+existing Pi-owned receiver arrangement are not evidence for that variant.
+
 Keep a backup of measurements before fault testing. Prefer stopped-service
 rewiring or software-injected faults over disconnecting live bare wires.
 
@@ -28,8 +33,9 @@ separately, and identify the Nano's flashed binary and build settings.
 
 ## 1. Unpowered and initial electrical checks
 
-- [ ] Header orientation and every physical pin match the schedule. GPS TX goes
-      to Pi RX (pin 10), and GPS RX to Pi TX (pin 8).
+- [ ] Header orientation and every physical pin match the schedule. In the
+      existing Pi-owned arrangement, GPS TX goes to Pi RX (pin 10), and GPS RX
+      to Pi TX (pin 8). For A.8, leave Pi TX disconnected as specified below.
 - [ ] Nano USB connects to Pi USB data through an OTG host adapter and data
       cable. Nano D0/D1 have no Pi connection; no former UART translator remains.
 - [ ] Original GPS PPS branches at 3.3 V directly to Pi GPIO17 (physical pin 11)
@@ -84,7 +90,9 @@ sudo i2cdetect -y 1 0x3c 0x3d
       opens the observed Nano USB by-id path, never the GPS UART.
 - [ ] Once gpsd is deployed, it alone owns the GPS UART and polls continuously;
       it does not probe the Nano USB port. Verify valid NMEA/fix data on the Pi
-      while Nano capture continues, with no NMEA parsing moved onto the Nano.
+      while Nano capture continues. In the existing Pi-owned arrangement the
+      Nano does not parse NMEA; the A.8 PMTK profile parses RMC only for its own
+      discipline eligibility, without replacing gpsd on the Pi.
 - [ ] Bus 1 sees SHT4x, BMP280 and OLED at their configured addresses. Both
       `sensor_bus` and `oled_bus` are `1`. Neither application workers nor
       another diagnostic tool use the bus during these scans.
@@ -136,6 +144,36 @@ a healthy acquisition dashboard is not proof of valid Pi UTC.
       direct Pi PPS freshness are not implemented application checks. Verify
       those with the OS tools above rather than expecting dashboard proof.
 
+### A8 receive only GPS monitor acceptance
+
+These checks are pending for the new carrier/firmware variant. They supplement
+the GPS/PPS/chrony checks above; they do not revise the recorded working baseline.
+
+- [ ] Verify the board revision, level conditioning and receive-only Pi branch:
+      receiver TX reaches Pi RX and Nano RX, only Nano TX drives receiver RX,
+      Pi TX is disconnected, and no 5 V signal reaches Pi GPIO.
+- [ ] Confirm Nano ownership of receiver configuration and gpsd's effective
+      `-n -b` options on the intended GPS UART, with no Nano USB auto-discovery.
+      Confirm the GPS UART baud matches `reference status`: 9600/38400 or the
+      actual u-blox fallback rate. PMTK profile 5 uses 38400 after discovery.
+- [ ] For every receiver model used, verify RMC/GGA/GSA at 1 Hz and GSV every
+      five seconds. Confirm gpsd streams complete SKY reports and fresh TPV,
+      satellite counts and HDOP within the unchanged Pi collector's windows.
+      Repeat while Nano setup/restart produces UBX/PMTK replies; passive parsing
+      must continue and Nano capture must remain continuous.
+- [ ] Verify receiver startup/recovery and gpsd restart do not introduce a
+      competing receiver configuration writer. Record the selected baud,
+      receiver firmware, Nano build and effective gpsd service configuration.
+- [ ] Insert/remove the Nano external PPS plug and confirm Pi GPIO17 continues
+      receiving the unswitched GNSS PPS while Nano source selection changes.
+- [ ] Recheck chrony's UTC date and PPS second association against an
+      independent reference. Residuals against the oscillator disciplined by
+      this PPS are capture/discipline diagnostics, not independent absolute
+      accuracy evidence. Record the comparison path and any whole-second error.
+
+See [A8 timekeeping commissioning](TIMEKEEPING.md#a8-nano-owned-receiver-variant)
+and the [firmware stream contract](../Docs/Firmware_Updates.md#shared-receiver-stream-for-the-pi).
+
 ## 3. Join the Nano stream and verify output
 
 Start the application using the README instructions with real peripherals and
@@ -145,7 +183,7 @@ serial enabled. Keep the Nano running before starting the Pi receiver.
       without a Nano reset or changes to timing settings.
 - [ ] Raw serial evidence, Nano status records and Pi diagnostics are recorded.
       A startup/session record distinguishes this receiver run from earlier runs.
-- [ ] PPS rows appear when PPS is present, and swing rows appear when the
+- [ ] PPS rows appear when PPS is present, and period rows appear when the
       pendulum is moving. The dashboard shows fresh capture/serial state.
 - [ ] Latest temperature, humidity and pressure are physically plausible. A
       missing or stale reading is visibly marked and is not silently reused as
@@ -154,14 +192,14 @@ serial enabled. Keep the Nano running before starting the Pi receiver.
       the browser is connected. Confirm its orientation and legibility.
 - [ ] Downloaded `PCSW.CSV` and `PCPS.CSV` have the exact header order in
       [the measurement CSV reference](DATA_FORMAT.md#measurement-csvs).
-- [ ] Match a sample of recorded capture fields to their original Nano serial
-      records. Pi receipt time must not replace Nano capture counters. Current
-      nine-field PCSW records leave legacy `adj_diag` and `adj_comp_diag` empty;
-      they must not acquire invented values.
+- [ ] Match a sample of recorded capture ticks to the original Nano serial
+      records and compare both receipt coordinates with the matching RAW rows.
+      Check that PCPS carries the PPS drop counter and PCSW carries the optical
+      and dropped period record counters.
 - [ ] Environmental columns retain units °C, percent RH and hPa. `STS.CSV`
       retains `ts_ms,raw`; `PI.CSV` provides Pi diagnostics in place of `UNO.CSV`.
 - [ ] Run the existing analysis against a sufficiently long completed segment
-      containing both PPS and swing rows. Confirm loading, time reconstruction
+      containing both PPS and period rows. Confirm loading, time reconstruction
       and results without manual CSV column changes.
 
 ## 4. Logging during monitoring and downloads
@@ -221,7 +259,7 @@ the only live recording.
 
 ## 6. Sustained operation and shutdown
 
-- [ ] Run at least 24 hours, preferably 72, with real PPS/swings and periodic
+- [ ] Run at least 24 hours, preferably 72, with real PPS and period captures and periodic
       downloads. Record serial errors, Nano drop counters, receiver drops,
       memory use, free disk space, restarts and peripheral failures. Investigate
       unexplained growth or gaps rather than declaring success from uptime.

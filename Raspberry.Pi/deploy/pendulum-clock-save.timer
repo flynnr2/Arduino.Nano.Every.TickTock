@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically preserve chrony-validated boot clock floor
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=15min
+AccuracySec=1s
+Unit=pendulum-clock-save.service
+
+[Install]
+WantedBy=timers.target

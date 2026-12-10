@@ -1,43 +1,23 @@
 # Install on a Raspberry Pi Zero 2 W
 
-Use Raspberry Pi OS Lite with Python 3.11 or newer, Wi-Fi and SSH enabled. Both the hardware connections and boot settings are in [WIRING.md](WIRING.md). The installer leaves those settings alone.
+Use Raspberry Pi OS Lite with Python 3.11 or newer. Complete the
+[setup checklist](SETUP_CHECKLIST.md), [wiring](WIRING.md) and
+[hardware acceptance checks](HARDWARE_TESTS.md). The installer never edits boot
+configuration or flashes Nano firmware.
 
-Complete the [Pi setup checklist](SETUP_CHECKLIST.md) first for headless access,
-network connections, interface settings and power-saving choices.
+The live Pi runs six application services: acquisition/recording, causal analysis,
+environmental sensors, OLED, web and storage. A bounded I²C recovery helper runs
+separately. Heavy response, phase, correlation and earthquake work belongs on the
+workstation; there is no saved-view worker. ThingSpeak remains optional and off
+until explicitly commissioned. See [THINGSPEAK.md](THINGSPEAK.md).
 
-**Before installing for the revised USB/GPS wiring**, read [Check and adjust
-configuration](#check-and-adjust-configuration): the current defaults still
-assign the Nano to the GPIO UART. Stop acquisition until the Nano USB firmware
-selection and USB device configuration are in place.
+Existing raw Nano and environment recordings are preserved. A restart of
+acquisition creates a visible gap; record the activation window. Physical spare-Pi
+restore and hardware acceptance remain separate checks.
 
-The application runs as seven independent, always-on application services: serial acquisition/recording, causal analysis, cached views, environmental sensors, OLED, web and storage maintenance. Restarting a peripheral or web service does not restart acquisition. A Pi reboot creates a new recording session and a visible gap; measurements during the reboot are lost. An optional hourly ThingSpeak publisher
-runs separately and remains disabled until its write key is configured and
-verified; see [ThingSpeak setup and operation](THINGSPEAK.md).
+## Get committed source through Git
 
-This deployment has been checked in development but **has not yet been tested on the physical Pi, Nano or peripherals**. Complete [HARDWARE_TESTS.md](HARDWARE_TESTS.md) before relying on unattended recording.
-
-## Get the application through Git
-
-Use a committed, reviewed revision for installation and updates. The checkout
-contains both the receiver and the analysis package needed by swing-phase charts.
-The installer copies both packages into `/opt/pendulum/venv`; running services do
-not depend on the checkout or your SSH login. Local configuration, credentials,
-recordings and runtime state are separate from the source checkout.
-
-Replace `USER` and `pendulum.local` with the SSH username and hostname selected
-in Raspberry Pi Imager.
-
-### Deploy from Git over SSH
-
-The Pi applications are Python services: no firmware flashing is involved.
-Once Wi-Fi and SSH work, routine installation, configuration, updates, log
-inspection and service restarts can all be done remotely. Start on your Mac:
-
-```sh
-ssh USER@pendulum.local
-```
-
-Then, on the Pi, install Git and clone once (skip cloning if already present):
+Install Git once, then clone your authorized repository. For example:
 
 ```sh
 sudo apt update
@@ -46,163 +26,388 @@ git clone https://github.com/flynnr2/Arduino.Nano.Every.TickTock.git ~/Arduino.P
 cd ~/Arduino.Pendulum.Timer
 ```
 
-The directory name above is a local convention; it does not change the public
-repository name. Use a revision available in that public repository. Changes
-that have not been published there are not included. Complete the first-install
-configuration requirements below before relying on live acquisition.
+Use a reviewed commit available in that repository. Updates must be committed and
+merged, then pulled on the Pi; do not copy source hotfixes to the installed app.
+A source pull alone does not update the installed application. All installation
+commands require a clean checkout and reject an explicit revision mismatch.
 
-For subsequent updates, inside the Pi's checkout:
+## Prepare without interrupting capture
+
+Install prerequisites separately when needed. This explicit OS step can contact
+package servers; it is never performed by `--prepare-only`:
+
+```sh
+sudo bash Raspberry.Pi/deploy/install.sh --install-prerequisites
+```
+
+Pull the merged revision, check installer inputs, then prepare a fresh environment:
 
 ```sh
 git pull --ff-only
 bash Raspberry.Pi/deploy/install.sh --check
-sudo bash Raspberry.Pi/deploy/install.sh
+sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only
 ```
 
-Proceed only if each command succeeds. **A pull alone does not update the
-running application:** the installer installs the Python package into its
-virtual environment and restarts all seven services, preserving configuration
-and recordings. This creates an acquisition gap, but needs no Pi reboot.
-Some Python dependencies may build native components automatically during
-installation; there is no separate compile-and-flash workflow for the Pi app.
+Replace `REVIEWED_COMMIT` with the selected full commit or tag. `--check` is
+read-only and works on the Mac. Preparation requires root on the Pi, internet
+access for Python wheels and sufficient free disk space for a second environment.
+It changes no systemd services, account memberships, existing configuration or
+recordings. Build failures leave capture running.
 
-For a service restart without an update, use the relevant name, for example:
+Preparation builds `/opt/pendulum/releases/RELEASE_ID/venv` from a private source
+copy and retains the resolved wheel files. It installs the Pi package with
+hardware dependencies and `pendulum-runtime-support`, a tiny namespace distribution
+containing byte-identical shared `pendulum_analysis.air_density` and
+`pendulum_analysis.operator_context` modules. Their live APIs use only the standard
+library; the density module retains its unused offline array adapter. The full
+scientific analysis package and ObsPy are absent. `pip check` must pass. Existing
+installations constrain runtime dependency resolution to their installed versions,
+including hardware drivers and frameworks. Application/build-tool packages are
+excluded; unrelated scientific constraints do not cause those packages to install.
+The validated, sorted constraints are retained and hashed with the release. An
+incompatible dependency requirement fails preparation before capture is stopped.
+New installations without an existing environment resolve dependencies normally.
+
+To deliberately refresh Python dependencies within the committed project ranges,
+prepare a separate candidate with the explicit opt-in:
+
+```sh
+sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only --upgrade-dependencies
+```
+
+This resolves compatible versions in a new environment and retains the selected
+wheels. It reads the active environment to preserve `baseline-constraints.txt`
+but does not apply those pins to the resolver. The hashed deployment inventory
+also retains `dependency-policy.json`, recording the opt-in, compatibility source
+and preserved baseline hash. The active environment is never edited. Review the
+candidate's `requirements-installed.txt` and `manifest.json`, then activate that
+prepared release separately using the usual fresh recovery-backup gate.
+`--upgrade-dependencies` requires `--prepare-only`; it cannot be combined with
+`--activate`, `--install-prerequisites` or `--check`. It does not update OS packages
+or the system Python. Omitting the option keeps the frozen dependency behavior.
+
+Each release records source file hashes, installed file hashes, deployment-unit
+hashes, wheel hashes, Python/platform information and dependency versions and
+requirements in `manifest.json`. File verification excludes generated Python
+bytecode. Retained wheels reproduce the resolved Python application dependencies
+on the same compatible platform; OS packages and the system Python must still be
+managed separately. A first installation may resolve newer allowed versions;
+updates retain the existing runtime dependency baseline unless the preparation-only
+upgrade option is explicitly selected. Frozen builds fail if application
+requirements are incompatible with the preserved baseline.
+
+Configuration is read and validated before cutover. Existing bytes remain intact
+unless an explicit budget change is requested. To select a larger derived-history
+budget during preparation, add `--history-max-mb 2048` (valid range 8–4096 MiB).
+A configuration change after preparation requires preparing a new release.
+
+## Select a component deployment
+
+The [component deployment entry point](deploy/deploy-components.py) uses the
+same [ownership registry](../scripts/components.py) as local validation and CI.
+Validation dependencies and runtime impact are separate: running a consumer's
+tests does not imply restarting that consumer. Prepare an immutable release as
+above, then inspect its deployment plan before activating anything:
+
+```sh
+sudo python3 Raspberry.Pi/deploy/deploy-components.py --release RELEASE_ID --revision REVIEWED_COMMIT --plan
+```
+
+The default action is also planning. It reads verified producer, web and analysis
+manifests and the supported service override receipts. It compares candidate
+source and installed runtime inventories against each service's actual release,
+including services already advanced beyond the producer baseline. A Git checkout
+revision alone cannot establish what is running. Planning creates no lock file,
+checkpoint, database, installation or service change.
+
+The output distinguishes affected services from actual restart scope, includes
+per-service revisions and reasons for full fallback, identifies a possible
+capture interruption, and reports component-derived `backup_requirements` plus
+`backup_status` (`ready` or `required`). Readiness checks inspect receipts and
+source identities without capturing data or stopping acquisition. The live plan's
+`backup_status.next_step` gives the recovery action for that plan.
+
+- `no_backup_required` means the planned changes need no recovery backup.
+- `reuse_verified_receipts` means the current receipts satisfy the plan. Proceed
+  while they remain fresh.
+- `capture_backup` includes an `argv` template to run from the backup computer's
+  checkout. Replace the SSH host, destination and password-file placeholders
+  with the values for your existing encrypted backup. For a component backup,
+  the arguments include the exact `--scopes` from the plan. For a full backup,
+  the arguments omit `--scopes`. Rerun the live plan after the backup publishes
+  its receipt and confirm `backup_status` is `ready`.
+
+Receipt status is excluded from the plan fingerprint, so obtaining valid new
+evidence does not invalidate an otherwise unchanged reviewed plan. A
+source-compatible plan still requires live preflight and is not evidence of
+physical acceptance.
+
+| Changed source or deployment condition                 | Backup rule | Required recovery evidence                            |
+| ------------------------------------------------------ | ----------- | ----------------------------------------------------- |
+| Compatible static assets or logbook UI                 | `none`      | No fresh backup or local checkpoint                   |
+| Logbook backend writer                                 | `component` | Fresh off-device `logbook` scope                      |
+| `web.py` writer endpoints                              | `component` | Fresh off-device `configuration` and `logbook` scopes |
+| Read-only runtime context                              | `none`      | No fresh backup or local checkpoint                   |
+| `history.py`, full route, unknown or escalated changes | `full`      | Fresh full recovery snapshot and verification         |
+
+Combine requirements across all changed source owners. Validation dependencies
+do not expand recovery scope. Both component and full evidence must have snapshot
+and verification times within the last hour; repeating verification cannot refresh
+an older snapshot boundary. The backup rule is independent of the restart route.
+See [backup capture and verification](BACKUP.md#capture-the-required-component-scopes)
+for the fixed scopes and off-device client command.
+
+Compatible web reader and static changes can use the web route, including after a supported
+analysis/web release: the updater verifies the protected analysis receipt,
+loaded command and process identity, compares against the active web release,
+and restarts only web. Logbook backend/context changes may use the established
+analysis/web contract. Changed analysis must still match its reviewed additive
+observer contract; identical analysis is allowed. Arbitrary producer changes do
+not gain selective deployment permission from the registry.
+
+Other component impact is still reported precisely. ThingSpeak changes currently
+require the full installer even though the publisher is the affected component;
+time/GPS, shared runtime, dependencies, units and unclassified packaged changes
+also retain conservative full fallback. Optional ThingSpeak service/timer state
+is handled by the existing installer; the planner does not enable a publisher.
+New component metadata cannot bypass an activator's source compatibility guard.
+Malformed or inconsistent installed provenance blocks planning rather than
+authorising a broader activation.
+
+For a selective route, run its existing preflight through the common entry point:
+
+```sh
+sudo python3 Raspberry.Pi/deploy/deploy-components.py --release RELEASE_ID --revision REVIEWED_COMMIT --route web --check
+sudo python3 Raspberry.Pi/deploy/deploy-components.py --release RELEASE_ID --revision REVIEWED_COMMIT --route web --expect-plan PLAN_ID --activate
+```
+
+Use the route and optional `plan_id` from the reviewed plan. Activation requires
+an explicit matching `--route`; if compatibility checks widen the requirement,
+it prints the new plan and refuses that activation. `--expect-plan` additionally
+binds the command to the reviewed inventories. The entry point shares the stable
+installation lock with existing activators, rechecks the plan under that lock,
+and leaves readiness and rollback to the selected implementation.
+
+For the full route, `--activate --route full` hands over to the existing installer
+and its recovery gate. `--check` reports that full installer activation is
+required; it never misrepresents `install.sh --check`, which checks local inputs,
+as a full activation preflight. Full activation releases the dispatcher's lock
+before the installer acquires the same lock and re-verifies its inputs.
+
+Inventory-only plans can also be generated off-device from recorded manifests:
+
+```sh
+python3 Raspberry.Pi/deploy/deploy-components.py --baseline-manifest PRODUCER_MANIFEST --candidate-manifest CANDIDATE_MANIFEST --service-manifest web=WEB_MANIFEST --service-manifest analyze=ANALYSIS_MANIFEST
+```
+
+Offline plans do not certify live file hashes, service provenance, compatibility
+contracts or readiness, and cannot be used with `--check` or `--activate`.
+Existing direct web/logbook activation commands remain supported as aliases through
+the component dispatcher, with the same backup enforcement. Selected preflight
+and the final cutover recheck recovery requirements; service activation receipts
+retain the evidence used. A component receipt never satisfies the full recovery
+gate. A fresh full receipt satisfies a component rule only when its explicit,
+verified `component_coverage` includes the required sources; a legacy full receipt
+without coverage is insufficient. All application source still follows commit,
+merge and Git pull on the Pi before a later deployment. Helper installation is a
+separate step: inspect its installed revision as described in [BACKUP.md](BACKUP.md).
+No read-only plan or recovery check captures data, schedules jobs or installs helpers.
+
+## Verify recovery, then activate the full application
+
+Preserve and verify an off-device recovery snapshot before activation. The
+installer requires `/var/lib/pendulum/backup-status.json` to be a root-owned,
+non-writable-by-others receipt from this host recording a successful recovery
+check. Both its snapshot boundary and verification must be within the last hour.
+Rechecking an older snapshot does not refresh its protected boundary. The receipt
+certifies its snapshot boundary; ongoing capture after that boundary is not
+automatically included. Refresh and
+verify the active recording tail before proceeding. A source Git bundle alone
+contains no private recordings, runtime state or credentials.
+
+Preparation prints the release ID and exact activation command:
+
+```sh
+sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --activate RELEASE_ID
+```
+
+An operator may explicitly waive the fresh recovery backup for a full activation
+by adding `--skip-recovery-backup` to the `--activate` command. This skips only
+the backup gate; release hashes, dependencies, configuration checks and rollback
+remain enforced. The installer preserves existing backup receipts and records
+the waiver in the rollback directory. The flag is never inferred or remembered
+for later activations and is rejected for preparation or check-only commands.
+
+Activation rechecks file hashes, dependency consistency, the recovery receipt
+(unless explicitly waived) and configuration before stopping services. It then switches the stable
+`/opt/pendulum/venv` symlink to the prepared environment, installs the matching
+units and starts six application services plus the helper. The retired
+`pendulum-views` unit is stopped and disabled. No dependency build or historical
+replay runs inside the recording gap. Optional ThingSpeak resumes only when it
+was enabled and its existing key receipt remains valid. No reboot is required.
+
+The original real `/opt/pendulum/venv`, if present, is moved intact into the
+protected rollback directory. On activation failure the installer restores the
+old environment pointer, installed revision records, configuration and units,
+then restarts the units that were previously active. If restoration fails it
+stops managed services and prints the recovery path explicitly. This protects
+application installation; it cannot reverse database migrations performed by a
+new worker after startup. Keep the verified recovery snapshot for state recovery.
+
+The dashboard-only in-place updater is retired. Every update uses a fresh,
+verified release; a narrowly scoped web activation is available below.
+
+## Update web readers without interrupting capture
+
+For compatible changes confined to `pendulum_pi/web.py` and
+`pendulum_pi/static/`, prepare a fresh release using the procedure above, after
+committing, merging and pulling the reviewed Git revision on the Pi. Inspect the
+component plan and obtain any required scoped recovery evidence first. Changes
+to `history.py` require a full recovery backup because its replay state depends
+on preserved causal journals; a compatible update can still restart only web
+(or analysis/web for a mixed change). When the reviewed plan selects web, run:
+
+```sh
+sudo python3 Raspberry.Pi/deploy/activate-web.py --revision REVIEWED_COMMIT --activate RELEASE_ID --check
+sudo python3 Raspberry.Pi/deploy/activate-web.py --revision REVIEWED_COMMIT --activate RELEASE_ID
+```
+
+The preflight verifies both immutable releases, the permitted web/static source
+changes and their component-derived backup requirements. It rejects changes to packaged producer/shared source,
+installed non-web runtime bytes, dependencies, Python, configuration or deployment
+inputs. An unmanaged service override or configuration change since preparation
+also blocks activation. The check command changes no services or application
+files. Preparation may build files under `/opt/pendulum/releases`; neither step
+rebuilds or replays recording data.
+
+Activation atomically installs one managed `ExecStart` drop-in, pointing the web
+service directly at the candidate release's interpreter with isolated imports.
+It restarts only `pendulum-web.service`. The shared `/opt/pendulum/venv` path and
+its original release remain unchanged, including the environment used by future
+lazy imports in running recorder processes. Producer service process identities,
+configuration bytes and release hashes are checked before and after activation.
+The web command is restored on an activation failure; producer services are never
+stopped or restarted by this command. Verify advancing capture counters and the
+affected HTTP/history requests separately after activation.
+
+Web provenance is recorded separately in `/opt/pendulum/web-activation.json` and
+`/opt/pendulum/web-installed-manifest.json`; the receipt identifies both the web
+revision and its producer baseline. The global `source-revision.txt`,
+`installed-manifest.json`, `requirements-installed.txt` and `venv` continue to
+describe the producer baseline. They must not be reported as the revision of
+every service while a web override is active. Inspect the actual web command and
+its separate receipt:
+
+```sh
+systemctl show pendulum-web.service --property=ExecStart,DropInPaths
+cat /opt/pendulum/web-activation.json
+readlink -f /opt/pendulum/web-installed-manifest.json
+```
+
+A later successful full activation removes the managed web override and separate
+web provenance, so all application services use the full installation revision.
+Its rollback restores the previous override and records if full activation fails.
+
+## Update logbook web and analysis without interrupting capture
+
+For the additive operator logbook, prepare a fresh release from committed, merged
+and pulled Git source as above, then use the targeted activator:
+
+```sh
+sudo python3 Raspberry.Pi/deploy/activate-logbook.py --revision REVIEWED_COMMIT --activate RELEASE_ID --check
+sudo python3 Raspberry.Pi/deploy/activate-logbook.py --revision REVIEWED_COMMIT --activate RELEASE_ID
+```
+
+This path permits the reviewed logbook module, its bounded observer addition in
+analysis, and the web readers/assets. It verifies the prepared and baseline file
+inventories, interpreter, dependencies, unchanged configuration and known units.
+Other producer changes are rejected. The existing web-only activator remains
+strict and is not a substitute for this analysis update.
+
+The dispatcher derives the recovery rule from the actual changed source owners.
+A logbook writer change requires fresh off-device `logbook` evidence; a change to
+`web.py` requires `configuration` and `logbook`. Compatible UI or read-only context
+changes require no fresh receipt. The plan reports the exact requirement before
+activation, and preflight and cutover enforce it. Receipt verification does not
+establish schema compatibility or physical restore readiness.
+
+When the `logbook` component scope is required, or an analysis/web activation
+requires a full recovery backup, activation additionally retains a private SQLite
+online checkpoint of an existing logbook, or records and rechecks its absence.
+This local rollback aid does not replace the off-device scoped backup. A `none`
+rule takes no checkpoint and requires no legacy full receipt. These paths do not
+migrate or restore recording databases. Full activation retains the one-hour
+full recovery gate; scoped evidence cannot pass that gate.
+
+Only `pendulum-analyze.service` and `pendulum-web.service` change commands and
+restart. Each command points directly to the candidate's immutable interpreter
+with isolated imports. The shared `/opt/pendulum/venv`, configuration, recording
+service, environmental sensors, OLED, storage and I²C recovery are preserved.
+Process identities and capture progress are checked across cutover. A failure
+restores both prior commands and provenance, restarting only those two services;
+any required logbook checkpoint is retained for deliberate state recovery.
+
+Web provenance uses the existing `web-activation.json` and
+`web-installed-manifest.json`; analysis uses `analysis-activation.json` and
+`analysis-installed-manifest.json`, all under `/opt/pendulum`. The global source
+revision continues to describe the unchanged producer baseline. Inspect actual
+commands and both receipts:
+
+```sh
+systemctl show pendulum-web.service pendulum-analyze.service --property=ExecStart,DropInPaths
+cat /opt/pendulum/web-activation.json /opt/pendulum/analysis-activation.json
+readlink -f /opt/pendulum/web-installed-manifest.json /opt/pendulum/analysis-installed-manifest.json
+```
+
+A later full activation removes both managed overrides and reunifies the service
+versions. Its rollback restores both previous overrides and their provenance.
+Separately verify advancing capture counters, fresh analysis and environment,
+logbook API availability and unchanged acquisition process identity. An analysis
+restart may briefly make its derived readings stale; it does not stop recording.
+
+## Verify what is installed
+
+The checkout revision and installed revision are separate facts. Check:
+
+```sh
+cat /opt/pendulum/source-revision.txt
+readlink -f /opt/pendulum/venv
+sudo /opt/pendulum/venv/bin/python -m pip check
+sudo python3 Raspberry.Pi/deploy/release_manifest.py verify /opt/pendulum/releases/RELEASE_ID
+systemctl is-active pendulum-acquire pendulum-analyze pendulum-sensors pendulum-oled pendulum-web pendulum-storage pendulum-i2c-recovery
+```
+
+`/opt/pendulum/installed-manifest.json` identifies the producer baseline source,
+files and dependencies; `/opt/pendulum/requirements-installed.txt` lists their
+versions. Check separate web/analysis provenance above when targeted overrides are active.
+Retain these with the acceptance record. Separately verify advancing recording
+counters, fresh environment samples, capture continuity across the documented
+activation gap, local HTTP response, OLED health, GPS and chrony. A running process
+alone does not establish a healthy recording. If sudo is blocked, report that the
+source pull or prepared release has not changed the installed application.
+
+The `pendulum` account belongs to `dialout` and `i2c`. Configuration remains at
+`/var/lib/pendulum/config.json`; recordings remain under the configured data path
+(normally `/var/lib/pendulum/data`). Runtime state under `/run/pendulum` and
+`/run/pendulum-i2c` is created through tmpfiles and cleared at reboot. The initial
+web binding is `0.0.0.0:8080`; keep it on a trusted network.
+
+For an individual service restart, for example:
 
 ```sh
 sudo systemctl restart pendulum-web
-sudo systemctl status pendulum-web --no-pager
 sudo journalctl -u pendulum-web -n 50 --no-pager
 ```
 
-The other names are `pendulum-acquire`, `pendulum-analyze`, `pendulum-views`, `pendulum-sensors`, `pendulum-oled` and `pendulum-storage`.
-Restarting web/sensors/OLED leaves acquisition running; restarting acquisition
-creates a recording gap. All installed services continue after you log out.
-
-Boot-interface changes and some OS/kernel updates still require a Pi reboot;
-you can issue `sudo reboot` over SSH and reconnect afterwards. Physical access
-is normally only needed if networking, boot or power fails. A Pi shut down with
-`sudo poweroff` cannot subsequently be reached by SSH to turn it back on.
-See Raspberry Pi's [SSH documentation](https://www.raspberrypi.com/documentation/computers/remote-access.html#access-a-remote-terminal-with-ssh).
-
-### Install motion estimates with a larger history cache
-
-After pulling the reviewed revision, explicitly select the display-history disk
-budget if the default is insufficient for your recording rate and retention goal:
+Restarting web/sensors/OLED leaves acquisition running. Restarting acquisition or
+rebooting creates a recording gap. To stop recording before removing power:
 
 ```sh
-sudo bash Raspberry.Pi/deploy/install.sh --revision COMMIT --history-max-mb 2048
+sudo systemctl stop pendulum-acquire
+sudo poweroff
 ```
 
-Replace `COMMIT` with the reviewed revision in your checkout. The example selects
-2,048 MiB; the option is bounded to 8–4096 MiB and preserves all other settings.
-Measure cache growth and available disk space on your own installation; a cache
-size alone does not guarantee a particular chart duration. Installation upgrades
-existing derived history and analysis state in place; old observations do not
-acquire invented motion values. Motion starts with fresh captures unless an
-explicit rebuild is requested.
-
-### Upgrade to the 300-swing mean and rebuild history
-
-The mean uses a new saved model contract. Replace the old derived SQLite
-history by replaying the retained and archived raw captures during installation:
-
-```sh
-git pull --ff-only
-bash Raspberry.Pi/deploy/install.sh --check
-sudo bash Raspberry.Pi/deploy/install.sh --rebuild-history
-```
-
-The installer resumes acquisition and sensors after installing the package,
-while history rebuilds with other readers/publishers stopped. It constructs and
-checks a separate database before atomically replacing the old derived history.
-Raw recordings and their archives are preserved. `history-rebuild.json` reports
-input coverage, rebuilt observations and any missing segments. New live captures
-are processed from the rebuilt replay frontier when analysis starts.
-
-For an already installed package, stop analysis, views, OLED, web and any
-publisher before running `pendulum-pi rebuild-history --config PATH` as the
-service account; acquisition can continue. Restart those consumers afterwards.
-Older raw-only recordings retain their recorded receipt times and CSV sensor
-readings and recorded configuration events; unrecorded UTC-health information remains unavailable. Newer rich
-replay inputs preserve their original observation context. Existing history
-retention and size limits also apply to the rebuilt database.
-
-## Install
-
-On the Pi:
-
-```sh
-cd ~/Arduino.Pendulum.Timer
-python3 --version
-bash Raspberry.Pi/deploy/install.sh --check
-sudo bash Raspberry.Pi/deploy/install.sh
-```
-
-The installer requires Linux, systemd and root for installation. `--check` and `--help` are read-only and can also run on the Mac. The installer obtains normal OS packages through `apt` and Python dependencies through `pip`; it needs internet access. Building dependencies on a Zero 2 W can take several minutes.
-
-It installs `python3-venv`, `python3-dev`, `build-essential`, `i2c-tools`, `libjpeg-dev`, `zlib1g-dev` and `libopenblas0-pthread`, then the local application with its `hardware` dependencies and the repository's analysis package. OpenBLAS supplies the system library required by NumPy wheels from piwheels. Before starting the services, it verifies that the service account can import swing analysis from the installed environment. It creates:
-
-- `/opt/pendulum/venv`: application and Python dependencies, owned by root.
-- `/opt/pendulum/requirements-installed.txt`: resolved dependency versions for diagnosis and reproducing a deployment; the local application still comes from this repository.
-- `/opt/pendulum/source-revision.txt`: the clean source Git revision, or an explicit unversioned-source notice for a copy without Git metadata. Git installations reject tracked or non-ignored untracked changes before changing services.
-- `/var/lib/pendulum/config.json`: configuration with a fresh administrator token on first installation.
-- `/var/lib/pendulum/data`: recordings, never automatically deleted by the installer.
-- `/run/pendulum`: shared service state, created at boot through `tmpfiles.d` and cleared on reboot.
-- `/run/pendulum-i2c`: root-owned recovery state, socket and shared bus lock.
-
-The `pendulum` service account belongs to `dialout` and `i2c`. Its configuration and recording directories are writable so the dashboard can atomically save settings. The package is read-only to the services. There is no `PrivateDevices` restriction blocking serial/I²C access.
-
-All seven application services and the bounded I²C recovery helper start immediately. The optional
-`pendulum-thingspeak.service` and `pendulum-thingspeak.timer` are installed without
-creating publisher configuration or credentials. On a new installation the timer
-is disabled; no ThingSpeak request is made. Missing Nano/sensors should appear as waiting or degraded health while you complete wiring. The initial dashboard listens on all interfaces at port 8080. Open `http://pendulum.local:8080/` on your local network.
-
-Existing configuration, tokens and recordings are preserved when the installer is rerun. Installation does not pin future dependency resolution to the previous version record; retain a copy of that record and the source revision when reproducibility matters.
-
-## Restore unavailable swing-phase charts
-
-Updating only `Raspberry.Pi` does not install the separate analysis package.
-If the dashboard reports that swing analysis is not installed, run these commands
-on the Pi from the repository root (the directory containing both
-`pendulum_analysis` and `Raspberry.Pi`):
-
-```sh
-cd ~/Arduino.Pendulum.Timer
-sudo /opt/pendulum/venv/bin/python -m pip install .
-sudo -u pendulum /opt/pendulum/venv/bin/python -I -c \
-  'from pendulum_analysis.suite.swings import analyze_swings; from pendulum_analysis.pps.timescale import build_timescale; print("Swing analysis imports OK")'
-sudo systemctl restart pendulum-web
-```
-
-Proceed only if installation and the import check succeed. This installs into
-the web service's environment, then restarts only the web service; acquisition
-continues. Reload the dashboard and allow the background calculation to finish.
-Use a normal installation as above, not an editable installation from a home
-directory: the web service's `ProtectHome` setting hides home directories.
-
-If the import traceback names `libopenblas.so.0`, the Python package is installed
-but its system OpenBLAS library is missing. Install the runtime on the Pi:
-
-```sh
-sudo apt update
-sudo apt install libopenblas0-pthread
-```
-
-This is a [NumPy dependency documented by piwheels](https://www.piwheels.org/project/numpy/);
-reinstalling the Python package alone cannot supply it. Repeat the import check
-above, then restart only `pendulum-web` if it succeeds. No reboot is needed.
-
-An import failure can also mean another missing or incompatible scientific dependency.
-The import check prints the actual exception. Newer dashboard versions distinguish
-missing modules from other import failures and log the traceback:
-
-```sh
-sudo journalctl -u pendulum-web -n 80 --no-pager
-```
-
-If using the full installer, it installs both packages and checks imports as the
-service account before starting services. The full installer restarts acquisition
-as well; the targeted repair above does not.
+Wait for shutdown before disconnecting power.
 
 ## Check and adjust configuration
 
@@ -210,7 +415,8 @@ The revised [wiring schedule](WIRING.md) uses **Nano USB serial** and reserves
 `/dev/serial0` for GPS serial. Nano data and commands default to USB `Serial`.
 Set the Pi acquisition `serial_port` to its observed `/dev/serial/by-id/...` device at 115200 baud.
 **Do not leave Nano acquisition pointed at the GPS UART.** gpsd will own that
-UART at the module's configured baud (9600 by default). The application already
+UART at the module's configured baud. The fresh-host helper defaults to 9600.
+Use `--gps-baud 38400` for a Nano-owned Adafruit profile 5. The application
 reads gpsd and chrony health; install/configure those OS services separately and
 complete physical acceptance. Confirm Nano firmware routing and the Pi USB
 device setting before starting live acquisition with the revised wiring.
@@ -259,7 +465,7 @@ Keep `data_dir` under `/var/lib/pendulum` and `runtime_dir` at `/run/pendulum` w
 
 The dashboard can change recording/storage settings, the optional forecast
 cycle length, PPS holdover, target full period and display-history limits. The
-swing mean window is fixed at 300 full swings; PPS keeps its existing dual EWMA. Acquisition reloads those live settings.
+period mean window is fixed at 300 periods; PPS keeps its existing dual EWMA. Acquisition reloads those live settings.
 The target defaults to unset; changing it does not reset period estimates.
 History defaults to 30 days and 256 MiB, within the overall data budget and
 free-space reserve. Hardware, network, token and service settings require a restart:
@@ -298,15 +504,20 @@ network NTP fallback, commissioning checks and current implementation limits.
 The [boot configuration](WIRING.md#raspberry-pi-os-configuration) adds PPS on
 GPIO17 (physical pin 11), alongside the GPS UART and shared I²C bus.
 
-The application installer currently installs **neither gpsd nor chrony** and
-configures neither service. They are separate OS services, not additional
-Python workers. Keep acquisition independent of GPS lock: a missing UTC source
+The application installer installs **neither gpsd nor chrony** and configures
+neither service. Repeatable OS provisioning is a separate explicit phase: run
+`python3 Raspberry.Pi/deploy/provision-timekeeping.py --check` from the Git
+checkout for a read-only preflight, including during recording. Follow
+[TIMEKEEPING.md](TIMEKEEPING.md#fresh-host-os-commissioning) for prerequisite
+packages, the operator-measured NMEA offset and the guarded fresh-host apply
+command. Never apply it to the recording Pi. gpsd and chrony are independent
+OS services, not additional Python workers. Keep acquisition independent of GPS lock: a missing UTC source
 must not prevent recording Nano counters. Only one service should discipline
 the Pi clock; chrony replaces any other active time synchronisation daemon.
 
 ## Administrator token and network access
 
-Monitoring and log downloads are available to anyone who can reach this server. Configuration changes and Nano commands require the administrator token. To display it in your own SSH terminal:
+Monitoring and log downloads are available to anyone who can reach this server. Configuration changes and Nano writes/control commands require the administrator token. Reading documented Nano tunables, including automatic startup readback, does not. To display it in your own SSH terminal:
 
 ```sh
 sudo python3 -c 'import json; print(json.load(open("/var/lib/pendulum/config.json"))["api_token"])'
@@ -338,96 +549,6 @@ sudo journalctl -u pendulum-acquire -f
 A running process does not prove valid capture. In the dashboard, check source **serial**, fresh capture, validated metadata, active recording, sensor/OLED health and advancing counters. Demo and replay are explicitly labelled and do not validate physical hardware.
 
 The acquisition, sensor and OLED units use a 30-second software watchdog; the
-analysis worker uses 60 seconds. A blocked process is restarted independently. Each of the seven always-on services also restarts after a failure, with a three-second delay. These are process watchdogs; they do not reset a frozen kernel or recover a power failure. See the [systemd service reference](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) for watchdog semantics.
+analysis worker uses 60 seconds. A blocked process is restarted independently. Each of the six always-on application services also restarts after a failure, with a three-second delay. These are process watchdogs; they do not reset a frozen kernel or recover a power failure. See the [systemd service reference](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) for watchdog semantics.
 
 The web server limits concurrent downloads, streaming a fixed snapshot of complete lines so acquisition can keep writing. Storage maintenance expires only verified archived recordings according to the configured retention and budget. Unarchived recordings are preserved; if no eligible files can be removed, recording stops at the limit. See [archive setup and storage policy](STORAGE.md).
-
-## Update or recover
-
-For a traceable update, select a reviewed commit or release tag, verify the
-checkout is clean, and require the installer to match that revision. For example,
-replace `REVIEWED_COMMIT_OR_TAG` with the selected revision:
-
-```sh
-git fetch origin --tags
-git switch --detach REVIEWED_COMMIT_OR_TAG
-git status --short
-bash Raspberry.Pi/deploy/install.sh --check
-sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT_OR_TAG
-```
-
-`--check` validates installer inputs without changing the Pi; it does not certify
-the selected revision or hardware. Installation refuses a dirty Git checkout or
-a `--revision` mismatch before package updates or service stops. Ignored local
-recordings and configuration do not count as source changes. Do not edit or
-switch the checkout while installation is running. Use the Git checkout and
-revision-pinned procedure above to retain a verifiable source record.
-
-Before updating, copy `/opt/pendulum/source-revision.txt`,
-`/opt/pendulum/requirements-installed.txt`, and the private configuration and
-publisher credentials to a protected off-device backup. Back up recordings
-using the [storage procedure](STORAGE.md); a source Git bundle does not contain
-recordings or ignored configuration. Keep credentials out of Git and public
-validation artifacts. After installation, retain the new source/dependency
-records and verify active services, fresh acquisition, advancing recording
-counters, sensor/OLED health and GPS/chrony status. Record results against the
-installed commit in the hardware acceptance log.
-
-The installer stops all seven core services and any optional ThingSpeak activity
-before changing the virtual environment. This causes a recording gap and may take several minutes. It validates the preserved configuration before enabling and starting the services again.
-
-If an update fails, the installer leaves the stopped services for investigation instead of intentionally restarting a partial installation. Configuration and recordings remain in `/var/lib/pendulum`. Fix the reported error and rerun the installer. To return to an earlier application, restore the known source revision and reinstall; restore its recorded dependency versions as necessary. Keep off-device backups of recordings and configuration, including the administrator token.
-
-Use a previous commit or tag that is actually present in your public checkout
-and that you recorded after a successful installation and hardware acceptance.
-No shared hardware-qualified rollback tag is supplied. Record the checkout's
-`git rev-parse HEAD`, the installed source record and resolved dependencies with
-your acceptance results. Use the revision-pinned installation procedure above
-when recovering that recorded version.
-
-Reinstalling source does not automatically downgrade a database. Preserve the
-recordings and state, inspect compatibility with the selected version, and use
-its saved dependency record when restoring the environment.
-
-To stop recording cleanly before removing power:
-
-```sh
-sudo systemctl stop pendulum-acquire
-sudo poweroff
-```
-
-Wait for shutdown before disconnecting power. For physical acceptance, use the simultaneous recording/download, disconnect, reboot and fault checks in [HARDWARE_TESTS.md](HARDWARE_TESTS.md).
-
-
-## Update the dashboard without interrupting capture
-
-For a dashboard/view-only change, sync merged source through Git, then use the
-selective updater instead of the full installer:
-
-```sh
-cd ~/Arduino.Pendulum.Timer
-git pull --ff-only
-sudo bash Raspberry.Pi/deploy/update-dashboard.sh --revision MERGED_COMMIT --plan
-sudo bash Raspberry.Pi/deploy/update-dashboard.sh --revision MERGED_COMMIT
-```
-
-Replace `MERGED_COMMIT` with the reviewed merged revision. The planner compares
-installed package contents. It restarts only dashboard/view services whose code
-changed; static assets are served from disk and need only a browser refresh.
-Repeated updates with identical contents restart nothing. Changes to capture,
-timing, sensor, OLED or storage code are rejected before stopping any service.
-For `history.py`, only its read-only query and pure density import may differ;
-changes to the writer are rejected by comparing the remaining syntax tree.
-
-This path builds first, installs both packages without dependency changes, verifies
-the installed contents, and records `/opt/pendulum/dashboard-source-revision.txt`.
-It leaves the full-install marker `/opt/pendulum/source-revision.txt` unchanged;
-that marker describes the last full installation. A failure after stopping the
-affected workers leaves only those workers stopped, while capture continues.
-Dependencies, service units, configuration and OS changes require separately
-planned installation work. The existing full installer still stops all services;
-it is not the dashboard-update path.
-
-Verify the installed dashboard marker, HTTP result and capture continuity
-separately from the Git checkout. If sudo authentication is unavailable, pulling
-source alone leaves the running dashboard unchanged.

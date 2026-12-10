@@ -1,9 +1,12 @@
 #pragma once
 
 #include <Arduino.h>
+#include "BufferDiagnosticsConfig.h"
 
 /******************************************************************************/
 // Timebase configuration
+// 0: firmware-owned TCB0 timing; 1: Arduino core TCB3-backed millis()/delay().
+// Capture timestamps use the shared TCB0 domain in either mode.
 #ifndef USE_ARDUINO_TIMEBASE
 #define USE_ARDUINO_TIMEBASE 0
 #endif
@@ -37,7 +40,7 @@
 #endif
 
 #ifndef ENABLE_EXTCLK_HANDOFF_DIAG_STS
-#define ENABLE_EXTCLK_HANDOFF_DIAG_STS ENABLE_DIAGNOSTIC_TELEMETRY // emit optional EXTCLK handoff snapshot in STS clock diagnostics
+#define ENABLE_EXTCLK_HANDOFF_DIAG_STS 0 // extra snapshot; also requires ENABLE_CLOCK_DIAG_STS
 #endif
 
 #if ((ENABLE_EXTCLK_HANDOFF_DIAG_STS) != 0) && ((ENABLE_EXTCLK_HANDOFF_DIAG_STS) != 1)
@@ -64,76 +67,91 @@ static_assert(static_cast<uint32_t>(MAIN_CLOCK_HZ) == static_cast<uint32_t>(F_CP
 #endif
 
 #ifndef ENABLE_CLOCK_DIAG_STS
-#define ENABLE_CLOCK_DIAG_STS ENABLE_DIAGNOSTIC_TELEMETRY // emit optional STS clock-diagnostic records at boot
+#define ENABLE_CLOCK_DIAG_STS 0 // opt-in forensic STS records at startup/replay
 #endif
 /******************************************************************************/
 
+// Reject obsolete build commands rather than silently ignoring retired selectors.
+#ifdef DUAL_PPS_PROFILING
+#error "DUAL_PPS_PROFILING has been retired; remove it from build flags"
+#endif
+#ifdef SAMPLE_DIAGNOSTIC_DETAIL
+#error "SAMPLE_DIAGNOSTIC_DETAIL has been retired; remove it from build flags"
+#endif
+#ifdef ENABLE_ENV_SENSORS
+#error "ENABLE_ENV_SENSORS has been retired; remove it from build flags"
+#endif
+#ifdef ENABLE_ENV_SHT4X
+#error "ENABLE_ENV_SHT4X has been retired; remove it from build flags"
+#endif
+#ifdef ENABLE_ENV_BMP280
+#error "ENABLE_ENV_BMP280 has been retired; remove it from build flags"
+#endif
+
+#ifdef ENABLE_MEMORY_TELEMETRY_STS
+#error "ENABLE_MEMORY_TELEMETRY_STS has been retired; remove it from build flags"
+#endif
+#ifdef MEMORY_TELEMETRY_PERIOD_MS
+#error "MEMORY_TELEMETRY_PERIOD_MS has been retired; remove it from build flags"
+#endif
+#ifdef ENABLE_MEMORY_LOW_WATER_WARN_STS
+#error "ENABLE_MEMORY_LOW_WATER_WARN_STS has been retired; remove it from build flags"
+#endif
+#ifdef MEMORY_LOW_WATER_WARN_BYTES
+#error "MEMORY_LOW_WATER_WARN_BYTES has been retired; remove it from build flags"
+#endif
+#ifdef ENABLE_ADAFRUIT_PPS_UTC
+#error "ENABLE_ADAFRUIT_PPS_UTC has been retired; remove it from build flags"
+#endif
+#ifdef ADAFRUIT_PPS_UTC_MIN_MS
+#error "ADAFRUIT_PPS_UTC_MIN_MS has been retired; use PPS_UTC_MIN_MS"
+#endif
+#ifdef ADAFRUIT_PPS_UTC_MAX_MS
+#error "ADAFRUIT_PPS_UTC_MAX_MS has been retired; use PPS_UTC_MAX_MS"
+#endif
+
 /******************************************************************************/
-// DUAL_PPS_EDGE note:
-// delta_ccmp = tcb1_ccmp - tcb2_ccmp in different local TCB domains,
-// so it includes true path delay + fixed TCB1/TCB2 counter phase offset.
-// delta_ext = tcb1_ext - tcb2_ext after both are reconstructed into the
-// shared TCB0 timeline with configured filter delay removed, so it is the
-// more meaningful cross-path edge delta.
-// Neither value is PPS disciplining correction.
-#ifndef DUAL_PPS_PROFILING
-#define DUAL_PPS_PROFILING 1
+// Removed report paths cannot be restored by old compiler flags.
+#ifdef ENABLE_DIAGNOSTIC_TELEMETRY
+#error "ENABLE_DIAGNOSTIC_TELEMETRY has been retired; remove it from build flags"
 #endif
-
-#if ((DUAL_PPS_PROFILING) != 0) && ((DUAL_PPS_PROFILING) != 1)
-#error "DUAL_PPS_PROFILING must be 0 (off) or 1 (on)"
+#ifdef PPS_TUNING_TELEMETRY
+#error "PPS_TUNING_TELEMETRY has been retired; remove it from build flags"
 #endif
-/******************************************************************************/
-
-/******************************************************************************/
-// Performance profile:
-// - 0: off (lower periodic overhead, lower optional telemetry volume)
-// - 1: on (diagnostics-first, richer telemetry)
-#ifndef ENABLE_PROFILING
-#define ENABLE_PROFILING 0
+#ifdef ENABLE_PPS_BASELINE_TELEMETRY
+#error "ENABLE_PPS_BASELINE_TELEMETRY has been retired; remove it from build flags"
 #endif
-
-#if ((ENABLE_PROFILING) != 0) && ((ENABLE_PROFILING) != 1)
-#error "ENABLE_PROFILING must be 0 (off) or 1 (on)"
+#ifdef ENABLE_PPS_DETAILED_METRICS
+#error "ENABLE_PPS_DETAILED_METRICS has been retired; remove it from build flags"
 #endif
-
-// Stage-1 build profile gates:
-// - Keep diagnostics on by default while environmental sensors remain off.
-// - Sensor-specific flags stay disabled until sensor integration lands.
-#ifndef ENABLE_DIAGNOSTIC_TELEMETRY
-#define ENABLE_DIAGNOSTIC_TELEMETRY 1
+#ifdef PPS_TUNE_WIN_SIZE
+#error "PPS_TUNE_WIN_SIZE has been retired; remove it from build flags"
 #endif
-
-#ifndef ENABLE_ENV_SENSORS
-#define ENABLE_ENV_SENSORS 0
+#ifdef ENABLE_PERIODIC_FLUSH
+#error "ENABLE_PERIODIC_FLUSH has been retired; remove it from build flags"
 #endif
-
-#ifndef ENABLE_ENV_SHT4X
-#define ENABLE_ENV_SHT4X 0
-#endif
-
-#ifndef ENABLE_ENV_BMP280
-#define ENABLE_ENV_BMP280 0
-#endif
-
-#if ((ENABLE_DIAGNOSTIC_TELEMETRY) != 0) && ((ENABLE_DIAGNOSTIC_TELEMETRY) != 1)
-#error "ENABLE_DIAGNOSTIC_TELEMETRY must be 0 or 1"
-#endif
-
-#if ((ENABLE_ENV_SENSORS) != 0) && ((ENABLE_ENV_SENSORS) != 1)
-#error "ENABLE_ENV_SENSORS must be 0 or 1"
-#endif
-
-#if ((ENABLE_ENV_SHT4X) != 0) && ((ENABLE_ENV_SHT4X) != 1)
-#error "ENABLE_ENV_SHT4X must be 0 or 1"
-#endif
-
-#if ((ENABLE_ENV_BMP280) != 0) && ((ENABLE_ENV_BMP280) != 1)
-#error "ENABLE_ENV_BMP280 must be 0 or 1"
+#ifdef FLUSH_PERIOD_MS
+#error "FLUSH_PERIOD_MS has been retired; remove it from build flags"
 #endif
 
 #ifndef ENABLE_TCB_LATENCY_DIAG
-#define ENABLE_TCB_LATENCY_DIAG ((ENABLE_DIAGNOSTIC_TELEMETRY == 0) ? 0 : ((ENABLE_PROFILING == 0) ? 0 : 1))
+#define ENABLE_TCB_LATENCY_DIAG 1 // production summaries and spike-only traces
+#endif
+
+#ifndef ENABLE_STACK_CANARY_STS
+#define ENABLE_STACK_CANARY_STS 1 // report the minimum untouched stack watermark
+#endif
+
+#if ENABLE_STACK_CANARY_STS != 0 && ENABLE_STACK_CANARY_STS != 1
+#error "ENABLE_STACK_CANARY_STS must be 0 or 1"
+#endif
+
+#ifndef STACK_CANARY_REPORT_PERIOD_MS
+#define STACK_CANARY_REPORT_PERIOD_MS 10000UL
+#endif
+
+#if STACK_CANARY_REPORT_PERIOD_MS == 0 || STACK_CANARY_REPORT_PERIOD_MS > 0x7FFFFFFFUL
+#error "STACK_CANARY_REPORT_PERIOD_MS must be in [1, 2147483647]"
 #endif
 
 #ifndef ENABLE_TCB_LATENCY_TRACE_ALL
@@ -168,44 +186,8 @@ static_assert(static_cast<uint32_t>(MAIN_CLOCK_HZ) == static_cast<uint32_t>(F_CP
 #error "TCB_LATENCY_TRACE_RING_SIZE must be a non-zero power-of-two"
 #endif
 
-#if ENABLE_DIAGNOSTIC_TELEMETRY && ENABLE_ENV_SENSORS
-#error "Diagnostic telemetry and environmental sensors are mutually exclusive on Nano Every flash budget"
-#endif
-
-#ifndef PPS_TUNING_TELEMETRY
-#define PPS_TUNING_TELEMETRY ((ENABLE_DIAGNOSTIC_TELEMETRY == 0) ? 0 : ((ENABLE_PROFILING == 0) ? 0 : 1)) // emit optional TUNE_CFG/TUNE_WIN/TUNE_EVT STS records
-#endif
-
-#ifndef PPS_TUNE_WIN_SIZE
-#define PPS_TUNE_WIN_SIZE 24U // measured minimum PPS tuning window that keeps p95 telemetry stable while limiting static SRAM use
-#endif
-
-#ifndef ENABLE_PPS_BASELINE_TELEMETRY
-#define ENABLE_PPS_BASELINE_TELEMETRY ((ENABLE_DIAGNOSTIC_TELEMETRY == 0) ? 0 : ((ENABLE_PROFILING == 0) ? 0 : 1)) // emit optional PPS_BASE records for PPS-only characterization
-#endif
-
-#ifndef ENABLE_MEMORY_TELEMETRY_STS
-#define ENABLE_MEMORY_TELEMETRY_STS ((ENABLE_DIAGNOSTIC_TELEMETRY == 0) ? 0 : ((ENABLE_PROFILING == 0) ? 0 : 1)) // emit mem STS telemetry and maintain SRAM low-water tracking
-#endif
-
-#ifndef MEMORY_TELEMETRY_PERIOD_MS
-#define MEMORY_TELEMETRY_PERIOD_MS ((ENABLE_PROFILING == 0) ? 10000UL : 5000UL) // periodic memory-telemetry emission cadence
-#endif
-
-// Sample emission detail:
-// - 2 (full): emit full per-row provenance fields (all timestamp tags)
-// - 1 (reduced): preserve schema width but zero low-frequency/high-cost provenance fields
-//                to reduce formatting overhead in tight-loop deployments.
-#ifndef SAMPLE_DIAGNOSTIC_DETAIL
-#define SAMPLE_DIAGNOSTIC_DETAIL ((ENABLE_PROFILING == 0) ? 1 : 2)
-#endif
-
-#if ((SAMPLE_DIAGNOSTIC_DETAIL) != 1) && ((SAMPLE_DIAGNOSTIC_DETAIL) != 2)
-#error "SAMPLE_DIAGNOSTIC_DETAIL must be 1 (reduced) or 2 (full)"
-#endif
-
 #ifndef ENABLE_RESTART_BREADCRUMBS
-#define ENABLE_RESTART_BREADCRUMBS ENABLE_DIAGNOSTIC_TELEMETRY
+#define ENABLE_RESTART_BREADCRUMBS 0 // opt-in retained restart/supply context
 #endif
 
 #if ((ENABLE_RESTART_BREADCRUMBS) != 0) && ((ENABLE_RESTART_BREADCRUMBS) != 1)
@@ -214,17 +196,8 @@ static_assert(static_cast<uint32_t>(MAIN_CLOCK_HZ) == static_cast<uint32_t>(F_CP
 /******************************************************************************/
 
 /******************************************************************************/
-// Memory warnings
-#ifndef ENABLE_MEMORY_LOW_WATER_WARN_STS
-#define ENABLE_MEMORY_LOW_WATER_WARN_STS ENABLE_DIAGNOSTIC_TELEMETRY // emit one-time mem_warn STS when free SRAM crosses low-water threshold
-#endif
-
-#ifndef MEMORY_LOW_WATER_WARN_BYTES
-#define MEMORY_LOW_WATER_WARN_BYTES 256U // one-time warning threshold for low free SRAM
-#endif
-
 #ifndef ENABLE_PERIODIC_SERIAL_DIAG_STS
-#define ENABLE_PERIODIC_SERIAL_DIAG_STS ((ENABLE_DIAGNOSTIC_TELEMETRY == 0) ? 0 : 0) // emit periodic STS serial diagnostic counter summaries
+#define ENABLE_PERIODIC_SERIAL_DIAG_STS 0 // opt-in periodic STS transport counters
 #endif
 
 #ifndef SERIAL_DIAG_PERIOD_MS
@@ -234,14 +207,6 @@ static_assert(static_cast<uint32_t>(MAIN_CLOCK_HZ) == static_cast<uint32_t>(F_CP
 
 #ifndef CLI_ALLOW_MUTATIONS
 #define CLI_ALLOW_MUTATIONS 1 // 1=allow set/reset CLI commands, 0=read-only command surface
-#endif
-
-#ifndef ENABLE_PERIODIC_FLUSH
-#define ENABLE_PERIODIC_FLUSH 0 // periodically flush DATA_SERIAL from the main loop
-#endif
-
-#ifndef FLUSH_PERIOD_MS
-#define FLUSH_PERIOD_MS 250UL // periodic flush interval when ENABLE_PERIODIC_FLUSH=1
 #endif
 
 #ifndef LED_ACTIVITY_ENABLE
@@ -267,8 +232,13 @@ static_assert(static_cast<uint32_t>(MAIN_CLOCK_HZ) == static_cast<uint32_t>(F_CP
 #define PPS_PROCESS_BUDGET_PER_LOOP 4U
 #endif
 
-#ifndef SWING_PROCESS_BUDGET_PER_LOOP
-#define SWING_PROCESS_BUDGET_PER_LOOP 2U
+#ifndef PERIOD_PROCESS_BUDGET_PER_LOOP
+#ifdef SWING_PROCESS_BUDGET_PER_LOOP
+// Compatibility with existing build profiles that configure period records per pass.
+#define PERIOD_PROCESS_BUDGET_PER_LOOP SWING_PROCESS_BUDGET_PER_LOOP
+#else
+#define PERIOD_PROCESS_BUDGET_PER_LOOP 2U
+#endif
 #endif
 /******************************************************************************/
 
@@ -284,8 +254,8 @@ static_assert(static_cast<uint32_t>(MAIN_CLOCK_HZ) == static_cast<uint32_t>(F_CP
 const uint8_t ledPin = static_cast<uint8_t>(LED_BUILTIN);
 
 // Ring-depth defaults (all must remain power-of-two for mask arithmetic).
-constexpr uint8_t  RING_SIZE_SWING_ROWS             = 8;       // completed full-swing row ring depth (slower-rate queue than edge capture)
-constexpr uint8_t  RING_SIZE_IR_SENSOR              = 32;      // IR edge ring depth (4x swing-row depth to absorb ISR bursts)
+constexpr uint8_t  RING_SIZE_PERIOD_RECORDS         = 8;       // completed period record ring depth (slower-rate queue than edge capture)
+constexpr uint8_t  RING_SIZE_IR_SENSOR              = 32;      // IR edge ring depth (4x period-record depth to absorb ISR bursts)
 constexpr uint8_t  RING_SIZE_PPS                    = 8;       // PPS capture ring depth
 constexpr uint8_t  PPS_FAST_SHIFT_DEFAULT           = 3;       // fast EWMA gain (~8 s)
 constexpr uint8_t  PPS_SLOW_SHIFT_DEFAULT           = 8;       // slow EWMA gain (~4.3 min)
@@ -309,12 +279,42 @@ constexpr uint16_t PPS_ACQUIRE_MIN_MS_DEFAULT       = 60000;   // minimum ACQUIR
 constexpr uint32_t PPS_METROLOGY_GRACE_MS_DEFAULT   = 120000UL; // metrology export grace after mild DISCIPLINED->ACQUIRE unlock
 
 // SRAM budget guardrail table (ATmega4809 has tight SRAM constraints):
-// - swing rows: sizeof(FullSwing) * RING_SIZE_SWING_ROWS   (asserted in SwingAssembler.cpp)
+// - period records: sizeof(PeriodRecord) * RING_SIZE_PERIOD_RECORDS   (asserted in PeriodAssembler.cpp)
 // - edge queue: sizeof(EdgeEvent) * RING_SIZE_IR_SENSOR    (asserted in PendulumCapture.cpp)
 // - PPS queue:  sizeof(PpsCapture) * RING_SIZE_PPS         (asserted in PendulumCapture.cpp)
-// - tune workspace: 3 * PPS_TUNE_WIN_SIZE * sizeof(uint32_t) + counters (asserted in PendulumTelemetry.cpp)
+
+// Enable bidirectional receiver UART and source admission. Historical-board
+// and reconstruction builds can leave Serial1 free for host traffic.
+#ifndef ENABLE_GNSS_CONTROL
+#define ENABLE_GNSS_CONTROL 1
+#endif
+#if ENABLE_GNSS_CONTROL != 0 && ENABLE_GNSS_CONTROL != 1
+#error "ENABLE_GNSS_CONTROL must be 0 or 1"
+#endif
+
+// Provisional RMC start lag measured with the 38400-baud PMTK profile.
+// Independent validation of absolute UTC association remains open.
+#ifndef PPS_UTC_MIN_MS
+#define PPS_UTC_MIN_MS 40
+#endif
+#ifndef PPS_UTC_MAX_MS
+#define PPS_UTC_MAX_MS 850
+#endif
+static_assert(PPS_UTC_MIN_MS >= 30 && PPS_UTC_MIN_MS < PPS_UTC_MAX_MS &&
+                  PPS_UTC_MAX_MS <= 900,
+              "PPS UTC window must satisfy 30 <= MIN < MAX <= 900 ms");
 
 namespace Tunables {
+  extern uint8_t opticalBlockedHigh;
+  extern uint8_t receiverProfile;
+  extern uint8_t receiverTimingMode;
+  extern uint8_t externalPpsQualified;
+  extern uint32_t surveyMinSeconds;
+  extern uint32_t positionAccuracyCm;
+  extern int32_t fixedXcm;
+  extern int32_t fixedYcm;
+  extern int32_t fixedZcm;
+
   extern uint8_t   ppsFastShift;           // fast PPS EWMA shift
   extern uint8_t   ppsSlowShift;           // slow PPS EWMA shift
   extern uint16_t  ppsBlendLoPpm;          // lower drift threshold for slow-blend preference
@@ -353,6 +353,16 @@ namespace Tunables {
 }
 
 struct TunableConfig {
+  uint8_t opticalBlockedHigh;
+  uint8_t receiverProfile;
+  uint8_t receiverTimingMode;
+  uint8_t externalPpsQualified;
+  uint32_t surveyMinSeconds;
+  uint32_t positionAccuracyCm;
+  int32_t fixedXcm;
+  int32_t fixedYcm;
+  int32_t fixedZcm;
+
   uint32_t  seq;
 
   uint16_t  ppsBlendLoPpm;

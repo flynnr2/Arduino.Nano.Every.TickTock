@@ -12,7 +12,7 @@ from pendulum_pi.commands import Commands
 from pendulum_pi.common import atomic_json
 from pendulum_pi.config import Settings, load_settings, save_settings, update_settings
 from pendulum_pi.protocol import Contract, Framer, ProtocolError, SCHEMAS, decode, sequence_step
-from pendulum_pi.recording import Recorder
+from pendulum_pi.recording import CLOSURE_RESERVE, Recorder
 from pendulum_pi.service import Acquisition, environment_snapshot
 from pendulum_pi.transport import Input, Reader
 
@@ -171,7 +171,7 @@ def test_sensor_freshness_and_no_future_sample_join(settings, acquisition):
     acquisition.process(Input('line',SWING,now-2,time.time(),1))
     acquisition.recorder.close()
     rows=list(csv.DictReader((acquisition.recorder.path/'PCSW.CSV').open()))
-    assert rows[0]['temperature_C'] == 'nan'
+    assert rows[0]['temperature_C'] == ''
 
 
 @pytest.mark.parametrize('device', ['bmp280', 'sht4x'])
@@ -298,10 +298,10 @@ def test_changing_target_does_not_reset_mean_or_forecast(settings, tmp_path):
     worker = Analysis(settings)
     try:
         worker.display.window.observe((900_000, 100_561.5, 900_000, 100_438.5))
-        worker.display.last_swing_at = time.monotonic()
-        before = worker.display.snapshot(worker.display.last_swing_at)
+        worker.display.last_period_at = time.monotonic()
+        before = worker.display.snapshot(worker.display.last_period_at)
         # Target is rating configuration; it does not change causal model state.
-        after = rated_display(worker.display.snapshot(worker.display.last_swing_at), 2)
+        after = rated_display(worker.display.snapshot(worker.display.last_period_at), 2)
         assert after['window']['period_us'] == before['window']['period_us']
         assert after['forecast'] == before['forecast']
         assert after['estimate_revision'] == before['estimate_revision']
@@ -438,6 +438,7 @@ def test_live_serial_owner_requests_metadata_and_handles_web_command(settings,tm
     import pty
     import select
     import threading
+    from pendulum_pi.gps_health import GPSHealthCollector
     from pendulum_pi.web import create_app
 
     def until(predicate, seconds=5):
@@ -452,6 +453,11 @@ def test_live_serial_owner_requests_metadata_and_handles_web_command(settings,tm
     config=tmp_path/'config.json'
     save_settings(config,settings)
     app=Acquisition(settings,config)
+    # This test owns only the simulated serial link. A host gpsd service with
+    # no receiver can otherwise keep the unrelated health worker polling
+    # through shutdown; the real gpsd contract has its own integration test.
+    app.gps_health=GPSHealthCollector(poller=lambda _timeout: {
+        'class': 'POLL', 'active': 0, 'tpv': [], 'sky': []})
     errors=[]
     def run():
         try: app.run()
@@ -536,7 +542,7 @@ def test_rejected_pps_burst_is_preserved_at_full_resolution(acquisition):
     finally:
         worker.close()
     rows = list(csv.DictReader((path / 'PCPS.CSV').open()))
-    assert [(int(r['seq']), int(r['edge_tcb0']), int(r['drop_pps'])) for r in rows] == samples
+    assert [(int(r['seq']), int(r['edge_tick']), int(r['drop_pps'])) for r in rows] == samples
     recovered = [bytes.fromhex(json.loads(line)['raw_hex']) for line in (path / 'RAW.jsonl').read_text().splitlines()]
     assert [raw for raw in recovered if raw.startswith(b'CPS,')] == frames
 
@@ -700,3 +706,81 @@ def test_reconnect_cannot_leave_old_metadata_ready(settings):
     assert not reader.mark_ready(1)
     reader.ready.set = original_set
     assert reader.mark_ready(2) and reader.ready.is_set()
+
+
+def test_adafruit_pps_utc_uses_exact_capture_identity_and_monotonic_expiry(acquisition):
+    app = acquisition
+    app.process(event(CFG.rstrip() + b',pps_utc=rmc_v1\n'))
+    for raw in META[1:]:
+        app.process(event(raw))
+    start = time.monotonic()
+    def receive(raw, elapsed, generation=1):
+        # Receipt wall time can step without affecting the association.
+        app.process(Input('line', raw, start + elapsed, 1_700_000_000 - elapsed, generation))
+
+    receive(PPS, 0)
+    receive(b'STS,PROGRESS_UPDATE,PPS_UTC,1,1,16000001,0\n', .1)
+    receive(b'STS,PROGRESS_UPDATE,PPS_UTC,1,2,16000000,0\n', .2)
+    assert app.recorder.written['CPS'] == 0
+    receive(b'STS,PROGRESS_UPDATE,PPS_UTC,1,1,16000000,0\n', .3)
+    assert app.recorder.written['CPS'] == 1
+    receive(b'CPS,2,32000000,2,0,18432,64,32000064,0\n', 1)
+    receive(b'CPS,3,48000000,2,0,27648,64,48000064,0\n', 2)
+    receive(b'STS,PROGRESS_UPDATE,PPS_UTC,1,3,48000000,1\n', 2.2)
+    receive(b'STS,PROGRESS_UPDATE,PPS_UTC,1,2,32000000,2\n', 3.1)
+    receive(b'CPS,4,64000000,2,0,36864,64,64000064,0\n', 4)
+    receive(b'STS,PROGRESS_UPDATE,PPS_UTC,1,4,64000000,3\n', 4.1, generation=2)
+    path = app.settings.data_dir / app.recorder.previous_session / 'segment-000001'
+    with (path / 'PCPS.CSV').open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert [(r['seq'], r['pps_utc'], r['pps_utc_source']) for r in rows] == [
+        ('1', '2000-01-01T00:00:00Z', 'nmea_rmc'), ('2', '', ''),
+        ('3', '2000-01-01T00:00:01Z', 'nmea_rmc'), ('4', '', ''),
+    ]
+    assert app.counters['accepted_CPS'] == 4
+
+
+def test_adafruit_pps_utc_expires_on_idle_and_retains_a_bounded_burst(settings):
+    recorder = Recorder(settings)
+    recorder.start('test', {'cfg': {'nhz': '16000000', 'pps_utc': 'rmc_v1'}})
+    start = time.monotonic()
+    try:
+        for seq in range(32):
+            assert recorder.capture('CPS', dict(decode(PPS).values, seq=seq), {}, start - 2.1)
+        assert len(recorder.pending_pps_utc) == 16
+        recorder.tick()
+        assert len(recorder.pending_pps_utc) == 0
+    finally:
+        recorder.close()
+    with (recorder.path / 'PCPS.CSV').open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert [int(r['seq']) for r in rows] == list(range(32))
+    assert all(not r['pps_utc'] for r in rows)
+
+
+def test_adafruit_pps_utc_storage_limit_preserves_pending_rows(settings):
+    recorder = Recorder(settings)
+    recorder.start('test', {'cfg': {'nhz': '16000000', 'pps_utc': 'rmc_v1'}})
+    start = time.monotonic() - 3
+    try:
+        for seq in range(1, 4):
+            values = dict(decode(PPS).values, seq=seq, edge_tcb0=seq * 16000000)
+            assert recorder.capture('CPS', values, {}, start + seq * .1)
+        recorder.label_pps_utc(2, 32000000, 1, start + .4)
+        assert len(recorder.pending_pps_utc) == 3
+
+        recorder.free_bytes = CLOSURE_RESERVE
+        recorder.tick()
+
+        assert not recorder.active and not recorder.pending_pps_utc
+        assert recorder.written['CPS'] == 3 and recorder.unrecorded == 0
+        manifest = json.loads((recorder.path / 'manifest.json').read_text())
+        assert manifest['closed_reason'] == 'storage_limit'
+        assert manifest['files']['PCPS.CSV']['rows'] == 3
+        with (recorder.path / 'PCPS.CSV').open() as stream:
+            rows = list(csv.DictReader(stream))
+        assert [(row['seq'], row['pps_utc'], row['pps_utc_source']) for row in rows] == [
+            ('1', '', ''), ('2', '2000-01-01T00:00:01Z', 'nmea_rmc'), ('3', '', ''),
+        ]
+    finally:
+        recorder.close()

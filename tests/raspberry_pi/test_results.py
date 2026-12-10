@@ -21,17 +21,15 @@ def test_freshness_clock_is_sampled_after_snapshot_reads(tmp_path, monkeypatch):
                 'updated_monotonic': at,
                 'display': {'available': True, 'stale': False,
                             'forecast': {'stale': False, 'next': {'period_us': 2_000_000}}}}}
-        if path.name == 'views-health.json':
-            return {'updated_monotonic': at}
         return {}
 
     monkeypatch.setattr(results, 'read_mapping', read_mapping)
     monkeypatch.setattr(results.time, 'monotonic', lambda: clock[0])
     state = results.saved_status(settings)
     assert state['receiver']['updated_monotonic'] == 102.
-    assert state['analysis']['result_age_seconds'] == 2.
+    assert state['analysis']['result_age_seconds'] == 1.
     assert not state['analysis']['service_stale']
-    assert not state['views']['service_stale']
+    assert 'views' not in state
     assert not state['display']['stale']
     assert state['display']['forecast']['next']['period_us'] == 2_000_000
 
@@ -44,14 +42,13 @@ def test_explicit_cutoff_still_rejects_future_snapshots(tmp_path, monkeypatch):
         'receiver.json': {'boot_id': 'boot', 'updated_monotonic': 101.},
         'analysis.json': {'published_monotonic': 101., 'result': {
             **capture, 'updated_monotonic': 101., 'display': {'stale': False}}},
-        'views-health.json': {'updated_monotonic': 101.},
     }
     monkeypatch.setattr(results, 'read_mapping', lambda path, default=None: snapshots.get(path.name, {}))
     state = results.saved_status(settings, now=100.)
     assert 'receiver' not in state
     assert state['analysis']['result_age_seconds'] is None
     assert state['analysis']['service_stale']
-    assert state['views']['service_stale']
+    assert 'views' not in state
     assert state['display']['stale']
 
 

@@ -2,7 +2,7 @@
 import math
 import random
 import pytest
-from pendulum_analysis.air_density import cipm2007, legacy_density, CLEAN_START
+from pendulum_analysis.air_density import cipm2007, legacy_density
 from pendulum_pi.environmental import _TrailingEnvironment, environmental_fit, query_environmental_relationships
 from pendulum_pi.history import _connect, DATABASE
 from test_environmental import add, BASE
@@ -19,6 +19,10 @@ def test_density_calculated_before_window_averaging_and_no_future_values():
     assert abs(mean['density_kg_m3']-cipm2007(mean['temperature_C'],60,1000))>1e-5
     window.add(dict(time=BASE+610,temperature_C=30,humidity_pct=60,pressure_hPa=1000),None,660)
     mean=window.mean(BASE+610,600)
+    assert mean['density_kg_m3']==pytest.approx(
+        (sum(values[1:])+cipm2007(30,60,1000,extrapolate=True))/len(values))
+    window.add(dict(time=BASE+620,temperature_C=41,humidity_pct=60,pressure_hPa=1000),None,660)
+    mean=window.mean(BASE+620,600)
     assert mean['temperature_C'] is not None and mean['density_kg_m3'] is None
 
 
@@ -51,11 +55,17 @@ def test_clean_boundary_does_not_borrow_earlier_swing_window(tmp_path):
     payload=json.dumps(dict(quality=dict(window_learning=False,timebase='PPS'),settings=dict(window_swings=300)))
     for second in range(-600,1201,10):
         connection.execute('INSERT INTO observations(time,session,segment,source,payload,temperature_C,humidity_pct,pressure_hPa,window_period_s) VALUES(?,?,?,?,?,?,?,?,?)',
-            (CLEAN_START+second,'s','a','serial',payload,20+second/10000,50.,1000.,2.))
+            (BASE+second,'s','a','serial',payload,20+second/10000,50.,1000.,2.))
     connection.commit();connection.close()
-    result=query_environmental_relationships(tmp_path,CLEAN_START,CLEAN_START+1200)
+    result=query_environmental_relationships(tmp_path,BASE,BASE+1200,clean_start=BASE)
     group=result['segments'][0]
-    assert group['points'][0]['time']>=CLEAN_START+600
+    assert group['points'][0]['time']>=BASE+600
+    assert result['clean_start_epoch'] == BASE and not result['spans_clean_boundary']
     assert len({len(m['points']) for m in group['density_models'].values()})==1
     assert group['density_comparison']['averages']==len(group['points'])
     assert all(p['density_kg_m3']>p['density_legacy_kg_m3'] for p in group['points'])
+    unconfigured = query_environmental_relationships(tmp_path, BASE, BASE+1200)
+    assert unconfigured['clean_start_epoch'] is None and not unconfigured['spans_clean_boundary']
+    assert unconfigured['segments'][0]['points'][0]['time'] < BASE+600
+    spanning = query_environmental_relationships(tmp_path, BASE-10, BASE+1200, clean_start=BASE)
+    assert spanning['spans_clean_boundary']

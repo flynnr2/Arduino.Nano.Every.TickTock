@@ -2,10 +2,6 @@
 
 #include "EEPROMConfig.h"
 
-#ifndef BUILD_UTC
-#define BUILD_UTC __DATE__ " " __TIME__
-#endif
-
 #ifndef BUILD_DIRTY
 #define BUILD_DIRTY -1
 #endif
@@ -18,40 +14,26 @@ inline const char* dirtyField() {
   return "unknown";
 }
 
-inline const char* timebaseField() {
-  return USE_ARDUINO_TIMEBASE ? "arduino" : "tcb0";
+// Effective feature mask carried by the always-on compact build identity.
+// Bits 0, 1, 2, 7, 8, 9, 13 and 15 are reserved and always zero in new builds.
+// The build manifest retains the complete command.
+constexpr uint16_t identityFlags() {
+  return (ENABLE_TCB_LATENCY_DIAG ? 1U << 3 : 0U)
+      | ((ENABLE_TCB_LATENCY_DIAG && ENABLE_TCB_LATENCY_TRACE_ALL) ? 1U << 4 : 0U)
+      | (ENABLE_GNSS_CONTROL ? 1U << 5 : 0U)
+      | (USE_EXTCLK_MAIN ? 1U << 6 : 0U)
+      | (ENABLE_RESTART_BREADCRUMBS ? 1U << 10 : 0U)
+      | (ENABLE_CLOCK_DIAG_STS ? 1U << 11 : 0U)
+      | (ENABLE_PERIODIC_SERIAL_DIAG_STS ? 1U << 12 : 0U)
+      | (USE_ARDUINO_TIMEBASE ? 1U << 14 : 0U);
 }
 
-inline const char* mainClockSourceField() {
-  return USE_EXTCLK_MAIN ? "extclk" : "internal";
+inline uint8_t ppsUtcField() {
+  return ENABLE_GNSS_CONTROL ? 1U : 0U;
 }
 
-inline uint8_t sharedReadsField() {
-  return 1U;
-}
-
-inline uint8_t disableTcb3Field() {
-  return DISABLE_ARDUINO_TCB3_TIMEBASE ? 1U : 0U;
-}
-
-inline uint8_t ppsTuningTelemetryField() {
-  return PPS_TUNING_TELEMETRY ? 1U : 0U;
-}
-
-inline uint8_t ppsBaselineTelemetryField() {
-  return ENABLE_PPS_BASELINE_TELEMETRY ? 1U : 0U;
-}
-
-inline uint8_t clockDiagStsField() {
-  return ENABLE_CLOCK_DIAG_STS ? 1U : 0U;
-}
-
-inline uint8_t periodicFlushField() {
-  return ENABLE_PERIODIC_FLUSH ? 1U : 0U;
-}
-
-inline uint8_t ledActivityField() {
-  return LED_ACTIVITY_ENABLE ? 1U : 0U;
+inline uint8_t stackCanaryField() {
+  return ENABLE_STACK_CANARY_STS ? 1U : 0U;
 }
 
 } // namespace StsHeader

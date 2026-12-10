@@ -29,22 +29,22 @@ schedule](WIRING.md), and the [hardware checks](HARDWARE_TESTS.md).
   nine SCL pulses for a verified stuck bus, with two attempts per episode.
 - Uses the Uno's three-screen information layout, UTC/fault header and warning
   ticker, transmitting only changed OLED page spans; see [OLED details](OLED.md).
-- Uses one PPS-calibrated 300-swing mean for period, full-swing BPM,
+- Uses one PPS-calibrated 300-period mean for period, beat rate,
   gain/loss and beam-balance metrics on both OLED and HTTP dashboard. Keeps the
   PPS dual EWMA unchanged and shows filling/waiting/stale indicators. Recent
   calibrated checkpoints can prime a provisional mean after a short restart.
 - Provides live status, sensor/storage health, browsing and downloads during
   recording, receiver configuration, and a restricted Nano command interface.
-- Compares the swing mean with an explicitly chosen target full period. Stores
+- Compares the period mean with an explicitly chosen target full period. Stores
   bounded capture-based estimate history independently of browser use, with aligned
   environmental charts and gaps at discontinuities.
-- Optionally forecasts the next full swing from the mean plus a zero-mean
+- Optionally forecasts the next period from the mean plus a zero-mean
   repeating pattern, scoring each frozen prediction when its observation arrives.
   The forecast is diagnostic and does not alter the rate estimate.
 - Reports Pi UTC health through read-only background chrony checks and GPS fix,
   satellite and report-age diagnostics through gpsd, separately from Nano PPS
   calibration. Missing services are reported as unavailable.
-- Separates acquisition, causal analysis, cached views, sensors, OLED, web and storage maintenance into seven processes. The serial
+- Separates acquisition, causal analysis, sensors, OLED, web and storage maintenance into six application processes, alongside the I²C recovery helper. The serial
   reader uses a bounded queue so a slow filesystem does not immediately stop
   serial reads; overflow is counted and forces a metadata rejoin.
 - Optionally publishes an hourly ThingSpeak clock diary with gain/loss, period,
@@ -63,6 +63,13 @@ and through a 5 V AHCT buffer to the Nano. The [wiring schedule](WIRING.md) dist
 
 ## Long-running storage
 
+The [operator logbook](LOGBOOK.md) records manual observations, rating adjustments
+and service work beside History, with a permanently visible entry form when its
+section is expanded. Collapsible attribution settings offer IP/browser defaults,
+manual overrides and optional device location without introducing logins.
+Events and audit revisions persist in a separate database under the data directory
+and are included by the existing consistent off-device backup.
+
 Completed segments are compressed, catalogued and copied to a configured archive.
 All recording files rotate together at any individual/combined size or age limit.
 Verified archived files can expire locally, with shorter diagnostic retention
@@ -73,7 +80,7 @@ recording stops at the storage limit.
 
 ## UTC timekeeping
 
-The selected deployment uses **gpsd and chrony**, alongside the seven application services.
+The selected deployment uses **gpsd and chrony**, alongside the six application services and I²C recovery helper.
 GPS NMEA supplies the UTC date/second; PPS on GPIO17 supplies the precise edge.
 Valid GPS/PPS is preferred, with internet NTP retained for fallback and comparison.
 Without either source the Pi continues on its own clock; time quality must be
@@ -87,22 +94,36 @@ establish precise Nano event-to-UTC mapping.
 
 ## Observatory
 
-The live overview shows the shared 300-swing full-period mean, full-swing BPM
+The live overview shows the shared 300-period mean, beat rate
 and estimated gain(+)/loss(-) in seconds/day against an explicitly chosen target.
-Each swing's four durations use the PPS dual-EWMA calibration available at
+Each period's four durations use the PPS dual-EWMA calibration available at
 observation. Breakbeam diagnostics show
 open/blocked interval averages and timing balance. Persistent trends align timing
-and environment. Environmental relationships compare period with averages of temperature, humidity
-and pressure over the measured duration of each 300-swing mean, individually and jointly, using the
-same paired observations. Adjusted slopes and approximate time-dependent
-uncertainty are shown only when they can be estimated reliably. Recorded/fitted
-period and residual plots show what the combined model accounts for. Separate retrospective swing-phase
-charts analyse recent raw recordings using the offline analysis package. CIPM-2007 air density, the previous density calculation and matched density models are available in the dashboard. The individual-swing forecast remains in saved diagnostics and the API; its dashboard section has been removed.
+and environment. Six tabs separate **Overview**, **History**, **Cycle shape**,
+**Configuration**, **Data & storage** and **Health**. History retains seven
+vertically stacked, synchronised charts, CIPM-2007 air density and the previous
+density calculation.
+Bounded queries use a compact chart projection and gzip when supported. Live
+History refreshes only while the History tab and browser page are visible: every
+10 seconds for ranges below a day, 30 seconds for a day, and 60 seconds for longer
+ranges. Fixed historical selections do not poll. Range changes and zoom request
+data immediately; the previous plot is labelled while loading.
 
-The mean is provisional until 300 fresh complete swings accumulate.
+Cycle shape displays live tick/tock optical velocity and estimated semi-amplitude
+medians at 30 passage positions across a 15-period cycle, using up to 20 complete
+cycles. It uses the normal status update without extra queries or fitting and is
+separate from the 300-period mean. Its sequence origin is arbitrary, not an impulse
+location. Historical response, period-phase fitting, environmental regressions and
+earthquake processing run offline. Prepared response artifacts and their HTML
+viewer stay on the computer; the Pi has no prepared-response viewer or
+`/api/response` route. Previously imported derived artifacts remain preserved.
+See [offline response analysis](OFFLINE_RESPONSE.md). The individual-period forecast
+remains in saved diagnostics and the API; its dashboard section is removed.
+
+The mean is provisional until 300 fresh complete periods accumulate.
 It requires PPS calibration, with no nominal fallback. Expired calibration masks
 current values; resumption retains previous measured observations while
-provisionally refilling and requires 300 fresh complete swings before readiness.
+provisionally refilling and requires 300 fresh complete periods before readiness.
 
 `forecast_cycle_length` is the sole pattern setting: `0` disables it by default,
 `1` forecasts the mean alone, and `15` represents this Synchronome's impulse
@@ -124,33 +145,36 @@ Python **3.11 or newer** is required. From the repository root:
 
 ```sh
 python3 -m venv Raspberry.Pi/.venv
-Raspberry.Pi/.venv/bin/python -m pip install -e . -e ./Raspberry.Pi
-Raspberry.Pi/.venv/bin/pendulum-pi init --config .cache/pi-demo/config.json
-Raspberry.Pi/.venv/bin/pendulum-pi demo --config .cache/pi-demo/config.json
+Raspberry.Pi/.venv/bin/python -m pip install -e ./Raspberry.Pi
+Raspberry.Pi/.venv/bin/python -m pendulum_pi init --config .cache/pi-demo/config.json
+Raspberry.Pi/.venv/bin/python -m pendulum_pi demo --config .cache/pi-demo/config.json
 ```
 
 In a second terminal, again from the repository root:
 
 ```sh
-Raspberry.Pi/.venv/bin/pendulum-pi web --config .cache/pi-demo/config.json
+Raspberry.Pi/.venv/bin/python -m pendulum_pi web --config .cache/pi-demo/config.json
 ```
 
-In two further terminals, run the saved-result workers:
+In a third terminal, run the causal analysis worker:
 
 ```sh
-Raspberry.Pi/.venv/bin/pendulum-pi analyze --config .cache/pi-demo/config.json
-Raspberry.Pi/.venv/bin/pendulum-pi views --config .cache/pi-demo/config.json
+Raspberry.Pi/.venv/bin/python -m pendulum_pi analyze --config .cache/pi-demo/config.json
 ```
 
+Run these commands from the repository root so the shared lightweight air-density
+and operator-context modules are available from source. The demo does not require the full scientific
+analysis installation.
+
 Open [the local dashboard](http://127.0.0.1:8080/). Demo mode emits synthetic
-PPS/swings and simulated environmental values; its source is identified in the
+PPS and period records plus simulated environmental values; its source is identified in the
 dashboard and recording metadata. It does not open serial or I²C. Stop it with
 Ctrl+C when finished. The demo stores recordings under `.cache/pi-demo/data/`.
 
 To exercise a checked-in wire-format fixture, stop demo acquisition and run:
 
 ```sh
-Raspberry.Pi/.venv/bin/pendulum-pi replay \
+Raspberry.Pi/.venv/bin/python -m pendulum_pi replay \
   --config .cache/pi-demo/config.json \
   --input tests/fixtures/nano_capture/valid_canonical_serial.txt \
   --pace 0.01
@@ -170,11 +194,21 @@ headless access, interfaces and power saving, then follow
 root:
 
 ```sh
-sudo bash Raspberry.Pi/deploy/install.sh
+bash Raspberry.Pi/deploy/install.sh --check
+sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only
 ```
 
-The installer creates seven automatically started services and preserves existing
-configuration and recordings on subsequent runs. Optional ThingSpeak units are
+First establish and verify an [off-device recovery backup](BACKUP.md). Preparation
+builds a fresh environment and records source, installed-file, wheel and dependency
+inventories while capture continues. After refreshing the verified backup, activate
+the printed release ID using the command in [INSTALL.md](INSTALL.md). Application
+source reaches the Pi through committed, merged Git revisions; a pull alone does
+not change the installed application. The clean installer preserves existing
+configuration and recordings and starts six application services plus the I²C
+helper. The old environment is retained for rollback; activation creates a
+recording gap. The live environment contains hardware libraries and the shared
+lightweight air-density and operator-context modules, without the full scientific
+analysis stack. Optional ThingSpeak units are
 installed but stay disabled on a new installation; activation requires a verified
 write key. It does not alter boot/GPIO
 settings. The installed dashboard listens on port 8080 on the local network;
@@ -191,7 +225,7 @@ unless `--lan` is supplied. Relative data/runtime paths resolve beside the confi
 file. Inspect settings without exposing the token:
 
 ```sh
-Raspberry.Pi/.venv/bin/pendulum-pi check-config --config .cache/pi-demo/config.json
+Raspberry.Pi/.venv/bin/python -m pendulum_pi check-config --config .cache/pi-demo/config.json
 ```
 
 The web interface supports live changes to recording/storage settings, display
@@ -234,8 +268,14 @@ reliability remains a separate [acceptance exercise](HARDWARE_TESTS.md).
 - [Configuration reference](CONFIGURATION.md)
 - [HTTP interface](HTTP_API.md)
 - [Observatory dashboard reference](OBSERVATORY.md)
+- [Off-device backup and recovery](BACKUP.md)
+- [Offline response analysis and viewing](OFFLINE_RESPONSE.md)
 - [Wire contract](../Docs/Protocol_Wire_Contract.md)
 - [Readiness and metadata recovery](../Docs/Host_Parser_State_Machine.md)
 - [Deprecated Uno reference](../Uno.R4.Deprecated/README.md)
 - [Uno OLED behaviour](../Docs/Uno.R4.Deprecated/oled-display.md)
-- [Offline clock and swing analysis](../Docs/Clock_Swing_Analysis.md)
+- [Offline clock and period analysis](../Docs/Clock_Swing_Analysis.md)
+
+Earthquake comparisons run separately on a computer through the optional seismic
+analysis package; see [offline analysis](OFFLINE_RESPONSE.md). No earthquake
+supervisor or catalogue/waveform downloads run in the live Pi stack.

@@ -761,6 +761,7 @@ def test_cli_smoke_writes_canonical_v2_outputs(tmp_path: Path) -> None:
     assert not any(path.startswith("pcps/") for path in manifest_paths)
     assert not (outdir / "CANONICAL_TIMING_ANALYSIS_REPORT_V2_PCPS_INTEGRATED.md").exists()
     assert not (outdir / "statistics_summary_v2.csv").exists()
+    assert not (outdir / "01_full_cycle_timing_overview.png").exists()
     assert not (outdir / "plots").exists()
     assert not (outdir / "figures").exists()
     assert not (outdir / "summary.md").exists()
@@ -833,18 +834,6 @@ def test_artifact_registry_numbering_paths_manifest_and_duplicates(tmp_path: Pat
         raise AssertionError("duplicate namespace/type/slug should fail")
 
 
-def test_cli_writes_only_hierarchical_outputs(tmp_path: Path) -> None:
-    outdir = tmp_path / "analysis"
-    exit_code = main(["examples/synthetic/PCSW.CSV", "--out", str(outdir)])
-    assert exit_code == 0
-    assert (outdir / "report" / "canonical_report.md").exists()
-    assert (outdir / "combined" / "csv" / "01_statistics_summary_v2.csv").exists()
-    assert (outdir / "pcsw" / "plots" / "01_full_cycle_timing_overview.png").exists()
-    assert not (outdir / "CANONICAL_TIMING_ANALYSIS_REPORT_V2_PCPS_INTEGRATED.md").exists()
-    assert not (outdir / "statistics_summary_v2.csv").exists()
-    assert not (outdir / "01_full_cycle_timing_overview.png").exists()
-
-
 def synthetic_long_pcsw(days: int = 30, period_s: float = 2.0) -> pd.DataFrame:
     rows = int(days * 24 * 60 * 60 / period_s)
     seq = np.arange(rows)
@@ -900,6 +889,9 @@ def test_yaml_profiles_and_layered_config_are_resolved(tmp_path: Path) -> None:
     profile = load_profile("synchronome")
     assert profile.source_path and profile.source_path.endswith("synchronome.yaml")
     assert profile.expected_phase_moduli == [15, 30]
+    assert profile.phase.event_unit == "period"
+    assert profile.impulse_cycle_events == 15
+    assert profile.cycle_period_s == 15 * profile.nominal_period_s == 30 * profile.nominal_half_period_s == 30
     assert any(period.order == 7 for period in profile.expected_structure_periods_s)
 
     project_config = tmp_path / "analysis.yaml"

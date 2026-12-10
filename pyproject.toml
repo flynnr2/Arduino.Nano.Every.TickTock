@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pendulum-analysis"
 version = "0.1.0"
-description = "PCPS clock and sequence-correct swing metrology"
+description = "PCPS clock calibration and sequence-correct pendulum period and swing measurements"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
@@ -16,10 +16,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=7"]
+test = ["pytest>=7", "setuptools>=70.1"]
+seismic = ["obspy>=1.5.0,<2"]
 
 [project.scripts]
 pendulum-analyze = "pendulum_analysis.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "publication/tests"]
+norecursedirs = ["uno_r4", ".git", ".venv", "workbench"]
 
 [tool.setuptools.packages.find]
 include = ["pendulum_analysis*"]
@@ -27,3 +32,7 @@ include = ["pendulum_analysis*"]
 [tool.setuptools.package-data]
 pendulum_analysis = ["defaults.yaml", "profiles/*.yaml"]
 "pendulum_analysis.swing_components" = ["assets/*.js", "assets/*.html"]
+
+"pendulum_analysis.seismic" = ["assets/*"]
+
+"pendulum_analysis.review" = ["*.js", "*.css", "*.html"]

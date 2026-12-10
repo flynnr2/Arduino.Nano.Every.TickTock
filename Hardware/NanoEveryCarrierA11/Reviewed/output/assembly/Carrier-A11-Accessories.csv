@@ -1,0 +1,11 @@
+Item,Quantity per carrier,Supply,Manufacturer and MPN or type,Specification
+Fitted shunts,7,FIT,Samtec SNT-100-BK-T,"Bridge JP3 and JP5. Fit JP2, JP8 and JP12 at 1–2 and JP9 and JP10 at 2–3. Ship JP4, JP6, JP7, JP11 and JP13 electrically open."
+Spare shunts,4,INCLUDE,Samtec SNT-100-BK-T,"Park one on JP11 pin 2 only. Pack three loose per board, including the JP7 shunt for a verified resistor-equipped lead and an optional JP13 shunt for external PPS."
+Arduino Nano Every,1,CUSTOMER,Arduino ABX00033 with factory-fitted male headers,Seat in the two fitted A1 strips with Micro-USB at the board arrow.
+Nano Micro-USB cable,1,CUSTOMER,Data-capable Micro-B lead to the logger or powered data hub,This lead carries the carrier's only power input and logging data. Qualify the actual cable and upstream port under load.
+J1 optical detector and lead,1,CUSTOMER,Existing resistor-equipped OPB912 assembly or compatible detector,"Verify pinout, wire gauge and LED series resistance. Open JP7 for a bare LED."
+W2 GNSS jumper lead set,1,AS NEEDED,Five 2.54 mm female-to-male leads,"150–200 mm end-to-end for 0.64 mm square posts. Prefer 26 AWG power and ground. Use sockets compatible with matte-tin posts. Label 1 VCC, 2 GND, 3 PPS, 4 receiver TX, 5 receiver RX."
+GNSS receiver and antenna,1,AS NEEDED,Receiver with nominal 3.3 V logic,Use compatible JP2-selected supply. Qualify startup and running current including antenna with the selected USB source.
+W1 monitor jumper leads,1,AS NEEDED,Three 2.54 mm female-to-female leads with tin-compatible sockets,"Label GND, raw PPS and receiver TX. Connect only to compatible ground and monitor inputs."
+TRS accessory lead,1,AS NEEDED,3.5 mm TRS harness for J3 optical or J4 external PPS,"Sleeve GND, ring signal and tip optional supply. Connect with equipment powered down. Verify tip isolation with a separately powered accessory."
+Mounting hardware,4,AS NEEDED,Insulated M3 standoffs and fasteners,Verify enclosure clearance and fully seated plugs.

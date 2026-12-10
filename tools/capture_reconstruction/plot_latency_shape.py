@@ -23,7 +23,7 @@ import pandas as pd
 def analyze(source, output):
     output.mkdir(parents=True, exist_ok=True)
     path = source / 'PCPS.CSV'
-    f = pd.read_csv(path)
+    f = pd.read_csv(path).rename(columns={"edge_tick": "edge_tcb0"})
     required = ['seq', 'edge_tcb0', 'latency16', 'now32', 'cap16']
     for col in required:
         x = pd.to_numeric(f[col], errors='raise')

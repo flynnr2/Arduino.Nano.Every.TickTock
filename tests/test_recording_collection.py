@@ -123,7 +123,7 @@ def test_collection_runs_real_clock_analysis_across_rotation(tmp_path, monkeypat
     from pendulum_analysis.suite import report
     # Exercise real computation; capture derived groups instead of rendering plots.
     computed = {}
-    def capture_report(_out, clock, swing, *_):
+    def capture_report(_out, clock, swing, *_, **kwargs):
         computed.update(clock=clock, swing=swing)
         return []
     monkeypatch.setattr(report, 'write_report', capture_report)
@@ -151,7 +151,7 @@ def test_collection_runs_real_clock_analysis_across_rotation(tmp_path, monkeypat
     assert summary['clock']['offset_ppm'] == pytest.approx(1.0)
     assert summary['clock']['epochs'] == 1
     assert summary['swings']['epochs'] == 1
-    assert summary['swings']['pps_calibrated_eligible'] == 59
+    assert summary['swings']['pps_calibrated_eligible'] == 58  # initial midpoint boundary absent
     assert computed['clock'].frame.loc[40, 'frequency_valid']
     cycles = computed['swing'].tables['swing_cycles'].set_index('cycle')
     assert cycles.loc[1, 'available']
@@ -244,7 +244,7 @@ def test_standalone_pps_cli_collection_resolves_settings_per_group(tmp_path):
     out = tmp_path / 'out'
     completed = subprocess.run([sys.executable, '-m', 'pendulum_analysis.pps.historical_main',
                                 str(root / 'catalogue.json'), '--out', str(out),
-                                '--config', str(config)], capture_output=True, text=True)
+                                '--config', str(config), '--collection-mode', 'separate'], capture_output=True, text=True)
     assert completed.returncode == 0, completed.stderr
     assert '12 records in 2 reports' in completed.stdout
     summaries = [json.loads((out / f'part-{i:04d}/summary.json').read_text()) for i in (1, 2)]
@@ -289,9 +289,9 @@ def test_combined_pps_collection_cli_exports_and_retains_receipt_rows(tmp_path):
     # Lexical session ordering is deliberately reversed; UTC determines chronology.
     assert summary['gaps'][0]['before'] == 'group-0002:e0'
     for part in (1,2):
-        with (out/f'part-{part:04d}/csv/receipt_pcps.csv').open() as stream:
+        with (out/f'data/run-{part:04d}/csv/receipt_pcps.csv').open() as stream:
             assert [int(r['source_row']) for r in csv.DictReader(stream)] == list(range(2,10))
-        assert (out/f'part-{part:04d}/csv/intervals.csv.gz').is_file()
+        assert (out/f'data/run-{part:04d}/csv/intervals.csv.gz').is_file()
 
 
 def test_combined_swing_collection_cli_keeps_independent_components(tmp_path):
@@ -304,7 +304,7 @@ def test_combined_swing_collection_cli_keeps_independent_components(tmp_path):
             shutil.copy2(source,directory/source.name)
     out = tmp_path/'out'
     completed = subprocess.run([sys.executable,'-m','pendulum_analysis.suite',str(root),
-        '--out',str(out),'--collection-mode','combined','--impulse-alignment'],capture_output=True,text=True)
+        '--out',str(out),'--collection-mode','combined','--impulse-alignment','--detail-reports'],capture_output=True,text=True)
     assert completed.returncode == 0, completed.stderr
     summary = json.loads((out/'summary.json').read_text())
     assert summary['package'] == 'swing'

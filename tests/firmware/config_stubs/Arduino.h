@@ -13,6 +13,7 @@ public:
  virtual size_t write(uint8_t) { return 1; }
  void print(const char* s) { while (*s) write(*s++); }
  void print(const __FlashStringHelper* s) { print(reinterpret_cast<const char*>(s)); }
+ void print(long n) { char s[24]; snprintf(s, sizeof s, "%ld", n); print(s); }
  void print(unsigned long n) { char s[24]; snprintf(s, sizeof s, "%lu", n); print(s); }
  void print(unsigned n) { print((unsigned long)n); }
  template<class T> void println(T s) { print(s); println(); }

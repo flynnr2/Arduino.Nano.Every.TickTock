@@ -100,6 +100,7 @@ def _groups(segments):
         if previous is None or any((segment['session'] != previous['session'],
                                     segment['segment'] != previous['segment'] + 1,
                                     segment['contract'] != previous['contract'],
+                                    segment['manifest'].get('measurement_schema') != previous['manifest'].get('measurement_schema'),
                                     previous['manifest'].get('closed_reason') != 'rotation')):
             groups.append([])
         groups[-1].append(segment)
@@ -181,9 +182,12 @@ def _retain_receipts(group, provenance, out):
 
 
 def run_collection(input_path, out, cfg, export_intervals, progress, run_single,
-                   *, required_roles=('pcps', 'pcsw'), collection_mode='separate'):
+                   *, required_roles=('pcps', 'pcsw'), collection_mode='separate', operator_context=None,
+                   detail_reports=False, regimes=None):
     if collection_mode not in {'separate', 'combined'}:
         raise ValueError('collection_mode must be separate or combined')
+    from ..operator_context import load_operator_context, apply_operator_context
+    context = load_operator_context(operator_context)
     root, out = _root(input_path).resolve(), Path(out).resolve()
     if out == root or root.is_relative_to(out):
         raise ValueError('Output must be a separate analysis directory')
@@ -195,26 +199,37 @@ def run_collection(input_path, out, cfg, export_intervals, progress, run_single,
     out.mkdir(parents=True, exist_ok=True)
     reports = []
     for index, group in enumerate(_groups(segments), 1):
-        name = f'part-{index:04d}'
+        name = (f'data/run-{index:04d}' if collection_mode == 'combined' and not detail_reports
+                else f'part-{index:04d}')
         progress(f"Reading session {group[0]['session']}, segments {group[0]['segment']}–{group[-1]['segment']} …")
         with tempfile.TemporaryDirectory(prefix='.pendulum-input-', dir=out) as temporary:
             stage = Path(temporary)
             counts, provenance = _combine(group, stage)
+            manifest = group[0]['manifest']
+            if 'measurement_schema' in manifest:
+                write_json(stage / 'manifest.json', {key: manifest[key] for key in
+                           ('measurement_schema', 'capture_timing', 'session')})
             if not counts['pcps']:
                 excluded.extend(dict(path=str(s['path']), reason='metadata-only segment group') for s in group)
                 continue
             if not counts['pcsw']:
                 (stage / 'PCSW.CSV').unlink(missing_ok=True)
             result = run_single(stage, out / name, cfg,
-                                export_intervals or collection_mode == 'combined', progress)
+                                export_intervals or collection_mode == 'combined', progress,
+                                **({'render_detail': detail_reports} if collection_mode == 'combined' else {}))
             # Temporary assembled inputs no longer exist after this scope. Preserve
             # their hashes as derived input provenance and add original source rows.
             result['provenance']['recording_segments'] = [dict(path=str(s['path']), manifest=s['manifest']) for s in group]
+            if 'recording_manifest' in result['provenance']:
+                result['provenance']['recording_manifest'] = fingerprint(group[0]['path'] / 'manifest.json')
             result['provenance']['source_files'] = provenance
             receipts = _retain_receipts(group, provenance, out / name)
             if receipts:
                 result['provenance']['receipt_files'] = receipts
             result['provenance']['input_assembly'] = 'Contiguous segments within one receiver session and identical contract; temporary CSV copies on analysis host.'
+            # Grouping and computation have already finished. Operator events
+            # annotate their results; they never supply capture boundaries.
+            apply_operator_context(out / name, result, context)
             write_json(out / name / 'summary.json', result)
             reports.append(dict(path=name, session=group[0]['session'],
                                 first_segment=group[0]['segment'], last_segment=group[-1]['segment'],
@@ -224,12 +239,14 @@ def run_collection(input_path, out, cfg, export_intervals, progress, run_single,
                   time_semantics='Separate reports across sessions, missing segments or changed contracts. No UTC continuity inferred.')
     if collection_mode == 'combined':
         from ..combined import write_combined_report
-        return write_combined_report([out / r['path'] for r in reports], out, metadata=result)
-    write_json(out / 'summary.json', result)
+        return write_combined_report([out / r['path'] for r in reports], out, metadata=result,
+                                     detail_reports=detail_reports, regimes=regimes)
     items = ''.join(f'<li><a href="{r["path"]}/report.html">{html.escape(r["session"])}: segments {r["first_segment"]}–{r["last_segment"]}</a></li>' for r in reports)
     omissions = ''.join(f'<li>{html.escape(e["path"])}: {html.escape(e["reason"])}</li>' for e in excluded)
     (out / 'report.html').write_text('<!doctype html><html lang="en"><meta charset="utf-8"><title>Recording collection</title><h1>Recording collection</h1>'
         '<p>Contiguous segments are analysed together. Sessions and unknown gaps remain separate.</p><ul>' + items + '</ul>'
         '<h2>Unavailable or excluded segments</h2><ul>' + omissions + '</ul></html>', encoding='utf-8')
+    apply_operator_context(out, result, context)
+    write_json(out / 'summary.json', result)
     progress(f"Complete: {out / 'report.html'}")
     return result

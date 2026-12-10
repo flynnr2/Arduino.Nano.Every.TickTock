@@ -6,6 +6,10 @@ constexpr uint8_t EVCTRL_CAPTURE_EDGE_LOW_TO_HIGH = TCB_CAPTEI_bm | TCB_FILTER_b
 constexpr uint8_t EVCTRL_CAPTURE_EDGE_HIGH_TO_LOW = EVCTRL_CAPTURE_EDGE_LOW_TO_HIGH | TCB_EDGE_bm;
 constexpr uint8_t EVCTRL_PPS_CAPTURE = TCB_CAPTEI_bm;
 
+// Software starts in side 0 (tick): the falling beam-exit boundary.
+// Keep initial setup and reset aligned with the alternating ISR side table.
+constexpr uint8_t EVCTRL_IR_INITIAL_CAPTURE = EVCTRL_CAPTURE_EDGE_HIGH_TO_LOW;
+
 // Shared by initial setup, reset, and timestamp reconstruction.
 constexpr uint8_t TCB0_ENABLE = TCB_CLKSEL_CLKDIV1_gc | TCB_ENABLE_bm;
 constexpr uint8_t TCB1_ENABLE = TCB_CLKSEL_CLKDIV1_gc | TCB_ENABLE_bm;

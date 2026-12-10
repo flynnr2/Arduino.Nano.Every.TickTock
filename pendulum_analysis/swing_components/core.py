@@ -1,4 +1,4 @@
-"""Dataset-local swing diagnostics, independent of report/comparison layout."""
+"""Dataset-local pendulum diagnostics, independent of report/comparison layout."""
 from dataclasses import dataclass
 import numpy as np
 import pandas as pd
@@ -77,20 +77,21 @@ def rolling(events, outer_seconds=120.):
         ix = np.arange(sl.start+14, sl.stop)
         indices.append(ix); means.append(yy)
     if not indices:
-        raise ValueError('No eligible consecutive 15-swing support')
+        raise ValueError('No eligible consecutive 15-period support')
     ix, mean = np.concatenate(indices), np.concatenate(means)
     t, seq, epoch = events['end_s'][ix], events['sequence'][ix], events['epoch'][ix]
     if len(np.unique(epoch)) != 1:
         raise ValueError('Separate epoch reports are required; never pool resets')
     if not np.all(np.diff(t) > 0):
         raise ValueError('Eligible rolling endpoints must be chronological')
-    runs = contiguous_runs(seq, epoch)
+    runs = contiguous_runs(seq, epoch, source_row=events['source_row'][ix])
     rr, cc, ll, hh, rid, sd = local_range(t, mean, runs, outer_seconds)
     nominal=events.get('nominal_s',2.)
     dense = Series(t, mean, seq, rid, rr, cc, ll, hh, sd,nominal)
     anchor = events['phase'][ix] == 14
     st, sy, sq, se = t[anchor], mean[anchor], seq[anchor], epoch[anchor]
-    sparse_runs = contiguous_runs(sq, se, step=15)
+    sparse_runs = contiguous_runs(sq, se, step=15,
+                                 source_row=events['source_row'][ix][anchor])
     rr, cc, ll, hh, rid, sd = local_range(st, sy, sparse_runs, outer_seconds)
     sparse = Series(st, sy, sq, rid, rr, cc, ll, hh, sd,nominal)
     return dense, sparse, dict(valid_source_periods=int(valid.sum()),
@@ -98,7 +99,7 @@ def rolling(events, outer_seconds=120.):
         source_valid_runs=len(source_runs), dense_valid_runs=len(runs),
         sparse_valid_runs=len(sparse_runs), inner_swings=15,
         outer_seconds=outer_seconds, interval='(t-outer_seconds,t]',
-        inner_update='Every eligible swing; adjacent means share 14 source swings',
+        inner_update='Every eligible period; adjacent means share 14 source periods',
         sparse_update='Only complete phase-0..14 supports, endpoint phase 14',
         local_sd='Population standard deviation (ddof=0) about the local mean in the same trailing window; no drift removal; descriptive scatter, not standard error',
         gap_policy='Never bridge missing sequences, exclusions, source gaps or epochs')
@@ -125,8 +126,17 @@ def cycles(events):
     t = (events['start_s'][ix[:, 0]]+events['start_s'][ix[:, -1]])/2.+nominal/2.
     seq = events['sequence'][ix[:, 0]]
     return dict(phases=a, mean=a.mean(axis=1), total=a.sum(axis=1), t=t, seq=seq,
-                epoch=epoch, runs=contiguous_runs(seq, epoch, step=15),nominal_s=nominal,
+                epoch=epoch, runs=contiguous_runs(seq, epoch, step=15,
+                    source_row=events['source_row'][ix[:, 0]]),nominal_s=nominal,
                 source_first=events['source_row'][ix[:,0]],source_last=events['source_row'][ix[:,-1]])
+
+
+def _cycle_joins(cycle):
+    """Cadence witnesses must belong to the declared complete-cycle runs."""
+    joins = np.zeros(max(0, len(cycle['seq'])-1), dtype=bool)
+    for section in cycle['runs']:
+        joins[section.start:section.stop-1] = True
+    return joins
 
 
 def stability(cycle):
@@ -135,7 +145,7 @@ def stability(cycle):
     y = nominal/(nominal+cycle['mean']/1e6)-1.
     runs = cycle['runs']
     longest = max(sl.stop-sl.start for sl in runs)
-    joins = np.diff(cycle['seq']) == 15
+    joins = _cycle_joins(cycle)
     dt = float(np.median(np.diff(cycle['t'])[joins])) if joins.any() else 15*nominal
     if longest < 3:
         return pd.DataFrame(), {'status': 'Fewer than three consecutive cycles', 'cadence_s': dt}
@@ -187,7 +197,7 @@ def pca(cycle):
 
 
 def spectra(cycle):
-    joins = np.diff(cycle['seq']) == 15
+    joins = _cycle_joins(cycle)
     if not joins.any():
         return [], {'status': 'No consecutive complete cycles'}
     cadence = np.diff(cycle['t'])[joins]

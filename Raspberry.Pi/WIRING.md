@@ -9,12 +9,18 @@
 > and [assembly and acceptance guide](../Hardware/NanoEveryCarrierA9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf)
 > for carrier connections, level conditioning, power and shunt settings. Use only
 > the wiring/receiver-ownership arrangement supported by your selected firmware.
+>
+> With Nano receiver-control firmware, use the
+> [receive-only GPS monitor arrangement](#a8-receive-only-gps-monitor-variant):
+> the Nano configures GNSS and Pi TX remains disconnected. The Pi receives raw
+> 3.3 V receiver TX and PPS, independently of Nano USB and PPS source selection.
 
 This schedule replaces the deprecated Uno receiver. The Nano Every continues to
 capture PPS and pendulum edges. The selected connection is now **USB serial at
 115200 baud**, using the Nano's USB connector and Arduino **Serial** interface.
 GPS PPS branches to the Nano through a 5 V buffer and directly to Pi GPIO17
-(physical pin 11) at 3.3 V; GPS RX/TX go only to the Pi GPIO UART.
+(physical pin 11) at 3.3 V; in the existing Pi-owned arrangement, GPS RX/TX go
+only to the Pi GPIO UART.
 The Pi logs to its own microSD card; the old SPI SD-card module is not needed.
 
 **Receiver configuration required:** the current Nano firmware defaults to
@@ -242,6 +248,41 @@ assembly at 3.3 V ([processor speed grades, p. 5](https://ww1.microchip.com/down
   the Nano unexpectedly. Avoid bootloader-touch operations during recording.
   Capture timestamps remain Nano-generated; USB arrival time is diagnostic only.
 
+## A8 receive only GPS monitor variant
+
+This Nano-owned interface was introduced for A.8; on the published A.9 carrier,
+use its schematic and assembly guide linked above for connector, shunt and
+power settings. Receiver TX fans out to conditioned Nano RX and raw 3.3 V Pi RX
+(GPIO15, physical pin 10); only the Nano TX path drives receiver RX. Leave Pi
+GPIO14/TX (physical pin 8) disconnected from receiver RX, and never join
+Nano/Pi TX outputs. Verify the Pi RX path is limited to 3.3 V. This variant
+does not authorise direct 5 V Nano GPIO connections to the receiver or the Pi.
+
+For A.9, J5 uses a mapped receiver harness; pin 1 is selected VCC, not a fixed
+5 V pin. JP2 selects dedicated GNSS 3.3 V on 1–2 or current-limited 5 V on 2–3.
+Check the actual receiver breakout's supply specification and measured J5
+voltage before connection, including an Adafruit breakout. For an independently
+powered receiver remove JP2; follow the assembly guide's back-powering and
+isolation requirements. GNSS must not use the separate TCXO regulator rail.
+
+The Nano is the sole receiver configuration owner on `Serial1` (D0/RX, D1/TX).
+The Pi's `/dev/serial0` is a receive-only gpsd monitor with effective `-n -b`
+options, at the actual receiver baud selected by the Nano: normally 9600 or
+38400, or the actual discovery fallback rate in `reference status`. PMTK profile
+5 uses 9600. Nano capture records and commands continue over its separate
+115200-baud USB link, with no GNSS-byte forwarding over USB.
+
+The receiver supplies RMC/GGA/GSA at 1 Hz and GSV every five seconds for the
+unchanged Pi TPV/SKY/HDOP collector. Check passive parsing through UBX/PMTK
+configuration replies. The Pi GPS PPS branch is unswitched: insertion of a
+Nano external PPS plug must not replace the Pi's raw 3.3 V GNSS PPS reference
+on GPIO17 (physical pin 11). See
+[A8 timekeeping commissioning](TIMEKEEPING.md#a8-nano-owned-receiver-variant)
+and [hardware acceptance](HARDWARE_TESTS.md#a8-receive-only-gps-monitor-acceptance).
+
+The older Pi-owned GPS UART wiring in the next section remains the existing
+installation reference; do not combine its Pi TX connection with this variant.
+
 ## GPS: serial to Pi, PPS to both boards
 
 These connections apply to the documented **Adafruit Ultimate GPS breakout**.
@@ -283,8 +324,10 @@ needed for the Pi branch. Never feed Pi GPIO from the 5 V buffer output.
 
 The Pi uses NMEA to identify the UTC second and its own kernel PPS timestamp
 to locate the second boundary. Nano USB report arrival has variable delay and
-is not the Pi's precision time reference. The Nano continues capturing PPS and
-optical edges without parsing NMEA or accepting clock-setting commands.
+is not the Pi's precision time reference. In this older Pi-owned arrangement the Nano captures PPS and optical edges
+without NMEA parsing or clock-setting commands. The receiver-control variant
+above additionally parses receiver status for its own discipline eligibility;
+gpsd and chrony still handle Pi UTC.
 
 The selected [chrony timekeeping plan](TIMEKEEPING.md) prefers valid GPS/PPS,
 retains internet NTP for fallback and comparison, and marks loss of external

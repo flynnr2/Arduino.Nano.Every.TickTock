@@ -100,7 +100,7 @@ def test_mean_snapshot_is_identical_for_oled_http_and_publication(monkeypatch):
     assert window['period_us'] == pytest.approx(2_000_100)
     assert body_rows(snapshot, 0) == display['rows']
     assert display['rows'][0] == f"P {window['period_us'] / 1_000_000:.9f}s"
-    assert display['rows'][1] == f"B {window['bpm']:.6f}BPM"
+    assert display['rows'][1] == f"B {window['beats_per_minute']:.6f}BPM"
     assert display['rows'][2] == f"R {window['gain_seconds_per_day']:+.6f}s/d"
     payload, reason = build_payload(snapshot, Settings(), now=now)
     assert reason == 'eligible'
@@ -111,12 +111,12 @@ def test_mean_snapshot_is_identical_for_oled_http_and_publication(monkeypatch):
     means = motion['mean']
     assert payload['field6'] == f"{(means['tick_velocity_mm_s'] + means['tock_velocity_mm_s']) / 2:.6f}"
     assert payload['field7'] == f"{(means['tick_amplitude_deg'] + means['tock_amplitude_deg']) / 2:.6f}"
-    assert window['bpm'] == pytest.approx(60_000_000 / window['period_us'])
+    assert window['beats_per_minute'] == pytest.approx(120_000_000 / window['period_us'])
 
     snapshot['display'] = rated_display(estimator.snapshot(now + 10), 2)
     stale_window = snapshot['display']['window']
     assert stale_window['period_us'] is None
-    assert stale_window['bpm'] is None
+    assert stale_window['beats_per_minute'] is None
     assert stale_window['gain_seconds_per_day'] is None
     assert all('stale' in row for row in body_rows(snapshot, 0))
     assert build_payload(snapshot, Settings(), now=now)[0] is None

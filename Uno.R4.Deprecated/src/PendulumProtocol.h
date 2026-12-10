@@ -33,27 +33,14 @@ static constexpr uint8_t PROTOCOL_VERSION = 3;
 static constexpr uint8_t STS_SCHEMA_VERSION = 5;
 static constexpr char CANONICAL_SWING_SCHEMA_ID[] = "canonical_swing_v2";
 static constexpr char CANONICAL_PPS_SCHEMA_ID[] = "canonical_pps_v1";
-// Optional PPS tuning telemetry semantics (`TUNE_CFG`/`TUNE_WIN`/`TUNE_EVT`).
-// v2: `TUNE_EVT` exports dedicated unlock-breach columns for all active
-// unlock mask bits (0..5): uae/uam/use/usm/urg/uan.
-static constexpr uint8_t PPS_TUNING_SEMANTICS_VERSION = 2;
-
 // CFG key names emitted on the wire and consumed by host parsers.
 // Compact keys reduce flash and wire bytes while preserving field semantics.
-#ifndef COMPACT_CFG_KEYS
-#define COMPACT_CFG_KEYS 1
-#endif
-
-#if COMPACT_CFG_KEYS
 static constexpr char CFG_KEY_PROTOCOL_VERSION[] = "pv";
 static constexpr char CFG_KEY_NOMINAL_HZ[] = "nhz";
 static constexpr char CFG_KEY_CANONICAL_SWING_TAG[] = "cst";
 static constexpr char CFG_KEY_CANONICAL_SWING_SCHEMA[] = "css";
 static constexpr char CFG_KEY_CANONICAL_PPS_TAG[] = "cpt";
 static constexpr char CFG_KEY_CANONICAL_PPS_SCHEMA[] = "cps";
-#else
-#error "Only compact CFG keys are supported in this build."
-#endif
 
 static const char CANONICAL_SWING_SCHEMA[] PROGMEM =
     "seq,edge0_tcb0,edge1_tcb0,edge2_tcb0,edge3_tcb0,edge4_tcb0,drop_ir,drop_pps,drop_swing";

@@ -32,10 +32,12 @@ ISR logic maps captured local timer events back to shared `TCB0` time.
 
 The routing uses ATmega4809 channel/port mapping behavior noted in source comments.
 
-`DUAL_PPS_PROFILING=1` enables same-edge comparison support only together with
-`ENABLE_PROFILING=1`; it does not reroute these inputs. For that diagnostic,
-both inputs must receive the same PPS signal. Normal pendulum capture retains
-the separate IR/PPS wiring above.
+For a common-PPS bench comparison, feed the same conditioned signal to both
+inputs and compare ordinary corrected CSW/CPS timestamps offline. No firmware
+pairing state or aligned source counters are required. Optional LT records add
+raw capture context; the [H3a procedure](Firmware_Updates.md#h3a-procedure-and-expected-deltas)
+defines pairing and exclusions. Normal pendulum capture retains separate
+IR/PPS wiring above. The legacy dual-PPS selector and outputs are retired.
 
 ---
 
@@ -67,7 +69,7 @@ In ISR paths:
 - firmware reconstructs/backs out edge timing onto shared 32-bit `TCB0` timeline
 
 That shared-domain projection enables:
-- consistent swing assembly
+- consistent period assembly
 - consistent PPS interval handling
 - coherent diagnostics across both paths
 
@@ -95,7 +97,7 @@ share the filter setting. The correction is in the existing reconstruction
 helper, which executes in ISR context; there is no later analysis correction.
 
 Starting with the 2026-09-21 filter-projection change, queued edges, canonical
-timestamps and diagnostic `edge32`/`delta_ext` use this
+timestamps and diagnostic `edge32` (`x` in LT) use this
 corrected projection. Default IR timestamps are four ticks earlier than in
 previous firmware; PPS timestamps and IR-to-IR durations are unchanged.
 `CCMP`/`cap16`, `CNT`, `now32`, and `latency16` remain raw. Consequently,
@@ -106,7 +108,7 @@ latency. Keep the firmware build identity with recordings to distinguish old
 and new semantics; the serial column layouts are unchanged. Do not apply a
 second filter correction downstream or in a calibration that already includes it.
 
-Completed swing rows are owned by the foreground loop; ISRs only publish to
+Completed period rows are owned by the foreground loop; ISRs only publish to
 the separate capture queues. The completed-row copy therefore runs with
 interrupts enabled, after a short atomic queue-index snapshot. The capture queues and their ownership are implemented in the firmware;
 [host and board checks](Development_and_Validation.md) cover the reconstruction
@@ -114,15 +116,23 @@ and build paths.
 
 ---
 
-## 5) Relationship to platform wall-clock
+The unused coherent-overflow observation counters (`coherentOvfFlagSeenCount`
+and `coherentOvfAppliedCount`) are removed. The overflow flag handling,
+overflow extension and counter state used to construct the actual timebase are
+retained. The four-LDS paired reads, six-tick alignment and four-tick optical
+filter compensation predate this branch; they are preserved and rechecked,
+not new capture mathematics introduced by the cleanup.
 
-`PlatformTime` uses either:
-- custom timebase flow, or
-- Arduino `millis()` flow (`USE_ARDUINO_TIMEBASE=1`)
+## 5) Relationship to the runtime clock
 
-When using custom-timebase mode, `DISABLE_ARDUINO_TCB3_TIMEBASE` can disable Arduino core TCB3 timebase ISR usage.
+`USE_ARDUINO_TIMEBASE` selects the source for `PlatformTime` deadlines and delays.
 
-This keeps runtime timing ownership coherent with the firmware’s custom capture architecture.
+- `0` uses the firmware-owned, extended TCB0 counter. The default in this mode
+  disables the Arduino core TCB3 timer and interrupt at boot.
+- `1` uses the Nano Every Arduino core's TCB3-backed `millis()`, `micros()` and
+  `delay()`. This mode requires `DISABLE_ARDUINO_TCB3_TIMEBASE=0`.
+
+Optical and PPS capture timestamps use the TCB0 counter domain in both modes.
 
 ---
 

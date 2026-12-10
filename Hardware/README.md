@@ -1,11 +1,38 @@
 # Hardware designs
 
-The public hardware selection contains the current A.9 Nano Every carrier's
-editable KiCad design and selected build files, plus the optical sensor mount.
-These are prototypes. CAD checks and fabrication exports do not establish
-electrical performance, physical fit or measured timing accuracy.
+The public hardware selection includes the Reviewed A.11 USB-powered Nano Every
+carrier, the earlier A.9 carrier and the optical sensor mount. Both carrier
+revisions are prototypes. Use the assembly, power and PPS wiring instructions for
+the revision on your PCB.
 
-## Nano Every carrier A.9
+## Nano Every carrier A.11 (Reviewed)
+
+Use the **18 November 2026 Reviewed edition** for new A.11 builds. Its Nano
+Micro-USB cable supplies power and carries data. The board uses paired PPS
+source shunts, which differ from A.9. See the [assembly and commissioning
+notes](A11_Assembly.md) and [illustrated assembly guide](NanoEveryCarrierA11/Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf).
+
+Open the [KiCad project](NanoEveryCarrierA11/Reviewed/NanoEveryCarrier.kicad_pro)
+with KiCad 10.0.4 or later. The five schematic sheets, routed PCB, symbols,
+footprints and models are included. Some models show nominal envelopes. See
+the [library attribution](NanoEveryCarrierA11/Reviewed/LICENSE-KiCad-libraries.txt).
+
+- [Printable schematic](NanoEveryCarrierA11/Reviewed/output/pdf/NanoEveryCarrier-Schematic-A11.pdf)
+- [Component placement drawing](NanoEveryCarrierA11/Reviewed/output/pdf/NanoEveryCarrier-Assembly-Drawing-A11.pdf)
+- [PCB-component BOM](NanoEveryCarrierA11/Reviewed/output/assembly/Carrier-A11-BOM.csv)
+- [Accessories](NanoEveryCarrierA11/Reviewed/output/assembly/Carrier-A11-Accessories.csv)
+- [SMD positions](NanoEveryCarrierA11/Reviewed/output/assembly/Carrier-A11-SMD-positions.csv)
+- [Gerbers, drills and electrical test netlist](NanoEveryCarrierA11/Reviewed/output/NanoEveryCarrier-A11-Gerbers.zip)
+
+The Reviewed design passed schematic and PCB rules checks, including schematic
+parity. First-article commissioning still needs to establish connector fit,
+USB startup and running margins, and capture performance with the intended
+host, cable, sensor and GNSS receiver.
+
+## Nano Every carrier A.9 (earlier reference)
+
+Start with the [A.9 Quick Start Steps](../Docs/Quick_Start_A9.md) for jumper
+settings, sensor/GNSS connections, power and a first laptop recording.
 
 Open [the KiCad project](NanoEveryCarrierA9/NanoEveryCarrier.kicad_pro) with
 KiCad 10.0.4 or later. Native schematic sheets, PCB, local symbols, footprints
@@ -32,6 +59,15 @@ Earlier A.6/A.8 wiring discussions describe their named revisions. Use the curre
 schematic and assembly guide for A.9 connector and power details. The
 [system wiring guide](../Docs/Wiring.md) and
 [Pi wiring schedule](../Raspberry.Pi/WIRING.md) describe capture connections.
+
+## Verify the carrier files
+
+The [public checksums](Public_Carrier_Files.sha256) cover the selected A.9 and
+Reviewed A.11 project and production files. Run from the repository root:
+
+```sh
+shasum -a 256 -c Hardware/Public_Carrier_Files.sha256
+```
 
 ## Optical sensor mount
 

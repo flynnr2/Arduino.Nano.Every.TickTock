@@ -35,20 +35,14 @@ consume the C++ header at runtime.
 
 ## Receiver file formats
 
-Removing wire fields does not require removal of compatibility columns from
-all existing CSV formats:
+The laptop and Pi publish the same separately versioned measurement format.
+Both CSVs preserve the host receipt coordinates and three environmental
+fields. PCSW has 13 columns, and PCPS has 15 with the two optional PPS UTC
+fields. Both recorders leave unavailable values blank. The retained Uno
+uses its own recording format.
 
-| Consumer                       | PCSW storage                                                                                | PCPS storage                                         |
-| ------------------------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Laptop `tools/nano_capture.py` | Nine declared swing fields                                                                  | Eight declared PPS fields                            |
-| Pi receiver                    | Nine declared swing fields, empty `adj_diag` and `adj_comp_diag`, then environmental fields | Eight declared PPS fields, then environmental fields |
-| Retained Uno receiver          | Declared swing fields, then environmental fields                                            | Declared PPS fields, then environmental fields       |
-
-The Pi's blank compatibility cells mean unavailable, not zero. Do not reinterpret
-them as Nano adjustment measurements. Exact filenames, headers and missing-value
-rules are owned by the [laptop guide](../tools/README.md),
-[Pi data format](../Raspberry.Pi/DATA_FORMAT.md), and
-[retained Uno guide](../Uno.R4.Deprecated/README.md).
+Exact headers and field meanings are in the [laptop guide](../tools/README.md)
+and [Pi data format](../Raspberry.Pi/DATA_FORMAT.md).
 
 There is no compatibility negotiation with older protocol versions. Deploy
 matching emitter and receiver versions and start a new recording. The laptop

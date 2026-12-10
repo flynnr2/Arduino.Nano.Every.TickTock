@@ -58,10 +58,11 @@ replays identical metadata alone does not rotate either consumer's recording.
 The laptop preserves reset evidence in the original sequence/drop counters;
 the Pi rotates once a backward sequence is observed.
 
-Pi recognized text is an empty line or a line starting with `get:`, `set:`,
-`reset:`, `ERROR:`, `help`, or `Usage:`. Other human help lines may therefore
-trigger recovery. The laptop validates STS codes against the six wire tokens;
-the Pi requires only a nonempty status code and preserves the payload.
+The Pi recognizes blank lines and the help prefixes `help` and `Usage:`. It
+also accepts the historical command feedback prefixes `get:`, `set:`,
+`reset:`, and `ERROR:`. Other plain-text help lines can trigger recovery.
+The laptop validates STS codes against the six wire tokens. The Pi requires
+a nonempty status code and preserves the payload.
 
 ## Framing and metadata limits
 
@@ -87,7 +88,7 @@ See [Pi recording guarantees](../Raspberry.Pi/DATA_FORMAT.md) for those limits.
 ## Example sequence
 
 ```text
-STS,...build...
+STS,...build_id...
 STS,...schema...
 STS,...cfg...
 CFG,pv=3,nhz=16000000,cst=CSW,css=canonical_swing_v2,cpt=CPS,cps=canonical_pps_v1,fw=<version>

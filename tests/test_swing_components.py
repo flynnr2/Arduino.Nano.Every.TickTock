@@ -75,3 +75,65 @@ def test_stability_matches_direct_block_differences_and_pca_recovers_rank_two():
     model=core.pca(dict(phases=a))
     assert model['fraction'][:2].sum()==pytest.approx(1)
     np.testing.assert_allclose(model['scores']@model['loadings'][:3]+model['phase_means_us'],a,atol=1e-10)
+
+
+def test_rolling_display_limits_keep_extreme_values_and_full_range(tmp_path, monkeypatch):
+    from pendulum_analysis.swing_components import plots
+    from matplotlib import pyplot as plt
+    n = 202
+    means = np.sin(np.arange(n)*.2); means[0], means[-1] = -1000, 1000
+    ranges = np.full(n, 2.); ranges[-1] = 1000
+    series = core.Series(np.arange(n)*2., means, np.arange(n)+14, np.zeros(n, int),
+                         ranges, np.full(n, 60), means-ranges/2, means+ranges/2, ranges/4)
+    before = series.frame().copy(deep=True)
+    bounds = []
+    def capture(fig, path):
+        bounds.extend(ax.get_ylim() for ax in fig.axes)
+        plt.close(fig)
+    monkeypatch.setattr(plots, 'save', capture)
+    rows = plots.rolling(series, tmp_path/'rolling.png', 'Synthetic epoch')
+    assert bounds[0][0] > -10 and bounds[0][1] < 10
+    assert bounds[1][0] == 0 and bounds[1][1] < 3
+    assert {row['value'] for row in rows} == {-1000., 1000.}
+    assert {row['end_seq'] for row in rows} == {14, n+13}
+    assert (tmp_path/'rolling_full_range.png').is_file()
+    pd.testing.assert_frame_equal(before, series.frame())
+
+
+def test_stability_uses_clear_open_support_markers_and_thicker_lines(tmp_path, monkeypatch):
+    from pendulum_analysis.swing_components import plots
+    from matplotlib import pyplot as plt
+    table = pd.DataFrame(dict(tau_s=[30., 60., 120.], adev_ppm=[1., .8, .6],
+                              hdev_ppm=[.9, .7, .5], low_support=[False, False, True]))
+    before = table.copy(deep=True)
+    inspected = []
+    def capture(fig, path):
+        ax = fig.axes[0]
+        assert all(line.get_linewidth() >= 2 for line in ax.lines)
+        for collection in ax.collections:
+            x = collection.get_offsets()[:, 0]
+            if (x == 120).any():
+                assert x.tolist() == [120.]
+                np.testing.assert_array_equal(collection.get_facecolors()[0], [1., 1., 1., 1.])
+            else:
+                assert 120. not in x
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        assert any('Filled: ≥10' in label for label in labels)
+        assert any('Open: <10' in label for label in labels)
+        inspected.append(True); plt.close(fig)
+    monkeypatch.setattr(plots, 'save', capture)
+    plots.stability(table, tmp_path/'stability.png', 'Synthetic')
+    assert inspected
+    pd.testing.assert_frame_equal(table, before)
+
+
+def test_local_rolling_support_csv_and_full_range_chart_are_linked(tmp_path):
+    from pendulum_analysis.swing_components.variation import render
+    from pendulum_analysis.suite.common import Settings
+    from pendulum_analysis.suite.report import _table
+    data = events(n=600)
+    result = render(data,core.cycles(data),0,tmp_path,Settings(),_table)
+    assert 'swing_e0_average_and_range_full_range.png' in result['plots']
+    assert 'Full-range variation and off-scale observations' in result['html']
+    assert 'variation-e0--extent' in result['html']
+    assert 'swing_e0_variation_offscale_points.csv' in result['html']

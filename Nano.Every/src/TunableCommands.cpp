@@ -9,17 +9,14 @@
 #include "StatusTelemetry.h"
 #include "StringCase.h"
 #include "TunableRegistry.h"
+#include "PendulumCapture.h"
+#include "PeriodAssembler.h"
+#include "TimingReference.h"
 
 #include <Arduino.h>
 
-#ifndef FPSTR
-  #define FPSTR(p) (reinterpret_cast<const __FlashStringHelper*>(p))
-#endif
-
 namespace {
 
-const char kMsgGetPrefix[] PROGMEM = "get: ";
-const char kMsgSetPrefix[] PROGMEM = "set: ";
 
 class FixedBufferPrint : public Print {
  public:
@@ -51,18 +48,11 @@ class FixedBufferPrint : public Print {
 };
 
 void printUnknownParameterError() {
-  CMD_SERIAL.println(F("ERROR: unknown parameter"));
   sendStatus(StatusCode::InvalidParam, "unknown parameter");
 }
 
-void emitInternalFormatError(const __FlashStringHelper* detail, const char* statusDetail) {
-  CMD_SERIAL.print(F("ERROR: "));
-  CMD_SERIAL.println(detail);
+void emitInternalFormatError(const char* statusDetail) {
   sendStatus(StatusCode::InternalError, statusDetail);
-}
-
-void printProgmemText(const char* text_P) {
-  CMD_SERIAL.print(FPSTR(text_P));
 }
 
 void emitTunableCommandAck(const char* action,
@@ -71,7 +61,7 @@ void emitTunableCommandAck(const char* action,
 
   char* line = tryAcquireFormatBuffer(FormatBufferOwner::SerialParser);
   if (!line) {
-    emitInternalFormatError(F("tunable ack buffer unavailable"), "tunable ack buffer unavailable");
+    emitInternalFormatError("tunable ack buffer unavailable");
     return;
   }
   if (!descriptor) {
@@ -79,7 +69,7 @@ void emitTunableCommandAck(const char* action,
     if (n > 0 && n < (int)CSV_PAYLOAD_MAX) {
       sendStatusFromOwnedBuffer(FormatBufferOwner::SerialParser, StatusCode::Ok, line);
     } else if (n >= (int)CSV_PAYLOAD_MAX) {
-      emitInternalFormatError(F("tunable ack truncated (reset)"), "tunable ack truncated (reset)");
+      emitInternalFormatError("tunable ack truncated (reset)");
     }
     releaseFormatBuffer(FormatBufferOwner::SerialParser);
     return;
@@ -90,7 +80,7 @@ void emitTunableCommandAck(const char* action,
   descriptor->printCurrent(valueOut);
   if (valueOut.truncated()) {
     releaseFormatBuffer(FormatBufferOwner::SerialParser);
-    emitInternalFormatError(F("tunable value truncated"), "tunable value truncated");
+    emitInternalFormatError("tunable value truncated");
     return;
   }
 
@@ -103,7 +93,7 @@ void emitTunableCommandAck(const char* action,
   if (n > 0 && n < (int)CSV_PAYLOAD_MAX) {
     sendStatusFromOwnedBuffer(FormatBufferOwner::SerialParser, StatusCode::Ok, line);
   } else if (n >= (int)CSV_PAYLOAD_MAX) {
-    emitInternalFormatError(F("tunable ack truncated"), "tunable ack truncated");
+    emitInternalFormatError("tunable ack truncated");
   }
   releaseFormatBuffer(FormatBufferOwner::SerialParser);
 }
@@ -112,7 +102,6 @@ void emitTunableCommandAck(const char* action,
 
 void handleGetCommand(char* name) {
   if (!name) {
-    CMD_SERIAL.println(F("ERROR: get requires <param>"));
     sendStatus(StatusCode::InvalidParam, "get requires <param>");
     return;
   }
@@ -123,17 +112,11 @@ void handleGetCommand(char* name) {
     return;
   }
 
-  printProgmemText(kMsgGetPrefix);
-  CMD_SERIAL.print(descriptor->cliName);
-  CMD_SERIAL.print(F(" = "));
-  descriptor->printCurrent(CMD_SERIAL);
-  CMD_SERIAL.println();
   emitTunableCommandAck(STS_TUNABLES_GET, descriptor);
 }
 
 void handleSetCommand(char* name, char* val) {
   if (!name || !val) {
-    CMD_SERIAL.println(F("ERROR: set requires <param> and <value>"));
     sendStatus(StatusCode::InvalidParam, "set requires <param> and <value>");
     return;
   }
@@ -153,7 +136,7 @@ void handleSetCommand(char* name, char* val) {
   const TunableConfig candidate = getCurrentConfig();
   if (!validateConfig(candidate)) {
     applyConfig(before);
-    sendStatus(StatusCode::InvalidValue, "inconsistent PPS settings: slow>=fast, blendHi>blendLo, unlock>=lock");
+    sendStatus(StatusCode::InvalidValue, "incompatible settings; check ranges and receiver timing mode");
     return;
   }
   if (!saveConfig(candidate)) {
@@ -161,47 +144,39 @@ void handleSetCommand(char* name, char* val) {
     sendStatus(StatusCode::InternalError, "EEPROM verification failed; settings unchanged");
     return;
   }
-#if PPS_TUNING_TELEMETRY
-  if (tuningChanged) emitPpsTuningConfigSnapshot();
-#endif
-  printProgmemText(kMsgSetPrefix);
-  CMD_SERIAL.print(descriptor->cliName);
-  CMD_SERIAL.print(F(" = "));
-  descriptor->printCurrent(CMD_SERIAL);
-  CMD_SERIAL.println();
+  if (before.opticalBlockedHigh != candidate.opticalBlockedHigh) {
+    captureResetOptical();
+    periodAssemblerReset();
+  }
+  referenceSettingsChanged(before,candidate);
   emitTunableCommandAck(STS_TUNABLES_SET, descriptor);
 }
 
 void handleResetCommand(char* action) {
   if (!action) {
-    CMD_SERIAL.println(F("ERROR: reset requires <action>"));
     sendStatus(StatusCode::InvalidParam, "reset requires <action>");
     return;
   }
 
   if (!equalsIgnoreCaseAscii(action, CMD_RESET_DEFAULTS)) {
-    CMD_SERIAL.println(F("ERROR: reset supports only 'defaults'"));
     sendStatus(StatusCode::InvalidParam, "reset supports only defaults");
     return;
   }
 
   const TunableConfig before = getCurrentConfig();
   Tunables::restoreDefaults();
-  if (!saveConfig(getCurrentConfig())) {
+  if (!factoryResetConfig(getCurrentConfig())) {
     applyConfig(before);
     sendStatus(StatusCode::InternalError, "EEPROM verification failed; settings unchanged");
     return;
   }
-  resetRuntimeStateAfterTunablesChange();
+  captureResetOptical();
+  periodAssemblerReset();
+  resetPpsRuntimeAfterSettingsChange();
+  referenceBegin();
   emitTunableCommandAck(STS_TUNABLES_RESET);
-  emitStatusTunables();
   emitStatusSampleConfig();
-  emitStatusPpsConfig();
-#if PPS_TUNING_TELEMETRY
-  emitPpsTuningConfigSnapshot();
-#endif
   printCsvHeader();
-  CMD_SERIAL.println(F("reset: defaults restored from firmware and saved to EEPROM"));
 }
 
 void handleRepairCommand(char* action) {

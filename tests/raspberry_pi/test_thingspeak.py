@@ -18,12 +18,12 @@ def snapshot(monkeypatch):
         'connected': True, 'ready': True, 'capture_stale': False,
         'last_capture_age_seconds': 0.2, 'config_error': None,
         'display': {'available': True, 'stale': False, 'timebase': 'PPS',
-                    'target_period_s': 2.0, 'last_swing_monotonic': 99.8,
-                    'window': {'period_us': 2000100.12345, 'window_seconds': 600, 'window_swings': 300, 'count': 300,
-                               'learning': False, 'bpm': 60_000_000 / 2000100.12345,
+                    'target_period_s': 2.0, 'last_period_monotonic': 99.8,
+                    'window': {'period_us': 2000100.12345, 'window_seconds': 600, 'window_periods': 300, 'count': 300,
+                               'learning': False, 'beats_per_minute': 120_000_000 / 2000100.12345,
                                'gain_seconds_per_day': 86400 * (2 / 2.00010012345 - 1)},
                     'motion': {'available': True, 'stale': False, 'learning': False,
-                               'count': 300, 'window_swings': 300,
+                               'count': 300, 'window_periods': 300,
                                'mean': {'tick_velocity_mm_s': 160.1234567, 'tock_velocity_mm_s': 170.7654321,
                                         'tick_amplitude_deg': 2.3123456, 'tock_amplitude_deg': 2.4876542},
                                'latest': {'tick_velocity_mm_s': 999, 'tock_velocity_mm_s': 999}},
@@ -46,7 +46,7 @@ def test_precision_rate_uses_unrounded_period_and_explicit_snapshot_target(snaps
     assert payload['field7'] == '2.400000'
     assert 'observation_utc=2026-09-27T12:00:00+00:00' in payload['status']
     assert len(payload['status']) < 255
-    assert 'schema=4;estimator=mean;window_swings=300;window_seconds=600;' in payload['status']
+    assert 'schema=5;estimator=mean;window_periods=300;window_seconds=600;' in payload['status']
     assert 'half_life' not in payload['status']
     assert 'created_at' not in payload
 
@@ -69,8 +69,8 @@ def test_old_ewma_snapshot_cannot_be_published_as_the_new_mean(snapshot):
 
 @pytest.mark.parametrize('change', [
     {'available': False}, {'stale': True}, {'learning': True},
-    {'count': 299}, {'count': 300.0}, {'window_swings': 299},
-    {'window_swings': 300.0}, {'mean': None},
+    {'count': 299}, {'count': 300.0}, {'window_periods': 299},
+    {'window_periods': 300.0}, {'mean': None},
 ])
 def test_unready_motion_omitted_without_suppressing_clock_or_environment(snapshot, change):
     snapshot['display']['motion'].update(change)
@@ -117,11 +117,11 @@ def test_humidity_enabled_by_default_but_can_be_disabled(setup):
     ('display.window.period_us', float('inf')), ('display.window.period_us', 0),
     ('display.window.period_us', True), ('display.window.period_us', 10**400),
     ('display.window.period_us', 1e-100), ('display.window.period_us', 1e308), ('display.window.window_seconds', None),
-    ('display.window.window_swings', 299), ('display.window.window_seconds', True),
-    ('display.window.bpm', None), ('display.window.bpm', 0), ('display.window.bpm', float('nan')),
+    ('display.window.window_periods', 299), ('display.window.window_seconds', True),
+    ('display.window.beats_per_minute', None), ('display.window.beats_per_minute', 0), ('display.window.beats_per_minute', float('nan')),
     ('display.window.gain_seconds_per_day', None), ('display.window.gain_seconds_per_day', True),
     ('display.window.gain_seconds_per_day', float('inf')),
-    ('display.last_swing_monotonic', 91), ('display.last_swing_monotonic', None),
+    ('display.last_period_monotonic', 91), ('display.last_period_monotonic', None),
     ('display.timebase', 'NOMINAL'), ('display.pps.status', 'HOLDOVER'),
     ('display.pps.initialized', False), ('display.pps.stale', True),
     ('display.pps.last_accepted_monotonic', 96), ('display.pps.last_accepted_monotonic', None),

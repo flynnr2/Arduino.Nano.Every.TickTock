@@ -16,7 +16,7 @@ import time
 
 from .common import atomic_json, boot_id, read_json, notify_watchdog
 from .config import HOT_FIELDS, load_settings
-from .display import DisplayEstimator, MEAN_MODEL
+from .display import DisplayEstimator, MEAN_MODEL, LEGACY_MEAN_MODEL
 from .forecast import MODEL, VERSION
 from .motion import MODEL as MOTION_MODEL
 from .history import HistoryWriter, _connect
@@ -24,6 +24,8 @@ from .priming import MeanCheckpoint
 from .rating import rated_display
 from .recording import ANALYSIS_INPUT
 from .exports import secure_open
+from .logbook import observe_runtime
+from .results import saved_status
 
 STATE_VERSION = (1, MEAN_MODEL, MODEL, VERSION)
 HISTORY_STATE = ('session', '_previous', '_segment', '_segment_reasons', '_continuity',
@@ -97,7 +99,9 @@ class Analysis:
                     priming_pending=self.checkpoint.pending)
 
     def restore(self, state):
-        if state.get('version') != list(STATE_VERSION):
+        version = state.get('version')
+        legacy = version == [1, LEGACY_MEAN_MODEL, MODEL, VERSION]
+        if not legacy and version != list(STATE_VERSION):
             raise ValueError('Saved analysis model differs; migration/rebuild required before replay can continue')
         self.display = DisplayEstimator()
         # Additive migration: preserve the existing clock, mean, forecast and
@@ -112,10 +116,15 @@ class Analysis:
         for name in ('clock', 'window', 'forecaster'):
             target = getattr(self.display, name)
             values = unpack(state['models'][name])
+            if legacy and name == 'window':
+                values['filling_periods'] = values.pop('filling_swings')
             if set(values) != set(target.__dict__):
                 raise ValueError('Saved analysis fields differ; explicit model migration required')
             target.__dict__.update(values)
         values = unpack(state['models']['display'])
+        if legacy:
+            values['last_period_at'] = values.pop('last_swing_at')
+            values['previous_period'] = values.pop('previous_swing')
         expected = set(self.display.__dict__) - {'clock', 'window', 'forecaster', 'motion'}
         if set(values) != expected:
             raise ValueError('Saved display fields differ; explicit model migration required')
@@ -128,6 +137,11 @@ class Analysis:
         self.recording_session = state['recording_session']
         self.last_loss = state.get('last_loss')
         self.result = state['result']
+        if legacy and self.result is not None:
+            # Recreate the derived snapshot at its original observation time.
+            # The saved capture, window, forecast and replay cursor stay paired.
+            snapshot = self.display.snapshot(self.result['updated_monotonic'])
+            self.result['display'] = rated_display(snapshot, self.result['display']['target_period_s'])
         self.checkpoint.pending = state.get('priming_pending')
 
     def discover(self):
@@ -306,6 +320,7 @@ def run_analysis(settings, config_path, stop=None):
         except BlockingIOError:
             raise RuntimeError('another analysis worker owns this runtime directory') from None
         app = Analysis(settings)
+        next_logbook_observation = 0.0
         try:
             while not stop.is_set():
                 try:
@@ -318,6 +333,15 @@ def run_analysis(settings, config_path, stop=None):
                 except (OSError, sqlite3.Error, ValueError, TypeError, KeyError) as error:
                     app.health.update(state='error', error=str(error))
                     count = 0
+                # Annotation work runs outside the acquisition process and does
+                # not change analysis transactions or measurement validity.
+                if time.monotonic() >= next_logbook_observation:
+                    try:
+                        observe_runtime(app.settings.data_dir, saved_status(app.settings))
+                        app.health.pop('logbook_error', None)
+                    except (OSError, sqlite3.Error, ValueError, TypeError) as error:
+                        app.health['logbook_error'] = str(error)
+                    next_logbook_observation = time.monotonic() + 5
                 app.publish()
                 # Leave margin inside the ten-second result freshness limit,
                 # including recorder sync and analysis transaction delays.

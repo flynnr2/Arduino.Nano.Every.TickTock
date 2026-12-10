@@ -1,11 +1,12 @@
-"""Combine independently analysed epochs without concatenating capture clocks.
+"""Shared analysis panels from independently calibrated local products.
 
-The only inputs are completed reports with full interval exports. Calibration,
-event ownership, complete cycles and local windows remain owned by each report.
+Inputs may be computation-only products or completed reports. Calibration,
+event ownership, complete cycles and local windows remain within valid runs.
 """
 from pathlib import Path
 from html import escape
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -50,6 +51,19 @@ def _receipt_map(folder, summary, frame, role):
     result = pd.DataFrame(index=frame.index, columns=['receipt_utc', 'utc_basis', 'source_session'])
     result['receipt_utc'] = np.nan
     if not candidates:
+        if 'receipt_utc' in frame:
+            result['receipt_utc'] = pd.to_numeric(frame.receipt_utc, errors='coerce')
+            result['utc_basis'] = result.receipt_utc.notna().map({True: 'recorded receipt UTC', False: ''})
+            for _, group in frame.groupby('analysis_epoch', sort=False):
+                utc = result.loc[group.index, 'receipt_utc']
+                # Fall back to elapsed ticks for an epoch with a host-clock
+                # discontinuity. Keep the original receipts in the native export.
+                backwards = utc.diff().lt(0).any()
+                stepped = ('receipt_mono_ms' in group and
+                           (utc.diff() - group.receipt_mono_ms.diff()/1000).abs().gt(1).any())
+                if backwards or stepped:
+                    result.loc[group.index, 'receipt_utc'] = np.nan
+                    result.loc[group.index, 'utc_basis'] = 'host clock discontinuity; use elapsed ticks'
         return result, None
     if len(candidates) != 1:
         raise ValueError('Ambiguous receipt provenance files')
@@ -84,15 +98,21 @@ def _load(folder, number):
     if schema == 'pendulum-clock-swing-suite.v1' and summary.get('swings') is not None:
         package, role, filename = 'swing', 'pcsw', 'swing_intervals.csv.gz'
         settings = summary['settings']
+    elif schema == 'pendulum-clock-swing-suite.v1':
+        package, role, filename = 'pps', 'pcps', 'clock_intervals.csv.gz'
+        settings = summary['settings']
     elif schema == 'pendulum_analysis.pps.v1':
         package, role, filename = 'pps', 'pcps', 'intervals.csv.gz'
         settings = summary['config']
     else:
-        raise ValueError(f'Unsupported report schema or absent swings: {folder}')
+        raise ValueError(f'Unsupported report schema or absent period records: {folder}')
     path = folder/'csv'/filename
     if not path.is_file():
         raise ValueError(f'Combined analysis requires --export-intervals: {folder}')
     frame = pd.read_csv(path)
+    if package == 'pps' and schema == 'pendulum-clock-swing-suite.v1':
+        frame['segment'] = frame.epoch
+        frame['frequency_offset_cycles'] = frame.offset_cycles
     required = ({'epoch', 'calibrated_valid', 'full_pps_s', 'elapsed_cycles', 'phase15'}
                 if package == 'swing' else {'segment', 'frequency_valid', 'frequency_offset_cycles', 'elapsed_cycles'})
     if not {'source_row', 'seq', *required}.issubset(frame) or frame.empty:
@@ -106,12 +126,14 @@ def _load(folder, number):
     identifier = f'group-{number:04d}'
     frame['analysis_epoch'] = identifier + ':e' + frame.local_epoch.astype(int).astype(str)
     receipt, witness = _receipt_map(folder, summary, frame, role)
-    frame = pd.concat([frame, receipt], axis=1)
+    if package == 'swing':
+        frame = frame.rename(columns={'utc_basis': 'capture_utc_basis'})
+    frame = frame.drop(columns=["receipt_utc"], errors="ignore").join(receipt)
     for _, group in frame.groupby('analysis_epoch', sort=False):
         time = group.receipt_utc.dropna()
         if not time.is_monotonic_increasing:
             raise ValueError('Receipt chronology reverses within an analysis epoch')
-    session = summary.get('panel_context', {}).get('session')
+    session = summary.get('panel_context', {}).get('session') or summary.get('capture_session')
     sessions = {s['manifest']['session'] for s in summary.get('provenance', {}).get('recording_segments', [])}
     if not session and len(sessions) == 1:
         session = next(iter(sessions))
@@ -122,19 +144,36 @@ def _load(folder, number):
             'swing_environment_hourly.csv', 'swing_environment_joint_hourly.csv')]
         products += sorted((folder/'plots').glob('swing_e*_allan_hadamard.csv'))
         provenance.update({p.name: fingerprint(p) for p in products if p.is_file()})
-    return dict(id=identifier, folder=folder, summary=summary, settings=settings,
+    part = dict(id=identifier, folder=folder, summary=summary, settings=settings,
                 frame=frame, package=package, role=role, provenance=provenance)
+    clock_path = folder/'csv/clock_intervals.csv.gz'
+    if package == 'swing' and clock_path.is_file():
+        clock = pd.read_csv(clock_path)
+        clock['frequency_valid'] = _boolean(clock.frequency_valid, 'frequency_valid')
+        clock['local_epoch'] = clock.epoch
+        clock['analysis_epoch'] = identifier + ':pps-e' + clock.epoch.astype(int).astype(str)
+        receipt, witness = _receipt_map(folder, summary, clock, 'pcps')
+        clock = clock.drop(columns=["receipt_utc"], errors="ignore").join(receipt)
+        clock['source_session'] = clock.source_session.fillna(session or '')
+        for _, group in clock.groupby('analysis_epoch', sort=False):
+            if not group.receipt_utc.dropna().is_monotonic_increasing:
+                raise ValueError('Clock receipt chronology reverses within an analysis epoch')
+        part['clock_frame'] = clock
+        provenance.update(clock_intervals=fingerprint(clock_path), clock_receipt=witness)
+    return part
 
 
 def _compatible(parts):
     if len({p['package'] for p in parts}) != 1:
-        raise ValueError('PPS and swing reports must be combined separately')
+        raise ValueError('PPS and pendulum reports must be combined separately')
     keys = (['nominal_hz', 'swing_period_s', 'pps_window_seconds', 'profile',
-             'max_blocked_fraction', 'half_period_tolerance', 'optical_path_mm', 'pivot_to_beam_mm']
+             'max_blocked_fraction', 'half_period_tolerance', 'optical_path_mm', 'pivot_to_beam_mm', 'timing_reference']
             if parts[0]['package'] == 'swing' else ['nominal_hz', 'normal_interval_tolerance'])
     reference = parts[0]['settings']
     for key in keys:
-        if any(p['settings'].get(key) != reference.get(key) for p in parts[1:]):
+        # Reports predating the reference field used exit intervals.
+        default = 'exit' if key == 'timing_reference' else None
+        if any(p['settings'].get(key, default) != reference.get(key, default) for p in parts[1:]):
             raise ValueError(f'Incompatible measurement settings: {key}')
     implementations = [p['summary'].get('provenance', {}).get('implementation',
         p['summary'].get('provenance', {}).get('analysis_source_sha256')) for p in parts]
@@ -156,7 +195,7 @@ def _compatible(parts):
             if identity and identity in anonymous:
                 raise ValueError('Duplicate anonymous source captures')
             anonymous.add(identity)
-    return {key: reference.get(key) for key in keys}
+    return {key: reference.get(key, 'exit' if key == 'timing_reference' else None) for key in keys}
 
 
 def within_epoch_environment(table, features):
@@ -238,13 +277,13 @@ def pool_stability(table):
     return pd.DataFrame(rows)
 
 
-def _table(frame):
+def _table(frame, digits=6):
     if frame.empty:
         return '<p>Unavailable for this population.</p>', 'Unavailable for this population.\n'
     view = frame.copy()
     for col in view:
         view[col] = view[col].map(lambda x: '' if x is None or (isinstance(x,float) and not np.isfinite(x))
-                                  else f'{x:.6g}' if isinstance(x,float) else str(x))
+                                  else f'{x:.{digits}g}' if isinstance(x,float) else str(x))
     rows = [[str(c) for c in view.columns]] + view.values.tolist()
     rows = [[v.replace('|','\\|').replace('\n',' ') for v in row] for row in rows]
     widths = [max(3,max(len(row[j]) for row in rows)) for j in range(len(rows[0]))]
@@ -255,6 +294,15 @@ def _table(frame):
 
 def _relative(target, directory):
     return Path(os.path.relpath(target, directory)).as_posix()
+
+
+def _plot_operator_annotations(ax, context, start, end):
+    """Mark receipt-time context only where a calendar axis is supported."""
+    for event in (context or {}).get('events', []):
+        time = pd.Timestamp(event['receipt_utc'])
+        if start <= time <= end:
+            label = 'Operator annotation' + (' (approx.)' if event['approximate'] else '')
+            ax.axvline(time, color='#77518d', linestyle='--', alpha=.7, linewidth=.9, label=label)
 
 
 def _build(parts, stage, out, metadata):
@@ -288,7 +336,9 @@ def _build(parts, stage, out, metadata):
                 last_receipt_utc=pd.to_datetime(time.max(),unit='s',utc=True).isoformat() if len(time) else None,
                 utc_records=len(time),inferred_utc_records=int((group.utc_basis.fillna('').str.contains('inferred')).sum()),
                 alignment=anchor.get('status','not requested'),original_anchor_half_phase=anchor.get('anchor_phase30'),
-                detail_report=_relative(folder/'report.html',out),**stats(values.loc[valid])))
+                detail_report=(_relative(folder/'report.html',out)
+                               if metadata.get('detail_reports', True) and (folder/'report.html').is_file() else None),
+                **stats(values.loc[valid])))
             distribution = pd.DataFrame(dict(analysis_epoch=identity,source_row=group.source_row,
                 seq=group.seq,receipt_utc=group.receipt_utc,utc_basis=group.utc_basis,
                 observed_elapsed_s=group.elapsed_cycles/nominal,value=values,eligible=valid))
@@ -302,7 +352,8 @@ def _build(parts, stage, out, metadata):
                     contributing=blocks.last_source_row.map(rows[['tick_source_row','tock_source_row']].max(axis=1))
                     blocks['receipt_utc']=contributing.map(rows.receipt_utc)
                 blocks['analysis_epoch']=identity
-                blocks['run']=blocks.series_run
+                blocks['run']=(blocks.series_run.ne(blocks.series_run.shift()) |
+                               blocks.last_source_row.diff().ne(15)).cumsum()
                 blocks['value']=blocks.period_error_us
                 series.append(blocks[['analysis_epoch','run','receipt_utc','time_s','value']])
                 if anchor.get('status')=='aligned':
@@ -318,7 +369,7 @@ def _build(parts, stage, out, metadata):
             else:
                 # Preserve all excluded intervals as boundaries before averaging
                 # valid data for display. No minute-average spans a bad interval.
-                z=distribution.copy();breaks=(~valid)|(~valid.shift(fill_value=False))|group.seq.diff().ne(1)
+                z=distribution.copy();breaks=(~valid)|(~valid.shift(fill_value=False))|group.seq.diff().mod(2**32).ne(1)|group.source_row.diff().ne(1)
                 z['run']=breaks.cumsum();z=z.loc[valid].copy()
                 z['minute']=(z.observed_elapsed_s//60).astype(int)
                 z=z.groupby(['analysis_epoch','run','minute'],sort=False).agg(
@@ -348,12 +399,12 @@ def _build(parts, stage, out, metadata):
     pooled_stability=pool_stability(stable) if len(stable) else pd.DataFrame(columns=['averaging_cycles','status','adev_ppm','hdev_ppm','allan_pairs','hadamard_triples'])
     stable.to_csv(csv/'stability_by_epoch.csv',index=False);pooled_stability.to_csv(csv/'stability_pooled.csv',index=False)
     fits=[]
-    if hourly:
+    if hourly and not (metadata.get('regimes') or {}).get('regimes'):
         h=pd.concat(hourly,ignore_index=True)
         for channel,g in h.groupby('channel'):
             g=g.rename(columns={'reading':channel,'period_error_us':'response','cycles':'samples'})
             fits.append(within_epoch_environment(g,[channel]))
-    if joint:
+    if joint and not (metadata.get('regimes') or {}).get('regimes'):
         fits.append(within_epoch_environment(pd.concat(joint,ignore_index=True),['temperature_C','humidity_pct','pressure_hPa']))
     environment=pd.DataFrame(fits) if fits else pd.DataFrame(columns=['features','hours','epochs','samples','status'])
     environment.to_csv(csv/'environment_within_epoch.csv',index=False)
@@ -374,8 +425,14 @@ def _build(parts, stage, out, metadata):
     axis=0
     if mapped:
         ax=axes[0,0]
-        for (epoch,run),g in timeline.loc[timeline.analysis_epoch.isin(mapped)].groupby(['analysis_epoch','run'],sort=False):
-            ax.plot(pd.to_datetime(g.receipt_utc,unit='s',utc=True),g.value,'.-',lw=.65,markersize=2,label=epoch if run==timeline.loc[timeline.analysis_epoch.eq(epoch),'run'].iloc[0] else None)
+        mapped_timeline = timeline.loc[timeline.analysis_epoch.isin(mapped)]
+        epoch_colors = {epoch: f'C{i % 10}' for i, epoch in enumerate(epoch_table.analysis_epoch)}
+        for (epoch,run),g in mapped_timeline.groupby(['analysis_epoch','run'],sort=False):
+            ax.plot(pd.to_datetime(g.receipt_utc,unit='s',utc=True),g.value,'.-',lw=.65,markersize=2,color=epoch_colors[epoch],label=epoch if run==timeline.loc[timeline.analysis_epoch.eq(epoch),'run'].iloc[0] else None)
+        if not mapped_timeline.empty:
+            _plot_operator_annotations(ax, metadata.get('operator_context'),
+                pd.to_datetime(mapped_timeline.receipt_utc.min(), unit='s', utc=True),
+                pd.to_datetime(mapped_timeline.receipt_utc.max(), unit='s', utc=True))
         ax.xaxis.set_major_formatter(DateFormatter('%d %b\n%H:%M',tz=__import__('datetime').timezone.utc))
         ax.set(xlabel='Host receipt UTC · inferred boot labels remain identified in exports',ylabel='Cycle mean − nominal (µs)' if package=='swing' else 'Frequency offset (ppm)')
         ax.legend(fontsize=8);axis=1
@@ -401,6 +458,7 @@ def _build(parts, stage, out, metadata):
             for run,g in z.groupby('run',sort=False):
                 ax.plot(g.time,g.value,'o-',label=epoch if run==z.run.iloc[0] else None,markersize=3)
         ax.axvspan(min(left,right),max(left,right),color='#a4aab0',alpha=.25)
+        _plot_operator_annotations(ax, metadata.get('operator_context'), start, end)
         ax.set(xlim=(start,end),xlabel='Host receipt UTC · shaded receipt separation is not physical PPS outage duration',
                ylabel='Cycle mean − nominal (µs)' if package=='swing' else 'Frequency offset (ppm)',
                title=f'Independent epoch boundary {number} · receipt separation {gap["receipt_separation_s"]:.3f} s')
@@ -418,30 +476,62 @@ def _build(parts, stage, out, metadata):
         fig,ax=plt.subplots(figsize=(12,4.5),layout='constrained')
         for epoch,g in phase_by_epoch.groupby('analysis_epoch',sort=False):ax.plot(g.phase,g['mean'],'o-',label=epoch,markersize=3)
         ax.plot(phase_pooled.phase,phase_pooled['mean'],'k--',lw=2,label='Pooled by eligible observation count')
-        ax.set(xlabel='Impulse-aligned full phase',ylabel='Mean period − nominal (µs)',xticks=range(15),title='Mechanical phase profiles · independently accepted anchors only')
+        ax.set(xlabel='Impulse-aligned period position (0–14)',ylabel='Mean period − nominal (µs)',xticks=range(15),title='Mechanical phase profiles · independently accepted anchors only')
         ax.grid(alpha=.2);ax.legend(fontsize=8);fig.savefig(plots/'phase.png',dpi=140);plt.close(fig)
-    title='Combined '+('swing' if package=='swing' else 'dedicated PPS')+' analysis'
-    policy=('Calibration, half pairing, complete cycles, rolling windows and stability differences remain confined to their original valid epoch/run. '
+    title='Combined '+('pendulum' if package=='swing' else 'PPS')+' analysis'
+    if package == 'swing':
+        title += ' · ' + shared['timing_reference'] + ' timing'
+    policy=('Calibration, swing pairing, complete cycles, rolling windows and stability differences remain confined to their original valid epoch/run. '
             'No missing samples or cross-boot absolute phase are reconstructed. Receipt separations do not establish physical PPS outage duration or independently verified event UTC. Pooled descriptive spread includes between-epoch changes. '
             'Phase pooling uses independently accepted impulse anchors only. Stability pools within-run squared differences by their actual support counts; overlapping counts are not independent degrees of freedom. '
-            'Environmental slopes use separate epoch intercepts and chronological holdouts within each epoch; they are associations, not causal corrections.')
+            'Environmental slopes use separate epoch/regime intercepts and chronological holdouts; they are associations, not causal corrections.')
     body=['<h1>'+title+'</h1>','<p>'+policy+'</p>']
     markdown=['# '+title,'',policy,'']
     for warning in warnings:body.append('<p role="alert">'+escape(warning)+'</p>');markdown.append(warning+'\n')
     view=epoch_table[['analysis_epoch','session','records','eligible','excluded','alignment','original_anchor_half_phase','first_receipt_utc','last_receipt_utc']]
-    for heading,table in [('Epochs and coverage',view),('Receipt separations between independent epochs',pd.DataFrame(gaps)),('Unavailable or excluded segments',pd.DataFrame(metadata.get('excluded',[]))),('Overall eligible population',pd.DataFrame([dict(unit=unit,**pooled)])),('Within-epoch environmental fits',environment)]:
+    for heading,table in [('Epochs and coverage',view),('Receipt separations between independent epochs',pd.DataFrame(gaps)),('Unavailable or excluded segments',pd.DataFrame(metadata.get('excluded',[]))),('Overall eligible population',pd.DataFrame([dict(unit=unit,**pooled)]))]:
         h,m=_table(table);body.extend(['<h2>'+heading+'</h2>','<div class="scroll">'+h+'</div>']);markdown.extend(['## '+heading,'',m])
     figures=[('timeline.png','Separate lines stop at every run and epoch boundary. Blank spans are not interpolated.')]
     figures += [(p.name,'Boundary detail: independent lines and unchanged exclusions; receipt labels are not event UTC.') for p in sorted(plots.glob('boundary_*.png'))]
     figures += [('distribution.png','Same eligible populations as the independent reports; no clipping or recalibration.'),('phase.png','Only accepted mechanically aligned epochs enter the pooled phase profile.')]
     for filename,caption in figures:
         if (plots/filename).exists():body.append('<figure><img src="plots/'+filename+'" alt="'+caption+'"><figcaption>'+caption+'</figcaption></figure>');markdown.extend([f'![{caption}](plots/{filename})',''])
-    h,m=_table(pooled_stability);body.extend(['<h2>Stability pooled within valid runs</h2>',h]);markdown.extend(['## Stability pooled within valid runs','',m])
-    body.append('<h2>Independent detail reports</h2><ul>')
-    for part in parts:
-        link=_relative(part['folder']/'report.html',out);body.append('<li><a href="'+escape(link,quote=True)+'">'+part['id']+'</a></li>');markdown.append(f'- [{part["id"]}]({link})')
-    body.append('</ul><p><a href="summary.json">Machine-readable summary and provenance</a></p><p>CSV exports: '+', '.join('<a href="csv/'+p.name+'">'+p.name+'</a>' for p in sorted(csv.iterdir()))+'</p>')
-    style='<style>body{font:16px system-ui;line-height:1.5;max-width:1250px;margin:2em auto;padding:0 1em}table{border-collapse:collapse}td,th{padding:.4em .7em;border:1px solid #ccd4dc;text-align:left}.scroll{overflow:auto}img{max-width:100%}a{color:#006580}figcaption{color:#455365}</style>'
+    from . import pooled_pps, pooled_regression, pooled_swing
+    shared_panels = {}
+    for name, module in [('pps', pooled_pps), ('swing', pooled_swing), ('regression', pooled_regression)]:
+        if name == 'swing' and package != 'swing':
+            continue
+        section = module.render(parts, stage, metadata)
+        body.append(section['html']); markdown.append(section['markdown'])
+        shared_panels[name] = section['summary']
+    from . import pps_presentation, swing_presentation
+    presenter = swing_presentation if package == 'swing' else pps_presentation
+    if package == 'pps':
+        policy = ('PPS intervals, diagnostic traces and stability windows stay within their original valid run and epoch. '
+                  'Receipt UTC is a recording witness, not independently verified event UTC; gaps are never filled. '
+                  'Environmental fits describe retrospective associations, not timing corrections.')
+    presentation = dict(epochs=epochs, gaps=gaps,
+        pooled_statistics=dict(unit=unit, **pooled), shared_panels=shared_panels,
+        excluded=metadata.get('excluded', []), warnings=warnings,
+        regimes=metadata.get('regimes'), selection=metadata.get('selection'),
+        operator_context=metadata.get('operator_context'))
+    section = presenter.render(stage, presentation, **(
+        {'context': metadata.get('report_context')} if package == 'pps' else {}))
+    body = ['<h1>' + title + '</h1>', section['html']]
+    markdown = ['# ' + title, '', section['markdown']]
+    from .pps_presentation import Report
+    footer = Report(stage, embedded=False)
+    if metadata.get('detail_reports', True):
+        details = [p for p in parts if (p['folder']/'report.html').is_file()]
+        if details:
+            with footer.details('Individual epoch reports'):
+                footer.links((_relative(part['folder']/'report.html',out), part['id']) for part in details)
+    with footer.details('Data exports and reproducibility'):
+        footer.link('summary.json', 'Summary, settings and provenance')
+        footer.links(('csv/' + p.name, p.name) for p in sorted(csv.iterdir()))
+    body.extend(footer.html)
+    markdown.append('\n\n'.join(fragment.strip() for fragment in footer.markdown))
+    style='<meta name="viewport" content="width=device-width,initial-scale=1"><style>details{margin:1.2em 0;padding:.8em;border:1px solid #d9dfe8;border-radius:6px}summary{cursor:pointer;font-weight:600}nav{display:flex;gap:1.2em;flex-wrap:wrap}body{font:16px system-ui;line-height:1.5;max-width:1250px;margin:2em auto;padding:0 1em}table{border-collapse:collapse}td,th{padding:.4em .7em;border:1px solid #ccd4dc;text-align:left}.scroll{overflow:auto}img{max-width:100%}a{color:#006580}figcaption{color:#455365}</style>'
     (stage/'report.html').write_text('<!doctype html><html lang="en"><meta charset="utf-8"><title>'+title+'</title>'+style+''.join(body)+'</html>')
     (stage/'report.md').write_text('\n'.join(markdown)+'\n')
     return dict(schema=SCHEMA,complete=True,package=package,collection_mode='combined',
@@ -449,29 +539,75 @@ def _build(parts, stage, out, metadata):
         excluded=metadata.get('excluded',[]),epochs=epochs,shared_settings=shared,pooled_statistics=dict(unit=unit,**pooled),
         phase_pooling=dict(eligible_epochs=int(phase.analysis_epoch.nunique()),eligible_observations=len(phase),pooled_by='eligible observation count',unaligned_epochs_excluded=True),
         gaps=gaps,warnings=warnings,policy=policy,provenance=dict(independent_reports=[p['provenance'] for p in parts],
-        implementation_sha256=fingerprint(Path(__file__))['sha256']),
+        implementation_sha256=fingerprint(Path(__file__))['sha256'],
+        shared_implementation={p.name:fingerprint(p)['sha256'] for p in [*Path(__file__).parent.glob('pooled_*.py'), Path(__file__).parent/'pps_presentation.py', Path(__file__).parent/'pps_report_context.py', Path(__file__).parent/'swing_presentation.py', Path(__file__).parent/'environment_fit_quality.py']},
+        environment_presentation_sha256=fingerprint(Path(__file__).parent/'environment_presentation.py')['sha256'],
+        regimes_sha256=hashlib.sha256(json.dumps(metadata.get('regimes'),sort_keys=True,separators=(',',':')).encode()).hexdigest()),
         production_sources=[p['summary'].get('production_source') for p in parts],
-        environment=fits,stability=pooled_stability.to_dict('records'))
+        environment=shared_panels['regression']['models'],stability=shared_panels.get('swing', {}).get('stability', pooled_stability.to_dict('records')),
+        analysis_mode='shared_local_products',
+        preferred_environment_model=shared_panels['regression']['preferred_environment_model'],
+        preferred_environment_model_status=shared_panels['regression']['preferred_environment_model_status'],
+        shared_panels=shared_panels,regimes=metadata.get('regimes'),detail_reports=metadata.get('detail_reports',True),
+        **({'report_context': metadata['report_context']}
+           if package == 'pps' and metadata.get('report_context') is not None else {}))
 
 
-def write_combined_report(reports, out, *, metadata=None):
+def write_combined_report(reports, out, *, metadata=None, operator_context=None, regimes=None, detail_reports=True,
+                          context_run=None):
     """Combine completed reports with interval exports; never recalibrate raw CSVs."""
     paths=[Path(p).resolve() for p in reports];out=Path(out).resolve()
     if not paths or len(set(paths))!=len(paths):raise ValueError('Use distinct completed report directories')
     if any(out==p or out.is_relative_to(p) for p in paths):raise ValueError('Combined output must be outside its source report directories')
-    if any(p == out/name or p.is_relative_to(out/name) for p in paths for name in ('csv','plots')):
+    if any(p == out/name or p.is_relative_to(out/name) for p in paths for name in ('csv','plots','diagnostics')):
         raise ValueError('Combined output products would overwrite an independent source report')
     parts=[_load(p,i) for i,p in enumerate(paths,1)]
+    from .operator_context import merge_operator_context, apply_operator_context
+    metadata = dict(metadata or {})
+    if parts[0]['package'] == 'pps' and metadata.get('report_context') is None:
+        if context_run is None and out.name == 'pps_analysis' and (out.parent / 'selection-audit.json').is_file():
+            context_run = out.parent
+        if context_run is not None:
+            from .pps_report_context import load_context
+            metadata['report_context'] = load_context(context_run, out)
+    from .pooled_regression import load_regimes
+    metadata['regimes'] = load_regimes(regimes if regimes is not None else metadata.get('regimes'))
+    metadata['detail_reports'] = detail_reports
+    context = merge_operator_context([operator_context, metadata.get('operator_context')]
+        + [p['summary'].get('operator_context') for p in parts])
+    if context:
+        metadata['operator_context'] = context
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.combined-analysis-',dir=out.parent) as temporary:
-        stage=Path(temporary);result=_build(parts,stage,out,metadata or {})
+        stage=Path(temporary);result=_build(parts,stage,out,metadata)
         for part in parts:
             for entry in part['provenance'].values():
                 if entry and fingerprint(Path(entry['path']))['sha256']!=entry['sha256']:raise ValueError('An independent source report changed during combination')
+        apply_operator_context(stage, result, context)
         write_json(stage/'summary.json',result)
+        if result['package'] == 'pps':
+            from .diagnostic_presentation import refresh, discover_sources
+            # Publication still uses the established pooled PPS directory; only
+            # the presentation and its separate diagnostic assets are replaced.
+            sources=metadata.get('diagnostic_sources')
+            if sources is None and context_run is None:
+                sources=[]
+                for part in parts:
+                    sources.extend(discover_sources(part['folder'],
+                        dict(reports=[dict(path='.')]),None))
+            refresh(stage, context_run=context_run,diagnostic_sources=sources,_link_directory=out)
         out.mkdir(exist_ok=True)
         for name in ('csv','plots'):shutil.copytree(stage/name,out/name,dirs_exist_ok=True)
         for name in ('summary.json','report.md','report.html'):shutil.copy2(stage/name,out/name)
+        if (stage/'diagnostics').is_dir():
+            previous=stage/'previous-diagnostics'
+            if (out/'diagnostics').exists():os.replace(out/'diagnostics',previous)
+            try:os.replace(stage/'diagnostics',out/'diagnostics')
+            except BaseException:
+                if previous.exists():os.replace(previous,out/'diagnostics')
+                raise
+        if (stage/'presentation.json').is_file():
+            shutil.copy2(stage/'presentation.json',out/'presentation.json')
     return result
 
 
@@ -479,8 +615,18 @@ def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('reports',nargs='+',type=Path,help='Completed independent report directories with --export-intervals')
     parser.add_argument('--out',required=True,type=Path)
+    parser.add_argument('--earthquake-context',type=Path,help='Saved seismic context; offline re-comparison only')
+    parser.add_argument('--operator-context',type=Path,help='JSON operator interventions; annotate without joining reports or creating capture breaks')
+    parser.add_argument('--regimes',type=Path,help='Explicit UTC operating regimes for regression baselines')
+    parser.add_argument('--detail-reports',action='store_true',help='Link existing independent detail reports')
+    parser.add_argument('--context-run',type=Path,help='Daily run with supplementary PPS quality and reuse audits')
     args=parser.parse_args(argv)
-    try:write_combined_report(args.reports,args.out)
+    try:
+        write_combined_report(args.reports,args.out,operator_context=args.operator_context,regimes=args.regimes,
+                              detail_reports=args.detail_reports,context_run=args.context_run)
+        if args.earthquake_context:
+            from .seismic.report import attach
+            attach(args.out,args.earthquake_context)
     except (OSError,ValueError,KeyError) as exc:parser.exit(2,f'Combined analysis failed: {exc}\n')
     print(f'Complete: {args.out.resolve()/"report.html"}')
 

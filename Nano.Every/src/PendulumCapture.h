@@ -15,9 +15,6 @@ struct PpsCapture {
   uint32_t now32;
   uint16_t cap16;
   uint16_t latency16;
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-  uint32_t rise_seq;
-#endif
 };
 
 #if ENABLE_TCB_LATENCY_DIAG
@@ -38,19 +35,6 @@ struct TcbLatencyTraceEvent {
 };
 #endif
 
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-struct DualPpsTcb1RisingSnapshot {
-  uint32_t rise_seq;
-  uint32_t edge32;
-  uint16_t cap16;
-};
-
-struct DualPpsProfilingCounters {
-  uint32_t tcb1_rising_seen;
-  uint32_t tcb2_rising_seen;
-};
-#endif
-
 // Keep this alias so ISR capture code has one local name; source of truth lives in Config.h.
 constexpr uint8_t CAPTURE_EDGE_BUFFER_SIZE = RING_SIZE_IR_SENSOR;
 constexpr uint8_t CAPTURE_PPS_RING_SIZE = RING_SIZE_PPS;
@@ -58,13 +42,17 @@ constexpr uint8_t CAPTURE_PPS_RING_SIZE = RING_SIZE_PPS;
 static_assert(CAPTURE_EDGE_BUFFER_SIZE > 0U &&
                   (CAPTURE_EDGE_BUFFER_SIZE & (CAPTURE_EDGE_BUFFER_SIZE - 1U)) == 0U,
               "CAPTURE_EDGE_BUFFER_SIZE must be a non-zero power-of-two for mask arithmetic");
-static_assert(CAPTURE_EDGE_BUFFER_SIZE == (RING_SIZE_SWING_ROWS * 4U),
-              "IR edge ring must remain 4x swing-row ring depth");
+static_assert(CAPTURE_EDGE_BUFFER_SIZE == (RING_SIZE_PERIOD_RECORDS * 4U),
+              "IR edge ring must remain 4x period-record ring depth");
 
 
 void captureMarkHardwareInitialized();
 void captureResetAndReinit();
 void captureResetState();
+void captureResetOptical();
+void captureDiscardPendingPps();
+// Snapshot boot-lifetime peak occupancy, in records, for each capture ring.
+void captureBufferHighWater(uint8_t& ir, uint8_t& pps, uint8_t& trace);
 
 bool captureTryPopEdge(EdgeEvent* out);
 
@@ -84,11 +72,6 @@ uint64_t tcb0NowCoherent64();
 
 uint32_t captureDroppedIrEvents();
 uint32_t captureDroppedPpsEvents();
-uint32_t captureDroppedSwingRows();
+uint32_t captureDroppedPeriodRecords();
 uint32_t capturePpsSeen();
-void captureRecordSwingRowDrop();
-
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-bool captureReadDualPpsTcb1RisingSnapshot(DualPpsTcb1RisingSnapshot& out);
-void captureReadDualPpsSeenCounters(DualPpsProfilingCounters& out);
-#endif
+void captureRecordPeriodDrop();

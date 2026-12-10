@@ -12,16 +12,17 @@ owned by the [protocol contract](../Docs/Protocol_Wire_Contract.md).
 The selected [timekeeping design](TIMEKEEPING.md) uses GPS NMEA plus Pi GPIO PPS
 with chrony, and network NTP as fallback. This disciplines the Pi wall clock;
 it does not replace the Nano's capture counters or make USB receipt timestamps
-exact event timestamps. Mapping Nano events to UTC requires verified association
-with the common PPS stream; that mapping is not added by this documentation.
+exact event timestamps. A commissioned Adafruit Nano build can label its
+captured PPS edges independently of the Pi wall clock. The association below
+uses the capture identity carried by the Nano.
 
 Host `epoch` values and date-based session/segment names reflect the Pi clock at
 the time of writing. Before synchronisation, or after losing all time sources,
 they may be inaccurate. Segment age uses monotonic elapsed time, so wall-clock
 corrections do not themselves cause rotation.
 Session-relative monotonic times are independent of wall-clock adjustments.
-Existing records are not rewritten when UTC becomes available. CSV headers and
-capture fields remain unchanged. A separate dashboard health check now reads
+The recorder preserves the wall-clock label originally observed for each
+receipt. A separate dashboard health check reads
 chrony's selected source and tracking state. Acquisition health and recording
 manifests alone still do not prove UTC synchronisation or Nano event UTC timing.
 
@@ -63,31 +64,54 @@ appends to the potentially damaged tail of the failed one.
 
 ## Measurement CSVs
 
-Headers match the representative archived files in `Data/20260923_multiday_0/`.
-CSV row order preserves accepted serial receipt order within each capture family.
+The Pi and laptop write measurement schema `pendulum-measurement-csv.v1`.
+Each row preserves accepted serial receipt order within its capture family.
+One PCSW row spans one period, containing a tick swing and a tock swing.
+Its sequence advances once per period. The wire and CSV field `drop_swing`
+counts dropped completed period records.
 
 `PCSW.CSV`:
 
 ```csv
-seq,edge0_tcb0,edge1_tcb0,edge2_tcb0,edge3_tcb0,edge4_tcb0,drop_ir,drop_pps,drop_swing,adj_diag,adj_comp_diag,temperature_C,humidity_pct,pressure_hPa
+receipt_utc,receipt_mono_ms,seq,edge0_tick,edge1_tick,edge2_tick,edge3_tick,edge4_tick,drop_ir,drop_swing,temperature_C,humidity_pct,pressure_hPa
 ```
 
 `PCPS.CSV`:
 
 ```csv
-seq,edge_tcb0,gps_status,holdover_age_ms,cap16,latency16,now32,drop_pps,temperature_C,humidity_pct,pressure_hPa
+receipt_utc,receipt_mono_ms,seq,edge_tick,pps_state_before,holdover_age_ms,cap16,latency16,now32,drop_pps,temperature_C,humidity_pct,pressure_hPa,pps_utc,pps_utc_source
 ```
 
-The nine current CSW fields and eight current CPS fields retain their original
-unsigned integer values, including 32-bit wraps and Nano drop counters. There is
-no host-side correction hidden in these fields. Identical sequence numbers are
-counted as duplicates and are not written again. Forward sequence gaps are
-recorded as missing measurements; a backward/reordered sequence triggers rejoin.
+`receipt_utc` records the host wall clock at serial receipt in ISO 8601
+(`Z`, six fractional digits). It can be delayed or batched, and a host clock
+step can make it jump. `receipt_mono_ms` uses the same session-relative monotonic
+milliseconds as `ts_ms` in RAW and diagnostic logs. These fields support date
+selection and host diagnostics. Capture durations use the original tick values.
 
-The legacy PCSW columns `adj_diag` and `adj_comp_diag` remain in their archived
-positions but are **empty**. Current protocol v3 does not emit them. They are
-neither zero nor reconstructed diagnostics. This retains the archived CSV shape
-without inventing firmware observations.
+`edge_tick` and `edge0_tick` through `edge4_tick` are the timestamps from the
+same unsigned 32-bit Nano counter, including its wraps. `pps_state_before`
+records the Nano PPS state before this capture is processed
+(0 free run, 1 acquiring, 2 disciplined, 3 holdover).
+`cap16`, `latency16` and `now32` retain the Nano capture diagnostics.
+`drop_pps` is recorded in PCPS and used to check calibration coverage. PCSW
+retains its cumulative `drop_ir` and `drop_swing` counts. Both sequence series
+retain their original unsigned values. The Pi logs duplicates and sequence gaps
+and starts a receiver rejoin after a backward/reordered sequence.
+
+Reference changes and clock health belong to the status and diagnostic streams.
+The manifest's latest reference report is a timestamped observation.
+Older measurement CSVs lack the two optional PPS UTC columns.
+
+On the Pi, `pps_utc` is the UTC second (ISO 8601, with `Z`) of the Nano's
+hardware-captured rising edge. `pps_utc_source` is `nmea_rmc` for this
+association. The acquisition service retains the original CPS and label in its
+raw stream. It only applies a label with the same sequence and capture tick
+in the current receiver session. A bounded PCPS queue waits up to two
+monotonic seconds and preserves capture order. Unresolved rows are written
+with both cells blank at timeout, queue pressure, or recording boundaries.
+The live analysis journal still receives the raw capture immediately. See
+[commissioning](TIMEKEEPING.md#adafruit-pps-utc-in-pcps) for verifying the
+physical pulse against independent UTC.
 
 Environmental values are formatted to two decimal places:
 
@@ -101,22 +125,26 @@ The sensor worker caches the last accepted readings with independent last-good
 ages for SHT4x and BMP280. The default sample interval is one second and the
 freshness limit is ten seconds. A cached value can be reused within that limit,
 even if a subsequent read failed; the failure remains visible in sensor health.
-Missing, disabled, non-finite or stale readings become the literal `nan` in CSV
-and `null` in live JSON. Failure of one device does not automatically erase the
+Missing, disabled, non-finite or stale readings use empty CSV cells and
+`null` in live JSON. Failure of one device does not automatically erase the
 other device's last-good data.
 
 A sensor reading taken after a serial record arrived is not attached to that
 record. When processing is delayed and only a newer sensor snapshot remains,
-the affected environmental fields are `nan`; there is no historical sensor
-interpolation. Capture continues through sensor failures. Demo mode deliberately
+the affected environmental fields are blank. Capture continues through sensor failures. Demo mode deliberately
 uses simulated environment data and identifies its synthetic source. Replay
 without an active sensor worker normally has missing environment data.
+
+`measurement_schema` is independent of the Nano wire protocol. When switching
+the recorders to this format, install the matching analysis package and start a
+new recording session. Keep earlier segment files and their manifests as
+original capture evidence.
 
 For analysis, keep both CSVs together in a segment directory and run
 `pendulum-analyze PATH/TO/SEGMENT` from an environment containing the analysis
 package. Gzip files and a collection/session directory or `catalogue.json` are
 also accepted. Contiguous segments are assembled automatically within each
-session; unknown gaps and session changes remain separate reports. A useful result needs enough real PPS/swings; metadata-only or short
+session; unknown gaps and session changes remain separate reports. A useful result needs enough both PPS captures and measured periods; metadata-only or short
 recovery segments may not provide enough data. Do not concatenate sessions
 blindly across restart/wrap boundaries.
 
@@ -217,7 +245,7 @@ are:
 | 15       | `baseline_unknown`         | Count of captures with no previous recorded row for this stream/session     |
 | 16       | `drop_ir_increase`         | Sum of forward modulo-2^32 IR drop-counter changes                          |
 | 17       | `drop_pps_increase`        | Sum of forward modulo-2^32 PPS drop-counter changes                         |
-| 18       | `drop_swing_increase`      | Sum of forward modulo-2^32 swing drop-counter changes                       |
+| 18       | `drop_swing_increase`      | Sum of forward modulo-2^32 period drop-counter changes                      |
 | 19       | `drop_counter_resets`      | Number of individual counter comparisons with modulo delta at least 2^31    |
 | 20       | `gps_unlocked_count`       | CPS captures with `gps_status != 2`; zero for CSW                           |
 | 21       | `period_invalid_count`     | Captures failing this summariser's nominal-period eligibility               |
@@ -255,7 +283,7 @@ rounded CSV values may differ slightly.
 Sequence/drop baselines carry across ordinary segment rotation within a session.
 An initial drop total has no preceding observation and is not counted as an
 increase. A modulo drop delta below 2^31 is accumulated; a delta at least 2^31
-is counted as a reset instead. CPS has only `drop_pps`; its IR/swing totals remain
+is counted as a reset instead. CPS has only `drop_pps`; its IR/period totals remain
 zero. Current acquisition filters duplicate captures and starts a new session on
 sequence restart/reordering before recording, so duplicate/restart summary counts
 normally remain zero. They describe the summariser's inputs, not all rejected
@@ -308,26 +336,27 @@ The current producers write the following version identifiers:
 
 Manifest fields are produced by [recording.py](pendulum_pi/recording.py).
 
-| Field(s)                                  | Meaning                                                                                           |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `format_version`, `receiver_version`      | Recording format and application version; neither is the Nano protocol version                    |
-| `session`, `segment`, `previous_session`  | Current session/segment and prior-session pointer (possibly null)                                 |
-| `reason`                                  | Reason this receiver session was created                                                          |
-| `started_utc`                             | Segment opening wall-clock timestamp                                                              |
-| `first_record_utc`, `last_record_utc`     | First/last successfully recorded raw input or capture receipt timestamps                          |
-| `min_record_utc`, `max_record_utc`        | Receipt-time extrema, preserving wall-clock excursions between endpoints                          |
-| `first_record_ts_ms`, `last_record_ts_ms` | Corresponding first/last receipt times on the session-monotonic axis                              |
-| `host_clock_reversed`                     | Whether a subsequent recorded receipt had an earlier wall-clock time                              |
-| `host_clock_discontinuities`              | Count of adjacent receipt clock-delta disagreements greater than one second                       |
-| `contract`                                | Validated CFG/schema snapshot; can be empty before metadata readiness                             |
-| `settings`                                | Shared settings snapshot with `api_token` removed                                                 |
-| `columns`                                 | Ordered headers for each CSV, including all 41 summary fields                                     |
-| `files`                                   | Per logical file: original uncompressed `bytes` and data `rows` (header bytes count, rows do not) |
-| `written_since_service_start`             | Successful CSW/CPS capture-write totals across service sessions, not this segment's rows          |
-| `unrecorded_since_service_start`          | Failed/disabled write-attempt total across output families, not a capture-only count              |
-| `missing_legacy_columns`                  | PCSW placeholders `adj_diag`, `adj_comp_diag`                                                     |
-| `time_semantics`, `summary_semantics`     | Human-readable interpretations of receipt times and derived minute statistics                     |
-| `closed_utc`, `closed_reason`             | Added only after successful segment close/sync; storage publication boundary                      |
+| Field(s)                                  | Meaning                                                                                                |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `format_version`, `receiver_version`      | Recording format and application version; neither is the Nano protocol version                         |
+| `session`, `segment`, `previous_session`  | Current session/segment and prior-session pointer (possibly null)                                      |
+| `reason`                                  | Reason this receiver session was created                                                               |
+| `started_utc`                             | Segment opening wall-clock timestamp                                                                   |
+| `first_record_utc`, `last_record_utc`     | First/last successfully recorded raw input or capture receipt timestamps                               |
+| `min_record_utc`, `max_record_utc`        | Receipt-time extrema, preserving wall-clock excursions between endpoints                               |
+| `first_record_ts_ms`, `last_record_ts_ms` | Corresponding first/last receipt times on the session-monotonic axis                                   |
+| `host_clock_reversed`                     | Whether a subsequent recorded receipt had an earlier wall-clock time                                   |
+| `host_clock_discontinuities`              | Count of adjacent receipt clock-delta disagreements greater than one second                            |
+| `contract`                                | Validated CFG/schema snapshot; can be empty before metadata readiness                                  |
+| `settings`                                | Shared settings snapshot with `api_token` removed                                                      |
+| `columns`                                 | Ordered headers for each CSV, including all 41 summary fields                                          |
+| `files`                                   | Per logical file: original uncompressed `bytes` and data `rows` (header bytes count, rows do not)      |
+| `written_since_service_start`             | Successful CSW/CPS capture-write totals across service sessions, not this segment's rows               |
+| `unrecorded_since_service_start`          | Failed/disabled write-attempt total across output families, not a capture-only count                   |
+| `measurement_schema`                      | Measurement CSV version, independent of the Nano wire contract                                         |
+| `capture_timing`                          | Counter width, nominal rate in Hz, reported firmware build and latest reference report, when available |
+| `time_semantics`, `summary_semantics`     | Human-readable interpretations of receipt times and derived minute statistics                          |
+| `closed_utc`, `closed_reason`             | Added only after successful segment close/sync; storage publication boundary                           |
 
 Receipt coverage fields can be null before data arrives. Diagnostic/status rows
 alone do not update them; raw records, including malformed/pre-readiness input,
@@ -462,7 +491,7 @@ observations are not reconstructed into the new window estimates. Legacy median
 fields are removed from returned points; missing window values become null and
 missing window-learning flags become true.
 This is separate from raw-recording manifest and Nano wire versions.
-The independent analysis worker owns the 300-swing mean and reads only
+The independent analysis worker owns the 300-period mean and reads only
 committed `ANALYSIS.jsonl` inputs. It saves full causal model state, replay cursor
 and derived history/minute summaries atomically in SQLite. Processing delay is
 not an observation timestamp. The acquisition process has no estimator or
@@ -478,34 +507,37 @@ the combined measurement continuity used by environmental regressions.
 
 Each point includes the mean period, derived rate when
 a target exists, learning flags, sensor readings/freshness, the latest captured
-swing identity, source, capture session, history session, monotonic elapsed time,
+period identity, source, capture session, history session, monotonic elapsed time,
 host observation time, settings and quality. These are sampled capture-time display
-estimates, not every raw swing, exact event UTC, or offline PPS recalibration.
-The API preserves the existing full-swing BPM convention; the dashboard labels
-it “full swings/min”. Rate is `86400 * (target_period / period - 1)` seconds/day,
+estimates, not every raw period, exact event UTC, or offline PPS recalibration.
+Each period contains two beats. The live API supplies `beats_per_minute = 120 / period_s`.
+A 2 s period gives 60 beats/min. Legacy `bpm` values counted complete oscillations
+per minute (30 at 2 s). Rate is `86400 * (target_period / period - 1)` seconds/day,
 positive for gaining time. Changing the target does not reset period estimates.
-The current mean gives equal weight to the latest 300 accepted complete swings.
-Each swing's four component durations are calibrated using the qualified PPS
+The current mean gives equal weight to the latest 300 accepted complete periods.
+Each period's four component durations are calibrated using the qualified PPS
 dual-EWMA frequency available at observation; later PPS values do not recalibrate
-old swings. The PPS 600-interval mean is a separate timebase diagnostic.
-`window_swings=300` is fixed. `window_seconds` is the actual summed calibrated
-swing duration, approximately 600 seconds for a two-second pendulum, not a cutoff.
-All period, BPM, rate and balance values use those same swings. Values remain
-provisional until 300 fresh calibrated swings have arrived. After calibration
-expiry, retained observations can provisionally contribute but 300 fresh swings
-are required to leave learning. Missing/uncalibrated swings never fill the window.
+old periods. The PPS 600-interval mean is a separate timebase diagnostic.
+`window_periods=300` is fixed. `window_seconds` is the actual summed calibrated
+period duration, approximately 600 seconds for a two-second pendulum, not a cutoff.
+All period, BPM, rate and balance values use those same periods. Values remain
+provisional until 300 fresh calibrated periods have arrived. After calibration
+expiry, retained observations can provisionally contribute but 300 fresh periods
+are required to leave learning. Missing/uncalibrated periods never fill the window.
 
 A recent `swing-mean-checkpoint.json` can restore calibrated samples provisionally
 after a restart. The maximum restart gap is 600 seconds, independent of the
-measurement window. At most 300 samples are retained, replaced by fresh swings
+measurement window. At most 300 samples are retained, replaced by fresh periods
 in capture order; restored samples never count as fresh. Fresh PPS qualification
 is required. `quality.window_priming` records cache age, restored count,
-`fresh_swings` and measured `fresh_seconds`.
+`fresh_periods` and measured `fresh_seconds`.
 
 New observations populate `window_period_s` and `window_rate_s_day` and record
-`window_swings=300`, `estimator_model=swing_mean_300swings_pps_dual_ewma_v1`,
-and the actual duration in `quality.window_seconds`. A model change requires a
-fresh history rebuild; the old 600-second estimates are not kept in SQLite.
+`window_periods=300`, `estimator_model=period_mean_300periods_pps_dual_ewma_v2`,
+and the actual duration in `quality.window_seconds`. Earlier 300-period records
+used `window_swings` for the period count. Historical queries accept both spellings.
+The analysis worker restores those checkpoints and calculates the current beat rate
+from their measured periods. The older fixed-time 600-second model requires a rebuild.
 The `rebuild-history` command replays retained/archived capture evidence, checks
 a new database, then atomically replaces the derived history and replay state.
 Raw recordings are unchanged. Rich `ANALYSIS.jsonl` preserves the original
@@ -560,8 +592,23 @@ additional budget reduction is needed, segment extrema are retained where they
 fit, with recent segments preferred.
 The response reports reduction and any point-budget limitation. In very fragmented
 ranges the budget may omit extrema/segments; narrow the selection for detail.
-All returned points keep continuity and configuration provenance. These minute
-extrema are internal chart indexes and are unrelated to recording `SUMMARY.CSV`.
+The HTTP response identifies `representation: "chart-v2"`. Points retain their
+ID, observation/monotonic/elapsed times, history and recording session identities,
+source, segment, per-trace continuity, boundary and gap reason, configuration
+revision, selected series and both derived density values. Nested metadata is
+limited to what chart rendering and cursor inspection require: `quality.timebase`,
+`calibration_age_seconds`, `window_learning` and `motion_learning`;
+`settings.target_period_s` and `estimator_model`; and the original
+`capture.drop_ir`/`drop_swing` counters used for older continuity checks.
+Optional fields in this display projection have a fixed nullable shape: an absent
+recorded value is represented by JSON `null`. Missing historical `window_learning`
+and `motion_learning` flags default to `true`; explicit `null` and `false` flags
+retain their recorded meanings. Selected point identities, numeric values,
+continuity, quality and targets are preserved.
+Full UTC, sensor and capture diagnostics remain in the stored observations and
+recordings. This projection does not alter stored bytes or recompute recorded
+period, rate or motion values. Minute extrema are internal chart indexes and are
+unrelated to recording `SUMMARY.CSV`.
 
 The fifteen selectable `series` names and their units are:
 
@@ -576,7 +623,7 @@ The fifteen selectable `series` names and their units are:
 | `temperature_C`        | Attached fresh temperature, degrees Celsius             |
 | `humidity_pct`         | Attached fresh relative humidity, percent               |
 | `pressure_hPa`         | Attached fresh station pressure, hectopascals           |
-| `window_period_s`      | Stored 300-swing mean period, seconds                   |
+| `window_period_s`      | Stored mean of 300 periods, seconds                     |
 | `window_rate_s_day`    | Corresponding estimated gain/loss, seconds per day      |
 | `tick_velocity_mm_s`   | Mean tick passage speed, mm/s; provisional optical path |
 | `tock_velocity_mm_s`   | Mean tock passage speed, mm/s; provisional optical path |
@@ -586,13 +633,18 @@ The fifteen selectable `series` names and their units are:
 Omitting `series` selects all fifteen. An explicit HTTP selection currently
 accepts at most nine names, so omit it to request the complete set. Selection controls which series' extrema are
 retained during reduction and removes unselected numerical series from returned
-points; continuity/quality/settings metadata remains. Missing values stay null.
+points; the bounded chart metadata above remains. Missing values stay null.
 The current browser plots the stored window and motion series. Historical blended fits
 can still be derived from retained short/long periods; there is no stored or
 selectable `blended_period_s` series. Query parameters, limits and
 errors are specified in [HTTP_API.md](HTTP_API.md#history-queries).
 
 ### Environmental relationships
+
+**Historical offline algorithm reference:** the environmental and temperature
+HTTP endpoints described below were retired from the Pi dashboard. These sections
+preserve their calculation semantics for offline analysis, not a current API
+contract. The maintained HTTP routes are listed in [HTTP_API.md](HTTP_API.md).
 
 `GET /api/history/environment` accepts finite Unix-second `start`/`end` and an
 optional `session`. The dashboard uses this endpoint for temperature, relative
@@ -601,17 +653,17 @@ or database migration. The older temperature endpoint below remains available
 for historical clients.
 
 At each observation time, the response pairs the stored tracking
-`window_period_s` (300-swing full-swing mean) with sensor averages over
+`window_period_s` (300-period mean) with sensor averages over
 its measured duration (`300 * window_period_s`) of `temperature_C`, `humidity_pct` and `pressure_hPa`. These environmental means
 are sample averages of retained fresh observations, not individual sensor reads
 or duration-weighted integrals. History normally samples approximately every ten
 seconds. Environmental coverage must reach to within 30 seconds of the window's
 start, with no inter-observation gap over 30 seconds or null environmental/gap
 observation in the window. Period learning observations can contribute
-**environmental** warm-up; only tracking, positive 300-swing period values
+**environmental** warm-up; only tracking, positive 300-period means
 supply regression responses. Windows never cross a session/continuity boundary.
 These sampling and coverage policies approximate the same trailing window used
-by the per-swing period mean; their underlying sampling rates differ.
+by the period mean; their underlying sampling rates differ.
 
 All four values are then averaged together in epoch-aligned time buckets, at least
 60 seconds wide and rounded up to a whole minute for approximately 600 buckets
@@ -630,7 +682,7 @@ predictors are centred/scaled internally. Slopes are converted back to µs/°C,
 the other two predictors in the joint model; no causal interpretation or delay
 is applied.
 
-The result contains `bucket_seconds`, `environmental_window_swings` (300),
+The result contains `bucket_seconds`, `environmental_window_periods` (300),
 `coverage_tolerance_seconds` (30), and `segments`. Each segment includes its
 source, settings, timebase, bounds, sample count, `spans`, paired `points`,
 `individual` fits keyed by the environmental series names, and a `joint` fit.
@@ -695,7 +747,7 @@ has a horizontal line and null R². Segments are never pooled into a single fit.
 Available fits also report `residual_rms_us` (sqrt(mean squared residual), without
 a degrees-of-freedom adjustment) and an `uncertainty` object. The latter includes
 `available`/`reason`, `method`, `reference`, `confidence_level`, the relevant
-recorded `smoothing_window_seconds` (the longest measured 300-swing span in the fitted segment) or historical
+recorded `smoothing_window_seconds` (the longest measured 300-period span in the fitted segment) or historical
 `half_life_minutes`, `lag_buckets`, `window_seconds`, `minimum_points`,
 `slope_se_us_per_C`, `slope_ci95_us_per_C` (lower/upper), and `p_value`.
 Unavailable uncertainty leaves its SE, interval and p-value null; it does not

@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 
 from pendulum_pi.common import atomic_json
-from pendulum_pi.display import DisplayEstimator, MEAN_MODEL, RollingSwingMean
+from pendulum_pi.display import DisplayEstimator, MEAN_MODEL, RollingPeriodMean
 from pendulum_pi.priming import MeanCheckpoint, CHECKPOINT
 
 HZ = 16_000_000
@@ -18,7 +18,7 @@ def estimator():
     display.clock.calibrated_at = 990
     display.clock.previous = {'gps_status': 2}
     display.window.observe((500000.,) * 4, 990)
-    display.last_swing_at = 990
+    display.last_period_at = 990
     return display
 
 
@@ -55,8 +55,9 @@ def test_across_boot_waits_for_verified_utc_then_primes_only_eligible_samples(tm
     assert cache.pending is None
 
 
-def test_same_boot_uses_monotonic_age_despite_wrong_wall_clock(tmp_path):
-    cache = checkpoint(tmp_path, payload(boot_id='current-boot', saved_monotonic=970, saved_epoch=None))
+@pytest.mark.parametrize('model', [MEAN_MODEL, 'swing_mean_300swings_pps_dual_ewma_v1'])
+def test_same_boot_uses_monotonic_age_despite_wrong_wall_clock(tmp_path, model):
+    cache = checkpoint(tmp_path, payload(model=model, boot_id='current-boot', saved_monotonic=970, saved_epoch=None))
     display = estimator()
     assert cache.restore(display, 990, 1, {})
     assert display.snapshot(990)['window']['priming']['checkpoint_age_seconds'] == 20
@@ -81,12 +82,12 @@ def test_bad_expired_future_and_incompatible_checkpoints_fail_closed(tmp_path, c
     assert display.window.snapshot(True)['count'] == 1
 
 
-@pytest.mark.parametrize('condition', ['no_swings', 'pps_wait', 'holdover'])
-def test_restore_requires_fresh_pps_and_current_swing(tmp_path, condition):
+@pytest.mark.parametrize('condition', ['no_periods', 'pps_wait', 'holdover'])
+def test_restore_requires_fresh_pps_and_current_period(tmp_path, condition):
     cache = checkpoint(tmp_path, payload())
     display = estimator()
-    if condition == 'no_swings':
-        display.window = RollingSwingMean()
+    if condition == 'no_periods':
+        display.window = RollingPeriodMean()
     elif condition == 'pps_wait':
         display.clock.calibrated_at = None
     else:
@@ -95,14 +96,14 @@ def test_restore_requires_fresh_pps_and_current_swing(tmp_path, condition):
     assert not display.window.restored
 
 
-def test_restored_samples_leave_by_swing_count_and_never_supply_fresh_coverage():
-    window = RollingSwingMean()
+def test_restored_samples_leave_by_period_count_and_never_supply_fresh_coverage():
+    window = RollingPeriodMean()
     window.observe((500000.,) * 4, 100)
     window.restore([(90, (490000.,) * 4), (95, (490000.,) * 4)], 98)
     assert window.snapshot(True, now=100)['count'] == 3
     assert window.snapshot(True, now=695)['count'] == 3
     assert window.snapshot(True, now=695)['learning']
-    assert window.snapshot(True, now=695)['filling_swings'] == 1
+    assert window.snapshot(True, now=695)['filling_periods'] == 1
     for i in range(299):
         window.observe((750000.,) * 4, 696+i*3)
     assert window.snapshot(True)['count'] == 300
@@ -110,8 +111,8 @@ def test_restored_samples_leave_by_swing_count_and_never_supply_fresh_coverage()
     assert not window.snapshot(True)['learning']
 
 
-def test_fresh_300_swings_replace_restored_samples_and_reset_clears_them():
-    window = RollingSwingMean()
+def test_fresh_300_periods_replace_restored_samples_and_reset_clears_them():
+    window = RollingPeriodMean()
     window.restore([(100, (490000.,) * 4)], 100)
     for i in range(300):
         window.observe((500000.,) * 4, 101 + i * 2)
@@ -155,7 +156,7 @@ def test_malformed_or_oversize_cache_is_bounded(tmp_path):
 def test_full_fresh_window_discards_deferred_cache_even_without_verified_utc(tmp_path):
     cache = checkpoint(tmp_path, payload())
     display = estimator()
-    display.window.filling_swings = 300
+    display.window.filling_periods = 300
     assert not cache.restore(display, 990, 1, {})
     assert cache.pending is None
     assert not display.window.restored

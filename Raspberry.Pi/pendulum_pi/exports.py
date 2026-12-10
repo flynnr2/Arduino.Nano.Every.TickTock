@@ -99,6 +99,116 @@ def coverage_metadata(segment):
              'max_record_utc', 'host_clock_reversed', 'host_clock_discontinuities')}
 
 
+FILE_DESCRIPTIONS = {
+    'PCSW.CSV': ('Pendulum periods', 'Individual period records for analysis.'),
+    'PCPS.CSV': ('Timing reference pulses', 'One-pulse-per-second timing reference measurements.'),
+    'STS.CSV': ('Nano status', 'Status messages recorded from the Nano.'),
+    'PI.CSV': ('Pi diagnostics', 'Receiver diagnostics and recording events.'),
+    'RAW.jsonl': ('Raw serial evidence', 'Original received serial data and receiver metadata.'),
+    'ANALYSIS.jsonl': ('Analysis input', 'Recorded input for the analysis pipeline.'),
+    'SUMMARY.CSV': ('Recording summaries', 'Summary measurements for this recording segment.'),
+    'manifest.json': ('Segment metadata', 'Recording boundaries, provenance and file information.'),
+    'catalogue.json': ('Recording catalogue', 'Index of closed recording segments and retained files.'),
+}
+
+
+def _recording_coverage(source):
+    """Return host-clock bounds only; filesystem timestamps have no role here."""
+    manifest = source.get('manifest')
+    source = {**(manifest if isinstance(manifest, dict) else {}), **source}
+    bounds = []
+    for key in ('started_utc', 'first_record_utc', 'last_record_utc',
+                'min_record_utc', 'max_record_utc', 'closed_utc'):
+        if source.get(key) is not None:
+            try:
+                bounds.append(timestamp(source[key]))
+            except ExportError:
+                # An incomplete/invalid range is less useful than an explicit unknown.
+                return None
+    if not bounds:
+        return None
+    warning = bool(source.get('host_clock_reversed') or source.get('host_clock_discontinuities'))
+    if source.get('started_utc') and source.get('closed_utc'):
+        warning |= timestamp(source['closed_utc']) < timestamp(source['started_utc'])
+    return min(bounds), max(bounds), warning
+
+
+def describe_recorded_files(root, entries):
+    """Enrich a bounded directory page without opening measurement logs.
+
+    Segment coverage comes from the catalogue or a bounded manifest read. Session
+    coverage includes only catalogued closed segments, so it must not be presented
+    as the complete session interval. All dates describe receiver wall-clock UTC,
+    not verified event UTC or continuous capture. Bad metadata leaves browsing usable.
+    """
+    try:
+        segments = catalogue(root)['segments']
+    except ExportError:
+        segments = []
+    by_path, sessions = {}, {}
+    for item in segments:
+        if not isinstance(item, dict) or not isinstance(item.get('path'), str):
+            continue
+        parts = item['path'].split('/')
+        if len(parts) != 2:
+            continue
+        by_path[item['path']] = item
+        if item.get('closed_utc'):
+            sessions.setdefault(parts[0], []).append(item)
+
+    manifests = {}
+    def segment_metadata(path):
+        if path in by_path:
+            return by_path[path]
+        if path not in manifests:
+            try:
+                with secure_open(root, path + '/manifest.json') as stream:
+                    raw = stream.read(1024**2 + 1)
+                value = json.loads(raw) if len(raw) <= 1024**2 else None
+                manifests[path] = value if isinstance(value, dict) else {}
+            except (OSError, ValueError):
+                manifests[path] = {}
+        return manifests[path]
+
+    results = []
+    for entry in entries:
+        result = dict(entry)
+        name = entry['name']
+        parts = entry['path'].split('/')
+        compressed = name.endswith('.gz')
+        logical = name[:-3] if compressed else name
+        if entry['directory']:
+            label, description = ('Recording session', 'A group of recording segments from one receiver session.') if len(parts) == 1 else (
+                'Recording segment', 'A recording interval with its measurement and diagnostic files.')
+            if len(parts) == 2 and re.fullmatch(r'segment-\d+', name):
+                label = f'Recording segment {int(name[8:])}'
+        else:
+            label, description = FILE_DESCRIPTIONS.get(logical, ('Recorded file', 'Recorded data.'))
+            if compressed:
+                description += ' Gzip compressed.'
+        result.update(label=label, description=description, recording_start_utc=None,
+                      recording_end_utc=None, coverage_scope=None,
+                      recording_state='unknown', host_clock_warning=False)
+        sources = []
+        if len(parts) == 1 and entry['directory']:
+            sources = sessions.get(parts[0], [])
+            scope = 'catalogued_closed_segments'
+        elif len(parts) >= 2:
+            metadata = segment_metadata('/'.join(parts[:2]))
+            sources = [metadata] if metadata else []
+            scope = 'segment'
+        else:
+            scope = None
+        ranges = [_recording_coverage(source) for source in sources]
+        if ranges and all(value is not None for value in ranges):
+            result.update(recording_start_utc=min(value[0] for value in ranges).isoformat().replace('+00:00', 'Z'),
+                          recording_end_utc=max(value[1] for value in ranges).isoformat().replace('+00:00', 'Z'),
+                          coverage_scope=scope, host_clock_warning=any(value[2] for value in ranges))
+            result['recording_state'] = 'closed' if all(source.get('closed_utc') for source in sources) else 'active'
+        results.append(result)
+    return results
+
+
 def select_segments(data, start, end):
     first, last = date_range(start, end)
     selected = []

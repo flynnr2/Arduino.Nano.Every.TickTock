@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from .protocol import Framer, SCHEMAS
+from .acquisition_diagnostics import Stage
 
 
 @dataclass
@@ -26,6 +27,7 @@ class Reader(threading.Thread):
     def __init__(self, settings, source='serial', replay: Path | None = None, pace=0.0, loop=False):
         super().__init__(name='serial-reader', daemon=True)
         self.settings = settings
+        self.diagnostic_stage = Stage()
         self.source = source
         self.replay = replay
         self.pace = pace
@@ -112,14 +114,16 @@ class Reader(threading.Thread):
                 port.dtr = False
                 port.rts = False
                 port.port = self.settings.serial_port
-                port.open()
+                with self.diagnostic_stage.operation('serial_open'):
+                    port.open()
                 self.opened()
                 next_meta = 0.0
                 while not self.stop.is_set() and not self.reconnect.is_set():
                     now = time.monotonic()
                     if not self.ready.is_set() and now >= next_meta:
-                        if port.write(b'emit meta\n') != 10:
-                            raise OSError('short metadata command write')
+                        with self.diagnostic_stage.operation('metadata_write'):
+                            if port.write(b'emit meta\n') != 10:
+                                raise OSError('short metadata command write')
                         next_meta = now + 5
                     try:
                         if not self.ready.is_set():
@@ -134,13 +138,15 @@ class Reader(threading.Thread):
                             continue
                         try:
                             payload = (command + '\n').encode('ascii')
-                            if port.write(payload) != len(payload):
-                                raise OSError('short command write; execution uncertain')
+                            with self.diagnostic_stage.operation('command_write'):
+                                if port.write(payload) != len(payload):
+                                    raise OSError('short command write; execution uncertain')
                             self.post('command_sent', command_id=ident)
                         except Exception as error:
                             self.post('command_error', command_id=ident, detail=str(error))
                             raise
-                    data = port.read(min(4096, max(1, port.in_waiting)))
+                    with self.diagnostic_stage.operation('serial_read'):
+                        data = port.read(min(4096, max(1, port.in_waiting)))
                     for raw, fragment in framer.feed(data):
                         # Attaching can begin in the middle of a line. Preserve but do not parse it.
                         self.post('line', raw, fragment or first)
@@ -160,8 +166,10 @@ class Reader(threading.Thread):
                 for raw, fragment in framer.finish():
                     self.post('line', raw, fragment)
                 if port:
-                    port.close()
-            self.stop.wait(2)
+                    with self.diagnostic_stage.operation('serial_close'):
+                        port.close()
+            with self.diagnostic_stage.operation('reconnect_wait'):
+                self.stop.wait(2)
 
     def replay_loop(self):
         while not self.stop.is_set():

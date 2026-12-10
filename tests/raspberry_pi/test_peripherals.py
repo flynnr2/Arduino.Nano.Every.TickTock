@@ -165,7 +165,7 @@ def test_oled_rotation_and_dead_acquisition_are_explicit():
     lines = oled_lines(status, 30, 0)
     assert "RH:--" in lines[1]
     assert lines[2] == "P:1000.0hPa"
-    assert lines[6] == "MEAN 300 swings"
+    assert lines[6] == "MEAN 300 periods"
     status["updated_monotonic"] = 45
     assert oled_lines(status, 45, 0)[1] == "TIMEBASE Hz"
     assert "! ACQUISITION STALE" in oled_lines(status, 51, 0)

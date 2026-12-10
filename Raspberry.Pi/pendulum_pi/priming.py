@@ -1,4 +1,4 @@
-"""Bounded restart checkpoint of already calibrated swings, written off-thread."""
+"""Bounded restart checkpoint of already calibrated periods, written off-thread."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 from .common import atomic_json
-from .display import MEAN_MODEL, WINDOW_SWINGS, MAX_WINDOW_SAMPLES
+from .display import LEGACY_MEAN_MODEL, MEAN_MODEL, WINDOW_PERIODS, MAX_WINDOW_SAMPLES
 
 CHECKPOINT = 'swing-mean-checkpoint.json'
 MAX_BYTES = 2 * 1024 * 1024
@@ -76,16 +76,16 @@ class MeanCheckpoint:
     def restore(self, display, now, epoch, health):
         """Same-boot monotonic age is authoritative; across boots require UTC.
 
-        Fresh PPS qualification and at least one current swing are prerequisites.
+        Fresh PPS qualification and at least one current period are prerequisites.
         A checkpoint never supplies clock scale, sequence or forecast state.
         """
         value = self.pending
-        if value is not None and display.window.filling_swings >= WINDOW_SWINGS:
+        if value is not None and display.window.filling_periods >= WINDOW_PERIODS:
             self.pending = None
             self.health.update(state='fresh window complete', error=None)
             return False
         if (value is None or not display.window.samples or display.clock.calibrated_at is None
-                or display.last_swing_at is None or now - display.last_swing_at >= 10
+                or display.last_period_at is None or now - display.last_period_at >= 10
                 or display.calibration_paused or display.clock.holding(now)):
             return False
         same_boot = bool(self.boot_id and value.get('boot_id') == self.boot_id)
@@ -94,7 +94,7 @@ class MeanCheckpoint:
             return False
         self.pending = None
         try:
-            if (value.get('source') != 'serial' or value.get('model') != MEAN_MODEL
+            if (value.get('source') != 'serial' or value.get('model') not in (MEAN_MODEL, LEGACY_MEAN_MODEL)
                     or value.get('nominal_hz') != display.nominal_hz
                     or value.get('pps_holdover_seconds') != display.pps_holdover_seconds):
                 raise ValueError('checkpoint measurement configuration differs')
@@ -124,10 +124,10 @@ class MeanCheckpoint:
                 at = now - age - sample_age
                 if finite(first_fresh) and at < first_fresh:
                     restored.append((at, tuple(parts)))
-            remaining = WINDOW_SWINGS - len(display.window.samples)
+            remaining = WINDOW_PERIODS - len(display.window.samples)
             restored = restored[-remaining:] if remaining > 0 else []
             if not restored:
-                raise ValueError('checkpoint has no eligible preceding swings')
+                raise ValueError('checkpoint has no eligible preceding periods')
             display.window.restore(restored, now - age)
             self.health.update(state='restored', error=None, restored_samples=len(restored))
             return True
@@ -137,8 +137,8 @@ class MeanCheckpoint:
 
     def submit(self, display, now, epoch, health, *, force=False):
         if (self.source != 'serial' or self.thread is None or self.pending is not None
-                or display.last_swing_at is None
-                or display.calibration_paused or now - display.last_swing_at >= 10
+                or display.last_period_at is None
+                or display.calibration_paused or now - display.last_period_at >= 10
                 or display.clock.holding(now) or display.clock.calibrated_at is None):
             return False
         if not force and self.last_submit is not None and now - self.last_submit < 30:

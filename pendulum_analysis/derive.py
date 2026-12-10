@@ -40,6 +40,11 @@ def add_pps_calibration(data: pd.DataFrame, pcps: pd.DataFrame, config: Analysis
                                     "period_s": np.nan, "frequency_hz": np.nan,
                                     "calibration_valid": False, "counter_segment": -1,
                                     "alignment_reason": "no_pps_data"}, index=data.index)
+        for i in range(5):
+            calibration[f"edge{i}_utc"] = pd.Series(pd.NaT, index=data.index, dtype="datetime64[ns, UTC]")
+        calibration["utc_valid"] = False
+        calibration["utc_basis"] = ""
+        calibration["utc_reason"] = "no_pps_data"
         result.attrs["pps_timescale"] = {"status": "unavailable", "reason": "no PPS data",
                                        "estimator": "canonical_metrology", "window_seconds": config.pps_window_seconds}
     else:
@@ -49,11 +54,14 @@ def add_pps_calibration(data: pd.DataFrame, pcps: pd.DataFrame, config: Analysis
                                             period_hint_s=config.target_period_s)
         result.attrs["pps_timescale"] = scale.metadata
     for column in calibration:
-        result["pps_"+column] = calibration[column].to_numpy()
+        # Absolute UTC has a separate coordinate and validity from duration
+        # calibration. Keep physical edge names identical across frontends.
+        target = column if column.endswith("_utc") or column.startswith("utc_") else "pps_"+column
+        result[target] = calibration[column].array
     for column in (DERIVED.period_s, DERIVED.rate_ppm, DERIVED.sec_per_day,
                    DERIVED.min_per_day, DERIVED.A_half_ms, DERIVED.f_used_hz):
         result["nominal_"+column] = result[column]
-    drops = [name for name in ("drop_ir", "drop_pps", "drop_swing") if name in result]
+    drops = [name for name in ("drop_ir", "drop_swing") if name in result]
     if drops:
         increments = result[drops].diff().mod(2**32)
         increments.iloc[0] = result[drops].iloc[0]

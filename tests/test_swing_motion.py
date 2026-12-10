@@ -156,6 +156,9 @@ def test_motion_render_handles_no_complete_or_calibrated_population(tmp_path):
     tables, _ = analyze(f)
     spec = render(SimpleNamespace(tables=tables), 0, Settings(), tmp_path, _table)
     assert 'No eligible PPS-calibrated optical passages' in spec['html']
+    for text in (spec['html'], spec['markdown']):
+        assert 'Full-fit R²' in text and 'Matched complete cycles' in text
+        assert 'equally weighted matched hourly' in text
     assert '<script' not in spec['html']
     assert len(spec['plots']) == 5
     assert all((tmp_path / p).is_file() for p in spec['plots'])
@@ -204,3 +207,29 @@ def test_long_motion_payload_uses_bounded_lossless_companion_chunks(tmp_path, mo
 def test_geometry_must_be_positive_and_finite(name,value):
     with pytest.raises(ValueError,match=name):
         Settings(**{name:value})
+
+
+def test_motion_main_fit_table_shows_existing_quality_for_all_models(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from pendulum_analysis.swing_components import motion
+    from pendulum_analysis.suite.report import _table
+    f = frame(10)
+    f.calibrated_valid = False
+    tables, _ = analyze(f)
+    fits, validation, predictions = fit_motion_hourly(hourly(), [0])
+    tables.update(swing_motion_fits=fits, swing_motion_validation=validation, swing_motion_predictions=predictions)
+    # Focus on composition, without rendering new scientific plots.
+    monkeypatch.setattr(motion, 'static_figures', lambda *a: (['test.png'], [('test.png', 'Motion', 'Caption')]))
+    monkeypatch.setattr(motion, 'image', lambda *a: '')
+    captured = []
+    def render_table(data, **kwargs):
+        if 'Full-fit R²' in data:
+            captured.append(data.copy())
+        return _table(data, **kwargs)
+    spec = motion.render(SimpleNamespace(tables=tables), 0, Settings(), tmp_path, render_table)
+    assert len(captured) == 1
+    np.testing.assert_allclose(captured[0]['Full-fit R²'], fits.r_squared)
+    assert captured[0]['Matched complete cycles'].tolist() == fits.cycles.tolist()
+    for text in (spec['html'], spec['markdown']):
+        assert 'Full-fit R²' in text and 'Full-run residual RMS' in text
+        assert 'Later fit RMS' in text and 'Later constant RMS' in text

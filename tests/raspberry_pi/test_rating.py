@@ -29,11 +29,11 @@ def test_target_validation_and_old_config_defaults():
 def test_rate_uses_existing_estimate_and_does_not_mutate_it():
     estimator = DisplayEstimator()
     estimator.window.observe((900_000, 99_561.5, 900_000, 99_438.5))
-    estimator.last_swing_at = 100
+    estimator.last_period_at = 100
     original = estimator.snapshot(101)
     result = rated_display(original, 2)
     assert result['window']['gain_seconds_per_day'] > 0
-    assert result['window']['bpm'] == original['window']['bpm']
+    assert result['window']['beats_per_minute'] == original['window']['beats_per_minute']
     assert original == estimator.snapshot(101)
     assert 'gain_seconds_per_day' not in original['window']
     assert rated_display(estimator.snapshot(111), 2)['window']['gain_seconds_per_day'] is None

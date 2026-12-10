@@ -9,8 +9,8 @@ impulse_cycle_events: 15
 phase:
   primary_modulus: 15
   expected_moduli: [15, 30]
-  event_unit: swing
-  description: 15-swing impulse cycle
+  event_unit: period
+  description: 15-period impulse cycle
 capabilities:
   tick_tock: true
   block_intervals: true

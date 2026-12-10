@@ -1,0 +1,605 @@
+#!/usr/bin/env python3
+"""Activate the additive logbook in immutable analysis/web environments only."""
+import argparse
+import ast
+from contextlib import closing
+from datetime import datetime, timezone
+import fcntl
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import pwd
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+from release_manifest import verify, verify_backup_status
+from source_revision import source_revision
+from component_deployment import dispatch_legacy
+
+_spec = importlib.util.spec_from_file_location('_logbook_web_helpers', Path(__file__).with_name('activate-web.py'))
+web = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(web)
+ROOT, CONFIG, UNITS = web.ROOT, web.CONFIG, web.UNITS
+WEB, STORAGE, DROPIN, ID = web.WEB, web.STORAGE, web.DROPIN, web.ID
+ANALYSIS = 'pendulum-analyze.service'
+ANALYSIS_DROPIN = '90-pendulum-analysis-release.conf'
+TARGETS = (ANALYSIS, WEB)
+PROTECTED = tuple(unit for unit in web.PRODUCERS if unit != ANALYSIS)
+PRODUCERS = web.PRODUCERS
+systemctl, digest, atomic_bytes = web.systemctl, web.digest, web.atomic_bytes
+_activation_started = 0.0
+
+
+def _shared():
+    # Reuse audited web/storage helpers without sharing a mutable environment
+    # pointer. Explicit bindings also make filesystem/systemd doubles testable.
+    web.ROOT, web.CONFIG, web.UNITS = ROOT, CONFIG, UNITS
+    web.systemctl, web.verify = systemctl, verify
+
+
+def allowed_source(name):
+    return web.web_source(name) or name in {
+        'pi/pendulum_pi/analysis.py', 'pi/pendulum_pi/logbook.py',
+        'runtime/pendulum_analysis/operator_context.py',
+        'pi/pendulum_analysis/operator_context.py'}
+
+
+def compatible(baseline, candidate):
+    web.compatible(baseline, candidate, allowed_source=allowed_source,
+                   build_prefixes=(('pi/build/lib/', 'pi/'), ('runtime/build/lib/', 'runtime/')))
+    for name in baseline['environment'].keys() | candidate['environment'].keys():
+        if web.re.fullmatch(r'bin/python(?:\d+(?:\.\d+)?)?', name):
+            if baseline['environment'].get(name) != candidate['environment'].get(name):
+                raise ValueError('Prepared Python interpreter differs from the producer baseline')
+
+
+OBSERVER = '''if time.monotonic() >= next_logbook_observation:
+    try:
+        observe_runtime(app.settings.data_dir, saved_status(app.settings))
+        app.health.pop('logbook_error', None)
+    except (OSError, sqlite3.Error, ValueError, TypeError) as error:
+        app.health['logbook_error'] = str(error)
+    next_logbook_observation = time.monotonic() + 5
+'''
+
+
+def analysis_contract(baseline_release, release, baseline, candidate):
+    """Keep analysis fixed or permit only the reviewed additive observer."""
+    def tree(root, manifest):
+        paths = [name for name in manifest['environment']
+                 if name.endswith('/site-packages/pendulum_pi/analysis.py')]
+        if len(paths) != 1:
+            raise ValueError('Exactly one installed analysis source is required')
+        return ast.parse((root / 'venv' / paths[0]).read_text())
+    old, new = tree(baseline_release, baseline), tree(release, candidate)
+    dump = lambda node: ast.dump(node, include_attributes=False)
+    if dump(old) != dump(new):
+        approved = [ast.parse(line).body[0] for line in (
+            'from .logbook import observe_runtime', 'from .results import saved_status',
+            'next_logbook_observation = 0.0', OBSERVER)]
+        # Removing the right statements from a wrong function/loop is insufficient:
+        # require their reviewed execution locations before comparing the remainder.
+        imports = [node for node in new.body if dump(node) in {dump(n) for n in approved[:2]}]
+        runs = [node for node in new.body if isinstance(node, ast.FunctionDef) and node.name == 'run_analysis']
+        if len(imports) != 2 or len(runs) != 1:
+            raise ValueError('Logbook observer imports/function placement differs from the reviewed contract')
+        run = runs[0]
+        placements = {}
+        for parent in ast.walk(run):
+            for _, value in ast.iter_fields(parent):
+                if isinstance(value, list):
+                    for index, node in enumerate(value):
+                        if isinstance(node, ast.AST):
+                            placements[id(node)] = (parent, value, index)
+        initializers = [node for node in ast.walk(run) if dump(node) == dump(approved[2])]
+        observers = [node for node in ast.walk(run) if dump(node) == dump(approved[3])]
+        if len(initializers) != 1 or len(observers) != 1:
+            raise ValueError('Exactly one reviewed logbook observer/initializer is required')
+        _, body, index = placements[id(initializers[0])]
+        expected_app = dump(ast.parse('app = Analysis(settings)').body[0])
+        if index == 0 or dump(body[index - 1]) != expected_app:
+            raise ValueError('Logbook observer initializer must follow analysis construction')
+        parent, body, index = placements[id(observers[0])]
+        if (not isinstance(parent, ast.While)
+                or dump(parent.test) != dump(ast.parse('not stop.is_set()', mode='eval').body)
+                or index + 1 >= len(body) or dump(body[index + 1]) != dump(ast.parse('app.publish()').body[0])):
+            raise ValueError('Logbook observer must run in the analysis loop immediately before publication')
+        expected = {dump(node) for node in approved}
+        counts = {key: 0 for key in expected}
+        class StripObserver(ast.NodeTransformer):
+            def visit(self, node):
+                key = dump(node)
+                if key in expected:
+                    counts[key] += 1
+                    return None
+                return super().visit(node)
+        stripped = StripObserver().visit(new)
+        if any(count != 1 for count in counts.values()) or dump(old) != dump(stripped):
+            raise ValueError('Analysis differs beyond the approved additive logbook observer')
+    # This shared helper also contains offline report formatting. Only those
+    # three report functions may differ; its live context loader stays fixed.
+    def context_tree(root, manifest):
+        paths = [name for name in manifest['environment']
+                 if name.endswith('/site-packages/pendulum_analysis/operator_context.py')]
+        if len(paths) != 1:
+            raise ValueError('Exactly one installed operator context source is required')
+        result = ast.parse((root / 'venv' / paths[0]).read_text())
+        reports = [node for node in result.body if isinstance(node, ast.FunctionDef)
+                   and node.name in {'context_html', 'context_markdown', 'apply_operator_context'}]
+        if len(reports) != 3 or len({node.name for node in reports}) != 3:
+            raise ValueError('Expected exactly three offline operator context report helpers')
+        for node in reports:
+            arguments = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+            defaults = [*node.args.defaults, *(value for value in node.args.kw_defaults if value is not None)]
+            if (node.decorator_list or node.returns is not None
+                    or any(argument.annotation is not None for argument in arguments)
+                    or any(not isinstance(value, ast.Constant) for value in defaults)):
+                raise ValueError('Offline report definitions must have no import-time execution hooks')
+        result.body = [node for node in result.body if not (isinstance(node, ast.FunctionDef)
+                       and node.name in {'context_html', 'context_markdown', 'apply_operator_context'})]
+        return result
+    if dump(context_tree(baseline_release, baseline)) != dump(context_tree(release, candidate)):
+        raise ValueError('Operator context differs outside the reviewed offline report helpers')
+
+
+def dropin_text(release, service=WEB):
+    if service in (WEB, 'web'):
+        _shared()
+        return web.dropin_text(release)
+    if service not in (ANALYSIS, 'analyze'):
+        raise ValueError('Only analysis and web may receive logbook release overrides')
+    return ('# Managed by activate-logbook.py; full activation removes this override.\n'
+            '[Service]\nExecStart=\n'
+            f'ExecStart={release}/venv/bin/python -I -m pendulum_pi analyze --config {CONFIG}\n')
+
+
+def snapshot():
+    return {unit: web.stable_unit_properties(systemctl(
+        'show', unit, '--property=MainPID,InvocationID,ActiveState,ExecMainStartTimestampMonotonic,ExecStart'))
+        for unit in PROTECTED}
+
+
+def storage_override_snapshot(baseline_release):
+    _shared()
+    return web.storage_override_snapshot(baseline_release)
+
+
+def web_ready(release):
+    _shared()
+    web.web_ready(release)
+
+
+def analysis_ready(release):
+    command = systemctl('show', ANALYSIS, '--property=ExecStart', '--value')
+    if (f'path={release}/venv/bin/python ;' not in command or
+            f'argv[]={release}/venv/bin/python -I -m pendulum_pi analyze --config {CONFIG} ;' not in command):
+        raise ValueError('Loaded analysis ExecStart does not match the selected release')
+    runtime = Path(json.loads(CONFIG.read_text())['runtime_dir'])
+    started = float(systemctl('show', ANALYSIS, '--property=ExecMainStartTimestampMonotonic', '--value')) / 1000000
+    if not math.isfinite(started) or started <= 0:
+        raise ValueError('Analysis has no valid service start timestamp')
+    for attempt in range(15):
+        try:
+            saved = json.loads((runtime / 'analysis.json').read_text())
+            age = time.monotonic() - saved['published_monotonic']
+            health = saved.get('health') or {}
+            result = saved.get('result') or {}
+            capture = capture_snapshot()
+            result_age = time.monotonic() - result['updated_monotonic']
+            if (0 <= age <= 10 and saved['published_monotonic'] >= max(started, _activation_started)
+                    and health.get('state') in {'caught_up', 'catching_up'}
+                    and not health.get('error') and not health.get('logbook_error')
+                    and 0 <= result_age <= 10 and result.get('source') == 'serial'
+                    and result.get('boot_id') == capture['boot_id']
+                    and result.get('logging', {}).get('session') == capture['recording_session']):
+                return
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if attempt < 14:
+            time.sleep(1)
+    raise ValueError('Analysis did not publish fresh healthy status after its targeted restart')
+
+
+def capture_snapshot():
+    """Read acquisition's published state; never open its device or recordings."""
+    runtime = Path(json.loads(CONFIG.read_text())['runtime_dir'])
+    path = runtime / 'status.json'
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
+        raise ValueError('Acquisition status must be a bounded regular file')
+    value = json.loads(path.read_text())
+    age = time.monotonic() - value['updated_monotonic']
+    seq = value.get('latest', {}).get('CPS', {}).get('seq')
+    logging = value.get('logging') or {}
+    if (not 0 <= age <= 5 or value.get('source') != 'serial'
+            or not value.get('connected') or not value.get('ready')
+            or value.get('capture_stale') is not False or type(seq) is not int
+            or not 0 <= seq <= 0xffffffff or logging.get('error')
+            or logging.get('enabled') is True and logging.get('active') is not True):
+        raise ValueError('Fresh healthy serial acquisition is required for targeted activation')
+    return {'boot_id': value.get('boot_id'), 'pps_seq': seq,
+            'updated_monotonic': value['updated_monotonic'],
+            'accepted_CPS': value.get('counters', {}).get('accepted_CPS'),
+            'recording_session': logging.get('session')}
+
+
+def capture_progress(before):
+    for attempt in range(6):
+        current = capture_snapshot()
+        delta = (current['pps_seq'] - before['pps_seq']) & 0xffffffff
+        if current['boot_id'] != before['boot_id']:
+            raise ValueError('Acquisition boot identity changed during activation')
+        if 0 < delta < 0x80000000:
+            return current
+        if attempt < 5:
+            time.sleep(1)
+    raise ValueError('Acquisition PPS sequence did not advance across targeted activation')
+
+
+def backup_receipt():
+    """Retain receipt validity/future checks, without the full-cutover age gate."""
+    return verify_backup_status(CONFIG.parent / 'backup-status.json', max_age=math.inf)
+
+
+def logbook_path():
+    data = json.loads(CONFIG.read_text()).get('data_dir')
+    if not isinstance(data, str) or not Path(data).is_absolute():
+        raise ValueError('Configured data_dir must be an absolute path')
+    return Path(data) / 'logbook.sqlite3'
+
+
+CHECKPOINT_SCRIPT = '''import os,sqlite3,sys,time
+from contextlib import closing
+from pathlib import Path
+source,target=map(Path,sys.argv[1:3])
+if os.geteuid()!=int(sys.argv[3]): raise SystemExit('Checkpoint must run as the application account')
+os.umask(0o077)
+deadline=time.monotonic()+30
+def progress(status,remaining,total):
+    if time.monotonic()>deadline: raise TimeoutError('Logbook checkpoint exceeded its time budget')
+with closing(sqlite3.connect(source.as_uri()+'?mode=ro',uri=True,timeout=2)) as src, closing(sqlite3.connect(target)) as dst:
+    src.execute('BEGIN')
+    src.execute('SELECT name FROM sqlite_master LIMIT 1').fetchone()
+    src.backup(dst,pages=256,progress=progress,sleep=.02)
+    dst.execute('PRAGMA journal_mode=DELETE')
+    if dst.execute('PRAGMA quick_check').fetchall()!=[('ok',)]: raise ValueError('Logbook checkpoint integrity failure')
+'''
+
+
+def checkpoint_worker(source, target, uid):
+    # Even read-only WAL connections can create shared-memory sidecars. Open
+    # the live source only as its normal writer account, never as root.
+    try:
+        subprocess.run(['runuser', '-u', 'pendulum', '--', sys.executable, '-I', '-c',
+                        CHECKPOINT_SCRIPT, str(source), str(target), str(uid)],
+                       check=True, capture_output=True, text=True, timeout=35)
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or '').strip().splitlines()
+        raise ValueError('Application-account logbook checkpoint failed: ' +
+                         (detail[-1] if detail else 'worker failed')) from error
+    except subprocess.TimeoutExpired as error:
+        raise ValueError('Application-account logbook checkpoint exceeded its time budget') from error
+
+
+def checkpoint_logbook():
+    """Copy only the additive logbook database, never an existing recording DB."""
+    source = logbook_path()
+    at = datetime.now(timezone.utc).isoformat()
+    if not source.exists() and not source.is_symlink():
+        return {'state': 'absent', 'source': str(source), 'observed_utc': at}
+    info = source.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('Existing logbook must be a regular database, not a symlink')
+    directory = ROOT / 'logbook-checkpoints'
+    if directory.exists() or directory.is_symlink():
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise ValueError('Logbook checkpoint directory must be private and root-owned')
+    else:
+        directory.mkdir(mode=0o700)
+    descriptor, name = tempfile.mkstemp(prefix='logbook-', suffix='.sqlite3', dir=directory)
+    os.close(descriptor)
+    target = Path(name)
+    deadline = time.monotonic() + 30
+    try:
+        owner = pwd.getpwnam('pendulum')
+        with tempfile.TemporaryDirectory(prefix='pendulum-logbook-', dir='/var/tmp') as staging:
+            staging = Path(staging)
+            # Retain the directory inode while the unprivileged worker owns it;
+            # openat/O_NOFOLLOW prevents adopting a substituted path or symlink.
+            stage_fd = os.open(staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.chown(staging, owner.pw_uid, owner.pw_gid)
+                checkpoint_worker(source, staging / 'snapshot.sqlite3', owner.pw_uid)
+                snapshot_fd = os.open('snapshot.sqlite3', os.O_RDONLY | os.O_NOFOLLOW, dir_fd=stage_fd)
+                with os.fdopen(snapshot_fd, 'rb') as original, target.open('wb') as saved:
+                    info = os.fstat(original.fileno())
+                    if (not stat.S_ISREG(info.st_mode) or info.st_uid != owner.pw_uid
+                            or info.st_nlink != 1 or info.st_mode & 0o077):
+                        raise ValueError('Worker checkpoint must be a private application-owned regular file')
+                    shutil.copyfileobj(original, saved, length=1024 * 1024)
+                    saved.flush()
+                    os.fsync(saved.fileno())
+            finally:
+                os.close(stage_fd)
+        with closing(sqlite3.connect(target.as_uri() + '?mode=ro&immutable=1', uri=True)) as verified:
+            verified.set_progress_handler(lambda: int(time.monotonic() > deadline + 35), 10000)
+            if verified.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
+                raise ValueError('Logbook checkpoint failed SQLite integrity verification')
+        with target.open('rb') as stream:
+            os.fsync(stream.fileno())
+        descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        return {'state': 'verified', 'source': str(source), 'path': str(target),
+                'sha256': digest(target), 'quick_check': 'ok', 'observed_utc': at}
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def paths_for(service):
+    name = 'analysis' if service == ANALYSIS else 'web'
+    override = UNITS / (service + '.d') / (ANALYSIS_DROPIN if service == ANALYSIS else DROPIN)
+    return override, ROOT / (name + '-activation.json'), ROOT / (name + '-installed-manifest.json')
+
+
+def prior_state(service, baseline):
+    override, receipt, pointer = paths_for(service)
+    directory = override.parent
+    for path in (directory, override, receipt):
+        if path.is_symlink():
+            raise ValueError('Unexpected symlink in targeted activation metadata')
+    if directory.exists() and any(path != override for path in directory.iterdir()):
+        raise ValueError('Unmanaged target service overrides must be reviewed first')
+    if pointer.exists() and not pointer.is_symlink():
+        raise ValueError('Target manifest pointer must be a symlink')
+    temporary = pointer.with_suffix('.next')
+    if temporary.exists() or temporary.is_symlink():
+        raise ValueError('Unexpected pending target manifest pointer')
+    state = (override.read_bytes() if override.exists() else None,
+             receipt.read_bytes() if receipt.exists() else None,
+             os.readlink(pointer) if pointer.is_symlink() else None)
+    if any(item is not None for item in state):
+        if any(item is None for item in state):
+            raise ValueError('Incomplete previous targeted activation provenance')
+        prior = json.loads(state[1])
+        release_id = prior.get('release_id')
+        if not isinstance(release_id, str) or not ID.fullmatch(release_id):
+            raise ValueError('Invalid previous targeted release ID')
+        prior_release = ROOT / 'releases' / release_id
+        revision_key = 'analysis_revision' if service == ANALYSIS else 'web_revision'
+        if (state[2] != str(prior_release / 'manifest.json') or
+                state[0] != dropin_text(prior_release, service).encode() or
+                prior.get('producer_revision') != baseline['source_revision'] or
+                prior.get('manifest_sha256') != digest(prior_release / 'manifest.json')):
+            raise ValueError('Previous target provenance does not match its override')
+        verify(prior_release, prior[revision_key])
+    return state
+
+
+def validate_paths(release):
+    _shared()
+    config_hash = web.validate_paths(release)
+    if (UNITS / (ANALYSIS + '.d')).is_symlink():
+        raise ValueError('Refusing analysis override directory symlink')
+    return config_hash
+
+
+def persist_rollback(prior, checkpoint, release, baseline_release, config_hash):
+    directory = ROOT / 'logbook-rollbacks'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError('Targeted rollback directory must be private and root-owned')
+    target = Path(tempfile.mkdtemp(prefix='activation-', dir=directory))
+    saved = {}
+    for service, state in prior.items():
+        name = 'analysis' if service == ANALYSIS else 'web'
+        saved[service] = {'manifest_pointer': state[2]}
+        for index, kind in enumerate(('override', 'receipt')):
+            filename = name + '-' + kind
+            saved[service][kind] = filename if state[index] is not None else None
+            if state[index] is not None:
+                atomic_bytes(target / filename, state[index], mode=0o600)
+    record = {'schema': 1, 'candidate_release': str(release), 'producer_release': str(baseline_release),
+              'config_sha256': config_hash, 'prior': saved, 'logbook_checkpoint': checkpoint}
+    atomic_bytes(target / 'rollback.json', (json.dumps(record, indent=2, sort_keys=True) + '\n').encode(), mode=0o600)
+    for path in (target, directory):
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    return target
+
+
+def activate(release, revision, *, check_only=False, recovery_check=None):
+    global _activation_started
+    config_hash = validate_paths(release)
+    baseline_path = (ROOT / 'installed-manifest.json').resolve(strict=True)
+    baseline_release = baseline_path.parent
+    if baseline_path.name != 'manifest.json' or baseline_release.parent != ROOT / 'releases':
+        raise ValueError('A versioned installed producer baseline is required')
+    if (ROOT / 'venv').resolve(strict=True) != baseline_release / 'venv':
+        raise ValueError('Shared producer environment differs from installed manifest')
+    baseline, candidate = verify(baseline_release), verify(release, revision)
+    compatible(baseline, candidate)
+    analysis_contract(baseline_release, release, baseline, candidate)
+    receipt = backup_receipt() if recovery_check is None else None
+    recovery = recovery_check() if recovery_check is not None else None
+    capture_before = capture_snapshot()
+    before = snapshot()
+    storage_before = storage_override_snapshot(baseline_release)
+    prior = {service: prior_state(service, baseline) for service in TARGETS}
+    pointers_before = {name: (ROOT / name).read_bytes() for name in ('source-revision.txt', 'requirements-installed.txt')}
+    def unchanged():
+        return (digest(CONFIG) == config_hash and snapshot() == before and
+                storage_override_snapshot(baseline_release) == storage_before and
+                (ROOT / 'venv').resolve(strict=True) == baseline_release / 'venv' and
+                (ROOT / 'installed-manifest.json').resolve(strict=True) == baseline_path and
+                all((ROOT / name).read_bytes() == value for name, value in pointers_before.items()))
+    for unit in (*PRODUCERS, WEB):
+        installed = UNITS / unit
+        if installed.is_symlink() or installed.read_bytes() != (baseline_release / 'deployment' / unit).read_bytes():
+            raise ValueError('Installed unit differs from producer baseline: ' + unit)
+        drops = systemctl('show', unit, '--property=DropInPaths', '--value').split()
+        expected = ([str(paths_for(unit)[0])] if unit in TARGETS and prior[unit][0] is not None else [])
+        if unit == STORAGE:
+            expected = storage_before['dropins']
+        if drops != expected or systemctl('show', unit, '--property=NeedDaemonReload', '--value') != 'no':
+            raise ValueError('Loaded service has unexpected drop-ins or pending changes: ' + unit)
+        systemctl('is-active', '--quiet', unit)
+    subprocess.run([str(release / 'venv/bin/python'), '-I', '-m', 'pip', 'check'], check=True)
+    subprocess.run(['runuser', '-u', 'pendulum', '--', str(release / 'venv/bin/python'), '-I', '-c',
+                    'import pendulum_pi.web, pendulum_pi.analysis, pendulum_pi.logbook; '
+                    'from pendulum_pi.config import load_settings, validate; '
+                    f'validate(load_settings({str(CONFIG)!r}))'], check=True)
+    if not unchanged():
+        raise ValueError('Configuration or protected producer identity changed during preflight')
+    if check_only:
+        print('Targeted logbook preflight passed. No files or services changed.')
+        if receipt is not None:
+            print(f'Existing recovery snapshot boundary: {receipt["snapshot_boundary_utc"]}\n'
+                  f'Existing recovery verified: {receipt["verified_utc"]} (no full-cutover age gate)')
+        else:
+            print('Component recovery evidence: ' + json.dumps(recovery, sort_keys=True))
+        return
+    if recovery_check is not None:
+        recovery = recovery_check()
+    checkpoint = (checkpoint_logbook() if receipt is not None or recovery['policy'] == 'full' or 'logbook' in recovery['required_scopes']
+                  else {'state': 'not_required'})
+    if not unchanged():
+        raise ValueError('Configuration or protected producer identity changed during logbook checkpoint')
+    rollback = persist_rollback(prior, checkpoint, release, baseline_release, config_hash)
+    activated = datetime.now(timezone.utc).isoformat()
+    states = {}
+    for service in TARGETS:
+        name = 'analysis' if service == ANALYSIS else 'web'
+        states[service] = {'schema': 1, 'release_id': release.name, name + '_revision': revision,
+            'producer_revision': baseline['source_revision'], 'config_sha256': config_hash,
+            'manifest_sha256': digest(release / 'manifest.json'), 'activated_utc': activated}
+        if service == ANALYSIS:
+            states[service]['logbook_checkpoint'] = checkpoint
+            if receipt is not None:
+                states[service]['recovery_receipt'] = {
+                    'snapshot_id': receipt['snapshot_id'], 'verified_utc': receipt['verified_utc'],
+                    'snapshot_boundary_utc': receipt['snapshot_boundary_utc']}
+        if recovery is not None:
+            states[service]['recovery'] = recovery
+    cutover = False
+    try:
+        if recovery_check is not None:
+            recovery = recovery_check()
+            for state in states.values():
+                state['recovery'] = recovery
+        cutover = True
+        _activation_started = time.monotonic()
+        for service in TARGETS:
+            override = paths_for(service)[0]
+            override.parent.mkdir(mode=0o755, exist_ok=True)
+            atomic_bytes(override, dropin_text(release, service).encode())
+        systemctl('daemon-reload')
+        if not unchanged():
+            raise ValueError('Protected producer or storage settings changed during daemon-reload')
+        # Stop/restart no other service: acquisition keeps recording throughout.
+        for service in TARGETS:
+            systemctl('restart', service)
+            systemctl('is-active', '--quiet', service)
+        identities = {service: systemctl('show', service, '--property=MainPID,InvocationID') for service in TARGETS}
+        time.sleep(3)
+        for service in TARGETS:
+            systemctl('is-active', '--quiet', service)
+            if systemctl('show', service, '--property=MainPID,InvocationID') != identities[service]:
+                raise ValueError('Target service restarted during its activation check')
+        analysis_ready(release)
+        web_ready(release)
+        capture_after = capture_progress(capture_before)
+        if not unchanged():
+            raise ValueError('Protected service identity or configuration changed during activation')
+        verify(baseline_release)
+        verify(release, revision)
+        if not unchanged():
+            raise ValueError('Protected producer changed during final release verification')
+        for service in TARGETS:
+            systemctl('is-active', '--quiet', service)
+            if systemctl('show', service, '--property=MainPID,InvocationID') != identities[service]:
+                raise ValueError('Target service identity changed before provenance publication')
+        states[ANALYSIS]['capture_progress'] = {'before': capture_before, 'after': capture_after}
+        for service in TARGETS:
+            _, target_receipt, pointer = paths_for(service)
+            atomic_bytes(target_receipt, (json.dumps(states[service], indent=2, sort_keys=True) + '\n').encode())
+            temporary = pointer.with_suffix('.next')
+            temporary.symlink_to(release / 'manifest.json')
+            os.replace(temporary, pointer)
+    except BaseException:
+        if cutover:
+            failures = []
+            for service in TARGETS:
+                override, target_receipt, pointer = paths_for(service)
+                operations = [(pointer.with_suffix('.next'), None),
+                              (override, prior[service][0]), (target_receipt, prior[service][1])]
+                for path, content in operations:
+                    try:
+                        if content is None:
+                            path.unlink(missing_ok=True)
+                        else:
+                            atomic_bytes(path, content)
+                    except (OSError, ValueError) as error:
+                        failures.append(f'{path}: {error}')
+                try:
+                    pointer.unlink(missing_ok=True)
+                    if prior[service][2] is not None:
+                        pointer.symlink_to(prior[service][2])
+                except (OSError, ValueError) as error:
+                    failures.append(f'{pointer}: {error}')
+            try:
+                systemctl('daemon-reload')
+            except (OSError, subprocess.CalledProcessError) as error:
+                failures.append(str(error))
+            for service in TARGETS:
+                try:
+                    systemctl('restart', service)
+                    systemctl('is-active', '--quiet', service)
+                except (OSError, subprocess.CalledProcessError) as error:
+                    failures.append(str(error))
+            if failures:
+                raise RuntimeError(f'Targeted rollback incomplete; preserved recovery files: {rollback}. ' + '; '.join(failures))
+            print('Targeted activation failed; prior analysis/web commands and provenance restored. '
+                  f'Preserved recovery files: {rollback}. Shared environment and other services were not changed.', file=sys.stderr)
+        raise
+    print(f'Analysis and web installed revision: {revision}\nProducer baseline revision: {baseline["source_revision"]}\n'
+          f'Logbook checkpoint: {json.dumps(checkpoint, sort_keys=True)}\n' +
+          ('Existing recovery verification: ' + receipt['verified_utc'] + ' (no full-cutover age gate)\n'
+           if receipt is not None else 'Component recovery evidence: ' + json.dumps(recovery, sort_keys=True) + '\n') +
+          f'Preserved target rollback: {rollback}\n'
+          'Shared environment, acquisition and other protected service identities unchanged.')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--activate', required=True, metavar='RELEASE_ID')
+    parser.add_argument('--revision', required=True, metavar='COMMIT')
+    parser.add_argument('--check', action='store_true')
+    args = parser.parse_args()
+    if sys.platform != 'linux' or os.geteuid() != 0:
+        parser.error('Run with sudo on the Raspberry Pi')
+    if not ID.fullmatch(args.activate):
+        parser.error('Invalid prepared release ID')
+    dispatch_legacy('analysis-web', args.activate, args.revision, check_only=args.check)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.CalledProcessError) as error:
+        raise SystemExit(str(error))

@@ -32,12 +32,15 @@ def headers(**kwargs):
 def test_status_flags_missing_stale_and_fresh(setup):
     client, _, settings = setup
     assert client.get("/api/status").json["service_stale"]
-    state = {"updated_monotonic": time.monotonic(), "connected": True, "ready": True, "capture_stale": False, "logging": {"active": True, "error": None}}
+    state = {"updated_monotonic": time.monotonic(), "connected": True, "ready": True, "capture_stale": False, "logging": {"active": True, "error": None},
+             "nano_tunables": {"fresh": True, "complete": True, "state": "ready", "values": {"ppsFastShift": 3}}}
     atomic_json(settings.runtime_dir / "status.json", state)
     assert client.get("/api/status").json["healthy"]
+    assert client.get('/api/status').json['nano_tunables']['fresh']
     state["updated_monotonic"] -= 6
     atomic_json(settings.runtime_dir / "status.json", state)
     assert not client.get("/api/status").json["healthy"]
+    assert not client.get('/api/status').json['nano_tunables']['fresh']
     state["updated_monotonic"] = time.monotonic() + 100
     atomic_json(settings.runtime_dir / "status.json", state)
     assert client.get("/api/status").json["service_stale"]
@@ -93,22 +96,14 @@ def test_time_health_cannot_remain_fresh_when_acquisition_stops(setup):
     assert response['gps_health']['satellites_used'] is None
 
 
-def test_temperature_correlation_api_validation_and_unavailable_history(setup, monkeypatch):
-    client, _, _ = setup
-    response = client.get('/api/history/temperature')
-    assert response.status_code == 200
-    assert response.json['segments'] == []
-    assert response.json['estimate'] == 'window'
-    for query in ('start=nan', 'end=inf', 'start=-1', 'start=5&end=4',
-                  'start=0&end=999999999', 'session=../../private',
-                  'estimate=unknown', 'max_points=20', 'start=bad'):
-        assert client.get('/api/history/temperature?' + query).status_code == 400
-    def unavailable(*args, **kwargs):
-        raise sqlite3.OperationalError('interrupted')
-    monkeypatch.setattr('pendulum_pi.web.query_temperature_correlation', unavailable)
-    # Errors release the query slot; subsequent requests must not get 429.
-    for _ in range(3):
-        assert client.get('/api/history/temperature').status_code == 503
+@pytest.mark.parametrize('route', [
+    '/api/earthquakes', '/api/earthquakes/private', '/api/earthquakes/lookup',
+    '/api/earthquakes/config', '/api/phase', '/api/history/environment', '/api/history/temperature'])
+def test_removed_online_analysis_routes_are_absent(setup, route):
+    client, _, settings = setup
+    assert client.get(route).status_code == 404
+    assert client.post(route, json={}, headers=headers()).status_code == 404
+    assert not (settings.runtime_dir/'response-history').exists()
 
 
 def test_command_validation_enqueue_and_timeout(setup):
@@ -126,6 +121,24 @@ def test_command_validation_enqueue_and_timeout(setup):
     for index in range(32):
         atomic_json(settings.runtime_dir / "commands" / f"{index:032x}.json", {})
     assert client.post("/api/commands", json={"command": "emit meta"}, headers=headers()).status_code == 429
+
+
+def test_nano_reads_need_no_token_but_changes_still_do(setup):
+    client, config, settings = setup
+    from pendulum_pi.commands import NANO_TUNABLES
+    from pendulum_pi.config import HOT_FIELDS, settings_to_dict
+    data = client.get('/api/config').json
+    assert set(data['settings']) == set(settings_to_dict(settings, redact=True))
+    assert set(data['editable']) == HOT_FIELDS
+    assert data['nano_parameters'] == NANO_TUNABLES
+    for token in (TOKEN, ''):
+        save_settings(config, replace(settings, api_token=token))
+        assert client.post('/api/commands', json={'command': 'get ppsFastShift'}).status_code == 202
+        for command in ('set ppsFastShift 3', 'emit startup', 'repair eeprom', 'get unknownKey'):
+            assert client.post('/api/commands', json={'command': command}).status_code == (401 if token else 403)
+        for origin in ({'Origin': 'https://elsewhere.example'}, {'Sec-Fetch-Site': 'cross-site'}):
+            assert client.post('/api/commands', json={'command': 'get ppsFastShift'}, headers=origin).status_code == 403
+    assert client.post('/api/commands', json={'command': 'get ppsFastShift\nset ppsFastShift 4'}).status_code == 400
 
 
 def test_file_listing_paginated_and_confined(setup, tmp_path):
@@ -148,6 +161,20 @@ def test_file_listing_paginated_and_confined(setup, tmp_path):
     (settings.data_dir / "PI.CSV").symlink_to(tmp_path / "config.json")
     assert client.get("/api/download/PI.CSV").status_code == 404
     assert client.get("/api/download/session-link/config.json").status_code == 404
+
+
+def test_file_listing_explains_contents_and_segment_coverage(setup):
+    client, _, settings = setup
+    folder = settings.data_dir / 'synthetic-session' / 'segment-000001'
+    folder.mkdir(parents=True)
+    (folder / 'PCSW.CSV').write_text('synthetic header\n')
+    atomic_json(folder / 'manifest.json', {'started_utc': '2026-11-10T12:00:00Z', 'closed_utc': '2026-11-10T13:00:00Z'})
+    entries = client.get('/api/files?path=synthetic-session/segment-000001').json['entries']
+    swing = next(entry for entry in entries if entry['name'] == 'PCSW.CSV')
+    assert swing['label'] == 'Pendulum periods'
+    assert swing['recording_start_utc'] == '2026-11-10T12:00:00Z'
+    assert swing['recording_end_utc'] == '2026-11-10T13:00:00Z'
+    assert swing['coverage_scope'] == 'segment'
 
 
 def test_download_snapshot_excludes_partial_tail_and_concurrent_append(setup):
@@ -188,7 +215,7 @@ def test_static_dashboard_has_local_assets_and_security_headers(setup):
     assert 'src="/static/app.js"' in response.text
     assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
     assert client.get("/static/app.js").status_code == 200
-    assert client.get("/static/correlation.js").status_code == 200
+    assert client.get("/static/correlation.js").status_code == 404
     assert client.get("/static/app.css").status_code == 200
 
 
@@ -226,42 +253,97 @@ def test_unsigned_command_forms_use_shared_validator(setup, command):
     assert client.post("/api/commands", json={"command": command}, headers=headers()).status_code == 202
 
 
-def test_phase_api_is_read_only_and_reports_missing_recordings(setup):
-    client, _, _ = setup
-    result = client.get('/api/phase')
-    assert result.status_code == 200
-    assert result.json['state'] == 'waiting'
-    assert result.json['charts'] == []
-    assert client.get('/api/phase?path=../../private').status_code == 400
-    assert client.post('/api/phase').status_code == 405
-    assert client.get('/static/phase.js').status_code == 200
-
-
-def test_environmental_api_validation_and_unavailable_history(setup, monkeypatch):
-    client, _, _ = setup
-    response = client.get('/api/history/environment')
-    assert response.status_code == 200 and response.json['segments'] == []
-    assert response.json['state'] == 'updating'
-    assert response.json['cache_end'] % 60 == 0
-    for query in ('start=nan','end=inf','start=oops','start=5&end=4',
-                  'session=../bad','unknown=true','estimate=short','start=0&end=999999999'):
-        assert client.get('/api/history/environment?'+query).status_code == 400
-    def unavailable(*args, **kwargs):
-        raise sqlite3.OperationalError('interrupted')
-    monkeypatch.setattr('pendulum_pi.web.request_environment', unavailable)
-    assert client.get('/api/history/environment').status_code == 503
-    assert client.get('/api/history/environment').status_code == 503  # Semaphore released.
-
-
-def test_phase_keeps_saved_charts_when_view_service_stops(setup):
-    from pendulum_pi.common import atomic_json
+def test_detailed_response_is_offline_only_and_preserved_artifacts_are_untouched(setup, monkeypatch):
     client, _, settings = setup
-    atomic_json(settings.runtime_dir/'phase.json',
-                {'charts': [{'metric': 'full', 'points': []}], 'state': 'ready',
-                 'published_monotonic': time.monotonic()-20})
-    data = client.get('/api/phase').json
-    assert data['stale'] and not data['live']
-    assert data['charts'] == [{'metric': 'full', 'points': []}]
+    def unexpected(*args, **kwargs):
+        pytest.fail('online response calculation was called')
+    monkeypatch.setattr('pendulum_pi.response_history.calculate', unexpected)
+    old_result = settings.data_dir.parent / 'prepared-response' / 'preserved.json'
+    old_result.parent.mkdir()
+    old_result.write_bytes(b'{"synthetic": "preserved offline result"}')
+    original = old_result.read_bytes()
+    for query in ('', '?start=100&end=200', '?start=nan&end=3'):
+        assert client.get('/api/response' + query).status_code == 404
+    assert not (settings.runtime_dir/'response-history').exists()
+    assert old_result.read_bytes() == original
+
+
+def test_dashboard_tabs_supported_controls_and_removed_assets(setup):
+    from html.parser import HTMLParser
+    import re
+    client, _, _ = setup
+    html = client.get('/').text
+    class Elements(HTMLParser):
+        def __init__(self):
+            super().__init__(); self.elements=[]
+        def handle_starttag(self, tag, attrs):
+            self.elements.append((tag, dict(attrs)))
+    parsed=Elements(); parsed.feed(html)
+    ids=[a['id'] for _,a in parsed.elements if 'id' in a]
+    assert len(ids)==len(set(ids))
+    tabs=[a for _,a in parsed.elements if a.get('role')=='tab']
+    assert [a['data-view'] for a in tabs]==['overview','history','cycle','configuration','data','health']
+    assert [a['aria-selected'] for a in tabs]==['true','false','false','false','false','false']
+    assert {a['aria-controls'] for a in tabs} <= set(ids)
+    assert all(client.get(a['src']).status_code==200 for tag,a in parsed.elements if tag=='script')
+    assert not any(name in html for name in ('earthquake-watch','swing-phase','motion-cycle-chart','environmental-relationships'))
+    for asset in ('earthquakes.js','phase.js','correlation.js','forecast.js','raspberryshake.svg','response.js'):
+        assert client.get('/static/'+asset).status_code==404
+    source=Path(__file__).resolve().parents[2]/'Nano.Every/src/PendulumCommands.h'
+    params=re.findall(r'PARAM_[A-Z_]+\[\] = "([^"]+)"',source.read_text())
+    select=html.split('<select id="parameter">')[1].split('</select>')[0]
+    assert re.findall(r'<option value="([^"]+)"',select)==params
+    assert 'id="token" type="password"' in html
+    # Collapse the Health and Data panels, including nested health sections.
+    class Disclosures(HTMLParser):
+        def __init__(self):
+            super().__init__(); self.stack=[]; self.view=None; self.panels=[]; self.summaries=[]
+        def handle_starttag(self, tag, attrs):
+            attrs=dict(attrs)
+            if tag == 'section' and attrs.get('id', '').startswith('view-'):
+                self.view=attrs['id']
+            if self.view in {'view-health', 'view-data'}:
+                assert not (tag == 'details' and 'open' in attrs)
+                if 'panel' in attrs.get('class', '').split():
+                    self.panels.append((tag,attrs))
+    disclosure=Disclosures(); disclosure.feed(html)
+    assert len(disclosure.panels) == 8
+    assert all(tag == 'details' for tag, _ in disclosure.panels)
+    health=html.split('id="panel-time-reference-health"')[1]
+    for title in ('Pi UTC reference', 'GPS receiver', 'Nano PPS calibration', 'GPS, NMEA and PPS reference details'):
+        assert f'<details><summary>{title}</summary>' in health
+    assert html.index('id="cycle-half-period-chart"') < html.index('id="cycle-velocity-chart"')
+    assert 'previous formula' not in html
+
+
+def test_backup_status_reports_recorded_verification_only(setup):
+    client, config, _ = setup
+    assert client.get('/api/status').json['backup']['state']=='unknown'
+    status={'state':'verified','message':'Manifest checked; restore not yet tested','verified_utc':'2026-11-08T12:00:00Z'}
+    atomic_json(config.parent/'backup-status.json',status)
+    assert client.get('/api/status').json['backup']==status
+    (config.parent/'backup-status.json').write_text('x'*65537)
+    assert client.get('/api/status').json['backup']['state']=='unknown'
+    status_path=config.parent/'backup-status.json'; status_path.unlink()
+    target=config.parent/'external-status.json'; atomic_json(target,status)
+    status_path.symlink_to(target)
+    assert client.get('/api/status').json['backup']['state']=='unknown'
+
+
+def test_operator_annotations_are_bounded_read_only_context(setup, monkeypatch):
+    client, config, _ = setup
+    point={'time':150,'segment':'one','boundary':[],'window_period_s':2.0}
+    monkeypatch.setattr('pendulum_pi.web.query_history',lambda *a,**k:dict(points=[point]))
+    context={'schema':'pendulum-operator-context.v1','events':[
+        {'receipt_utc':'1970-01-01T00:02:30Z','event':'Approximate mechanical adjustment','approximate':True},
+        {'receipt_utc':'1970-01-01T00:05:00Z','event':'Later observation','approximate':False}]}
+    atomic_json(config.parent/'operator-context.json',context)
+    data=client.get('/api/history?start=100&end=200').json
+    assert data['points']==[point]  # Context never becomes a capture boundary.
+    assert data['operator_context']['events']==context['events'][:1]
+    assert client.post('/api/history',json=context,headers=headers()).status_code==405
+    (config.parent/'operator-context.json').write_text('{bad')
+    assert client.get('/api/history?start=100&end=200').json['points']==[point]
 
 
 @pytest.mark.parametrize('route', ['/api/config', '/api/commands'])
@@ -343,15 +425,117 @@ def test_density_status_requires_both_fresh_channels_and_valid_inputs(setup):
     assert env['density_kg_m3']==pytest.approx(1.1993138954744933)
     assert env['density_legacy_kg_m3']==pytest.approx(1.198866258805397)
     assert env['density_co2_ppm']==400
+    assert env['density_extrapolated'] is False
     for device in ('sht4x','bmp280'):
         state['environment'][device]['fresh']=False
         atomic_json(settings.runtime_dir/'status.json',state)
         assert client.get('/api/status').json['environment']['density_kg_m3'] is None
         state['environment'][device]['fresh']=True
-    state['environment']['temperature_C']=14.
+    state['environment']['temperature_C']=5.
     atomic_json(settings.runtime_dir/'status.json',state)
-    assert client.get('/api/status').json['environment']['density_kg_m3'] is None
+    env=client.get('/api/status').json['environment']
+    assert env['density_kg_m3']==pytest.approx(1.2677096381431936,rel=5e-5)
+    assert env['density_extrapolated'] is True
     state['environment']['temperature_C']=20.
     state['updated_monotonic']-=10
     atomic_json(settings.runtime_dir/'status.json',state)
     assert client.get('/api/status').json['environment']['density_kg_m3'] is None
+
+
+def test_status_remains_available_while_history_read_is_blocked(setup, monkeypatch):
+    import threading
+    client, _, _ = setup
+    reading = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    history_results = []
+
+    def blocked_history(*args, **kwargs):
+        reading.set()
+        assert release.wait(5), 'Test history reader was not released'
+        return {'points': []}
+
+    monkeypatch.setattr('pendulum_pi.web.query_history', blocked_history)
+
+    def read_history():
+        try:
+            with client.application.test_client() as other:
+                history_results.append(other.get('/api/history?start=100&end=200').status_code)
+        finally:
+            finished.set()
+
+    worker = threading.Thread(target=read_history)
+    worker.start()
+    try:
+        assert reading.wait(2)
+        response = client.get('/api/status')
+        assert response.status_code == 200
+        assert not finished.is_set(), 'Status waited for the independent history query'
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert history_results == [200]
+
+
+def test_history_chart_projection_preserves_values_gaps_and_cursor_identity(setup, monkeypatch):
+    import copy
+    from pendulum_pi.history import SERIES
+    client, _, _ = setup
+    point = dict(id=42, time=150, monotonic=300, elapsed_seconds=20,
+                 session='analysis-session', recording_session='capture-session',
+                 source='serial', segment='segment', boundary=['capture_loss'],
+                 continuity={'timing': 't', 'motion': 'm', 'sht4x': 's', 'bmp280': 'b'},
+                 gap_reason=None, config_revision='settings-hash',
+                 density_kg_m3=1.2, density_legacy_kg_m3=1.19, density_extrapolated=True,
+                 quality=dict(timebase='HOLDOVER', calibration_age_seconds=4,
+                              window_learning=False, motion_learning=True,
+                              utc={'diagnostic': 'large detail'}, sht4x={'detail': 'large detail'}),
+                 settings=dict(target_period_s=2, estimator_model='recorded-model', unused='detail'),
+                 capture=dict(drop_ir=0, drop_swing=2, seq=99, edge0_tcb0=123456),
+                 unused_provenance={'large': 'x' * 10000})
+    point.update({name: None if i % 3 == 0 else i / 100 for i, name in enumerate(SERIES)})
+    original = copy.deepcopy(point)
+    def chart_reader(*args, **kwargs):
+        assert kwargs['chart'] is True
+        return dict(points=[point], sessions=[{'session': 'analysis-session', 'start': 130}],
+                    reduced=True, budget_limited=True, returned_points=1, time_semantics='Pi observation time')
+    monkeypatch.setattr('pendulum_pi.web.query_history', chart_reader)
+    response = client.get('/api/history?start=100&end=200')
+    assert response.status_code == 200
+    data = response.json
+    assert data['representation'] == 'chart-v2'
+    projected = data['points'][0]
+    for key in ('id', 'time', 'monotonic', 'elapsed_seconds', 'session', 'recording_session',
+                'source', 'segment', 'boundary', 'continuity', 'gap_reason', 'config_revision',
+                'density_kg_m3', 'density_legacy_kg_m3', 'density_extrapolated', *SERIES):
+        assert projected[key] == original[key]
+    assert projected['quality'] == dict(timebase='HOLDOVER', calibration_age_seconds=4,
+                                         window_learning=False, motion_learning=True)
+    assert projected['settings'] == dict(target_period_s=2, estimator_model='recorded-model')
+    assert projected['capture'] == dict(drop_ir=0, drop_swing=2)
+    assert 'unused_provenance' not in projected
+    assert 'edge0_tcb0' not in response.text
+    assert data['sessions'] == [{'session': 'analysis-session', 'start': 130}]
+    assert data['budget_limited'] and data['reduced']
+    assert point == original  # No mutation of the full read result, let alone stored evidence.
+
+
+def test_history_compression_negotiation_preserves_chart_response(setup, monkeypatch):
+    import gzip
+    import json
+    client, _, _ = setup
+    points = [dict(time=i, segment='same-segment', source='serial', window_period_s=2.0)
+              for i in range(100)]
+    monkeypatch.setattr('pendulum_pi.web.query_history', lambda *a, **k: dict(points=points))
+    plain = client.get('/api/history?start=0&end=200')
+    packed = client.get('/api/history?start=0&end=200', headers={'Accept-Encoding': 'gzip'})
+    assert packed.headers['Content-Encoding'] == 'gzip'
+    assert 'Accept-Encoding' in packed.headers['Vary']
+    assert json.loads(gzip.decompress(packed.data)) == plain.json
+    assert len(packed.data) < len(plain.data) // 3
+    assert int(packed.headers['Content-Length']) == len(packed.data)
+    refused = client.get('/api/history?start=0&end=200',
+                         headers={'Accept-Encoding': 'gzip;q=0, *;q=1'})
+    assert 'Content-Encoding' not in refused.headers
+    assert refused.json == plain.json

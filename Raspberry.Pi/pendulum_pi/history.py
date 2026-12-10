@@ -209,14 +209,14 @@ class HistoryWriter:
                   for name in ('target_period_s', 'pps_holdover_seconds')}
         window = display.get('window', {})
         motion = display.get('motion', {})
-        config.update(estimator_model=window.get('model'), window_swings=window.get('window_swings', 300))
+        config.update(estimator_model=window.get('model'), window_periods=window.get('window_periods', 300))
         config_id = hashlib.sha256(_json(config).encode()).hexdigest()[:16]
         gap = ('recording_disabled' if not logging.get('enabled', settings.logging_enabled)
                else 'storage_unavailable' if not logging.get('active', False)
                else 'stale' if display.get('stale') or snapshot.get('capture_stale')
                else 'waiting' if not display.get('available') or not snapshot.get('ready') else None)
         counters = snapshot.get('counters', {})
-        swing = snapshot.get('latest', {}).get('CSW', {})
+        period_record = snapshot.get('latest', {}).get('CSW', {})
         health = snapshot.get('time_health', {})
         # Keep validity transitions without splitting whenever a quality age advances.
         utc = health.get('chrony', health.get('utc', health))
@@ -229,7 +229,7 @@ class HistoryWriter:
                  'utc': quality_state,
                  'loss': tuple(counters.get(name, 0) for name in
                                ('swing_missing', 'pps_missing', 'restarts', 'storage_lost_CSW', 'storage_lost_CPS')),
-                 'nano_drops': tuple(swing.get(name) for name in ('drop_ir', 'drop_swing')),
+                 'nano_drops': tuple(period_record.get(name) for name in ('drop_ir', 'drop_swing')),
                  'environment': tuple(environment.get(name, {}).get('fresh', environment.get('simulated', False))
                                       for name in ('sht4x', 'bmp280')),
                  'motion': (motion.get('model'), motion.get('revision'), motion.get('available', False))}
@@ -296,7 +296,7 @@ class HistoryWriter:
                  'source': state['source'], 'segment': self._segment, 'boundary': boundaries,
                  'continuity': dict(self._continuity),
                  'gap_reason': gap, 'settings': config, 'config_revision': config_id,
-                 'capture': dict(swing),
+                 'capture': dict(period_record),
                  'quality': {'timebase': state['timebase'],
                              'pps_status': display.get('pps', {}).get('status'),
                              'calibration_age_seconds': display.get('pps', {}).get('calibration_age_seconds'),
@@ -437,11 +437,139 @@ class HistoryWriter:
         self._last_prune = epoch
 
 
-def query_history(data_dir, start_epoch, end_epoch, *, session=None, series=None, max_points=1000):
+def _extrema_ids(connection, table, parameters, start_epoch, width, metrics, *, summary=False, deadline=None):
+    """Select exact endpoint/extremum identities in one grouped source scan.
+
+    SQLite sorts/groups the requested numeric columns with its normal bounded
+    temporary-store policy. A connection-local aggregate keeps only one group's
+    extrema, rather than materializing and joining two wide copies of a range.
+    Strict comparisons preserve the first source row on ties, including REALs
+    separated by a single representable value. Only winning integer identities
+    cross back from the aggregate; payloads remain outside this scan.
+    """
+    metric_count = len(metrics)
+    steps = 0
+    timed_out = False
+    offsets = tuple((i, 4 * i, 2 * i) for i in range(metric_count))
+
+    class Extrema:
+        __slots__ = ('first', 'last', 'minima', 'maxima', 'identities')
+
+        def __init__(self):
+            self.first = self.last = None
+            self.minima = [None] * metric_count
+            self.maxima = [None] * metric_count
+            self.identities = [None] * (2 * metric_count)
+
+        def step(self, first, last, *values):
+            nonlocal steps, timed_out
+            if steps % 1024 == 0 and deadline is not None and time.monotonic() > deadline:
+                timed_out = True
+                raise sqlite3.OperationalError('interrupted')
+            steps += 1
+            if self.first is None or first < self.first:
+                self.first = first
+            if self.last is None or last > self.last:
+                self.last = last
+            minima, maxima, identities = self.minima, self.maxima, self.identities
+            if summary:
+                for i, offset, identity_offset in offsets:
+                    low, high = values[offset], values[offset + 1]
+                    minimum, maximum = minima[i], maxima[i]
+                    if low is not None and (minimum is None or low < minimum):
+                        minima[i] = low
+                        identities[identity_offset] = values[offset + 2]
+                    if high is not None and (maximum is None or high > maximum):
+                        maxima[i] = high
+                        identities[identity_offset + 1] = values[offset + 3]
+            else:
+                for i, value in enumerate(values):
+                    if value is not None:
+                        if minima[i] is None or value < minima[i]:
+                            minima[i] = value
+                            identities[2 * i] = first
+                        if maxima[i] is None or value > maxima[i]:
+                            maxima[i] = value
+                            identities[2 * i + 1] = first
+
+        def finalize(self):
+            # Decimal integer serialization is lossless for SQLite's complete
+            # signed 64-bit identity range; metric values are never serialized.
+            return ','.join(str(identity) for identity in
+                            (self.first, self.last, *self.identities) if identity is not None)
+
+    columns = ['first_id', 'last_id'] if summary else ['id', 'id']
+    for metric in metrics:
+        columns.extend((f'min_{metric}', f'max_{metric}',
+                        f'min_{metric}_id', f'max_{metric}_id') if summary else (metric,))
+    coordinate = 'bucket' if summary else 'time'
+    name = 'history_extrema'
+    connection.create_aggregate(name, len(columns), Extrema)
+    sql = (f"SELECT {name}({','.join(columns)}) FROM {table} "
+           f'GROUP BY CAST(({coordinate} - ?) / ? AS INTEGER),segment')
+    ids = set()
+    try:
+        for index, row in enumerate(connection.execute(sql, [*parameters, start_epoch, width])):
+            if index % 1024 == 0 and deadline is not None and time.monotonic() > deadline:
+                raise sqlite3.OperationalError('interrupted')
+            ids.update(int(identity) for identity in row[0].split(','))
+    except sqlite3.OperationalError:
+        # sqlite3 masks exceptions raised by a Python aggregate callback.
+        if timed_out:
+            raise sqlite3.OperationalError('interrupted') from None
+        raise
+    finally:
+        connection.create_aggregate(name, len(columns), None)
+    return ids
+
+
+# chart-v2 uses fixed nullable fields. JSON arrays retain original numeric tokens
+# and JSON booleans; extracting values as individual SQL columns would lose the
+# distinction between booleans and integers and can round floats on re-encoding.
+_CHART_COMMON = ('time', 'monotonic', 'elapsed_seconds', 'session', 'recording_session',
+                 'source', 'segment', 'boundary', 'continuity', 'gap_reason', 'config_revision')
+_CHART_NESTED = {
+    'quality': ('timebase', 'calibration_age_seconds', 'window_learning', 'motion_learning'),
+    'settings': ('target_period_s', 'estimator_model'),
+    'capture': ('drop_ir', 'drop_swing'),
+}
+
+
+def _chart_projection(selected):
+    # Density always uses the recorded environmental values, even when the
+    # caller selected only a timing or motion series.
+    fields = list(dict.fromkeys((*_CHART_COMMON, *selected,
+                                 'temperature_C', 'humidity_pct', 'pressure_hPa')))
+    paths = [f'$.{name}' for name in fields]
+    paths.extend(f'$.{parent}.{name}' for parent, names in _CHART_NESTED.items() for name in names)
+    sql = (f"json_extract(payload,{','.join(repr(path) for path in paths)}) AS payload,"
+           "json_type(payload,'$.quality.window_learning') AS window_learning_type,"
+           "json_type(payload,'$.quality.motion_learning') AS motion_learning_type")
+
+    def decode(row):
+        values = json.loads(row['payload'])
+        point = dict(zip(fields, values))
+        offset = len(fields)
+        for parent, names in _CHART_NESTED.items():
+            point[parent] = dict(zip(names, values[offset:offset + len(names)]))
+            offset += len(names)
+        # Legacy missing flags mean learning. Explicit JSON null/false must keep
+        # their original meaning; only these two paths need presence metadata.
+        for name in ('window_learning', 'motion_learning'):
+            if row[f'{name}_type'] is None:
+                point['quality'][name] = True
+        return point
+
+    return sql, decode
+
+
+def query_history(data_dir, start_epoch, end_epoch, *, session=None, series=None, max_points=1000, chart=False):
     """Read bounded extrema-preserving points; never read raw capture files.
 
     Long ranges select extrema from minute summaries. Every returned point keeps
     its continuity segment, so omitted/invalid observations cannot bridge gaps.
+    Optional chart-v2 projection omits diagnostics and normalizes absent chart
+    fields to null; default callers retain the complete recorded provenance.
     """
     if any(_number(value) is None for value in (start_epoch, end_epoch)) or start_epoch >= end_epoch:
         raise ValueError('history requires finite start < end epoch seconds')
@@ -459,6 +587,11 @@ def query_history(data_dir, start_epoch, end_epoch, *, session=None, series=None
     result = dict(schema_version=SCHEMA_VERSION, start=start_epoch, end=end_epoch,
                   time_semantics='Pi observation time; not exact Nano event UTC', points=[], sessions=[],
                   returned_points=0, reduced=False, available_start=None, available_end=None)
+    if chart:
+        result['representation'] = 'chart-v2'
+        payload_columns, decode_point = _chart_projection(selected)
+    else:
+        payload_columns, decode_point = 'payload', lambda row: json.loads(row['payload'])
     path = Path(data_dir) / DATABASE
     if not path.exists():
         return result
@@ -479,25 +612,48 @@ def query_history(data_dir, start_epoch, end_epoch, *, session=None, series=None
                                     '(SELECT MAX(time) FROM observations)').fetchone()
         result.update(available_start=bounds[0], available_end=bounds[1])
         # Limit process-session metadata independently of sample count.
+        # Enumerate labels through the covering time index, then seek their
+        # endpoints through the session/time index. Grouping every range row
+        # with MIN/MAX is substantially more expensive on the Pi.
+        session_filter = ' AND session=:session' if session is not None else ''
+        label_bounds = ('o.session=p.session AND o.source=p.source '
+                        'AND o.time>=:start AND o.time<=:end')
+        metadata_sql = (
+            'SELECT p.session,p.source,'
+            f'(SELECT MIN(o.time) FROM observations o WHERE {label_bounds}) AS start,'
+            f'(SELECT MAX(o.time) FROM observations o WHERE {label_bounds}) AS end '
+            'FROM (SELECT DISTINCT session,source FROM observations '
+            f'WHERE time>=:start AND time<=:end{session_filter}) p '
+            'ORDER BY end DESC,p.session,p.source LIMIT 100')
         result['sessions'] = [dict(row) for row in connection.execute(
-            'SELECT session,source,MIN(time) AS start,MAX(time) AS end FROM observations '
-            f'WHERE {where} GROUP BY session,source ORDER BY end DESC LIMIT 100', parameters)]
+            metadata_sql, dict(start=start_epoch, end=end_epoch, session=session))]
+        decoded = {}
         for entry in result['sessions']:
             bounds = connection.execute(
                 'SELECT (SELECT MIN(time) FROM observations WHERE session=?),'
                 '(SELECT MAX(time) FROM observations WHERE session=?)',
                 (entry['session'], entry['session'])).fetchone()
-            first = connection.execute('SELECT payload FROM observations WHERE session=? ORDER BY time LIMIT 1',
-                                       (entry['session'],)).fetchone()
+            # Process origin is repeated as provenance in each observation,
+            # so retention and selecting a shorter range do not relabel it.
+            if chart:
+                first = connection.execute(
+                    "SELECT json_extract(payload,'$.session_start_time') AS origin,"
+                    "json_type(payload,'$.session_start_time') AS origin_type "
+                    'FROM observations WHERE session=? ORDER BY time LIMIT 1', (entry['session'],)).fetchone()
+                origin = first['origin'] if first and first['origin_type'] is not None else bounds[0]
+            else:
+                first = connection.execute('SELECT id,payload FROM observations WHERE session=? ORDER BY time LIMIT 1',
+                                           (entry['session'],)).fetchone()
+                if first:
+                    if first['id'] not in decoded:
+                        decoded[first['id']] = json.loads(first['payload'])
+                    origin = decoded[first['id']].get('session_start_time', bounds[0])
             if first:
-                # Process origin is repeated as provenance in each observation,
-                # so retention and selecting a shorter range do not relabel it.
-                origin = json.loads(first['payload']).get('session_start_time', bounds[0])
                 entry.update(start=origin, end=bounds[1], retained_start=bounds[0])
         raw = connection.execute(f'SELECT id FROM observations WHERE {where} ORDER BY time,id LIMIT ?',
                                  [*parameters, max_points + 1]).fetchall()
         if len(raw) <= max_points:
-            rows = connection.execute(f'SELECT id,payload FROM observations WHERE {where} ORDER BY time,id LIMIT ?',
+            rows = connection.execute(f'SELECT id,time,{payload_columns} FROM observations WHERE {where} ORDER BY time,id LIMIT ?',
                                       [*parameters, max_points]).fetchall()
         else:
             result['reduced'] = True
@@ -518,15 +674,9 @@ def query_history(data_dir, start_epoch, end_epoch, *, session=None, series=None
                 if session is not None:
                     clause += ' AND session = ?'
                     args.append(session)
-                group = 'CAST((bucket - ?) / ? AS INTEGER),segment'
-                for expression, identity in [('MIN(first_id)', 'first_id'), ('MAX(last_id)', 'last_id')]:
-                    for row in connection.execute(f'SELECT {identity} AS id,{expression} FROM minutes WHERE {clause} GROUP BY {group}', [*args, start_epoch, width]):
-                        ids.add(row['id'])
-                for metric in metrics:
-                    for direction in ('min', 'max'):
-                        col = f'{direction}_{metric}'
-                        for row in connection.execute(f'SELECT {col}_id AS id,{direction.upper()}({col}) AS value FROM minutes WHERE {clause} AND {col} IS NOT NULL GROUP BY {group}', [*args, start_epoch, width]):
-                            ids.add(row['id'])
+                table = f'(SELECT * FROM minutes WHERE {clause})'
+                ids.update(_extrema_ids(connection, table, args, start_epoch, width, metrics,
+                                        summary=True, deadline=deadline))
                 # Two index seeks, rather than scanning the entire range for
                 # every endpoint/metric and discarding all complete minutes.
                 session_clause = ' AND session = ?' if session is not None else ''
@@ -539,27 +689,28 @@ def query_history(data_dir, start_epoch, end_epoch, *, session=None, series=None
             else:
                 edge_table = f'(SELECT * FROM observations WHERE {where})'
                 edge_params = parameters
-            group = 'CAST((time - ?) / ? AS INTEGER),segment'
-            for expression in ('MIN(id)', 'MAX(id)'):
-                for row in connection.execute(f'SELECT {expression} AS id FROM {edge_table} GROUP BY {group}', [*edge_params, start_epoch, width]):
-                    ids.add(row['id'])
-            for metric in metrics:
-                for direction in ('MIN', 'MAX'):
-                    for row in connection.execute(f'SELECT id,{direction}({metric}) FROM {edge_table} WHERE {metric} IS NOT NULL GROUP BY {group}', [*edge_params, start_epoch, width]):
-                        ids.add(row['id'])
+            ids.update(_extrema_ids(connection, edge_table, edge_params, start_epoch, width, metrics,
+                                    deadline=deadline))
             # Edge buckets can overlap summary buckets; reduce once more if needed.
             rows = []
             identities = sorted(ids)
             for offset in range(0, len(identities), 500):
                 chunk = identities[offset:offset + 500]
-                rows.extend(connection.execute(f"SELECT id,payload FROM observations WHERE id IN ({','.join('?' for _ in chunk)}) AND {where}", [*chunk, *parameters]).fetchall())
-            rows.sort(key=lambda row: (json.loads(row['payload'])['time'], row['id']))
+                rows.extend(connection.execute(f"SELECT id,time,{payload_columns} FROM observations WHERE id IN ({','.join('?' for _ in chunk)}) AND {where}", [*chunk, *parameters]).fetchall())
+            rows.sort(key=lambda row: (row['time'], row['id']))
+            for index, row in enumerate(rows):
+                if index % 1024 == 0 and time.monotonic() > deadline:
+                    raise sqlite3.OperationalError('interrupted')
+                if row['id'] not in decoded:
+                    decoded[row['id']] = decode_point(row)
             if len(rows) > max_points:
                 # Preserve the global range endpoints. All retained points still
                 # carry segment boundaries even if very short segments are omitted.
                 keep = {0, len(rows) - 1}
-                payloads = [json.loads(row['payload']) for row in rows]
+                payloads = [decoded[row['id']] for row in rows]
                 for metric in metrics:
+                    if time.monotonic() > deadline:
+                        raise sqlite3.OperationalError('interrupted')
                     valid = [i for i, point in enumerate(payloads) if point.get(metric) is not None]
                     if valid:
                         keep.add(min(valid, key=lambda i: payloads[i][metric]))
@@ -570,6 +721,8 @@ def query_history(data_dir, start_epoch, end_epoch, *, session=None, series=None
                 # Preserve segment extrema when they fit, preferring recent
                 # segments if pathological discontinuities exhaust the budget.
                 for indices in reversed(list(segments.values())):
+                    if time.monotonic() > deadline:
+                        raise sqlite3.OperationalError('interrupted')
                     extrema = {indices[0], indices[-1]}
                     for metric in metrics:
                         valid = [i for i in indices if payloads[i].get(metric) is not None]
@@ -585,18 +738,21 @@ def query_history(data_dir, start_epoch, end_epoch, *, session=None, series=None
                 rows = [rows[i] for i in sorted(keep)]
                 result['budget_limited'] = True
         for row in rows:
-            point = json.loads(row['payload'])
-            for name in (*WINDOW_SERIES, *MOTION_SERIES):
-                point.setdefault(name, None)
-            point.pop('median_period_s', None)
-            point.pop('median_rate_s_day', None)
-            quality = point.setdefault('quality', {})
-            quality.pop('median_learning', None)
-            quality.setdefault('window_learning', True)
-            quality.setdefault('motion_learning', True)
+            point = decoded.get(row['id'])
+            if point is None:
+                point = decode_point(row)
+            if not chart:
+                for name in (*WINDOW_SERIES, *MOTION_SERIES):
+                    point.setdefault(name, None)
+                point.pop('median_period_s', None)
+                point.pop('median_rate_s_day', None)
+                quality = point.setdefault('quality', {})
+                quality.pop('median_learning', None)
+                quality.setdefault('window_learning', True)
+                quality.setdefault('motion_learning', True)
             point.update(density_values(*(point.get(k) for k in ('temperature_C', 'humidity_pct', 'pressure_hPa'))))
             point['id'] = row['id']
-            for name in SERIES:
+            for name in (('temperature_C', 'humidity_pct', 'pressure_hPa') if chart else SERIES):
                 if name not in selected:
                     point.pop(name, None)
             result['points'].append(point)

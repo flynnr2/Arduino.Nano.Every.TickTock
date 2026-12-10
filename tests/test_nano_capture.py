@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import importlib.util
 from pathlib import Path
 import sys
@@ -23,7 +24,7 @@ PS_SCHEMA = b"SCH,CPS,canonical_pps_v1,seq,edge_tcb0,gps_status,holdover_age_ms,
 META = CFG + SW_SCHEMA + PS_SCHEMA
 SWING = b"CSW,1,100,120,150,180,205,0,0,0\n"
 PPS = b"CPS,1,16000000,2,0,12345,9,16000004,0\n"
-OUTPUTS = {"PCSW.CSV", "PCPS.CSV", "STS.CSV", "CFG.CSV", "HDR.CSV", "wire_raw.log"}
+OUTPUTS = {"PCSW.CSV", "PCPS.CSV", "STS.CSV", "CFG.CSV", "HDR.CSV", "wire_raw.log", "manifest.json"}
 
 
 def rows(path):
@@ -50,7 +51,70 @@ def test_capture_files_load_in_analysis_suite(tmp_path):
         assert len(frame) == 1
         assert frame.attrs["invalid_fields"] == []
         for environmental in ("temperature_C", "humidity_pct", "pressure_hPa"):
-            assert environmental not in frame or frame[environmental].isna().all()
+            assert frame[environmental].isna().all()
+
+
+@pytest.mark.parametrize("filename,sample", [("PCSW.CSV", SWING), ("PCPS.CSV", PPS)])
+def test_measurement_rows_preserve_wire_fields_and_have_blank_missing_cells(tmp_path, filename, sample):
+    with nano.Capture(tmp_path) as capture:
+        capture.feed(META + sample)
+    with (tmp_path / filename).open(newline="") as stream:
+        header, row = list(csv.reader(stream))
+    assert header == nano.HEADERS[filename]
+    assert header[:2] == ["receipt_utc", "receipt_mono_ms"]
+    assert row[0].endswith("Z") and int(row[1]) >= 0
+    values = sample.decode().strip().split(",")[1:]
+    if filename == "PCSW.CSV":
+        del values[nano.CSW_FIELDS.index("drop_pps")]
+        assert "drop_pps" not in header
+    assert row[2:] == values + [""] * (len(header) - len(values) - len(nano.RECEIPT_FIELDS))
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    assert manifest["measurement_schema"] == "pendulum-measurement-csv.v1"
+    assert manifest["capture_timing"]["nominal_hz"] == 16_000_000
+    # Blank fields are present in the physical row, including the final column.
+    assert len(row) == len(header)
+
+
+def test_blank_and_legacy_missing_environment_preserve_calibrated_timing(tmp_path):
+    import pandas as pd
+    from pendulum_analysis.suite.common import Settings, read_numeric
+    from pendulum_analysis.suite.clock import REQUIRED as PPS_REQUIRED, analyze_clock
+    from pendulum_analysis.suite.swings import REQUIRED as SWING_REQUIRED, analyze_swings
+
+    # Synthetic 1 ppm clock, with a counter wrap inside the recording.
+    start, hz = 2**32 - 20_000_000, 16_000_016
+    records = []
+    for seq in range(91):
+        edge = start + seq * hz
+        values = [seq, edge % 2**32, 2, 0, edge % 65536, 9, (edge + 9) % 2**32, 0]
+        records.append((edge, "CPS," + ",".join(map(str, values)) + "\n"))
+    for seq in range(30):
+        edge = start + (1 + 2 * seq) * hz
+        offsets = [0, 15_000_000, 15_400_000, 31_500_000, 2 * hz]
+        values = [seq, *((edge + offset) % 2**32 for offset in offsets), 0, 0, 0]
+        records.append((edge + 2 * hz, "CSW," + ",".join(map(str, values)) + "\n"))
+    with nano.Capture(tmp_path) as capture:
+        capture.feed(META + "".join(row for _, row in sorted(records)).encode())
+
+    frames = {}
+    for name, fields in (("PCPS.CSV", PPS_REQUIRED), ("PCSW.CSV", SWING_REQUIRED)):
+        frames[name] = read_numeric(tmp_path / name, fields)
+    cfg = Settings()
+    clock = analyze_clock(frames["PCPS.CSV"], cfg)
+    swing = analyze_swings(frames["PCSW.CSV"], clock, cfg)
+    assert clock.summary["offset_ppm"] == pytest.approx(1)
+    assert swing.summary["raw_eligible"] == swing.summary["pps_calibrated_eligible"] == 29
+    assert swing.frame.exit_calibrated_valid.sum() == 30
+    assert all(row["valid_records"] == 0 for row in clock.summary["environment"])
+    assert swing.tables["swing_environment_hourly"].empty
+
+    # Existing shorter recordings remain valid inputs without conversion.
+    legacy_pps = frames["PCPS.CSV"].drop(columns=nano.RECEIPT_FIELDS + nano.ENV_FIELDS)
+    legacy_swings = frames["PCSW.CSV"].drop(columns=nano.RECEIPT_FIELDS + nano.ENV_FIELDS)
+    old_clock = analyze_clock(legacy_pps, cfg)
+    old_swing = analyze_swings(legacy_swings, old_clock, cfg)
+    pd.testing.assert_series_equal(clock.frame.offset_cycles, old_clock.frame.offset_cycles)
+    pd.testing.assert_series_equal(swing.frame.full_pps_s, old_swing.frame.full_pps_s)
 
 
 def test_partial_reads_crlf_and_invalid_bytes_are_preserved(tmp_path):
@@ -63,7 +127,7 @@ def test_partial_reads_crlf_and_invalid_bytes_are_preserved(tmp_path):
         assert capture.counts["CSW"] == capture.counts["CPS"] == 1
         assert capture.malformed == 1
     assert (tmp_path / "wire_raw.log").read_bytes() == wire
-    assert rows(tmp_path / "PCSW.CSV")[0]["edge4_tcb0"] == "205"
+    assert rows(tmp_path / "PCSW.CSV")[0]["edge4_tick"] == "205"
 
 
 def test_data_waits_for_cfg_and_both_schemas_and_allows_replay(tmp_path):
@@ -112,8 +176,8 @@ def test_integer_boundaries_remain_exact_and_are_not_unwrapped(tmp_path):
     with nano.Capture(tmp_path) as capture:
         capture.feed(META + swing + pps)
         assert capture.malformed == 0
-    assert rows(tmp_path / "PCSW.CSV")[0]["edge0_tcb0"] == "4294967295"
-    assert rows(tmp_path / "PCSW.CSV")[0]["edge1_tcb0"] == "0"
+    assert rows(tmp_path / "PCSW.CSV")[0]["edge0_tick"] == "4294967295"
+    assert rows(tmp_path / "PCSW.CSV")[0]["edge1_tick"] == "0"
     assert rows(tmp_path / "PCPS.CSV")[0]["latency16"] == "65535"
 
 
@@ -335,6 +399,12 @@ def serial_module(monkeypatch):
         def __enter__(self):
             return self
 
+        def open(self):
+            self.open_state = (self.port, self.dtr, self.rts)
+
+        def close(self):
+            self.closed = True
+
         def __exit__(self, *_):
             self.closed = True
 
@@ -365,7 +435,8 @@ def test_cli_ctrl_c_flushes_closes_and_reports_capture(serial_module, capsys, tm
     assert nano.main(["--out", str(tmp_path)]) == 0
     serial = serial_module.Serial.instances[0]
     assert serial.closed
-    assert "COM7" in serial.args or serial.kwargs.get("port") == "COM7"
+    assert serial.kwargs["port"] is None
+    assert serial.open_state == ("COM7", False, False)
     assert serial.kwargs["baudrate"] == 115200
     assert serial.kwargs["timeout"] == .2
     assert [data for _, data in serial.writes] == [b"emit meta\n"]
@@ -376,7 +447,7 @@ def test_cli_ctrl_c_flushes_closes_and_reports_capture(serial_module, capsys, tm
 def test_cli_explicit_port_baud_and_passive(serial_module, tmp_path):
     assert nano.main(["--out", str(tmp_path), "--port", "COM19", "--baud", "57600", "--passive"]) == 0
     serial = serial_module.Serial.instances[0]
-    assert "COM19" in serial.args or serial.kwargs.get("port") == "COM19"
+    assert serial.open_state == ("COM19", False, False)
     assert serial.kwargs["baudrate"] == 57600
     assert serial.writes == []
 
@@ -394,3 +465,22 @@ def test_cli_disconnect_closes_serial_and_returns_failure(serial_module, tmp_pat
     assert serial_module.Serial.instances[0].closed
     assert "failed" in capsys.readouterr().err.lower()
     assert (tmp_path / "wire_raw.log").read_bytes() == META + SWING + PPS
+
+
+def test_adafruit_pps_utc_label_uses_the_exact_pending_capture(tmp_path):
+    now = 0.
+    meta = CFG.rstrip() + b",pps_utc=rmc_v1\n" + SW_SCHEMA + PS_SCHEMA
+    with nano.Capture(tmp_path, clock=lambda: now) as capture:
+        capture.feed(meta + PPS)
+        capture.feed(b"STS,PROGRESS_UPDATE,PPS_UTC,1,1,16000001,0\n")
+        assert not rows(tmp_path / "PCPS.CSV")
+        capture.feed(b"STS,PROGRESS_UPDATE,PPS_UTC,1,1,16000000,0\n")
+        capture.feed(b"CPS,2,32000000,2,0,18432,64,32000064,0\n")
+        now = 2.1
+        capture.feed(b"STS,PROGRESS_UPDATE,PPS_UTC,1,2,32000000,1\n")
+        # An unlabelled edge is also retained during graceful close.
+        capture.feed(b"CPS,3,48000000,2,0,27648,64,48000064,0\n")
+    assert [(row["seq"], row["pps_utc"], row["pps_utc_source"])
+            for row in rows(tmp_path / "PCPS.CSV")] == [
+        ("1", "2000-01-01T00:00:00Z", "nmea_rmc"), ("2", "", ""), ("3", "", ""),
+    ]

@@ -16,6 +16,10 @@ def parts(tick_ms=20, tock_ms=25):
     return [(1000-tick_ms)*1000, tick_ms*1000, (1000-tock_ms)*1000, tock_ms*1000]
 
 
+def phase_spread(point, metric, unit):
+    return [point[f'{metric}_p{percentile:02d}_{unit}'] for percentile in (5, 25, 75, 95)]
+
+
 def test_speed_magnitude_harmonic_amplitude_and_mean_of_individual_inverses():
     motion = MotionEstimator()
     motion.observe(0, parts())
@@ -32,7 +36,7 @@ def test_speed_magnitude_harmonic_amplitude_and_mean_of_individual_inverses():
     assert motion.snapshot(False)['latest']['tick_velocity_mm_s'] is None
 
 
-def test_cycle_medians_only_use_complete_cycles_and_compare_like_directions():
+def test_cycle_medians_use_latest_window_and_compare_like_directions():
     motion = MotionEstimator()
     for seq in range(4, 65):
         # Tock is always faster: an alternating baseline must not be identified
@@ -40,18 +44,139 @@ def test_cycle_medians_only_use_complete_cycles_and_compare_like_directions():
         phase = seq % 15
         motion.observe(seq, parts(18 if phase >= 5 else 20, 10))
     state = motion.snapshot(True)
-    assert state['cycle']['complete_cycles'] == 3
+    assert state['cycle']['complete_cycles'] == 4
     assert state['cycle']['candidate_phase'] == 10
-    assert all(point['count'] == 3 for point in state['cycle']['points'])
+    assert {point['count'] for point in state['cycle']['points']} == {4, 5}
     assert state['cycle']['points'][10]['side'] == 'tick'
     assert state['cycle']['points'][11]['side'] == 'tock'
     for seq in range(65, 700):
         motion.observe(seq, parts())
     state = motion.snapshot(True)
-    assert len(motion.samples) == 315 and state['count'] == 300
+    assert len(motion.samples) == 300 and state['count'] == 300
     assert state['cycle']['complete_cycles'] == 20
     assert state['cycle']['candidate_phase'] is None
     assert not state['learning']
+
+
+def test_cycle_velocity_and_amplitude_percentiles_interpolate_individual_measurements():
+    motion = MotionEstimator()
+    measurements = {1: (40, 1100000), 16: (20, 1000000), 31: (10, 900000)}
+    for seq in range(32):
+        tick_ms, half_us = measurements.get(seq, (30, 1000000))
+        motion.observe(seq, [half_us - tick_ms * 1000, tick_ms * 1000,
+                             half_us - 25000, 25000])
+
+    points = motion.snapshot(True)['cycle']['points']
+    tick, tock = points[2:4]
+    assert tick['count'] == 3
+    assert tick['velocity_mm_s'] == pytest.approx(189.5)
+    assert phase_spread(tick, 'velocity', 'mm_s') == pytest.approx(
+        [104.225, 142.125, 284.25, 360.05])
+
+    # The full periods differ, so scaling velocity percentiles by the median
+    # period would give different bounds from the individual amplitudes.
+    amplitude_unit = math.degrees(94.75 / (2 * math.pi * 1242))
+    assert tick['amplitude_deg'] == pytest.approx(4.0 * amplitude_unit)
+    assert phase_spread(tick, 'amplitude', 'deg') == pytest.approx(
+        [value * amplitude_unit for value in (2.38, 3.1, 5.6, 6.88)])
+    assert phase_spread(tock, 'velocity', 'mm_s') == pytest.approx([151.6] * 4)
+
+    for available, stale in ((False, False), (True, True)):
+        for point in motion.snapshot(available, stale)['cycle']['points']:
+            assert point['count'] == point['half_period_count'] == 0
+            assert phase_spread(point, 'velocity', 'mm_s') == [None] * 4
+            assert phase_spread(point, 'amplitude', 'deg') == [None] * 4
+            assert phase_spread(point, 'half_period', 'us') == [None] * 4
+
+
+def test_cycle_starts_at_fifteen_swings_for_any_sequence_origin_and_rolls_at_three_hundred():
+    for start in range(15):
+        motion = MotionEstimator()
+        for seq in range(start, start + 14):
+            motion.observe(seq, parts())
+        assert not motion.snapshot(True)['cycle']['ready']
+        motion.observe(start + 14, parts())
+        cycle = motion.snapshot(True)['cycle']
+        assert cycle['ready'] and cycle['sample_count'] == 15 and cycle['learning']
+        assert all(point['count'] == 1 for point in cycle['points'])
+        assert cycle['timing_counts'] == {'tick': 14, 'tock': 15}
+        assert cycle['points'][(start % 15) * 2]['half_period_count'] == 0
+        for point in cycle['points']:
+            assert point['velocity_mm_s'] is not None and point['amplitude_deg'] is not None
+            assert (point['half_period_us'] is not None) == (point['half_period_count'] == 1)
+            assert phase_spread(point, 'velocity', 'mm_s') == [None] * 4
+            assert phase_spread(point, 'amplitude', 'deg') == [None] * 4
+            assert phase_spread(point, 'half_period', 'us') == [None] * 4
+        for seq in range(start + 15, start + 301):
+            motion.observe(seq, parts())
+        cycle = motion.snapshot(True)['cycle']
+        assert cycle['sample_count'] == 300 and not cycle['learning']
+        assert cycle['timing_counts'] == {'tick': 300, 'tock': 300}
+        assert all(point['count'] == point['half_period_count'] == 20 for point in cycle['points'])
+
+
+def test_midpoint_pattern_uses_pooled_direction_medians_and_linear_percentiles():
+    motion = MotionEstimator()
+    # Fixed blocks but different exit-half baselines and 15-position patterns.
+    for seq in range(31):
+        phase = seq % 15
+        drift = (seq // 15) * 12
+        motion.observe(seq, [980000 + phase * 100 + drift, 20000,
+                             975000 - phase * 30 + drift, 25000])
+    cycle = motion.snapshot(True)['cycle']
+    # tick midpoint adds 2.5 ms; tock subtracts 2.5 ms.
+    assert motion.samples[1][5] == pytest.approx(1002600)
+    assert motion.samples[1][6] == pytest.approx(997470)
+    assert motion.samples[0][5] is None
+    ticks = [row[5] for row in motion.samples if row[5] is not None]
+    tocks = [row[6] for row in motion.samples]
+    from statistics import median
+    assert cycle['direction_medians_us'] == {'tick': median(ticks), 'tock': median(tocks)}
+    phase_one_tick = cycle['points'][2]
+    assert phase_one_tick['half_period_deviation_us'] == pytest.approx(1002606 - median(ticks))
+    assert phase_spread(phase_one_tick, 'half_period', 'us') == pytest.approx(
+        [value - median(ticks) for value in (1002600.6, 1002603, 1002609, 1002611.4)])
+    assert phase_spread(cycle['points'][3], 'half_period', 'us') == pytest.approx(
+        [value - median(tocks) for value in (997470.6, 997473, 997479, 997481.4)])
+    # The first tick has no midpoint, even when optical speeds are available.
+    phase_zero_tick = cycle['points'][0]
+    assert phase_zero_tick['count'] == 3 and phase_zero_tick['half_period_count'] == 2
+    # A new window excludes old ends, including their contribution to baseline.
+    for seq in range(31, 350):
+        motion.observe(seq, parts())
+    cycle = motion.snapshot(True)['cycle']
+    assert cycle['direction_medians_us'] == {'tick': 1002500, 'tock': 997500}
+    assert all(point['half_period_deviation_us'] == 0 for point in cycle['points'])
+    assert all(phase_spread(point, 'half_period', 'us') == [0] * 4 for point in cycle['points'])
+    assert all(point['half_period_us'] is None for point in motion.snapshot(True, True)['cycle']['points'])
+    motion.observe(351, parts())
+    assert motion.samples[0][5] is None
+    assert not motion.snapshot(True)['cycle']['ready']
+
+
+def test_midpoint_pattern_never_invents_old_checkpoint_timing():
+    from collections import deque
+    motion = MotionEstimator()
+    # A legacy row stores only sequence, two speeds and two amplitudes.
+    legacy_rows = deque(maxlen=315)
+    for seq in range(315):
+        motion.observe(seq, parts(40, 50) if seq < 15 else parts())
+        legacy_rows.append(motion.samples[-1][:5])
+    motion.samples = legacy_rows
+    state = motion.snapshot(True)
+    assert state['cycle']['timing_counts'] == {'tick': 0, 'tock': 0}
+    assert all(point['half_period_deviation_us'] is None for point in state['cycle']['points'])
+    for point in state['cycle']['points']:
+        assert point['count'] == 20
+        assert phase_spread(point, 'half_period', 'us') == [None] * 4
+        speed = 189.5 if point['side'] == 'tick' else 151.6
+        assert phase_spread(point, 'velocity', 'mm_s') == pytest.approx([speed] * 4)
+        assert phase_spread(point, 'amplitude', 'deg') == pytest.approx(
+            [math.degrees(speed / (math.pi * 1242))] * 4)
+    assert set(state['latest']) == set(FIELDS)
+    motion.observe(315, parts())
+    assert len(motion.samples) == 300
+    assert motion.snapshot(True)['cycle']['timing_counts'] == {'tick': 1, 'tock': 1}
 
 
 def test_wrap_duplicate_and_gaps_do_not_rotate_or_bridge_cycle():

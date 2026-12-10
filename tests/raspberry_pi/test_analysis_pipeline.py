@@ -99,6 +99,41 @@ def test_restart_preserves_full_causal_state_and_no_history_duplicates(rig):
         worker.close()
 
 
+def test_upgrade_retains_saved_periods_and_recalculates_beats_per_minute(rig):
+    captures(rig, 0, 20)
+    rig.recorder.sync()
+    worker = Analysis(rig.settings)
+    try:
+        catch_up(worker)
+        state = worker.state()
+        state['version'][1] = 'swing_mean_300swings_pps_dual_ewma_v1'
+        window = state['models']['window']
+        window['filling_swings'] = window.pop('filling_periods')
+        display = state['models']['display']
+        display['last_swing_at'] = display.pop('last_period_at')
+        display['previous_swing'] = display.pop('previous_period')
+        # Older results used 30 oscillations/min for a 2 s period.
+        previous = state['result']['display']['window']
+        previous.pop('beats_per_minute')
+        previous['bpm'] = 30
+        count = previous['count']
+        worker.connection.execute('UPDATE analysis_state SET payload=? WHERE id=1', (json.dumps(state),))
+        worker.connection.commit()
+    finally:
+        worker.close()
+
+    restored = Analysis(rig.settings)
+    try:
+        result = restored.result['display']['window']
+        assert result['beats_per_minute'] == pytest.approx(60)
+        assert result['period_us'] == pytest.approx(2_000_000)
+        assert result['count'] == count
+        assert 'bpm' not in result
+        assert restored.step() == 0
+    finally:
+        restored.close()
+
+
 def test_failed_history_transaction_rolls_back_model_outputs_and_cursor(rig, monkeypatch):
     captures(rig, 0, 5)
     rig.recorder.sync()
@@ -317,3 +352,49 @@ def test_analysis_publication_stays_fresh_after_one_storage_lock_retry(tmp_path,
     analysis.run_analysis(settings, tmp_path/'config.json', stop=Stop())
     assert max(visible_ages) < 10
     assert worker.closed
+
+
+def test_logbook_failure_does_not_interrupt_analysis_publication(tmp_path, monkeypatch):
+    from pendulum_pi import analysis
+
+    settings = Settings(data_dir=tmp_path/'data', runtime_dir=tmp_path/'run')
+    clock = [100.]
+    observations, publications = [], []
+
+    class Worker:
+        def __init__(self):
+            self.settings, self.health = settings, {}
+
+        def step(self):
+            return 1
+
+        def publish(self):
+            publications.append(dict(self.health))
+
+        def close(self):
+            pass
+
+    class Stop:
+        def is_set(self):
+            return clock[0] >= 112
+
+        def wait(self, seconds):
+            clock[0] += seconds
+
+    def observe(root, snapshot):
+        observations.append((clock[0], root, snapshot))
+        if len(observations) == 1:
+            raise OSError('logbook storage unavailable')
+
+    monkeypatch.setattr(analysis, 'Analysis', lambda _: Worker())
+    monkeypatch.setattr(analysis, 'load_settings', lambda _: settings)
+    monkeypatch.setattr(analysis.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(analysis, 'saved_status', lambda _: {'fresh': True})
+    monkeypatch.setattr(analysis, 'observe_runtime', observe)
+    analysis.run_analysis(settings, tmp_path/'config.json', stop=Stop())
+    assert publications[0]['logbook_error'] == 'logbook storage unavailable'
+    assert 'logbook_error' not in publications[-1]
+    assert len(publications) > len(observations) >= 2
+    assert all(b[0] - a[0] >= 5 for a, b in zip(observations, observations[1:]))
+    assert all(root == settings.data_dir and snapshot == {'fresh': True}
+               for _, root, snapshot in observations)

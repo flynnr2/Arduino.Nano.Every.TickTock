@@ -41,7 +41,6 @@ def saved_status(settings, *, now=None):
         # Capture may rotate and analysis catch up between the two reads. Retry
         # capture once; persistent mismatches still mask the old measurements.
         capture = dict(read_mapping(settings.runtime_dir / 'status.json', {}) or {})
-    views = read_mapping(settings.runtime_dir / 'views-health.json', {}) or {}
     thingspeak = read_mapping(settings.runtime_dir / 'thingspeak' / 'status.json', {}) or {}
     # Producers can publish during these reads. Sample time afterwards so a
     # fresh publication cannot appear to be in the future; honour fixed cutoffs.
@@ -65,8 +64,6 @@ def saved_status(settings, *, now=None):
         display.update(stale=True)
         if isinstance(display.get('forecast'), dict):
             display['forecast'].update(stale=True, next=None)
-    views_age = elapsed(now, views.get('updated_monotonic'))
-    capture['views'] = dict(views, service_stale=views_age is None or views_age > 10)
     capture['thingspeak'] = thingspeak
     capture.update(display=display, analysis=analysis,
                    history=point.get('history', {}), mean_checkpoint=point.get('mean_checkpoint', {}),

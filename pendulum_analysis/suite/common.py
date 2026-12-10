@@ -4,7 +4,7 @@ from pathlib import Path
 import hashlib
 import gzip
 import json
-from typing import Optional
+from typing import Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -21,6 +21,7 @@ class Settings:
     pps_window_seconds: float = 61.0
     phase_origin: int = 0
     impulse_alignment: bool = False
+    timing_reference: str = "midpoint"
     stale_seconds: int = 3600
     min_hour_samples: int = 1800
     max_blocked_fraction: float = .20
@@ -36,8 +37,22 @@ class Settings:
     autocorrelation: bool = False
     optical_path_mm: float = 3.79
     pivot_to_beam_mm: float = 1242.0
+    motion_distributions: bool = False
+    motion_split_hours: float = 24.0
+    motion_tail_pairs: Optional[Tuple[int, int]] = None
+    motion_pairing_checks: bool = False
+    motion_decay_pairs: Optional[Tuple[int, int]] = None
 
     def __post_init__(self):
+        if self.timing_reference not in ("midpoint", "exit"):
+            raise ValueError("timing_reference must be midpoint or exit")
+        if not np.isfinite(self.motion_split_hours) or self.motion_split_hours <= 0:
+            raise ValueError("motion_split_hours must be finite and positive")
+        for name, maximum, minimum in (("motion_tail_pairs", 14, 3), ("motion_decay_pairs", 13, 1)):
+            value = getattr(self, name)
+            if value is not None and (not isinstance(value, (tuple, list)) or len(value) != 2 or any(isinstance(v, bool) or not isinstance(v, int) for v in value)
+                    or not 0 <= value[0] <= value[1] <= maximum or value[1]-value[0]+1 < minimum):
+                raise ValueError(f"{name} requires inclusive pair bounds 0..{maximum}, at least {minimum} pairs")
         for name in ("optical_path_mm", "pivot_to_beam_mm"):
             if not np.isfinite(getattr(self, name)) or getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be finite and positive")
@@ -84,6 +99,7 @@ def discover(path):
 
 
 def read_numeric(path, required):
+    from ..measurement_csv import capture_columns, normalize_capture_frame
     # Fail on malformed CSV syntax; do not let pandas infer an extra index field.
     import csv
     opener = gzip.open if str(path).lower().endswith('.gz') else open
@@ -91,17 +107,16 @@ def read_numeric(path, required):
         header = next(csv.reader(stream),None)
     if not header:
         raise ValueError(f"Empty CSV: {path}")
-    if len(header) != len(set(header)):
-        raise ValueError(f"Duplicate columns in {path}")
+    header = capture_columns(header)
     if set(required) - set(header):
         raise ValueError(f"{path.name} missing columns: {sorted(set(required)-set(header))}")
-    d = pd.read_csv(path, skip_blank_lines=False)
+    d = normalize_capture_frame(pd.read_csv(path, skip_blank_lines=False))
     if not isinstance(d.index, pd.RangeIndex) or d.empty:
         raise ValueError(f"Empty input or malformed field count: {path}")
     d.insert(0, "source_row", np.arange(2, len(d)+2, dtype=np.int64))
     invalid_fields=[]
     for col in d.columns:
-        if col != "source_row":
+        if col not in ("source_row", "pps_utc", "pps_utc_source"):
             numeric = pd.to_numeric(d[col], errors="coerce")
             if col in required:
                 bad=~uint_valid(numeric,16 if col in ("cap16","latency16") else 32)

@@ -105,6 +105,25 @@ def build_timescale(raw_pcps, config=None):
     f = pd.DataFrame(dict(ticks=ticks, counter_segment=segment, interval_cycles=delta,
                           seq_step=step, cadence_valid=normal, row_valid=valid, locked=locked,
                           calibration_interval_valid=eligible))
+    # UTC association is independent of the clock-frequency fit and lock state.
+    # Only explicitly labelled, adjacent physical PPS captures are anchors.
+    labels = d.get("pps_utc", pd.Series("", index=d.index)).fillna("").astype(str)
+    source = d.get("pps_utc_source", pd.Series("", index=d.index)).fillna("").astype(str)
+    # Match the recorder's 2000--2099 wire range before converting to ns.
+    # Some pandas versions normalise seconds 60/61 and parse remote years at
+    # lower resolution instead of rejecting them; neither is an anchor here.
+    canonical = labels.str.fullmatch(
+        r"20[0-9]{2}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z")
+    utc = pd.to_datetime(labels.where(canonical), format="%Y-%m-%dT%H:%M:%SZ", utc=True, errors="coerce").astype("datetime64[ns, UTC]")
+    labelled = utc.notna().to_numpy() & source.eq("nmea_rmc").to_numpy() & valid
+    f["pps_utc"] = utc.where(labelled)
+    f["pps_utc_source"] = source.where(labelled, "")
+    f["utc_label_valid"] = labelled
+    f["utc_interval_valid"] = (normal & labelled & np.r_[False, labelled[:-1]] &
+        (utc.diff().dt.total_seconds().to_numpy() == 1) &
+        source.eq(source.shift()).to_numpy() &
+        (np.r_[np.nan, np.diff(drop)] == 0) &
+        (segment == np.r_[-1, segment[:-1]]))
     f["frequency_hz"] = np.nan
     f["phase_residual_cycles"] = np.nan
     runs = []
@@ -133,11 +152,41 @@ class PpsTimescale:
         self.metadata = {**asdict(config), "estimator": "canonical_metrology",
                          "method": "centered local quadratic PPS phase regression",
                          "boundary_policy": "truncate windows; require min_points; no gap bridging",
-                         "alignment": "unique counter epoch and maximum complete-swing hardware-range overlap; multi-epoch overlaps and tied wrap translations rejected",
-                         "calibration_runs": len(runs)}
+                         "alignment": "unique counter epoch and maximum complete-period hardware-range overlap; multi-epoch overlaps and tied wrap translations rejected",
+                         "calibration_runs": len(runs),
+                         "utc_method": "linear interpolation between consecutive UTC-labelled PPS captures; no extrapolation or gap bridging",
+                         "utc_labelled_captures": int(observations.utc_label_valid.sum()),
+                         "utc_valid_intervals": int(observations.utc_interval_valid.sum())}
+
+    def _edge_utc(self, ticks, segment):
+        """Map already aligned ticks; missing/invalid labels stay unavailable."""
+        anchors = self.observations.loc[self.observations.counter_segment.eq(segment)]
+        result = np.full(ticks.shape, np.iinfo(np.int64).min, dtype=np.int64)
+        if len(anchors) < 2:
+            return result
+        knots = anchors.ticks.to_numpy(float)
+        # Each interval is marked on its final PPS capture, including missing
+        # label, source, cadence and drop checks. Never interpolate over a hole.
+        ix = np.clip(np.searchsorted(knots, ticks, side="right") - 1, 0, len(knots)-2)
+        interval_ok = anchors.utc_interval_valid.to_numpy(bool)
+        # An exact anchor may use its preceding good interval when the next
+        # interval is unsupported (e.g. the first missing receiver sentence).
+        preceding = np.maximum(ix-1, 0)
+        use_previous = ((ticks == knots[ix]) & ~interval_ok[ix+1] & (ix > 0) & interval_ok[ix])
+        ix = np.where(use_previous, preceding, ix)
+        good = interval_ok[ix+1] & (ticks >= knots[ix]) & (ticks <= knots[ix+1])
+        utc_ns = anchors.pps_utc.array.asi8
+        fraction = (ticks[good]-knots[ix[good]])/(knots[ix[good]+1]-knots[ix[good]])
+        # Add the small offset in integer nanoseconds; avoid adding a fractional
+        # second to a day-sized Unix timestamp in floating point.
+        result[good] = utc_ns[ix[good]] + np.rint(fraction*1_000_000_000).astype(np.int64)
+        return result
 
     def calibrate_ticks(self, raw_edges, seq=None, period_hint_s=2.):
-        """Return calibrated edge seconds relative to each swing's first edge."""
+        """Return relative calibrated seconds and independently anchored edge UTC.
+
+        Missing UTC labels never change frequency or period calibration.
+        """
         edges = np.asarray(raw_edges, float)
         if edges.ndim != 2 or edges.shape[1] < 2:
             raise ValueError("raw_edges must have shape (records, at least two edges)")
@@ -152,6 +201,11 @@ class PpsTimescale:
         out["frequency_hz"] = np.nan
         out["counter_segment"] = -1
         out["alignment_reason"] = "no_overlap"
+        for j in range(k):
+            out[f"edge{j}_utc"] = pd.Series(pd.NaT, index=out.index, dtype="datetime64[ns, UTC]")
+        out["utc_valid"] = False
+        out["utc_basis"] = ""
+        out["utc_reason"] = "no_overlap"
         # Alignment uses counter segments, including invalid calibration gaps.
         domains = [(int(seg), g.ticks.min(), g.ticks.max()) for seg, g in self.observations.groupby("counter_segment") if g.ticks.notna().any()]
         for loc in np.unique(local):
@@ -182,16 +236,25 @@ class PpsTimescale:
             best = max(c[0] for c in candidates)
             winners = [c for c in candidates if c[0] == best]
             # Different reset epochs can reuse the same hardware counter range.
-            # A few more covered swings in one epoch is not evidence of shared
+            # A few more covered periods in one epoch is not evidence of shared
             # identity: it can select an old locked clock for a new unlocked boot.
             # Resolve epochs by separate session inputs, never by overlap length.
             if len({candidate[1] for candidate in candidates}) != 1 or len(winners) != 1:
                 out.loc[ids, "alignment_reason"] = "ambiguous_hardware_overlap"
+                out.loc[ids, "utc_reason"] = "ambiguous_hardware_overlap"
                 continue
             _, seg, shift = winners[0]
             x = unwrapped[ids]+shift*U32
             out.loc[ids, "counter_segment"] = seg
             out.loc[ids, "alignment_reason"] = "outside_calibration_support"
+            utc_ns = self._edge_utc(x, seg)
+            utc_valid = utc_ns != np.iinfo(np.int64).min
+            for j in range(k):
+                out.loc[ids, f"edge{j}_utc"] = pd.to_datetime(utc_ns[:, j], utc=True)
+            out.loc[ids, "utc_valid"] = utc_valid.all(axis=1)
+            out.loc[ids, "utc_basis"] = np.where(utc_valid.any(axis=1), "pps_utc:nmea_rmc", "")
+            has_labels = self.observations.loc[self.observations.counter_segment.eq(seg), "utc_label_valid"].any()
+            out.loc[ids, "utc_reason"] = np.where(utc_valid.all(axis=1), "anchored", "no_valid_utc_bracket" if has_labels else "no_utc_labels")
             for run_seg, knots, rate, time in self.runs:
                 if run_seg != seg:
                     continue
@@ -203,7 +266,7 @@ class PpsTimescale:
                 dx = query-knots[ix]
                 slope = (rate[ix+1]-rate[ix])/(knots[ix+1]-knots[ix])
                 partial = rate[ix]*dx+.5*slope*dx*dx
-                # Integrate relative to each swing's first knot, avoiding
+                # Integrate relative to each period record's first knot, avoiding
                 # subtraction of day-sized elapsed seconds for short periods.
                 base = ix[:, :1]
                 integral = np.zeros_like(query)
@@ -217,6 +280,7 @@ class PpsTimescale:
                 out.loc[take, "frequency_hz"] = (query[:, -1]-query[:, 0])/(times[:, -1]-times[:, 0])
                 out.loc[take, "alignment_reason"] = "calibrated"
         out.loc[~valid, "alignment_reason"] = "invalid_swing_timestamp"
+        out.loc[~valid, "utc_reason"] = "invalid_swing_timestamp"
         out["period_s"] = out[f"edge{k-1}_s"]-out.edge0_s
         return out
 

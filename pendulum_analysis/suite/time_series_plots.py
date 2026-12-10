@@ -54,16 +54,16 @@ def plot_time_series(swing, cfg, directory):
     colourbar = fig.colorbar(points, ax=axes[0], orientation="horizontal", location="top",
                             ticks=range(15), fraction=.08, pad=.12)
     colourbar.set_label("Sequence phase: (extended sequence − origin) mod 15")
-    axes[0].set(title="Individual full swings · PPS calibrated", ylabel="Period − nominal (µs)")
+    axes[0].set(title="Individual periods · PPS calibrated", ylabel="Period − nominal (µs)")
     _record_offscale(offscale, axes[0], samples, samples.time_s/divisor, errors,
-                     "swing_time_series.png", "individual swings", samples.phase15)
+                     "swing_time_series.png", "individual periods", samples.phase15)
     _cycle_lines(axes[1], blocks, divisor)
     complete = blocks.loc[blocks.available]
     _record_offscale(offscale, axes[1], complete, complete.time_s/divisor, complete.period_error_us,
-                     "swing_time_series.png", "15-swing averages")
-    axes[1].set(title="Complete 15-swing averages · nonoverlapping", ylabel="Mean period − nominal (µs)")
+                     "swing_time_series.png", "15-period averages")
+    axes[1].set(title="Complete 15-period averages · nonoverlapping", ylabel="Mean period − nominal (µs)")
     if not blocks.available.any():
-        axes[1].text(.5, .5, "No complete eligible 15-swing groups", ha="center", transform=axes[1].transAxes)
+        axes[1].text(.5, .5, "No complete eligible 15-period groups", ha="center", transform=axes[1].transAxes)
     for ax, name in zip(axes[2:], channels):
         if name not in context or not context[name].notna().any():
             ax.text(.5,.5,"No screened-valid measurements",ha="center",transform=ax.transAxes)
@@ -91,7 +91,7 @@ def plot_time_series(swing, cfg, directory):
     name = "swing_time_series.png"
     finish(fig, directory / name)
     plots.append((name, "Pendulum behaviour over time",
-                  f"All {len(samples):,} eligible individual PPS-calibrated swings are plotted without sampling, coloured by their sequence-derived phase (gaps do not shift later colours). Each average contains phases 0..14 exactly once; incomplete or excluded groups remain gaps. Timing panels have independent vertical scales. Where the central 99% range plus 10% padding is exceeded, black Xs mark each off-scale point at its actual time and the upper/lower edge; the legend counts them. Individual-swing bounds use the union of per-phase ranges to preserve the impulse bands. This changes display only: statistics and exports retain every eligible point. Off-scale values and identities are in swing_plot_offscale_points.csv. Red spans mark calibration/measurement exclusions lasting at least 30 seconds. Environmental panels show screened hourly PCSW readings without fitted corrections."))
+                  f"All {len(samples):,} eligible individual PPS-calibrated periods are plotted without sampling, coloured by their sequence-derived phase (gaps do not shift later colours). Each average contains phases 0..14 exactly once; incomplete or excluded groups remain gaps. Timing panels have independent vertical scales. Where the central 99% range plus 10% padding is exceeded, black Xs mark each off-scale point at its actual time and the upper/lower edge; the legend counts them. Individual-swing bounds use the union of per-phase ranges to preserve the impulse bands. This changes display only: statistics and exports retain every eligible point. Off-scale values and identities are in swing_plot_offscale_points.csv. Red spans mark calibration/measurement exclusions lasting at least 30 seconds. Environmental panels show screened hourly PCSW readings without fitted corrections."))
 
     evolution = swing.tables["swing_phase_evolution"]
     phase = swing.tables["swing_phase"]
@@ -102,7 +102,7 @@ def plot_time_series(swing, cfg, directory):
         fig, axes = plt.subplots(2, 1, figsize=(13, 8), layout="constrained")
         axes[0].plot(profile.phase, (profile["mean"] - cfg.swing_period_s) * 1e6, color='#777777', lw=.7)
         axes[0].scatter(profile.phase, (profile["mean"] - cfg.swing_period_s) * 1e6, c=phase_colors(profile.phase), s=25, zorder=3)
-        axes[0].set(ylabel="Mean period − nominal (µs)", title=f"Full-swing phase profile · PPS calibrated · epoch {epoch}")
+        axes[0].set(ylabel="Mean period − nominal (µs)", title=f"Period phase profile · PPS calibrated · epoch {epoch}")
         axes[0].set_xticks(range(15)); axes[0].grid(alpha=.2)
         phase_ticks(axes[0])
         if len(e):
@@ -124,7 +124,7 @@ def plot_time_series(swing, cfg, directory):
         name = f"swing_e{epoch}_phase_evolution.png"
         finish(fig, directory / name)
         plots.append((name, f"Epoch {epoch}: repeating pattern and its evolution",
-                      "The profile uses every eligible calibrated swing. The heatmap uses complete 15-swing groups with equal phase exposure, subtracting the mean across the 15 phases in each time group. Blank cells have no complete cycles; rate changes remain visible in the separate timeline. Time-group width adapts to recording length (one hour, six hours, one day or one week, up to about 96 groups). Sequence phase establishes neither physical direction nor a measured release/reset event."))
+                      "The profile uses every eligible calibrated period. The heatmap uses complete 15-period groups with equal phase exposure, subtracting the mean across the 15 phases in each time group. Blank cells have no complete cycles; rate changes remain visible in the separate timeline. Time-group width adapts to recording length (one hour, six hours, one day or one week, up to about 96 groups). Sequence phase establishes neither physical direction nor a measured release/reset event."))
 
     if cfg.detail_start_hours is not None:
         plots.append(plot_detail(swing, cfg, directory))
@@ -137,12 +137,12 @@ def plot_time_series(swing, cfg, directory):
             ax.legend()
         else:
             ax.text(.5, .5, "Insufficient complete cycles or constant series", ha="center", transform=ax.transAxes)
-        ax.set(xlabel="Observed lag (minutes)", ylabel="Autocorrelation", title="Persistence of 15-swing averages · drift retained")
+        ax.set(xlabel="Observed lag (minutes)", ylabel="Autocorrelation", title="Persistence of 15-period averages · drift retained")
         ax.grid(alpha=.2)
         name = "swing_autocorrelation.png"
         finish(fig, directory / name)
         plots.append((name, "Persistence across impulse cycles",
-                      "Optional biased autocorrelation of 15-swing mean periods after removing each epoch's mean. Numerators pair only within uninterrupted eligible cycle runs; the denominator is the full epoch sum of squared deviations. At least 20 pairs support each lag, up to 120 cycles. Lag seconds are the observed mean separation. Drift remains present and no significance bounds are claimed."))
+                      "Optional biased autocorrelation of 15-period means after removing each epoch's mean. Numerators pair only within uninterrupted eligible cycle runs; the denominator is the full epoch sum of squared deviations. At least 20 pairs support each lag, up to 120 cycles. Lag seconds are the observed mean separation. Drift remains present and no significance bounds are claimed."))
     # Cycle rate and selectable detail are now provided by the variation component.
     swing.tables["swing_plot_offscale_points"] = pd.DataFrame(offscale, columns=[
         "chart", "panel", "epoch", "source_row", "sequence_extended", "phase15", "cycle",
@@ -173,7 +173,7 @@ def plot_swing_frequency(swing, directory, divisor, time_label, offscale):
         _record_offscale(offscale, axes[1], detail, (detail.time_s-start)/3600, detail.frequency_deviation_ppm,
                          name, "central detail frequency")
         axes[0].set(xlabel=f"Observed elapsed {time_label}", ylabel="Frequency deviation (ppm)",
-                    title=f"Pendulum frequency · complete 15-swing averages · epoch {epoch}")
+                    title=f"Pendulum frequency · complete 15-period averages · epoch {epoch}")
         axes[1].set(xlabel="Hours from window start", ylabel="Frequency deviation (ppm)", xlim=(0,max(duration_hours,1e-6)),
                     title=f"{duration_label} central detail · observed hours {start/3600:.3f}–{end/3600:.3f}")
         if not len(valid):
@@ -190,7 +190,7 @@ def plot_swing_frequency(swing, directory, divisor, time_label, offscale):
             ax.grid(alpha=.2); ax.ticklabel_format(axis="y", style="plain", useOffset=False)
         finish(fig, directory / name)
         plots.append((name, f"Epoch {epoch}: pendulum frequency and {duration_label.lower()} variation",
-                      "Frequency = 1 / the complete 15-swing mean period. Fractional frequency offset is relative to the configured nominal period, with the epoch mean offset removed for display. Longer periods give lower frequencies. Both panels retain drift and break at unavailable groups; this is pendulum rate, separate from the capture oscillator. The central 99% range plus 10% padding flags off-scale points with counted black Xs at the chart edge, retaining them in all statistics and CSV exports. The detail is centred in observed time between the first and last complete eligible groups, using four hours or the entire eligible span if shorter. Selection does not search for low scatter or avoid outliers, and gaps remain gaps. This is independent of --detail-start-hours, which controls the optional local component view. Its annotation reports period scatter about the window mean, plus RMS after removing only a fitted straight line; no trend is removed from the plots."))
+                      "Frequency = 1 / the complete 15-period mean. Fractional frequency offset is relative to the configured nominal period, with the epoch mean offset removed for display. Longer periods give lower frequencies. Both panels retain drift and break at unavailable groups; this is pendulum rate, separate from the capture oscillator. The central 99% range plus 10% padding flags off-scale points with counted black Xs at the chart edge, retaining them in all statistics and CSV exports. The detail is centred in observed time between the first and last complete eligible groups, using four hours or the entire eligible span if shorter. Selection does not search for low scatter or avoid outliers, and gaps remain gaps. This is independent of --detail-start-hours, which controls the optional local component view. Its annotation reports period scatter about the window mean, plus RMS after removing only a fitted straight line; no trend is removed from the plots."))
     return plots
 
 
@@ -216,7 +216,7 @@ def plot_detail(swing, cfg, directory):
                 values=(group[name + "_pps_s"] * 1000).where(valid)
                 ax.plot(x, values, color='#777777', linestyle=linestyle, lw=.6, label=label)
                 ax.scatter(x, values, c=phase_colors(group.phase15), marker=marker, s=17, zorder=3)
-    axes[0].set(title=f"Local swing dynamics · PPS calibrated · start {cfg.detail_start_hours:g} h", ylabel="Full period − nominal (µs)")
+    axes[0].set(title=f"Local pendulum dynamics · PPS calibrated · start {cfg.detail_start_hours:g} h", ylabel="Full period − nominal (µs)")
     axes[1].set(ylabel="Open interval (ms)")
     axes[2].set(ylabel="Blocked interval (ms)", xlabel="Seconds from requested window start")
     for ax in axes:
@@ -227,7 +227,7 @@ def plot_detail(swing, cfg, directory):
         if handles:
             unique = dict(zip(labels, handles)); ax.legend(unique.values(), unique.keys())
     if not f.calibrated_valid.any():
-        axes[0].text(.5, .5, "No eligible calibrated swings in this window", ha="center", transform=axes[0].transAxes)
+        axes[0].text(.5, .5, "No eligible calibrated periods in this window", ha="center", transform=axes[0].transAxes)
     name = "swing_detail.png"
     finish(fig, directory / name)
-    return name, "Selected interval: swing dynamics", "Individual complete swings and their four edge intervals share the report's phase colours; circles/solid lines identify tick intervals and triangles/dashed lines identify tock intervals. Gaps remain at exclusions, missing sequences and epoch boundaries. Edge labels preserve acquisition order; travel direction is unassigned. This is an offline calibrated view."
+    return name, "Selected interval: pendulum dynamics", "Individual complete periods and their four edge intervals share the report's phase colours; circles/solid lines identify tick intervals and triangles/dashed lines identify tock intervals. Gaps remain at exclusions, missing sequences and epoch boundaries. Edge labels preserve acquisition order; travel direction is unassigned. This is an offline calibrated view."

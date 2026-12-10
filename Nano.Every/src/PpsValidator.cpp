@@ -1,4 +1,7 @@
 #include "PpsValidator.h"
+#include "PpsDiagnostics.h"
+
+static constexpr uint8_t kHardGlitchLimit = 2U;
 
 static inline uint32_t abs_diff_u32(uint32_t a, uint32_t b) {
   return (a > b) ? (a - b) : (b - a);
@@ -6,23 +9,32 @@ static inline uint32_t abs_diff_u32(uint32_t a, uint32_t b) {
 
 // PPS ground truth is 1 Hz. Startup/recovery logic uses nominalRefTicks()
 // as guidance to avoid poisoning n_ref_ from an anomalous first interval.
+template <uint8_t Periods, uint8_t UpperNumerator>
+static inline bool is_near_nominal(uint32_t n_k) {
+  constexpr uint64_t scaled = uint64_t(PpsValidator::nominalRefTicks()) * Periods;
+  constexpr uint64_t denominator = PpsValidator::ratioDen10();
+  // Round the lower bound up and the upper bound down to keep both inclusive
+  // comparisons equivalent to comparing n_k * denominator in 64 bits.
+  constexpr uint64_t lower = (scaled * PpsValidator::okMinNum10() + denominator - 1) / denominator;
+  constexpr uint64_t upper = scaled * UpperNumerator / denominator;
+  static_assert(lower <= UINT32_MAX && upper <= UINT32_MAX, "Nominal PPS bounds must fit uint32_t");
+  return n_k >= uint32_t(lower) && n_k <= uint32_t(upper);
+}
+
 static inline bool is_near_1x_nominal(uint32_t n_k) {
-  return PpsValidator::isInOkBandTicks(n_k, PpsValidator::nominalRefTicks());
+  return is_near_nominal<1, PpsValidator::okMaxNum10()>(n_k);
 }
 
 static inline bool is_near_2x_nominal(uint32_t n_k) {
-  const uint64_t lhs = (uint64_t)n_k * PpsValidator::ratioDen10();
-  const uint64_t min2 = (uint64_t)PpsValidator::nominalRefTicks() * 2ULL * PpsValidator::okMinNum10();
-  const uint64_t max2 = (uint64_t)PpsValidator::nominalRefTicks() * 2ULL * PpsValidator::seedNear2xMaxNum10();
-  return lhs >= min2 && lhs <= max2;
+  return is_near_nominal<2, PpsValidator::seedNear2xMaxNum10()>(n_k);
 }
 
 static inline bool is_mutually_consistent(uint32_t n_k, uint32_t candidate, uint8_t num100) {
   if (candidate == 0U) return true;
-  const uint64_t diff = (uint64_t)abs_diff_u32(n_k, candidate);
-  const uint64_t lim = ((uint64_t)candidate * num100) /
-                       PpsValidator::seedConsistencyDen100();
-  return diff <= lim;
+  const uint64_t diff = abs_diff_u32(n_k, candidate);
+  // For integer ticks, diff <= floor(limit / denominator) iff
+  // diff * denominator <= limit. Both products fit in uint64_t.
+  return diff * PpsValidator::seedConsistencyDen100() <= uint64_t(candidate) * num100;
 }
 
 void PpsValidator::reset() {
@@ -41,6 +53,8 @@ void PpsValidator::reset() {
   ref_seed_source_ = RefSeedSource::NONE;
   ring_head_ = 0;
   ring_fill_ = 0;
+  hard_glitches_ = 0;
+  latched_failures_ = 0;
 }
 
 PpsValidator::SampleClass PpsValidator::classify(uint32_t n_k, bool extension_signature) const {
@@ -67,7 +81,7 @@ void PpsValidator::observe(SampleClass cls, uint32_t n_k, uint32_t /*now_ms*/) {
   // n_k is full 32-bit PPS interval ticks.
 
   ring_[ring_head_] = cls;
-  ring_head_ = (uint8_t)((ring_head_ + 1U) % W_RATE);
+  if (++ring_head_ == W_RATE) ring_head_ = 0;
   if (ring_fill_ < W_RATE) ring_fill_++;
 
   const bool near1x = is_near_1x_nominal(n_k);
@@ -117,7 +131,10 @@ void PpsValidator::observe(SampleClass cls, uint32_t n_k, uint32_t /*now_ms*/) {
     }
   } else {
     ok_streak_ = 0;
-    if (cls == SampleClass::GAP) pps_valid_ = false;
+    if (cls == SampleClass::GAP) {
+      pps_valid_ = false;
+      latched_failures_ |= PpsFailure::FilteredIntervalGap;
+    }
   }
 
   if (n_ref_valid_ && n_ref_ != 0U && near1x &&
@@ -145,6 +162,7 @@ void PpsValidator::observe(SampleClass cls, uint32_t n_k, uint32_t /*now_ms*/) {
       recovery_seed_candidate_ = 0;
       ok_streak_ = 0;
       pps_valid_ = false;
+      latched_failures_ |= PpsFailure::RecoveryReseed;
     }
   } else {
     recovery_seed_count_ = 0;
@@ -153,8 +171,17 @@ void PpsValidator::observe(SampleClass cls, uint32_t n_k, uint32_t /*now_ms*/) {
 
   if (ok_streak_ >= kValid()) pps_valid_ = true;
 
-  Health h = health();
-  if (h.hg >= 2) pps_valid_ = false;
+  const Health h = health();
+  if (h.hg >= kHardGlitchLimit) pps_valid_ = false;
+  hard_glitches_ = h.hg;
+  if (pps_valid_) latched_failures_ = 0;
+}
+
+uint8_t PpsValidator::diagnosticFailureMask() const {
+  uint8_t failures = latched_failures_;
+  if (hard_glitches_ >= kHardGlitchLimit) failures |= PpsFailure::HardGlitchLimit;
+  if (!pps_valid_ && ok_streak_ < kValid()) failures |= PpsFailure::AwaitingValidStreak;
+  return failures;
 }
 
 PpsValidator::Health PpsValidator::health() const {

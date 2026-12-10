@@ -13,6 +13,9 @@ SCHEMAS = {'CSW': ('canonical_swing_v2', CSW_FIELDS), 'CPS': ('canonical_pps_v1'
 EXPECTED_CFG = {'pv': '3', 'cst': 'CSW', 'css': SCHEMAS['CSW'][0],
                 'cpt': 'CPS', 'cps': SCHEMAS['CPS'][0]}
 UINT32 = (1 << 32) - 1
+PPS_UTC_CAPABILITY = 'rmc_v1'
+PPS_UTC_HEADER = ['STS', 'PROGRESS_UPDATE', 'PPS_UTC']
+PPS_UTC_FIELDS = ['pps_utc', 'pps_utc_source']
 
 
 class ProtocolError(ValueError):
@@ -148,3 +151,16 @@ def sequence_step(previous: int | None, current: int) -> tuple[str, int]:
     if step >= 1 << 31:
         return 'restart', 0
     return ('gap', step - 1) if step > 1 else ('next', 0)
+
+
+def decode_pps_utc(fields: list[str]) -> tuple[int, int, int] | None:
+    if fields[:3] != PPS_UTC_HEADER:
+        return None
+    if len(fields) != 7 or fields[3] != '1' or any(
+        not re.fullmatch(r'[0-9]{1,10}', field) for field in fields[4:]
+    ):
+        raise ProtocolError('invalid PPS_UTC v1 record')
+    seq, tick, second = map(int, fields[4:])
+    if seq > UINT32 or tick > UINT32 or second >= 3155760000:
+        raise ProtocolError('PPS_UTC value outside v1 range')
+    return seq, tick, second

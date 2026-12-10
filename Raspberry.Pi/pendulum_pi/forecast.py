@@ -1,7 +1,7 @@
-"""Optional causal next-full-swing prediction; never an input to clock rate.
+"""Optional causal next-period prediction; never an input to clock rate.
 
 The supplied rate baseline is independent of this diagnostic. A phase EWMA
-learns deviations from the last K-swing mean, with a zero-mean prediction shape.
+learns deviations from the last K-period mean, with a zero-mean prediction shape.
 All adaptation and score windows use captured durations, not receipt cadence.
 """
 
@@ -13,11 +13,11 @@ MASK32 = (1 << 32) - 1
 MODEL = 'causal-cycle-shape-ewma'
 VERSION = 2
 HALF_LIFE_SECONDS = 600.0
-SCORE_WINDOW_SWINGS = 300
+SCORE_WINDOW_PERIODS = 300
 MAX_RESULTS = 120
 
 
-class SwingForecaster:
+class PeriodForecaster:
     def __init__(self, cycle_length=0):
         self.cycle_length = self._cycle_length(cycle_length)
         self.revision = 0
@@ -57,7 +57,7 @@ class SwingForecaster:
 
     def observe(self, seq, period_us, baseline_period_us, elapsed_seconds, *,
                 baseline_learning=False, timebase='PPS', observed_epoch=None):
-        """Score, learn, then freeze seq+1. elapsed_seconds is this swing's duration.
+        """Score, learn, then freeze seq+1. elapsed_seconds is this period's duration.
 
         Callers reset on capture continuity or clock-domain breaks not visible in
         the sequence. A duplicate is ignored, even if its payload differs.
@@ -83,7 +83,7 @@ class SwingForecaster:
         if self.previous_seq is None:
             self.phase = seq % self.cycle_length
         else:
-            # uint32 rollover is a consecutive swing, not a phase restart.
+            # uint32 rollover is a consecutive period record, not a phase restart.
             self.phase = (self.phase + 1) % self.cycle_length
         self.previous_seq = seq
         self.elapsed += elapsed_seconds
@@ -104,7 +104,7 @@ class SwingForecaster:
                                      observed_epoch=observed_epoch))
             self.scores.append((self.elapsed, error * error, baseline_error * baseline_error,
                                 elapsed_seconds))
-            while len(self.scores) > SCORE_WINDOW_SWINGS:
+            while len(self.scores) > SCORE_WINDOW_PERIODS:
                 self.scores.popleft()
         self.periods.append((period_us, elapsed_seconds))
         if self.cycle_length > 1 and len(self.periods) == self.cycle_length:
@@ -141,7 +141,7 @@ class SwingForecaster:
                 'next': dict(self.next) if available and not stale and self.next else None,
                 'last': dict(self.last) if self.last else None,
                 'results': [dict(row) for row in self.results],
-                'recent': {'count': count, 'window_swings': SCORE_WINDOW_SWINGS,
+                'recent': {'count': count, 'window_periods': SCORE_WINDOW_PERIODS,
                            'window_seconds': math.fsum(row[3] for row in self.scores),
                            'rmse_us': math.sqrt(sum(row[1] for row in self.scores) / count)
                            if count else None,

@@ -91,6 +91,17 @@ def test_fallback_phase_not_pooled_and_missing_utc_not_invented(tmp_path):
     assert result['gaps'] == []
 
 
+def test_timeline_keeps_source_row_gaps_even_with_legacy_run_ids(tmp_path):
+    a = report(tmp_path, 'a')
+    path = a/'csv/swing_cycles.csv'
+    cycles = pd.read_csv(path)
+    cycles['series_run'] = 0
+    cycles.to_csv(path, index=False)
+    write_combined_report([a], tmp_path/'combined')
+    timeline = pd.read_csv(tmp_path/'combined/csv/timeline.csv.gz')
+    assert timeline.run.nunique() == 2
+
+
 def test_pps_never_creates_an_interval_between_reports(tmp_path):
     a = report(tmp_path, 'a', package='pps')
     b = report(tmp_path, 'b', package='pps', utc=1793541000)
@@ -99,6 +110,19 @@ def test_pps_never_creates_an_interval_between_reports(tmp_path):
     assert sum(e['excluded'] for e in result['epochs']) == 2
     derived = pd.read_csv(tmp_path / 'combined/csv/combined_intervals.csv.gz')
     assert derived.groupby('analysis_epoch').eligible.sum().tolist() == [59,59]
+
+
+def test_combiner_never_pools_midpoint_and_implicit_legacy_exit(tmp_path):
+    a = report(tmp_path, 'a')
+    b = report(tmp_path, 'b')
+    summary = json.loads((b/'summary.json').read_text())
+    summary['settings']['timing_reference'] = 'midpoint'
+    (b/'summary.json').write_text(json.dumps(summary))
+    with pytest.raises(ValueError, match='timing_reference'):
+        _compatible([_load(a,1), _load(b,2)])
+    summary['settings']['timing_reference'] = 'exit'
+    (b/'summary.json').write_text(json.dumps(summary))
+    assert _compatible([_load(a,1), _load(b,2)])['timing_reference'] == 'exit'
 
 
 @pytest.mark.parametrize('error', ['sequence', 'backwards', 'duplicate', 'settings', 'overlap', 'implementation'])
@@ -181,3 +205,23 @@ def test_environment_fit_removes_between_epoch_steps_and_validates_inside_epochs
     assert result['test_rmse'] < 1e-10
     frame['temperature_C'] = np.repeat([10.,100.],12)
     assert within_epoch_environment(frame,['temperature_C'])['status'] != 'available'
+
+
+def test_versioned_receipts_supply_combined_utc_without_a_sidecar(tmp_path):
+    folder = report(tmp_path, 'embedded', utc=None)
+    path = folder / 'csv/swing_intervals.csv.gz'
+    frame = pd.read_csv(path)
+    frame['receipt_utc'] = 1793540000 + np.arange(len(frame)) * 2
+    frame['receipt_mono_ms'] = np.arange(len(frame)) * 2000
+    frame.to_csv(path, index=False)
+    actual = _load(folder, 1)['frame']
+    pd.testing.assert_series_equal(actual.receipt_utc, frame.receipt_utc, check_dtype=False)
+    assert actual.utc_basis.eq('recorded receipt UTC').all()
+
+    frame.loc[20:, 'receipt_utc'] -= 60
+    frame.to_csv(path, index=False)
+    stepped = _load(folder, 1)['frame']
+    assert stepped.receipt_utc.isna().all()
+    assert stepped.utc_basis.eq('host clock discontinuity; use elapsed ticks').all()
+    assert stepped.calibrated_valid.sum() == actual.calibrated_valid.sum()
+    assert pd.read_csv(path).receipt_utc.eq(frame.receipt_utc).all()

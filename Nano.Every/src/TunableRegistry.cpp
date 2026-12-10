@@ -4,25 +4,25 @@
 #include "PendulumProtocol.h"
 #include "SerialParser.h"
 
-#include <stdlib.h>
-#include <errno.h>
 #include <string.h>
 
 #include "StringCase.h"
 
 namespace {
 
-void printInvalidValue(const char* name, const char* detail);
+void printInvalidValue(const char* name __attribute__((unused)), const char* detail);
 
 bool parseUnsignedLong(const char* value, unsigned long& out) {
-  if (!value || *value == '\0') return false;
+  if (!value || !*value) return false;
+  uint32_t result = 0;
   for (const char* p = value; *p; ++p) {
     if (*p < '0' || *p > '9') return false;
+    const uint8_t digit = (uint8_t)(*p - '0');
+    if (result > 429496729UL || (result == 429496729UL && digit > 5U)) return false;
+    result = result * 10UL + digit;
   }
-  char* end = nullptr;
-  errno = 0;
-  out = strtoul(value, &end, 10);
-  return errno != ERANGE && end && *end == '\0';
+  out = result;
+  return true;
 }
 
 bool parseUnsignedLongInRange(const char* value, unsigned long minValue, unsigned long maxValue, unsigned long& out) {
@@ -60,11 +60,7 @@ bool assignUint16InRange(const char* value,
   return true;
 }
 
-void printInvalidValue(const char* name, const char* detail) {
-  CMD_SERIAL.print(F("ERROR: "));
-  CMD_SERIAL.print(name);
-  CMD_SERIAL.print(F(": "));
-  CMD_SERIAL.println(detail);
+void printInvalidValue(const char* name __attribute__((unused)), const char* detail) {
   sendStatus(StatusCode::InvalidValue, detail);
 }
 
@@ -104,22 +100,6 @@ bool assignUint16InRangeAndMarkChanged(const char* value,
   return true;
 }
 
-bool assignUint32InRangeAndMarkChanged(const char* value,
-                                       const char* paramName,
-                                       unsigned long minValue,
-                                       unsigned long maxValue,
-                                       const char* errorDetail,
-                                       uint32_t& out,
-                                       bool& tuningChanged) {
-  unsigned long parsed = 0;
-  if (!parseUnsignedLongInRange(value, minValue, maxValue, parsed)) {
-    printInvalidValue(paramName, errorDetail);
-    return false;
-  }
-  out = (uint32_t)parsed;
-  tuningChanged = true;
-  return true;
-}
 bool setPpsFastShift(const char* value, bool&) {
   return assignUint8InRange(value,
                             PARAM_PPS_FAST_SHIFT,
@@ -275,88 +255,87 @@ bool setPpsAcquireMinMs(const char* value, bool& tuningChanged) {
 }
 
 bool setPpsMetrologyGraceMs(const char* value, bool& tuningChanged) {
-#if !PPS_TUNING_TELEMETRY
   (void)value;
   (void)tuningChanged;
-  printInvalidValue(PARAM_PPS_METROLOGY_GRACE_MS, "inactive: requires PPS_TUNING_TELEMETRY");
+  printInvalidValue(PARAM_PPS_METROLOGY_GRACE_MS, "inactive: metrology export retired");
   return false;
-#else
-  return assignUint32InRangeAndMarkChanged(value,
-                                           PARAM_PPS_METROLOGY_GRACE_MS,
-                                           1UL,
-                                           86400000UL,
-                                           "range 1..86400000",
-                                           Tunables::ppsMetrologyGraceMs,
-                                           tuningChanged);
-#endif
 }
 
-#define DEFINE_WRITE_TUNABLE(NAME, FIELD) \
-  void NAME(TunableConfig& cfg) { cfg.FIELD = Tunables::FIELD; }
-
-DEFINE_WRITE_TUNABLE(writePpsFastShift, ppsFastShift)
-DEFINE_WRITE_TUNABLE(writePpsSlowShift, ppsSlowShift)
-DEFINE_WRITE_TUNABLE(writePpsBlendLoPpm, ppsBlendLoPpm)
-DEFINE_WRITE_TUNABLE(writePpsBlendHiPpm, ppsBlendHiPpm)
-DEFINE_WRITE_TUNABLE(writePpsLockRppm, ppsLockRppm)
-DEFINE_WRITE_TUNABLE(writePpsLockMadTicks, ppsLockMadTicks)
-DEFINE_WRITE_TUNABLE(writePpsUnlockRppm, ppsUnlockRppm)
-DEFINE_WRITE_TUNABLE(writePpsUnlockMadTicks, ppsUnlockMadTicks)
-DEFINE_WRITE_TUNABLE(writePpsLockCount, ppsLockCount)
-DEFINE_WRITE_TUNABLE(writePpsUnlockCount, ppsUnlockCount)
-DEFINE_WRITE_TUNABLE(writePpsHoldoverMs, ppsHoldoverMs)
-DEFINE_WRITE_TUNABLE(writePpsStaleMs, ppsStaleMs)
-DEFINE_WRITE_TUNABLE(writePpsIsrStaleMs, ppsIsrStaleMs)
-DEFINE_WRITE_TUNABLE(writePpsConfigReemitDelayMs, ppsConfigReemitDelayMs)
-DEFINE_WRITE_TUNABLE(writePpsAcquireMinMs, ppsAcquireMinMs)
-DEFINE_WRITE_TUNABLE(writePpsMetrologyGraceMs, ppsMetrologyGraceMs)
-
-#undef DEFINE_WRITE_TUNABLE
-
-#define DEFINE_APPLY_TUNABLE(NAME, FIELD) \
-  void NAME(const TunableConfig& cfg) { Tunables::FIELD = cfg.FIELD; }
-
-DEFINE_APPLY_TUNABLE(applyPpsFastShift, ppsFastShift)
-DEFINE_APPLY_TUNABLE(applyPpsSlowShift, ppsSlowShift)
-DEFINE_APPLY_TUNABLE(applyPpsBlendLoPpm, ppsBlendLoPpm)
-DEFINE_APPLY_TUNABLE(applyPpsBlendHiPpm, ppsBlendHiPpm)
-DEFINE_APPLY_TUNABLE(applyPpsLockRppm, ppsLockRppm)
-DEFINE_APPLY_TUNABLE(applyPpsLockMadTicks, ppsLockMadTicks)
-DEFINE_APPLY_TUNABLE(applyPpsUnlockRppm, ppsUnlockRppm)
-DEFINE_APPLY_TUNABLE(applyPpsUnlockMadTicks, ppsUnlockMadTicks)
-void applyPpsLockCount(const TunableConfig& cfg) {
-  uint8_t lockCount = cfg.ppsLockCount;
-  if (lockCount < PPS_LOCK_COUNT_MIN) lockCount = PPS_LOCK_COUNT_MIN;
-  if (lockCount > PPS_LOCK_COUNT_MAX) lockCount = PPS_LOCK_COUNT_MAX;
-  Tunables::ppsLockCount = lockCount;
+bool setNewUnsigned(const char* value, const char* name, unsigned long hi, unsigned long& parsed) {
+  if (!parseUnsignedLongInRange(value, 0, hi, parsed)) {
+    printInvalidValue(name, "value out of range"); return false;
+  }
+  return true;
 }
-DEFINE_APPLY_TUNABLE(applyPpsUnlockCount, ppsUnlockCount)
-DEFINE_APPLY_TUNABLE(applyPpsHoldoverMs, ppsHoldoverMs)
-DEFINE_APPLY_TUNABLE(applyPpsStaleMs, ppsStaleMs)
-DEFINE_APPLY_TUNABLE(applyPpsIsrStaleMs, ppsIsrStaleMs)
-DEFINE_APPLY_TUNABLE(applyPpsConfigReemitDelayMs, ppsConfigReemitDelayMs)
-DEFINE_APPLY_TUNABLE(applyPpsAcquireMinMs, ppsAcquireMinMs)
-DEFINE_APPLY_TUNABLE(applyPpsMetrologyGraceMs, ppsMetrologyGraceMs)
-
-#undef DEFINE_APPLY_TUNABLE
-
+bool setNewByte(const char* value, const char* name, unsigned long hi, uint8_t& target) {
+  unsigned long parsed = 0;
+  if (!setNewUnsigned(value, name, hi, parsed)) return false;
+  target = (uint8_t)parsed; return true;
+}
+bool setNewLong(const char* value, const char* name, unsigned long hi, uint32_t& target) {
+  unsigned long parsed = 0;
+  if (!setNewUnsigned(value, name, hi, parsed)) return false;
+  target = (uint32_t)parsed; return true;
+}
+#define DEFINE_NEW_TUNABLE(FIELD, HI, SETTER) \
+  void print_##FIELD(Print& out) { out.print((long)Tunables::FIELD); } \
+  bool set_##FIELD(const char* v, bool&) { return SETTER(v, #FIELD, HI, Tunables::FIELD); }
+DEFINE_NEW_TUNABLE(opticalBlockedHigh, 1UL, setNewByte)
+DEFINE_NEW_TUNABLE(receiverProfile, 5UL, setNewByte)
+DEFINE_NEW_TUNABLE(receiverTimingMode, 2UL, setNewByte)
+DEFINE_NEW_TUNABLE(externalPpsQualified, 1UL, setNewByte)
+DEFINE_NEW_TUNABLE(surveyMinSeconds, 86400UL, setNewLong)
+DEFINE_NEW_TUNABLE(positionAccuracyCm, 1000000UL, setNewLong)
+#undef DEFINE_NEW_TUNABLE
+bool setFixedCoordinate(const char* v, const char* name, int32_t& target) {
+  if (!v || !*v) { printInvalidValue(name, "signed centimetres required"); return false; }
+  const bool negative = *v == '-';
+  const char* digits = v + (negative ? 1 : 0);
+  if (!*digits) { printInvalidValue(name, "signed centimetres required"); return false; }
+  for (const char* p = digits; *p; ++p) {
+    if (*p < '0' || *p > '9') { printInvalidValue(name, "signed centimetres required"); return false; }
+  }
+  unsigned long magnitude = 0;
+  if (!parseUnsignedLong(digits, magnitude) || magnitude > 700000000UL) {
+    printInvalidValue(name, "range -700000000..700000000"); return false;
+  }
+  target = negative ? -(int32_t)magnitude : (int32_t)magnitude;
+  return true;
+}
+#define DEFINE_FIXED_COORDINATE(FIELD) \
+  void print_##FIELD(Print& out) { out.print((long)Tunables::FIELD); } \
+  bool set_##FIELD(const char* v, bool&) { return setFixedCoordinate(v, #FIELD, Tunables::FIELD); }
+DEFINE_FIXED_COORDINATE(fixedXcm)
+DEFINE_FIXED_COORDINATE(fixedYcm)
+DEFINE_FIXED_COORDINATE(fixedZcm)
+#undef DEFINE_FIXED_COORDINATE
 const TunableDescriptor REGISTRY[] = {
-  { PARAM_PPS_FAST_SHIFT, TunableCliType::Unsigned, "range 1..15", nullptr, "EWMA fast shift", printUIntPpsFastShift, setPpsFastShift, writePpsFastShift, applyPpsFastShift },
-  { PARAM_PPS_SLOW_SHIFT, TunableCliType::Unsigned, "range 1..15", nullptr, "EWMA slow shift", printUIntPpsSlowShift, setPpsSlowShift, writePpsSlowShift, applyPpsSlowShift },
-  { PARAM_PPS_BLEND_LO_PPM, TunableCliType::Unsigned, "range 0..20000", nullptr, "slow/fast blend low", printUIntPpsBlendLoPpm, setPpsBlendLoPpm, writePpsBlendLoPpm, applyPpsBlendLoPpm },
-  { PARAM_PPS_BLEND_HI_PPM, TunableCliType::Unsigned, "range 1..20000", nullptr, "slow/fast blend high", printUIntPpsBlendHiPpm, setPpsBlendHiPpm, writePpsBlendHiPpm, applyPpsBlendHiPpm },
-  { PARAM_PPS_LOCK_R_PPM, TunableCliType::Unsigned, "range 0..20000", nullptr, "lock drift threshold", printUIntPpsLockRppm, setPpsLockRppm, writePpsLockRppm, applyPpsLockRppm },
-  { PARAM_PPS_LOCK_MAD_TICKS, TunableCliType::Unsigned, "range 0..20000", nullptr, "lock MAD threshold", printUIntPpsLockMadTicks, setPpsLockMadTicks, writePpsLockMadTicks, applyPpsLockMadTicks },
-  { PARAM_PPS_LOCK_COUNT, TunableCliType::Unsigned, "range 1..60", nullptr, "lock streak", printUIntPpsLockCount, setPpsLockCount, writePpsLockCount, applyPpsLockCount },
-  { PARAM_PPS_UNLOCK_R_PPM, TunableCliType::Unsigned, "range 0..20000", nullptr, "unlock drift threshold", printUIntPpsUnlockRppm, setPpsUnlockRppm, writePpsUnlockRppm, applyPpsUnlockRppm },
-  { PARAM_PPS_UNLOCK_MAD_TICKS, TunableCliType::Unsigned, "range 0..20000", nullptr, "unlock MAD threshold", printUIntPpsUnlockMadTicks, setPpsUnlockMadTicks, writePpsUnlockMadTicks, applyPpsUnlockMadTicks },
-  { PARAM_PPS_UNLOCK_COUNT, TunableCliType::Unsigned, "range 1..60", nullptr, "unlock streak", printUIntPpsUnlockCount, setPpsUnlockCount, writePpsUnlockCount, applyPpsUnlockCount },
-  { PARAM_PPS_HOLDOVER_MS, TunableCliType::Unsigned, "range 1..65535", nullptr, "holdover ms", printUIntPpsHoldoverMs, setPpsHoldoverMs, writePpsHoldoverMs, applyPpsHoldoverMs },
-  { PARAM_PPS_STALE_MS, TunableCliType::Unsigned, "range 1..30000", nullptr, "main-loop stale ms", printUIntPpsStaleMs, setPpsStaleMs, writePpsStaleMs, applyPpsStaleMs },
-  { PARAM_PPS_ISR_STALE_MS, TunableCliType::Unsigned, "range 1..30000", nullptr, "ISR stale ms", printUIntPpsIsrStaleMs, setPpsIsrStaleMs, writePpsIsrStaleMs, applyPpsIsrStaleMs },
-  { PARAM_PPS_CFG_REEMIT_DELAY_MS, TunableCliType::Unsigned, "range 1..65535", nullptr, "cfg reemit delay ms", printUIntPpsConfigReemitDelayMs, setPpsConfigReemitDelayMs, writePpsConfigReemitDelayMs, applyPpsConfigReemitDelayMs },
-  { PARAM_PPS_ACQUIRE_MIN_MS, TunableCliType::Unsigned, "range 1..65535", nullptr, "acquire min ms", printUIntPpsAcquireMinMs, setPpsAcquireMinMs, writePpsAcquireMinMs, applyPpsAcquireMinMs },
-  { PARAM_PPS_METROLOGY_GRACE_MS, TunableCliType::Unsigned, "range 1..86400000", nullptr, "export grace ms (PPS_TUNING_TELEMETRY only)", printUIntPpsMetrologyGraceMs, setPpsMetrologyGraceMs, writePpsMetrologyGraceMs, applyPpsMetrologyGraceMs },
+  { "opticalBlockedHigh", "see firmware settings guide", print_opticalBlockedHigh, set_opticalBlockedHigh, (uint8_t)offsetof(TunableConfig, opticalBlockedHigh), sizeof(Tunables::opticalBlockedHigh), &Tunables::opticalBlockedHigh },
+  { "receiverProfile", "see firmware settings guide", print_receiverProfile, set_receiverProfile, (uint8_t)offsetof(TunableConfig, receiverProfile), sizeof(Tunables::receiverProfile), &Tunables::receiverProfile },
+  { "receiverTimingMode", "see firmware settings guide", print_receiverTimingMode, set_receiverTimingMode, (uint8_t)offsetof(TunableConfig, receiverTimingMode), sizeof(Tunables::receiverTimingMode), &Tunables::receiverTimingMode },
+  { "externalPpsQualified", "see firmware settings guide", print_externalPpsQualified, set_externalPpsQualified, (uint8_t)offsetof(TunableConfig, externalPpsQualified), sizeof(Tunables::externalPpsQualified), &Tunables::externalPpsQualified },
+  { "surveyMinSeconds", "see firmware settings guide", print_surveyMinSeconds, set_surveyMinSeconds, (uint8_t)offsetof(TunableConfig, surveyMinSeconds), sizeof(Tunables::surveyMinSeconds), &Tunables::surveyMinSeconds },
+  { "positionAccuracyCm", "see firmware settings guide", print_positionAccuracyCm, set_positionAccuracyCm, (uint8_t)offsetof(TunableConfig, positionAccuracyCm), sizeof(Tunables::positionAccuracyCm), &Tunables::positionAccuracyCm },
+  { "fixedXcm", "see firmware settings guide", print_fixedXcm, set_fixedXcm, (uint8_t)offsetof(TunableConfig, fixedXcm), sizeof(Tunables::fixedXcm), &Tunables::fixedXcm },
+  { "fixedYcm", "see firmware settings guide", print_fixedYcm, set_fixedYcm, (uint8_t)offsetof(TunableConfig, fixedYcm), sizeof(Tunables::fixedYcm), &Tunables::fixedYcm },
+  { "fixedZcm", "see firmware settings guide", print_fixedZcm, set_fixedZcm, (uint8_t)offsetof(TunableConfig, fixedZcm), sizeof(Tunables::fixedZcm), &Tunables::fixedZcm },
+
+  { PARAM_PPS_FAST_SHIFT, "range 1..15", printUIntPpsFastShift, setPpsFastShift, (uint8_t)offsetof(TunableConfig, ppsFastShift), sizeof(Tunables::ppsFastShift), &Tunables::ppsFastShift },
+  { PARAM_PPS_SLOW_SHIFT, "range 1..15", printUIntPpsSlowShift, setPpsSlowShift, (uint8_t)offsetof(TunableConfig, ppsSlowShift), sizeof(Tunables::ppsSlowShift), &Tunables::ppsSlowShift },
+  { PARAM_PPS_BLEND_LO_PPM, "range 0..20000", printUIntPpsBlendLoPpm, setPpsBlendLoPpm, (uint8_t)offsetof(TunableConfig, ppsBlendLoPpm), sizeof(Tunables::ppsBlendLoPpm), &Tunables::ppsBlendLoPpm },
+  { PARAM_PPS_BLEND_HI_PPM, "range 1..20000", printUIntPpsBlendHiPpm, setPpsBlendHiPpm, (uint8_t)offsetof(TunableConfig, ppsBlendHiPpm), sizeof(Tunables::ppsBlendHiPpm), &Tunables::ppsBlendHiPpm },
+  { PARAM_PPS_LOCK_R_PPM, "range 0..20000", printUIntPpsLockRppm, setPpsLockRppm, (uint8_t)offsetof(TunableConfig, ppsLockRppm), sizeof(Tunables::ppsLockRppm), &Tunables::ppsLockRppm },
+  { PARAM_PPS_LOCK_MAD_TICKS, "range 0..20000", printUIntPpsLockMadTicks, setPpsLockMadTicks, (uint8_t)offsetof(TunableConfig, ppsLockMadTicks), sizeof(Tunables::ppsLockMadTicks), &Tunables::ppsLockMadTicks },
+  { PARAM_PPS_LOCK_COUNT, "range 1..60", printUIntPpsLockCount, setPpsLockCount, (uint8_t)offsetof(TunableConfig, ppsLockCount), sizeof(Tunables::ppsLockCount), &Tunables::ppsLockCount },
+  { PARAM_PPS_UNLOCK_R_PPM, "range 0..20000", printUIntPpsUnlockRppm, setPpsUnlockRppm, (uint8_t)offsetof(TunableConfig, ppsUnlockRppm), sizeof(Tunables::ppsUnlockRppm), &Tunables::ppsUnlockRppm },
+  { PARAM_PPS_UNLOCK_MAD_TICKS, "range 0..20000", printUIntPpsUnlockMadTicks, setPpsUnlockMadTicks, (uint8_t)offsetof(TunableConfig, ppsUnlockMadTicks), sizeof(Tunables::ppsUnlockMadTicks), &Tunables::ppsUnlockMadTicks },
+  { PARAM_PPS_UNLOCK_COUNT, "range 1..60", printUIntPpsUnlockCount, setPpsUnlockCount, (uint8_t)offsetof(TunableConfig, ppsUnlockCount), sizeof(Tunables::ppsUnlockCount), &Tunables::ppsUnlockCount },
+  { PARAM_PPS_HOLDOVER_MS, "range 1..65535", printUIntPpsHoldoverMs, setPpsHoldoverMs, (uint8_t)offsetof(TunableConfig, ppsHoldoverMs), sizeof(Tunables::ppsHoldoverMs), &Tunables::ppsHoldoverMs },
+  { PARAM_PPS_STALE_MS, "range 1..30000", printUIntPpsStaleMs, setPpsStaleMs, (uint8_t)offsetof(TunableConfig, ppsStaleMs), sizeof(Tunables::ppsStaleMs), &Tunables::ppsStaleMs },
+  { PARAM_PPS_ISR_STALE_MS, "range 1..30000", printUIntPpsIsrStaleMs, setPpsIsrStaleMs, (uint8_t)offsetof(TunableConfig, ppsIsrStaleMs), sizeof(Tunables::ppsIsrStaleMs), &Tunables::ppsIsrStaleMs },
+  { PARAM_PPS_CFG_REEMIT_DELAY_MS, "range 1..65535", printUIntPpsConfigReemitDelayMs, setPpsConfigReemitDelayMs, (uint8_t)offsetof(TunableConfig, ppsConfigReemitDelayMs), sizeof(Tunables::ppsConfigReemitDelayMs), &Tunables::ppsConfigReemitDelayMs },
+  { PARAM_PPS_ACQUIRE_MIN_MS, "range 1..65535", printUIntPpsAcquireMinMs, setPpsAcquireMinMs, (uint8_t)offsetof(TunableConfig, ppsAcquireMinMs), sizeof(Tunables::ppsAcquireMinMs), &Tunables::ppsAcquireMinMs },
+  { PARAM_PPS_METROLOGY_GRACE_MS, "range 1..86400000", printUIntPpsMetrologyGraceMs, setPpsMetrologyGraceMs, (uint8_t)offsetof(TunableConfig, ppsMetrologyGraceMs), sizeof(Tunables::ppsMetrologyGraceMs), &Tunables::ppsMetrologyGraceMs },
 };
 
 } // namespace
@@ -379,12 +358,4 @@ const TunableDescriptor* findTunableDescriptor(const char* cliName) {
     if (equalsIgnoreCaseAscii(cliName, it->cliName)) return it;
   }
   return nullptr;
-}
-
-const char* tunableTypeName(TunableCliType type) {
-  switch (type) {
-    case TunableCliType::Unsigned: return "uint";
-    case TunableCliType::Enum:     return "enum";
-    default:                       return "?";
-  }
 }

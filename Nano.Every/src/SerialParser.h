@@ -21,7 +21,7 @@ constexpr size_t   CSV_STS_WRAP_WORST_CASE =
     1;                          // terminating '\0' in line buffer
 static_assert(CSV_LINE_MAX >= sizeof(TAG_SCH) + sizeof(TAG_CSW) +
                   sizeof(CANONICAL_SWING_SCHEMA_ID) + sizeof(CANONICAL_SWING_SCHEMA) + 1U,
-              "CSV_LINE_MAX must fit the full swing SCH declaration");
+              "CSV_LINE_MAX must fit the period-record SCH declaration");
 static_assert(CSV_LINE_MAX >= sizeof(TAG_SCH) + sizeof(TAG_CPS) +
                   sizeof(CANONICAL_PPS_SCHEMA_ID) + sizeof(CANONICAL_PPS_SCHEMA) + 1U,
               "CSV_LINE_MAX must fit the full PPS SCH declaration");
@@ -38,11 +38,12 @@ static_assert(CSV_PAYLOAD_MAX > 0, "CSV_PAYLOAD_MAX must leave room for STS wrap
 #define CMD_SERIAL Serial
 #endif
 
+void serialBufferHighWater(uint8_t& commandChars, uint16_t& formatBytes);
+
 enum class FormatBufferOwner : uint8_t {
   SerialParser = 1,
   StatusTelemetry = 2,
   PendulumCore = 3,
-  MemoryTelemetry = 4,
 };
 
 enum class EmissionReliability : uint8_t {
@@ -54,13 +55,17 @@ char* tryAcquireFormatBuffer(FormatBufferOwner owner);
 void releaseFormatBuffer(FormatBufferOwner owner);
 void sendStatusFromOwnedBuffer(FormatBufferOwner owner, StatusCode code, char* textBuf,
                                EmissionReliability reliability = EmissionReliability::BestEffort);
+// Report full UART acceptance so diagnostic producers can retain and retry a
+// snapshot. This is not a host acknowledgement. Framing modifies the buffer;
+// callers must format it afresh before retrying.
+bool trySendStatusFromOwnedBuffer(FormatBufferOwner owner, StatusCode code, char* textBuf);
 
 void processSerialCommands();
 // queueCSVLine() is foreground-only (main loop/task context) and is not ISR-safe.
 // Reentry is only supported within foreground callers; ISR callers must defer work.
 bool queueCSVLine(const char* buf, int len,
                   EmissionReliability reliability = EmissionReliability::BestEffort);
-bool sendCanonicalSwingSample(const CanonicalSwingSample& s);
+bool sendCanonicalPeriodSample(const CanonicalSwingSample& s);
 bool sendCanonicalPpsSample(const CanonicalPpsSample& s);
 void sendStatus(StatusCode code, const char* text,
                 EmissionReliability reliability = EmissionReliability::BestEffort);

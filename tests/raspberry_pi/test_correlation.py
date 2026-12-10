@@ -15,7 +15,7 @@ def add(connection, second, temperature=20, short=2, long=2, *, window=None, seg
         session='s', learning=False, long_learning=False, gap=None):
     payload = {'quality': {'short_learning': learning, 'long_learning': long_learning,
                            'window_learning': learning, 'timebase': 'PPS'}, 'gap_reason': gap,
-               'settings': {'short_minutes': 5, 'long_minutes': 60, 'target_period_s': 2, 'window_swings': 300, 'estimator_model': 'swing_mean_300swings_pps_dual_ewma_v1'}}
+               'settings': {'short_minutes': 5, 'long_minutes': 60, 'target_period_s': 2, 'window_periods': 300, 'estimator_model': 'period_mean_300periods_pps_dual_ewma_v2'}}
     connection.execute('''INSERT INTO observations
         (time,session,segment,source,payload,temperature_C,short_period_s,long_period_s,window_period_s)
         VALUES (?,?,?,?,?,?,?,?,?)''',

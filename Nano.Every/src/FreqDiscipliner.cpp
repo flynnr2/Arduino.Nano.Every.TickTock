@@ -32,11 +32,6 @@ static uint32_t median_u32(uint32_t *vals, uint8_t n) {
   return vals[n / 2];
 }
 
-static uint32_t ppm_from_error(int32_t err_ticks, uint32_t denom_ticks) {
-  if (denom_ticks == 0U) return 0U;
-  return (uint32_t)((1000000ULL * (uint64_t)abs_i32(err_ticks)) / (uint64_t)denom_ticks);
-}
-
 static uint32_t mad_from_residuals(const int32_t* residuals, uint8_t n) {
   if (n == 0U) return 0U;
 
@@ -62,17 +57,7 @@ void FreqDiscipliner::reset(uint32_t f_cpu_nominal) {
   fast_q16_ = (uint64_t)f_cpu_nominal << 16;
   slow_q16_ = (uint64_t)f_cpu_nominal << 16;
   r_ppm_ = 0;
-  err_fast_ticks_ = 0;
-  err_slow_ticks_ = 0;
-  err_applied_ticks_ = 0;
-  fast_err_ppm_ = 0;
-  slow_err_ppm_ = 0;
-  applied_err_ppm_ = 0;
-  mad_slow_ticks_ = 0;
-  mad_applied_ticks_ = 0;
   mad_legacy_ticks_ = 0;
-  lock_pass_mask_ = 0;
-  unlock_breach_mask_ = 0;
   res_head_ = 0;
   res_fill_ = 0;
   lock_streak_ = 0;
@@ -88,8 +73,6 @@ void FreqDiscipliner::observe(PpsValidator::SampleClass cls, bool pps_valid, uin
   if (state_ == DiscState::HOLDOVER) holdover_age_ms_ = now_ms - holdover_start_ms_;
   else holdover_age_ms_ = 0;
   transition_streak_ = 0;
-  lock_pass_mask_ = 0;
-  unlock_breach_mask_ = 0;
 
   if (pps_valid && state_ == DiscState::FREE_RUN) {
     state_ = DiscState::ACQUIRE;
@@ -121,42 +104,25 @@ void FreqDiscipliner::observe(PpsValidator::SampleClass cls, bool pps_valid, uin
 
     const uint16_t lo = Tunables::ppsBlendLoPpmActive();
     const uint16_t hi = Tunables::ppsBlendHiPpmActive();
-    uint32_t w_q16 = 0;
+    uint16_t w_q16 = 0;
     if (r_ppm_ <= lo) w_q16 = 0;
     else if (r_ppm_ >= hi) w_q16 = 65535;
-    else w_q16 = (uint32_t)(((uint64_t)(r_ppm_ - lo) * 65535ULL) / (uint64_t)(hi - lo));
+    else {
+      // lo < r_ppm_ < hi <= UINT16_MAX, so (r_ppm_ - lo) * 65535 fits in 32 bits.
+      w_q16 = ((r_ppm_ - lo) * 65535U) / (hi - lo);
+    }
 
     f_hat_ = (uint32_t)(((uint64_t)f_slow_ * (65535U - w_q16) + (uint64_t)f_fast_ * w_q16) / 65535U);
 
-    err_fast_ticks_ = (int32_t)n_k - (int32_t)f_fast_;
-    err_slow_ticks_ = (int32_t)n_k - (int32_t)f_slow_;
-    err_applied_ticks_ = (int32_t)n_k - (int32_t)f_hat_;
-    fast_err_ppm_ = ppm_from_error(err_fast_ticks_, f_fast_);
-    slow_err_ppm_ = ppm_from_error(err_slow_ticks_, f_slow_);
-    applied_err_ppm_ = ppm_from_error(err_applied_ticks_, f_hat_);
-
-    slow_residuals_[res_head_] = err_slow_ticks_;
-    applied_residuals_[res_head_] = err_applied_ticks_;
-    // Preserve the richer slow/applied MAD telemetry, but drive the state machine
-    // with the earlier single residual path that worked better for noisy
-    // oscillators and pendulum metrology. In ACQUIRE/FREE_RUN this matches the
-    // blended estimator; in DISCIPLINED/HOLDOVER it matches the exported slow
-    // estimate and holdover anchor.
+    // The state machine uses one residual per sample. ACQUIRE/FREE_RUN use the
+    // blended estimate, and DISCIPLINED/HOLDOVER use the slow estimate.
     const bool use_slow_legacy_residual =
         (state_ == DiscState::DISCIPLINED) || (state_ == DiscState::HOLDOVER);
-    legacy_residuals_[res_head_] = use_slow_legacy_residual ? err_slow_ticks_ : err_applied_ticks_;
-    res_head_ = (uint8_t)((res_head_ + 1U) % W_MAD);
+    const uint32_t legacy_estimate = use_slow_legacy_residual ? f_slow_ : f_hat_;
+    legacy_residuals_[res_head_] = (int32_t)n_k - (int32_t)legacy_estimate;
+    if (++res_head_ == W_MAD) res_head_ = 0;
     if (res_fill_ < W_MAD) res_fill_++;
-    mad_slow_ticks_ = mad_from_residuals(slow_residuals_, res_fill_);
-    mad_applied_ticks_ = mad_from_residuals(applied_residuals_, res_fill_);
     mad_legacy_ticks_ = mad_from_residuals(legacy_residuals_, res_fill_);
-
-    if (r_ppm_ < lockFrequencyErrorThresholdPpm()) lock_pass_mask_ |= kMetricFastSlowAgree;
-    if (slow_err_ppm_ < lockFrequencyErrorThresholdPpm()) lock_pass_mask_ |= kMetricSlowErr;
-    if (mad_slow_ticks_ < lockMadThresholdTicks()) lock_pass_mask_ |= kMetricSlowMad;
-    if (applied_err_ppm_ < lockFrequencyErrorThresholdPpm()) lock_pass_mask_ |= kMetricAppliedErr;
-    if (mad_applied_ticks_ < lockMadThresholdTicks()) lock_pass_mask_ |= kMetricAppliedMad;
-    if (!had_recent_anomaly) lock_pass_mask_ |= kMetricNoAnomaly;
 
     const bool lock_ok = (r_ppm_ < lockFrequencyErrorThresholdPpm()) &&
                          (mad_legacy_ticks_ < lockMadThresholdTicks()) &&
@@ -180,12 +146,6 @@ void FreqDiscipliner::observe(PpsValidator::SampleClass cls, bool pps_valid, uin
       f_hat_ = f_slow_;
       last_good_slow_ = f_slow_;
 
-      if (applied_err_ppm_ > (uint32_t)Tunables::ppsUnlockRppmActive()) unlock_breach_mask_ |= kMetricAppliedErr;
-      if (mad_applied_ticks_ > (uint32_t)Tunables::ppsUnlockMadTicksActive()) unlock_breach_mask_ |= kMetricAppliedMad;
-      if (slow_err_ppm_ > (uint32_t)Tunables::ppsUnlockRppmActive()) unlock_breach_mask_ |= kMetricSlowErr;
-      if (mad_slow_ticks_ > (uint32_t)Tunables::ppsUnlockMadTicksActive()) unlock_breach_mask_ |= kMetricSlowMad;
-      if (r_ppm_ > (uint32_t)Tunables::ppsUnlockRppmActive()) unlock_breach_mask_ |= kMetricFastSlowAgree;
-      if (had_recent_anomaly) unlock_breach_mask_ |= kMetricNoAnomaly;
       const bool unlock_bad = (r_ppm_ > (uint32_t)Tunables::ppsUnlockRppmActive()) ||
                               (mad_legacy_ticks_ > (uint32_t)Tunables::ppsUnlockMadTicksActive()) ||
                               had_recent_anomaly;
@@ -213,7 +173,7 @@ void FreqDiscipliner::observe(PpsValidator::SampleClass cls, bool pps_valid, uin
   }
 
   if (state_ == DiscState::FREE_RUN) {
-    // keep f_hat unchanged; caller sets nominal in DisciplinedTime if needed
+    // Keep the last applied estimate until the next accepted sample.
     lock_streak_ = 0;
     unlock_streak_ = 0;
   }

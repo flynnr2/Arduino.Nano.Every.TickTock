@@ -1,25 +1,26 @@
-"""One causal PPS-calibrated 300-swing mean and optional swing prediction.
+"""One causal PPS-calibrated 300-period mean and optional period prediction.
 
-The PPS dual EWMA is unchanged. All swing components share the same captured
+The PPS dual EWMA is unchanged. All period components share the same captured
 window and calibration. These derived values never modify canonical captures.
 """
 
 import math
 from collections import deque
 
-from .forecast import SwingForecaster
+from .forecast import PeriodForecaster
 from .motion import MotionEstimator
 
 MASK32 = (1 << 32) - 1
 LOCKED = 2
-WINDOW_SWINGS = 300
+WINDOW_PERIODS = 300
 PPS_MEAN_INTERVALS = 600
-MAX_WINDOW_SAMPLES = WINDOW_SWINGS
-MEAN_MODEL = 'swing_mean_300swings_pps_dual_ewma_v1'
+MAX_WINDOW_SAMPLES = WINDOW_PERIODS
+MEAN_MODEL = 'period_mean_300periods_pps_dual_ewma_v2'
+LEGACY_MEAN_MODEL = 'swing_mean_300swings_pps_dual_ewma_v1'
 
 
-class RollingSwingMean:
-    """Equal-weight mean of the latest 300 completed, calibrated full swings."""
+class RollingPeriodMean:
+    """Equal-weight mean of the latest 300 completed, calibrated periods."""
     def __init__(self):
         self.samples = deque()
         self.sample_times = deque()
@@ -27,15 +28,15 @@ class RollingSwingMean:
         self.restored_at = None
         self.elapsed_seconds = 0.0
         self.total_us = [0.0] * 4
-        self.filling_swings = 0
+        self.filling_periods = 0
         self.paused = False
         self.updates = 0
 
     def pause(self):
         # Retain past observations, but require fresh measured coverage before
-        # calling a resumed window full. Uncalibrated swings never count as fresh.
+        # calling a resumed window full. Uncalibrated periods never count as fresh.
         self.paused = True
-        self.filling_swings = 0
+        self.filling_periods = 0
 
     def restore(self, samples, saved_at):
         self.restored = deque(samples)
@@ -43,34 +44,34 @@ class RollingSwingMean:
         self._expire_restored(saved_at)
 
     def _expire_restored(self, now):
-        if self.filling_swings >= WINDOW_SWINGS:
+        if self.filling_periods >= WINDOW_PERIODS:
             self.restored.clear()
-        while self.restored and len(self.restored) + len(self.samples) > WINDOW_SWINGS:
+        while self.restored and len(self.restored) + len(self.samples) > WINDOW_PERIODS:
             self.restored.popleft()
 
     def checkpoint_samples(self, now):
         self._expire_restored(now)
         rows = list(self.restored) + [(at, parts) for (_, parts), at in
                                       zip(self.samples, self.sample_times) if at is not None]
-        return [[now - at, list(parts)] for at, parts in rows if 0 <= now - at][-WINDOW_SWINGS:]
+        return [[now - at, list(parts)] for at, parts in rows if 0 <= now - at][-WINDOW_PERIODS:]
 
     def observe(self, intervals_us, now=None):
         seconds = sum(intervals_us) / 1_000_000.0
         self.elapsed_seconds += seconds
-        self.filling_swings = min(WINDOW_SWINGS, self.filling_swings + 1)
+        self.filling_periods = min(WINDOW_PERIODS, self.filling_periods + 1)
         self.paused = False
         self.samples.append((self.elapsed_seconds, tuple(intervals_us)))
         self.sample_times.append(now)
         self._expire_restored(now)
         for i, value in enumerate(intervals_us):
             self.total_us[i] += value
-        while len(self.samples) > WINDOW_SWINGS:
+        while len(self.samples) > WINDOW_PERIODS:
             _, old = self.samples.popleft()
             self.sample_times.popleft()
             for i, value in enumerate(old):
                 self.total_us[i] -= value
         self.updates += 1
-        if self.updates % WINDOW_SWINGS == 0:
+        if self.updates % WINDOW_PERIODS == 0:
             self.total_us = [math.fsum(parts[i] for _, parts in self.samples) for i in range(4)]
         return True
 
@@ -80,7 +81,7 @@ class RollingSwingMean:
         usable = bool(available and not stale and count and not self.paused)
         totals = [value + sum(parts[i] for _, parts in self.restored)
                   for i, value in enumerate(self.total_us)]
-        fresh_count = min(self.filling_swings, len(self.samples))
+        fresh_count = min(self.filling_periods, len(self.samples))
         if fresh_count == len(self.samples):
             fresh_seconds = sum(self.total_us) / 1e6
         elif fresh_count:
@@ -93,17 +94,17 @@ class RollingSwingMean:
         period = sum(components) if usable else None
         tick_delta = tick - tock if usable else None
         block_delta = tick_block - tock_block if usable else None
-        return {'model': MEAN_MODEL, 'window_swings': WINDOW_SWINGS,
+        return {'model': MEAN_MODEL, 'window_periods': WINDOW_PERIODS,
                 'window_seconds': sum(totals) / 1e6, 'count': count,
                 'elapsed_seconds': self.elapsed_seconds, 'filling_seconds': fresh_seconds,
-                'filling_swings': self.filling_swings,
-                'learning': not usable or self.filling_swings < WINDOW_SWINGS,
+                'filling_periods': self.filling_periods,
+                'learning': not usable or self.filling_periods < WINDOW_PERIODS,
                 'priming': {'active': bool(self.restored), 'restored_samples': len(self.restored),
-                            'fresh_seconds': fresh_seconds, 'fresh_swings': self.filling_swings,
+                            'fresh_seconds': fresh_seconds, 'fresh_periods': self.filling_periods,
                             'checkpoint_age_seconds': now - self.restored_at
                             if self.restored and now is not None else None},
-                'period_us': period, 'bpm': 60_000_000.0 / period if period else None,
-                'tick_us': tick, 'tock_us': tock, 'tick_block_us': tick_block,
+                'period_us': period, 'beats_per_minute': 120_000_000.0 / period if period else None,
+                'tick_open_us': tick, 'tock_open_us': tock, 'tick_block_us': tick_block,
                 'tock_block_us': tock_block, 'tick_delta_us': tick_delta,
                 'block_delta_us': block_delta,
                 'half_delta_us': tick_delta + block_delta if usable else None,
@@ -229,22 +230,22 @@ class PpsClock:
 class DisplayEstimator:
     def __init__(self, pps_holdover_seconds=180, forecast_cycle_length=0):
         self.pps_holdover_seconds = pps_holdover_seconds
-        self.forecaster = SwingForecaster(forecast_cycle_length)
+        self.forecaster = PeriodForecaster(forecast_cycle_length)
         self.reset()
 
     def reset(self):
         """Start a new capture timeline without inheriting its clock scale."""
         self.clock = PpsClock()
-        self.previous_swing = None
+        self.previous_period = None
         self.nominal_hz = 0
         self._reset_estimates('capture timeline reset')
 
     def _reset_estimates(self, reason='capture discontinuity'):
         self.estimate_revision = getattr(self, 'estimate_revision', 0) + 1
-        self.window = RollingSwingMean()
+        self.window = RollingPeriodMean()
         self.motion = MotionEstimator()
         self.forecaster.reset(reason)
-        self.last_swing_at = self.last_capture_at = None
+        self.last_period_at = self.last_capture_at = None
         self.calibration_paused = False
 
     def configure(self, pps_holdover_seconds=None, forecast_cycle_length=None):
@@ -266,9 +267,9 @@ class DisplayEstimator:
         if tag == 'CPS':
             if self.clock.observe(values, nominal_hz, now):
                 self._reset_estimates('PPS sequence restarted')
-                self.previous_swing = None
+                self.previous_period = None
             return
-        previous = self.previous_swing
+        previous = self.previous_period
         if previous and values['seq'] == previous['seq']:
             return
         if previous and (((values['seq'] - previous['seq']) & MASK32) != 1
@@ -276,12 +277,12 @@ class DisplayEstimator:
                          or values['drop_ir'] != previous['drop_ir']
                          or values['drop_swing'] != previous['drop_swing']):
             self._reset_estimates()
-        self.previous_swing = dict(values)
+        self.previous_period = dict(values)
         intervals = [((values[f'edge{i + 1}_tcb0'] - values[f'edge{i}_tcb0']) & MASK32)
                      for i in range(4)]
         ticks = sum(intervals)
         if not all(intervals) or ticks > 0x7FFFFFFF or nominal_hz < 1000:
-            self._reset_estimates('invalid captured swing')
+            self._reset_estimates('invalid captured period')
             return
         if self.last_capture_at is not None and now - self.last_capture_at >= 10:
             self._reset_estimates('capture silence')
@@ -300,7 +301,7 @@ class DisplayEstimator:
         if not self.window.observe(intervals_us, now):
             self._reset_estimates('mean window capacity exceeded')
             return
-        self.last_capture_at = self.last_swing_at = now
+        self.last_capture_at = self.last_period_at = now
         window = self.window.snapshot(True, now=now)
         timebase = 'HOLDOVER' if self.clock.holding(now) else 'PPS'
         self.forecaster.observe(values['seq'], sum(intervals_us), window['period_us'],
@@ -308,14 +309,14 @@ class DisplayEstimator:
                                 baseline_learning=window['learning'], timebase=timebase, observed_epoch=epoch)
 
     def snapshot(self, now):
-        available = self.last_swing_at is not None
+        available = self.last_period_at is not None
         expired = self.clock.expired(now, self.pps_holdover_seconds)
-        stale = available and (now - self.last_swing_at >= 10 or expired or self.calibration_paused)
+        stale = available and (now - self.last_period_at >= 10 or expired or self.calibration_paused)
         holding = available and self.clock.holding(now) and not expired
         timebase = 'WAIT' if not available else 'STALE' if stale else 'HOLDOVER' if holding else 'PPS'
         from .rating import display_rows
         state = {'available': available, 'stale': stale,
-                 'last_swing_monotonic': self.last_swing_at,
+                 'last_period_monotonic': self.last_period_at,
                  'estimate_revision': self.estimate_revision, 'timebase': timebase,
                  'window': self.window.snapshot(available, stale, now),
                  'motion': self.motion.snapshot(available, stale),

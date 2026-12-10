@@ -2,9 +2,10 @@
 import numpy as np
 
 
-def time_series_limits(values, groups=None):
+def time_series_limits(values, groups=None, *, quantiles=(.005, .995), zero=False):
     """Padded central 99% range, taking the union when phases are supplied.
 
+    Optional quantiles support central-98% and zero-to-P98 variation views.
     Small populations retain their full range. Per-phase fences prevent the
     regular impulse band from being mistaken for an isolated extreme.
     """
@@ -19,21 +20,21 @@ def time_series_limits(values, groups=None):
         if len(sample) < 20:
             bounds.append((sample.min(), sample.max()))
         else:
-            bounds.append(tuple(np.quantile(sample, [.005, .995])))
-    low = min(pair[0] for pair in bounds)
+            bounds.append(tuple(np.quantile(sample, quantiles)))
+    low = 0. if zero else min(pair[0] for pair in bounds)
     high = max(pair[1] for pair in bounds)
     pad = max((high-low)*.1, 1e-3)
-    low, high = low-pad, high+pad
+    low, high = (0. if zero else low-pad), high+pad
     # Only change axes when at least one observation will actually be off-scale.
     if not np.any(finite & ((values < low) | (values > high))):
         return None
     return low, high
 
 
-def flag_offscale(ax, times, values, groups=None):
+def flag_offscale(ax, times, values, groups=None, *, quantiles=(.005, .995), zero=False):
     """Mark every off-scale observation at its time and the corresponding edge."""
     times, values = np.asarray(times, float), np.asarray(values, float)
-    bounds = time_series_limits(values, groups)
+    bounds = time_series_limits(values, groups, quantiles=quantiles, zero=zero)
     side = np.zeros(len(values), int)
     if bounds is None:
         return side, None

@@ -14,6 +14,8 @@ import re
 import numpy as np
 import pandas as pd
 
+from ..measurement_csv import CAPTURE_NAMES, nominal_from_manifest, normalize_capture_frame
+
 U32 = 2**32
 U16 = 2**16
 REQUIRED = ("seq", "edge_tcb0", "cap16", "latency16", "now32")
@@ -152,6 +154,7 @@ def describe(values) -> dict[str, Any]:
 
 def analyze_frame(data: pd.DataFrame, config: Optional[PpsConfig] = None) -> PpsResult:
     cfg = config or PpsConfig()
+    data = normalize_capture_frame(data)
     missing = set(REQUIRED) - set(data)
     if missing:
         raise ValueError("PCPS missing required columns: " + ", ".join(sorted(missing)))
@@ -161,7 +164,8 @@ def analyze_frame(data: pd.DataFrame, config: Optional[PpsConfig] = None) -> Pps
     f.insert(0, "source_row", np.arange(2, len(f) + 2))
     warnings = []
     for c in f.columns:
-        f[c] = pd.to_numeric(f[c], errors="coerce")
+        if c not in ("pps_utc", "pps_utc_source"):
+            f[c] = pd.to_numeric(f[c], errors="coerce")
     valid = np.ones(len(f), dtype=bool)
     for c in REQUIRED:
         valid &= _uint_valid(f[c], U16 if c in ("cap16", "latency16") else U32)
@@ -334,30 +338,31 @@ def add_swing_association(result: PpsResult, path: Optional[Path]) -> None:
 
     One 32-bit epoch remains unobservable from counters alone. Alignment assumes
     the file starts differ by < half a counter wrap, and is reported as such.
-    Resets/malformed swings disable this association rather than matching epochs.
+    Resets/malformed period records disable this association rather than matching epochs.
     """
     summary = {"available": False, "reason": "PCSW.CSV not supplied"}
     result.summary["swing_association"] = summary
     result.tables["swing_latency_bins"] = pd.DataFrame(columns=["since_edge4_us_start", "since_edge4_us_end", "records", "large_latency_records", "large_per_million"])
     if path is None:
-        result.warnings.append("PCSW.CSV is absent; swing association is unavailable.")
+        result.warnings.append("PCSW.CSV is absent; period-record association is unavailable.")
         return
     columns = ["seq"] + [f"edge{i}_tcb0" for i in range(5)]
     try:
-        sw = pd.read_csv(path, usecols=columns)
-    except ValueError as exc:
+        sw = normalize_capture_frame(pd.read_csv(
+            path, usecols=lambda name: CAPTURE_NAMES.get(name, name) in columns))[columns]
+    except (KeyError, ValueError) as exc:
         summary["reason"] = f"PCSW schema error: {exc}"
         result.warnings.append(summary["reason"])
         return
     for c in columns:
         sw[c] = pd.to_numeric(sw[c], errors="coerce")
     if sw.empty or not all(_uint_valid(sw[c], U32).all() for c in columns) or result.summary["segments"] != 1:
-        summary["reason"] = "Association requires valid swing timestamps and one PPS timeline segment"
+        summary["reason"] = "Association requires valid period-record timestamps and one PPS timeline segment"
         result.warnings.append(summary["reason"])
         return
     swing_hz = result.config.nominal_hz * result.config.swing_period_s
-    # Swing periods are not PPS seconds. Infer the observed period from adjacent
-    # swings and permit accumulated period variation at a gap, while remaining
+    # A period record spans one pendulum oscillation. Infer the observed period from adjacent
+    # period records and permit accumulated period variation at a gap, while remaining
     # well below the half-wrap ambiguity bound.
     steps = sw.seq.diff().to_numpy()
     deltas = sw.edge4_tcb0.diff().to_numpy() % U32
@@ -368,18 +373,18 @@ def add_swing_association(result: PpsResult, path: Optional[Path]) -> None:
     elapsed, _, _, segment, _ = reconstruct_timeline(sw.seq, sw.edge4_tcb0, swing_hz,
         gap_tolerance_cycles=tolerance, max_consecutive_cycles=U32 / 2)
     if segment.max() != 0:
-        summary["reason"] = "Swing resets or ambiguous chronology prevent automatic epoch alignment"
+        summary["reason"] = "Period-record resets or ambiguous chronology prevent automatic epoch alignment"
         result.warnings.append(summary["reason"])
         return
     start_offset = int(signed_mod(sw.edge4_tcb0.iloc[0] - result.frame.edge_tcb0.iloc[0], U32))
     edges4 = elapsed + start_offset
     if len(edges4) < 2 or np.any(np.diff(edges4) <= 0):
-        summary["reason"] = "Insufficient or nonmonotonic swing completion edges"
+        summary["reason"] = "Insufficient or nonmonotonic period completion edges"
         result.warnings.append(summary["reason"])
         return
     reconstructed_edges = np.column_stack([edges4 + signed_mod(sw[f"edge{i}_tcb0"].to_numpy() - sw.edge4_tcb0.to_numpy(), U32).astype(np.int64) for i in range(5)])
     if np.any(np.diff(reconstructed_edges, axis=1) <= 0) or np.any(np.diff(reconstructed_edges, axis=0) <= 0):
-        summary["reason"] = "Swing edge order is inconsistent within rows or across records"
+        summary["reason"] = "Period-record edge order is inconsistent within rows or across records"
         result.warnings.append(summary["reason"])
         return
     f, cfg = result.frame, result.config
@@ -388,7 +393,7 @@ def add_swing_association(result: PpsResult, path: Optional[Path]) -> None:
     clipped = np.clip(previous, 0, len(edges4) - 1)
     delta = (query - edges4[clipped]).astype(float)
     next_sequence_gap = np.r_[np.diff(sw.seq.to_numpy()) != 1, False]
-    # No matches beyond coverage or through missing swing rows.
+    # No matches beyond coverage or through missing period records.
     delta[(previous < 0) | (query > edges4[-1]) | next_sequence_gap[clipped] |
           (delta > cfg.swing_period_s * cfg.nominal_hz * 1.5)] = np.nan
     f["since_edge4_us"] = delta / cfg.nominal_hz * 1e6
@@ -424,7 +429,8 @@ def analyze_files(input_path: Path, config: Optional[PpsConfig] = None,
     status, metadata = read_status(inputs.get("sts"))
     cfg = config
     if cfg is None:
-        hz = (config_overrides or {}).get("nominal_hz", metadata.get("nhz", metadata.get("f_cpu", "16000000")))
+        published_hz = nominal_from_manifest(inputs["pcps"], metadata.get("nhz", metadata.get("f_cpu", "16000000")))
+        hz = (config_overrides or {}).get("nominal_hz", published_hz)
         cfg = PpsConfig(nominal_hz=float(hz)) if hz != "multiple values" else PpsConfig()
     if config_overrides:
         cfg = replace(cfg, **config_overrides)

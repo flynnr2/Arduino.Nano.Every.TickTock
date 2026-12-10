@@ -13,7 +13,7 @@ Every command except `init` requires `--config PATH`. Missing keys receive the
 `Settings` defaults below; unknown keys fail validation. The sole file-load
 migration exception is retired `short_minutes` and `long_minutes`: they are
 ignored, are absent from serialized settings and are rejected in current API
-patches. No swing EWMA state is retained. JSON booleans must be
+patches. No period EWMA state is retained. JSON booleans must be
 `true` or `false`, integers must be integers rather than floats or booleans, and
 numbers must be finite. Bounds below are inclusive. Numeric strings are not
 coerced. The file must contain one JSON object.
@@ -28,7 +28,10 @@ hardware, verify a serial device, create an archive mount or test permissions.
 
 Run `pendulum-pi check-config --config PATH` to validate and print the resolved
 configuration without the administrator token. `GET /api/config` similarly omits
-the token. Its `editable` array identifies the live fields, and an authenticated
+the token. Its `editable` array identifies the live fields; `nano_parameters`
+lists the firmware tunable names, limits and descriptions. Nano current values
+are read automatically after a validated connection and shown without a token;
+the metadata defaults are not substituted for device readings. An authenticated
 `POST /api/config` accepts only a nonempty patch of those fields. See the
 [HTTP reference](HTTP_API.md#configuration).
 
@@ -103,27 +106,27 @@ file representation. Retention cannot delete the only unarchived copy.
 
 | Field                    | JSON type      | Default | Allowed values / meaning                                          | Apply |
 | ------------------------ | -------------- | ------- | ----------------------------------------------------------------- | ----- |
-| `forecast_cycle_length`  | integer        | 0       | 0–120 swings; optional next-full-swing repeating pattern          | Live  |
+| `forecast_cycle_length`  | integer        | 0       | 0–120 periods; optional next-period repeating pattern             | Live  |
 | `pps_holdover_seconds`   | integer        | 180     | 5–86400 seconds; maximum age for display PPS calibration holdover | Live  |
 | `target_period_s`        | number or null | null    | 0.1–120 seconds; target used for displayed clock-rate comparison  | Live  |
 | `history_retention_days` | integer        | 30      | 1–3650 days; derived display-history retention                    | Live  |
 | `history_max_mb`         | integer        | 256     | 8–4096 MiB; derived history budget                                | Live  |
 
-The swing mean window is fixed at 300 complete swings, with no smoothing setting.
-Each completed swing's four durations are calibrated using the unchanged PPS
+The period mean window is fixed at 300 complete periods, with no smoothing setting.
+Each completed period's four durations are calibrated using the unchanged PPS
 dual EWMA at observation, and averaged in the same window. OLED, HTTP dashboard
 and ThingSpeak all consume the resulting shared period, BPM and gain/loss.
-The current swing estimate requires PPS calibration; there is no nominal fallback.
-Its values are provisional until 300 fresh complete swings are
+The current period estimate requires PPS calibration; there is no nominal fallback.
+Its values are provisional until 300 fresh complete periods are
 available. On calibration expiry, values are masked. Recovery retains previous
-observations during provisional refilling and requires 300 fresh complete swings before
+observations during provisional refilling and requires 300 fresh complete periods before
 becoming ready again.
 
-`forecast_cycle_length=0` disables the individual-swing diagnostic. Set `1` for
-mean-only next-swing prediction on a uniform pendulum, or `15` for this
+`forecast_cycle_length=0` disables the individual-period diagnostic. Set `1` for
+mean-only next-period prediction on a uniform pendulum, or `15` for this
 Synchronome's repeating impulse pattern. Other lengths through 120 allow another
 pendulum's repeating pattern without a clock-type setting. Pattern adaptation
-uses a fixed 600-second half-life. Each forecast is frozen before the next swing
+uses a fixed 600-second half-life. Each forecast is frozen before the next period
 arrives, then scored before learning from that observation. Changing cycle length
 resets only the forecast. It never changes the primary mean or published rate.
 

@@ -9,11 +9,12 @@ import re
 import sqlite3
 import time
 
-from pendulum_analysis.air_density import density_values, MODEL, CO2_PPM, CLEAN_START
+from pendulum_analysis.air_density import density_values, MODEL, CO2_PPM
+from pendulum_analysis.operator_context import valid_reference_epoch
 
 from .correlation import MAX_AVERAGES, linear_fit, slope_uncertainty
 from .history import DATABASE, SCHEMA_VERSION, _number
-from .display import WINDOW_SWINGS
+from .display import WINDOW_PERIODS
 
 VARIABLES = ('temperature_C', 'humidity_pct', 'pressure_hPa')
 DENSITIES = ('density_kg_m3', 'density_legacy_kg_m3')
@@ -64,7 +65,7 @@ def environmental_fit(points, *, bucket_seconds, smoothing_window_seconds=None, 
     """
     size = len(variables)
     if smoothing_window_seconds is None:
-        smoothing_window_seconds = max(p.get('window_seconds', WINDOW_SWINGS * p['period_s']) for p in points) if points else None
+        smoothing_window_seconds = max(p.get('window_seconds', WINDOW_PERIODS * p['period_s']) for p in points) if points else None
     individual = {}
     for name in variables:
         paired = [{**p, 'temperature_C': p[name]} for p in points]
@@ -181,18 +182,20 @@ class _TrailingEnvironment:
 class EnvironmentalQuery:
     """Incremental range calculation with bounded reads and a budget per step.
 
-    The views worker advances this job between heartbeat/phase publications.
-    Long ranges can finish across several steps without holding up that worker
-    or failing solely because their total work exceeds four seconds.
+    A caller can advance long ranges in several steps, with at most four
+    seconds of work per step.
     """
-    def __init__(self, data_dir, start, end, *, session=None):
+    def __init__(self, data_dir, start, end, *, session=None, clean_start=None):
         if (any(_number(value) is None for value in (start, end))
                 or not 0 <= start < end or end-start > 366*86400):
             raise ValueError('Use a finite range up to 366 days with start before end')
         if session is not None and (not isinstance(session, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', session)):
             raise ValueError('Invalid history session')
+        if clean_start is not None and not valid_reference_epoch(clean_start):
+            raise ValueError('Invalid clean-data boundary')
         self.path = Path(data_dir) / DATABASE
         self.start, self.end, self.session = start, end, session
+        self.clean_start = clean_start
         self.width = max(60, math.ceil((end-start)/600/60)*60)
         self.deadline = 0.
         self.processed_records = 0
@@ -220,8 +223,9 @@ class EnvironmentalQuery:
         for key, peer in peers.items():
             window = windows[key]
             # A clean selection must not borrow a trailing window from before
-            # the operator's closed-door/rating boundary.
-            if self.start >= CLEAN_START and now-peer['window_seconds'] < CLEAN_START:
+            # the operator's declared boundary.
+            if (self.clean_start is not None and self.start >= self.clean_start
+                    and now-peer['window_seconds'] < self.clean_start):
                 continue
             means = window.mean(now, peer['window_seconds'])
             if means is None:
@@ -250,10 +254,10 @@ class EnvironmentalQuery:
 
     def _run(self):
         result = dict(start=self.start, end=self.end, estimate='window', bucket_seconds=self.width,
-                      environmental_window_swings=WINDOW_SWINGS, coverage_tolerance_seconds=COVERAGE_TOLERANCE,
+                      environmental_window_periods=WINDOW_PERIODS, coverage_tolerance_seconds=COVERAGE_TOLERANCE,
                       segments=[], tracking_only=True, density_model=MODEL, co2_ppm=CO2_PPM,
-                      clean_start_epoch=CLEAN_START,
-                      spans_clean_boundary=self.start < CLEAN_START < self.end)
+                      clean_start_epoch=self.clean_start,
+                      spans_clean_boundary=self.clean_start is not None and self.start < self.clean_start < self.end)
         if not self.path.exists():
             return result
         connection = sqlite3.connect(f'{self.path.resolve().as_uri()}?mode=ro', uri=True, timeout=.2)
@@ -265,12 +269,12 @@ class EnvironmentalQuery:
                 raise ValueError('Unsupported history schema')
             session_condition = 'AND session = ?' if self.session else ''
             # Read enough preceding sensor history for the longest actual
-            # 300-swing span in this selection, rather than assuming 600 s.
+            # 300-period span in this selection, rather than assuming 600 s.
             # This prepass must yield too: a SQL MAX with JSON predicates scans
             # the entire recording inside one SQLite step and can exhaust the
             # Pi's four-second slice before the main streaming pass even starts.
             # All positive stored window means provide a conservative upper
-            # bound. The main pass still checks the exact 300-swing setting.
+            # bound. The main pass still checks the exact 300-period setting.
             span = None
             window_rows = connection.execute(f"""
                 SELECT window_period_s FROM observations
@@ -280,7 +284,7 @@ class EnvironmentalQuery:
             for row in window_rows:
                 period = _number(row[0])
                 if period is not None:
-                    span = max(span or 0., period*WINDOW_SWINGS)
+                    span = max(span or 0., period*WINDOW_PERIODS)
                 self.window_scan_records += 1
                 if self.window_scan_records % 512 == 0:
                     yield
@@ -292,8 +296,7 @@ class EnvironmentalQuery:
             # full-payload Python decoding and SQL sorts/window intermediates.
             rows = connection.execute(f'''
                 SELECT time,session,segment,source,temperature_C,humidity_pct,pressure_hPa,window_period_s,
-                    json_extract(payload,'$.quality.window_learning','$.settings.window_swings',
-                        '$.quality.timebase','$.settings','$.gap_reason') AS metadata
+                    json_extract(payload,'$.quality.window_learning','$.quality.timebase','$.settings','$.gap_reason') AS metadata
                 FROM observations WHERE time >= ? AND time <= ? {session_condition}
                 ORDER BY time,id
             ''', params)
@@ -306,13 +309,15 @@ class EnvironmentalQuery:
                 key = (row['session'], row['segment'])
                 if key not in windows:
                     windows[key] = _TrailingEnvironment()
-                learning, period_window, timebase, settings, gap = json.loads(row['metadata'])
+                learning, timebase, settings, gap = json.loads(row['metadata'])
+                settings = settings or {}
+                period_window = settings.get('window_periods', settings.get('window_swings'))
                 windows[key].add(row, gap, span+COVERAGE_TOLERANCE)
                 period = _number(row['window_period_s'])
                 if (now >= self.start and period is not None and period > 0 and learning == 0
-                        and period_window == WINDOW_SWINGS):
+                        and period_window == WINDOW_PERIODS):
                     peer = peers.setdefault(key, dict(count=0, period_sum=0., source=row['source'],
-                        timebase=timebase, settings=settings or {}, window_seconds=period*WINDOW_SWINGS))
+                        timebase=timebase, settings=settings or {}, window_seconds=period*WINDOW_PERIODS))
                     peer['count'] += 1
                     peer['period_sum'] += period
                 previous_time = now
@@ -363,9 +368,9 @@ class EnvironmentalQuery:
         return result
 
 
-def query_environmental_relationships(data_dir, start, end, *, session=None):
-    """Synchronous adapter; the production worker advances EnvironmentalQuery."""
-    job = EnvironmentalQuery(data_dir, start, end, session=session)
+def query_environmental_relationships(data_dir, start, end, *, session=None, clean_start=None):
+    """Run a complete offline history query."""
+    job = EnvironmentalQuery(data_dir, start, end, session=session, clean_start=clean_start)
     try:
         while not job.step():
             pass

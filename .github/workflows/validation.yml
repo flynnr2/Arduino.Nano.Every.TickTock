@@ -4,39 +4,101 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 4 * * 1'
   workflow_dispatch:
+    inputs:
+      compatibility:
+        description: Also test Python 3.11 and 3.14
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: validation-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep every exact push range and scheduled full run; supersede only PR runs.
+  group: validation-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Select validation
+    runs-on: ubuntu-24.04
+    outputs:
+      python: ${{ steps.select.outputs.python }}
+      selection: ${{ steps.select.outputs.selection }}
+      suites: ${{ steps.select.outputs.suites }}
+      dashboard: ${{ steps.select.outputs.dashboard }}
+      nano: ${{ steps.select.outputs.nano }}
+      gpsd: ${{ steps.select.outputs.gpsd }}
+      macos: ${{ steps.select.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Select checks for the tested revision
+        id: select
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          set -o pipefail
+          if [ "$EVENT" = pull_request ]; then
+            python3 scripts/validation.py --base "$PR_BASE" --head "$GITHUB_SHA" --comparison merge-candidate --plan --github-output "$GITHUB_OUTPUT" | tee validation-plan.json
+          elif [ "$EVENT" = push ]; then
+            python3 scripts/validation.py --base "$PUSH_BASE" --head "$GITHUB_SHA" --comparison exact --plan --github-output "$GITHUB_OUTPUT" | tee validation-plan.json
+          else
+            python3 scripts/validation.py --full --plan --github-output "$GITHUB_OUTPUT" | tee validation-plan.json
+          fi
+          cat validation-plan.json >> "$GITHUB_STEP_SUMMARY"
+
   python:
     name: Python ${{ matrix.python }} regressions
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.11', '3.14']
+        python: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.compatibility && '["3.11","3.13","3.14"]' || '["3.13"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            Raspberry.Pi/pyproject.toml
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
       - name: Install host dependencies
-        run: python -m pip install -e '.[test]' -e 'Raspberry.Pi[test]' 'Pillow>=10,<13'
+        run: python -m pip install -e '.[test,seismic]' -e 'Raspberry.Pi[test]' 'Pillow>=10,<13'
+      - name: Install gpsd for shared GNSS stream integration
+        if: needs.changes.outputs.gpsd == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y gpsd apparmor
+      - name: Allow read-only simulated GPS device
+        if: needs.changes.outputs.gpsd == 'true'
+        run: |
+          echo '/dev/pts/[0-9]* r,' | sudo tee -a /etc/apparmor.d/local/usr.sbin.gpsd > /dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/usr.sbin.gpsd
       - name: Record resolved environment
         run: |
           python --version > python-version.txt
           python -m pip freeze > requirements-resolved.txt
-      - name: Python and Nano host regressions
-        run: python -m pytest -q -ra --junitxml=pytest-results.xml
-      - name: Deprecated Uno host regressions
-        if: matrix.python == '3.11'
-        run: python tests/uno_r4/run_host_tests.py
+          if command -v gpsd; then gpsd --version > gpsd-version.txt; fi
+      - name: Selected Python and Nano host regressions
+        env:
+          PENDULUM_REQUIRE_GPSD: ${{ needs.changes.outputs.gpsd }}
+          SELECTION: ${{ needs.changes.outputs.selection }}
+        run: python scripts/validation.py --selection-json "$SELECTION" --only python --defer-board-host --junitxml pytest-results.xml
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
@@ -44,33 +106,43 @@ jobs:
           path: |
             python-version.txt
             requirements-resolved.txt
+            gpsd-version.txt
             pytest-results.xml
 
-  dashboard-and-docs:
-    name: Dashboard and documentation
+  dashboard:
+    name: Dashboard regressions
+    needs: changes
+    if: needs.changes.outputs.dashboard == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
-      - name: Dashboard regressions
-        run: |
-          node tests/raspberry_pi/test_charts.cjs
-          node tests/raspberry_pi/test_correlation.cjs
-          node tests/raspberry_pi/test_live.cjs
-          node tests/raspberry_pi/test_phase.cjs
-          node tests/raspberry_pi/test_forecast.cjs
-      - name: Documentation links and Markdown tables
-        run: |
-          python3 scripts/doc_audit.py
-          python3 scripts/markdown_tables.py
+      - name: Selected dashboard regressions
+        env:
+          SELECTION: ${{ needs.changes.outputs.selection }}
+        run: python3 scripts/validation.py --selection-json "$SELECTION" --only dashboard
 
-  nano:
-    name: Nano Every board build
+  docs:
+    name: Documentation links and Markdown tables
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Documentation links and Markdown tables
+        run: python3 scripts/validation.py --full --only docs
+
+  nano:
+    name: Nano Every board builds
+    needs: changes
+    if: needs.changes.outputs.nano == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - run: python3 -m pip install 'pytest>=8,<10'
       - uses: arduino/setup-arduino-cli@7ef629dcdf0f458ab7ae83149d629443deac6eac # v2.0.0
         with:
           version: '1.4.1'
@@ -79,24 +151,78 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install arduino:megaavr@1.8.8
       - name: Compile and retain flash/SRAM report
-        shell: bash
         run: |
-          set -o pipefail
-          arduino-cli version > nano-toolchain.txt
-          arduino-cli core list >> nano-toolchain.txt
-          arduino-cli compile \
-            --fqbn arduino:megaavr:nona4809 \
-            --build-property compiler.cpp.extra_flags="-Os -ffunction-sections -fdata-sections -flto" \
-            --build-property compiler.c.extra_flags="-Os -ffunction-sections -fdata-sections -flto" \
-            --build-property compiler.elf.extra_flags="-Wl,--gc-sections -flto" \
-            --build-path build/nano-every Nano.Every 2>&1 | tee nano-build.txt
-          cat nano-build.txt >> "$GITHUB_STEP_SUMMARY"
-      - name: Capture reconstruction and linked instructions
-        run: python3 tools/capture_reconstruction/check_reconstruction.py --build-dir build/nano-every
+          mkdir -p build/validation
+          arduino-cli version > build/validation/nano-toolchain.txt
+          arduino-cli core list >> build/validation/nano-toolchain.txt
+          python3 scripts/validation.py --full --only nano
+      - name: Summarize available Nano reports
+        if: always()
+        run: |
+          for report in build/validation/*.txt; do
+            if test -f "$report"; then
+              printf '\n### %s\n\n' "$report" >> "$GITHUB_STEP_SUMMARY"
+              cat "$report" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: nano-build-report
+          name: nano-build-reports
           path: |
-            nano-toolchain.txt
-            nano-build.txt
+            build/validation/
+            build/nano-every/*/nano-build-manifest.json
+
+  macos:
+    name: macOS backup schedule contracts
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - run: python3 -m pip install 'pytest>=8,<10'
+      - name: Selected platform contracts
+        env:
+          SELECTION: ${{ needs.changes.outputs.selection }}
+        run: python3 scripts/validation.py --selection-json "$SELECTION" --only macos
+
+  validation:
+    name: Validation result
+    runs-on: ubuntu-24.04
+    needs: [changes, python, dashboard, docs, nano, macos]
+    if: always()
+    steps:
+      - name: Require successful selected checks
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          PYTHON_SELECTED: ${{ needs.changes.outputs.python }}
+          PYTHON_RESULT: ${{ needs.python.result }}
+          DASHBOARD_SELECTED: ${{ needs.changes.outputs.dashboard }}
+          DASHBOARD_RESULT: ${{ needs.dashboard.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
+          MACOS_SELECTED: ${{ needs.changes.outputs.macos }}
+          MACOS_RESULT: ${{ needs.macos.result }}
+          NANO_SELECTED: ${{ needs.changes.outputs.nano }}
+          NANO_RESULT: ${{ needs.nano.result }}
+        run: |
+          test "$CHANGES" = success
+          test "$DOCS_RESULT" = success
+          case "$PYTHON_SELECTED:$PYTHON_RESULT" in
+            true:success|false:skipped) ;;
+            *) exit 1 ;;
+          esac
+          case "$DASHBOARD_SELECTED:$DASHBOARD_RESULT" in
+            true:success|false:skipped) ;;
+            *) exit 1 ;;
+          esac
+          case "$MACOS_SELECTED:$MACOS_RESULT" in
+            true:success|false:skipped) ;;
+            *) exit 1 ;;
+          esac
+          case "$NANO_SELECTED:$NANO_RESULT" in
+            true:success|false:skipped) ;;
+            *) exit 1 ;;
+          esac

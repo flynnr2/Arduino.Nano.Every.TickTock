@@ -4,13 +4,16 @@
 // Performs capture + PPS disciplining + output packaging on-board; deeper analytics can be offloaded downstream
 // --------------------------------------------------------------
 
-// Short-term roadmap items are tracked in Docs/TODO.md.
+// Firmware updates and board acceptance are tracked in Docs/Firmware_Updates.md.
 
 #include "src/ClockSource.h"
 #include "src/PendulumCore.h"
 #include "src/PlatformTime.h"
+#include "src/StackCanary.h"
+#include "src/BufferDiagnostics.h"
 
 void setup() {
+  StackCanary::paintBeforeSetup();
   configureMainClockIfConfigured();
   disableArduinoTimebaseTCB3IfConfigured();
   pendulumSetup();
@@ -21,4 +24,6 @@ void setup() {
 
 void loop() {
   pendulumLoop();
+  bufferDiagnosticsReportAfterLoop();
+  StackCanary::reportAfterLoop();
 }

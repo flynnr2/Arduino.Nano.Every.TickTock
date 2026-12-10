@@ -18,10 +18,11 @@ hardware = [
   "adafruit-circuitpython-ssd1306>=2.12.24,<3",
   "Pillow>=10,<13",
 ]
-test = ["pytest>=8,<10"]
+test = ["pytest>=8,<10", "setuptools>=70.1"]
 
 [project.scripts]
 pendulum-pi = "pendulum_pi.__main__:main"
+pendulum-response = "pendulum_pi.prepared_response:offline_main"
 
 [tool.setuptools.packages.find]
 where = ["."]

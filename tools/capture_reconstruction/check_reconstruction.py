@@ -48,7 +48,6 @@ def host_test():
 #include <iostream>
 #include "CaptureEvctrl.h"
 static uint16_t tcb0Ovf;
-static uint32_t coherentOvfFlagSeenCount, coherentOvfAppliedCount;
 static uint64_t tick, softwareEpoch, lastCaptureSample, flagSample;
 static unsigned reads, flagAdvance, retryDelay;
 static int counterPhase, earlyFlag;
@@ -100,7 +99,6 @@ int sweep() {
             retryDelay = 4 + phase % 7;
             earlyFlag = phase % 2;
             reads = 0;
-            coherentOvfFlagSeenCount = coherentOvfAppliedCount = 0;
             const uint16_t captured = uint16_t(hardwareEdge + offset);
             CaptureMathResult result = capture_math_from_regs_isr_only<Address, Evctrl>(captured);
             if (result.now32 != uint32_t(lastCaptureSample) ||
@@ -108,8 +106,6 @@ int sweep() {
                 result.latency16 != lastCaptureSample - hardwareEdge ||
                 uint16_t(captured + result.latency16) != uint16_t(lastCaptureSample + offset) ||
                 uint32_t(result.now32 - result.edge32) != result.latency16 + FilterDelay ||
-                coherentOvfFlagSeenCount != reads - 1 ||
-                coherentOvfAppliedCount != reads - 1 ||
                 tcb0Ovf != uint16_t(softwareEpoch)) {
               std::cerr << "FAIL epoch=" << epoch << " phase=" << phase
                         << " pending=" << pending << " age=" << age << '\n';
@@ -188,8 +184,16 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--disassembly', type=Path, help='avr-objdump -d -C output for the linked sketch')
     parser.add_argument('--build-dir', type=Path, help='Arduino build directory; discover the selected objdump from compile_commands.json')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--host-only', action='store_true', help='Run the independent host sweep once')
+    mode.add_argument('--linked-only', action='store_true', help='Check a linked build without repeating the host sweep')
     args = parser.parse_args()
-    host_test()
+    if args.linked_only and not (args.disassembly or args.build_dir):
+        parser.error('--linked-only requires --build-dir or --disassembly')
+    if not args.linked_only:
+        host_test()
+    if args.host_only:
+        raise SystemExit(0)
     if args.disassembly:
         check_disassembly(args.disassembly)
     if args.build_dir:

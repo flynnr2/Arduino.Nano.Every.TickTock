@@ -29,7 +29,7 @@ def display_rows(display):
     window = display.get('window') or {}
     if not display.get('available') or display.get('stale'):
         state = 'stale' if display.get('available') else 'waiting'
-        return [f'{label}: {state}' for label in ('P', 'B', 'R', 'dO', 'dB', 'MEAN300sw')]
+        return [f'{label}: {state}' for label in ('P', 'B', 'R', 'dO', 'dB', 'MEAN300per')]
 
     def row(label, value, places, unit, signed=False):
         if type(value) not in (int, float) or not math.isfinite(value):
@@ -43,8 +43,8 @@ def display_rows(display):
 
     period = window.get('period_us')
     period_s = period / 1_000_000 if type(period) in (int, float) else None
-    return [row('P', period_s, 9, 's'), row('B', window.get('bpm'), 6, 'BPM'),
+    return [row('P', period_s, 9, 's'), row('B', window.get('beats_per_minute'), 6, 'BPM'),
             row('R', window.get('gain_seconds_per_day'), 6, 's/d', True),
             row('dO', window.get('tick_delta_us'), 2, 'us', True),
             row('dB', window.get('block_delta_us'), 2, 'us', True),
-            'MEAN300sw ' + ('restored' if window.get('priming', {}).get('active') else 'filling' if window.get('learning') else display.get('timebase', 'WAIT'))]
+            'MEAN300per ' + ('restored' if window.get('priming', {}).get('active') else 'filling' if window.get('learning') else display.get('timebase', 'WAIT'))]

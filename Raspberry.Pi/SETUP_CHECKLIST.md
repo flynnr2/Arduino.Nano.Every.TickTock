@@ -159,6 +159,10 @@ below are for after that reboot. Overlay options are documented in the
   auto-discovery. chrony must use GPS/PPS with network NTP fallback and be the
   only active clock-disciplining service. Keep existing network time working
   until chrony is ready. The application installer does not configure these.
+  Run `python3 Raspberry.Pi/deploy/provision-timekeeping.py --check` from the
+  Git checkout for the read-only OS preflight; the separate guarded apply mode
+  is for fresh-host commissioning before capture only, with an explicitly
+  measured NMEA offset. A passing preflight is not hardware acceptance.
 - [X] **Reboot**, reconnect by SSH, then check the OS devices and services:
 
   ```sh
@@ -176,3 +180,15 @@ below are for after that reboot. Overlay options are documented in the
 OS references checked on 2026-09-27. Further detail:
 [Raspberry Pi OS configuration](https://www.raspberrypi.com/documentation/computers/configuration.html).
 Application deployment is covered separately in [INSTALL.md](INSTALL.md).
+
+
+## Prepare the application release
+
+- [ ] Pull the reviewed merged Git revision; never transfer application hotfixes directly.
+- [ ] Run `bash Raspberry.Pi/deploy/install.sh --check`.
+- [ ] Install OS prerequisites explicitly if needed, then use `--prepare-only` to build a fresh environment while capture continues.
+- [ ] Verify an off-device recovery snapshot and refresh its active recording tail. Physical spare-Pi restore remains a separate acceptance check.
+- [ ] Activate the printed release ID only after the fresh recovery receipt is present.
+- [ ] Verify the installed manifest/revision, six application services and I²C helper, fresh Nano and environment recording counters, and the dashboard. Record the capture gap.
+
+See [installation and recovery](INSTALL.md) for commands and rollback limits.

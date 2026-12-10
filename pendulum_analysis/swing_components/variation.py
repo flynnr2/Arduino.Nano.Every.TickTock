@@ -19,13 +19,14 @@ def local_summary(series,label):
 
 CONTROLS='''<h3>Select an interval and its context</h3>
 <p class="meta">Cadences remain separate. Two-minute and four-hour buttons centre on the current selection; no quiet interval is selected automatically. Frequency is another units view of the same timing data.</p>
-<div class="controls"><label>Sampling<select id="sampling"><option value="dense">Every swing</option><option value="cycle">Once per complete cycle</option></select></label>
+<div class="controls"><label>Sampling<select id="sampling"><option value="dense">Every period</option><option value="cycle">Once per complete cycle</option></select></label>
 <label>Units<select id="units"><option value="period">Period (µs)</option><option value="frequency">Frequency offset (ppm)</option></select></label>
-<label>Vertical scale<select id="scale"><option value="visible">Fit visible interval</option><option value="dataset">This whole dataset</option></select></label>
+<label>Scale population<select id="scale"><option value="visible">Visible interval</option><option value="dataset">Whole dataset</option></select></label>
+<label>Y-axis range<select id="extent"><option value="central">98% display</option><option value="full">Full range</option></select></label>
 <label>Start day<input id="start" type="number" min="0" step="0.001" value="0"></label><label>Duration (minutes)<input id="duration" type="number" min="0.01" step="0.1" value="120"></label>
 <button id="apply">Show interval</button><button id="two">2 minutes</button><button id="context">4-hour context</button><button id="all">Whole dataset</button><button id="earlier">Earlier</button><button id="later">Later</button></div>
 <p id="status" class="status" aria-live="polite">Loading embedded plot data…</p><canvas id="rolling-chart" role="img" aria-label="Average period and trailing two-minute range for the selected interval"></canvas><p id="hover">Hover or tap to inspect the support and trailing range.</p>
-<details><summary>Selected interval statistics</summary><div id="selected-stats" class="stats"></div><p class="meta">Selected-window statistics remain in period microseconds. Range and RMS retain drift; only the explicitly labelled detrended RMS removes a fitted straight line. Overlapping averages are correlated.</p></details>
+<details><summary>Selected interval statistics</summary><div id="selected-stats" class="stats"></div><p class="meta">The 98% view changes axes only: mean bounds use P1–P99 and range bounds use 0–P98, with padding. Black Xs retain off-scale times; Full range restores all values. Selected-window statistics remain in period microseconds. Range and RMS retain drift; only the explicitly labelled detrended RMS removes a fitted straight line. Overlapping averages are correlated.</p></details>
 <p class="meta">At whole-run scale, first/minimum/maximum/last values per horizontal pixel are retained separately within valid runs. This changes display only. Every selected value enters statistics. CSV exports retain full precision.</p>'''
 
 
@@ -38,16 +39,22 @@ def render(events,cycle,epoch,directory,cfg,table_renderer):
         error=float(np.max(abs(sparse.mean-cycle['mean'])))
         assert error<1e-7;checks['cycle_mean_max_error_us']=error
     plots_used=[];exports=[]
-    rows=[local_summary(dense,'Every swing'),local_summary(sparse,'Once per complete cycle')]
+    rows=[local_summary(dense,'Every period'),local_summary(sparse,'Once per complete cycle')]
     for name,series in [('dense',dense),('cycle',sparse)]:
         filename=prefix+name+'_averages_and_ranges.csv.gz'
         series.frame().to_csv(directory/filename,index=False);exports.append(filename)
     summary=pd.DataFrame(rows);filename=prefix+'local_variation_summary.csv'
     summary.to_csv(directory/filename,index=False);exports.append(filename)
-    filename=prefix+'average_and_range.png';plots.rolling(dense,directory/filename,label);plots_used.append(filename)
+    filename=prefix+'average_and_range.png'
+    offscale=plots.rolling(dense,directory/filename,label);plots_used.append(filename)
+    full_range=prefix+'average_and_range_full_range.png';plots_used.append(full_range)
+    offscale_name=prefix+'variation_offscale_points.csv'
+    pd.DataFrame(offscale,columns=['panel','end_seq','elapsed_end_s','value','display_low','display_high','side']).to_csv(directory/offscale_name,index=False)
+    exports.append(offscale_name)
     nominal=events['nominal_s']
-    body=f'<p>{label}. The arithmetic mean of 15 consecutive eligible full swings includes each phase once. The default advances by one swing; the alternative emits only complete phase-0…14 results. Each mean is compared with the nominal {nominal:g}-second full period. The lower curve is its trailing two-minute peak-to-peak range.</p>'
-    body+=image(directory/filename,'Average period and local variation','All eligible averaged periods are retained. Axes belong to this dataset. Local variation includes noise, slope and transitions; it is not individual-swing jitter.')
+    body=f'<p>{label}. The arithmetic mean of 15 consecutive eligible periods includes each phase once. The default advances by one period; the alternative emits only complete phase-0…14 results. Each mean is compared with the nominal {nominal:g}-second full period. The lower curve is its trailing two-minute peak-to-peak range.</p>'
+    body+=image(directory/filename,'Average period and local variation','Display uses the central 98% of mean offsets and zero to the 98th percentile of trailing ranges, with 10% padding. Counted black Xs mark values beyond the limits at their original times. Small populations retain their full range. Every observation remains in statistics and exports; local variation retains drift and transitions.')
+    body+='<details><summary>Full-range variation and off-scale observations</summary>'+image(directory/full_range,'Full-range variation','The same observations on unrestricted axes; extreme episodes are retained.')+f'<p><a href="plots/{offscale_name}">Every off-scale value, source sequence and display bound</a></p></details>'
     view=summary[['sampling','averaged_period_points','complete_range_points','median_range_us','median_local_sd_us','p95_range_us','maximum_range_us']].copy()
     view.columns=['Sampling','Averaged periods','Complete ranges','Median range (µs)','Median local SD (µs)','95th percentile range (µs)','Maximum range (µs)']
     h,md=table_renderer(view,limit=2)
@@ -98,5 +105,5 @@ def render(events,cycle,epoch,directory,cfg,table_renderer):
     body+='</ul></details>'
     data=dict(series=payload,origin=None,label=label,nominal=nominal)
     body+='<script id="plot-data" type="application/json">'+safe_json(data)+'</script>'
-    return dict(title='Swing variation and stability',html=fragment(f'variation-e{epoch}',body,'variation.js',CONTROL_STYLE),
+    return dict(title='Period variation and stability',html=fragment(f'variation-e{epoch}',body,'variation.js',CONTROL_STYLE),
                 markdown=md+'\n\nAllan/Hadamard stability uses complete nonoverlapping cycles; optional PCA and spectra are fitted to this dataset.\n',plots=plots_used,checks=checks)

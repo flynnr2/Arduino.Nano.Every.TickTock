@@ -9,7 +9,7 @@ import sqlite3
 import time
 
 from .history import DATABASE, SCHEMA_VERSION, _number
-from .display import WINDOW_SWINGS
+from .display import WINDOW_PERIODS
 
 MAX_AVERAGES = 2000
 # Minimum-history policy, not a claim of finite-sample 95% coverage. The lag
@@ -138,7 +138,8 @@ def query_temperature_correlation(data_dir, start, end, *, session=None, estimat
     conditions = ['time >= ?', 'time <= ?', 'temperature_C IS NOT NULL',
                   "json_extract(payload, '$.gap_reason') IS NULL"]
     if estimate == 'window':
-        conditions.append(f"json_extract(payload, '$.settings.window_swings') = {WINDOW_SWINGS}")
+        conditions.append("coalesce(json_extract(payload, '$.settings.window_periods'), "
+                          f"json_extract(payload, '$.settings.window_swings')) = {WINDOW_PERIODS}")
     for horizon in horizons:
         conditions += [f'{horizon}_period_s > 0',
                        f"json_extract(payload, '$.quality.{horizon}_learning') = 0"]
@@ -180,7 +181,7 @@ def query_temperature_correlation(data_dir, start, end, *, session=None, estimat
             group['end'] = max(group['end'], row['end'])
             group['samples'] += row['samples']
             if estimate == 'window':
-                span = WINDOW_SWINGS * row['maximum_period_s']
+                span = WINDOW_PERIODS * row['maximum_period_s']
                 group['smoothing_window_seconds'] = max(group['smoothing_window_seconds'], span)
             group['points'].append({name: row[name] for name in
                                     ('time', 'temperature_C', 'period_s', 'samples')})

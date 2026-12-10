@@ -32,7 +32,7 @@ CAPTION = ("Passage speed = effective blocked path / calibrated blocked duration
            "is the centre-to-peak harmonic angle vP/(2πr), assuming a gate near bottom dead centre. "
            "The two estimates share the same optical observations. Tick/tock identify acquisition order; physical left/right is unassigned.")
 CONTROLS = '''<h3>Inspect an interval</h3><div class="controls">
-<label>Measurements<select id="sampling"><option value="individual">Individual passages</option><option value="cycles">Complete 15-swing averages</option></select></label>
+<label>Measurements<select id="sampling"><option value="individual">Individual passages</option><option value="cycles">Complete 15-period averages</option></select></label>
 <label>Display<select id="units"><option value="absolute">mm/s and degrees</option><option value="relative">Change from directional mean (%)</option></select></label>
 <label>Start (elapsed days)<input id="start" type="number" step="any"></label>
 <label>Duration (minutes)<input id="duration" type="number" step="any" min="0.001"></label>
@@ -41,7 +41,7 @@ CONTROLS = '''<h3>Inspect an interval</h3><div class="controls">
 <p id="status" class="status" role="status"></p>
 <canvas id="motion-chart" role="img" aria-label="Passage speed and estimated semi-amplitude over the selected interval"></canvas>
 <p id="hover" class="meta"></p><div id="selected-stats" class="stats"></div>
-<p class="meta">Individual passages use their full-swing phase colour: circles for tick, triangles for tock. Solid and dashed neutral lines identify tick and tock complete-cycle means, which combine all 15 phases. All values enter statistics; the interactive display preserves first, last, minimum and maximum per phase within each screen column. Baselines are separate whole-epoch directional means. Gaps remain unfilled.</p>'''
+<p class="meta">Individual passages use their period phase colour: circles for tick, triangles for tock. Solid and dashed neutral lines identify tick and tock complete-cycle means, which combine all 15 phases. All values enter statistics; the interactive display preserves first, last, minimum and maximum per phase within each screen column. Baselines are separate whole-epoch directional means. Gaps remain unfilled.</p>'''
 
 
 def draw_series(axes, observations, cycles, detail=False, start=0, duration=90):
@@ -59,7 +59,7 @@ def draw_series(axes, observations, cycles, detail=False, start=0, duration=90):
                 ax.scatter(t/86400, values, s=.6, alpha=.65, c=phase_colors(observations.phase15), marker=marker, linewidths=0, rasterized=True)
                 x, y = broken(cycles.time_s.to_numpy(), cycles[side + "_" + metric].to_numpy(), cycles.series_run.to_numpy())
                 ax.plot(x, y, color=color, linestyle=linestyle, lw=.9, marker=marker if len(cycles)<=100 else None,
-                        ms=4, label=side.title()+" · 15-swing mean")
+                        ms=4, label=side.title()+" · 15-period mean")
         if detail:
             x, y = broken(t, observations[side + "_blocked_ms"].to_numpy(), run)
             axes[2].plot(x*86400-start, y, linestyle=linestyle, color=color, lw=.5, alpha=.5)
@@ -124,15 +124,15 @@ def static_figures(observations, cycles, phase, evolution, predictions, epoch, c
         ax.set_ylabel(unit)
         ax.grid(axis="y", alpha=.17)
     axes[0].legend(frameon=False, loc="upper left")
-    axes[-1].set(xlabel="Analysis half phase (30 per replenishment cycle)", xticks=np.arange(30))
+    axes[-1].set(xlabel="Analysis swing phase (30 per replenishment cycle)", xticks=np.arange(30))
     phase_ticks(axes[-1], half=True)
     if phase.empty:
         axes[0].text(.5, .5, "No complete eligible cycles", ha="center", transform=axes[0].transAxes)
-    finish(fig, "phase", "Motion through the replenishment cycle", "Mean and observed 5th–95th percentiles, using complete cycles with equal phase exposure. Coloured intervals show passage spread, not a confidence interval. Half phases 2p and 2p+1 share full-swing phase p's colour. Circles identify source tick; triangles identify source tock. Phase zero follows the report's per-epoch alignment status; no exact contact instant is measured.")
+    finish(fig, "phase", "Motion through the replenishment cycle", "Mean and observed 5th–95th percentiles, using complete cycles with equal phase exposure. Coloured intervals show passage spread, not a confidence interval. Swing phases 2p and 2p+1 share period phase p's colour. Circles identify source tick; triangles identify source tock. Phase zero follows the report's per-epoch alignment status; no exact contact instant is measured.")
     fig, axes = plt.subplots(2, 1, figsize=(14, 8), sharex=True)
     for ax, metric in zip(axes, ("velocity_mm_s", "amplitude_deg")):
         g = evolution.loc[evolution.metric.eq(metric)]
-        ax.set(ylabel="Half phase", title=("Passage speed" if metric == "velocity_mm_s" else "Estimated semi-amplitude")+" · pattern relative to each side's time-bin mean")
+        ax.set(ylabel="Swing phase", title=("Passage speed" if metric == "velocity_mm_s" else "Estimated semi-amplitude")+" · pattern relative to each side's time-bin mean")
         if len(g):
             lo, hi = int(g.time_bin.min()), int(g.time_bin.max())
             values = g.pivot(index="phase", columns="time_bin", values="change_pct").reindex(index=range(30), columns=range(lo, hi+1)).to_numpy()
@@ -218,16 +218,21 @@ def render(swing, epoch, cfg, directory, table_renderer):
     names = {"amplitude": "Amplitude² only", "environment": "Environment · shared population", "environment_amplitude": "Environment + amplitude² · shared population"}
     combined = fits.merge(validation, on=["epoch", "model"], suffixes=("", "_validation"), validate="one_to_one")
     combined["model"] = combined.model.map(names)
-    cols = {"model": "Model", "hours": "Hours", "residual_rmse_us": "Full-run residual RMS (µs)",
+    cols = {"model": "Model", "hours": "Hours", "cycles": "Matched complete cycles",
+            "r_squared": "Full-fit R²", "residual_rmse_us": "Full-run residual RMS (µs)",
             "model_rmse_us": "Later fit RMS (µs)", "constant_rmse_us": "Later constant RMS (µs)",
             "status_validation": "Later check status"}
     fh, fm = table_renderer(combined[list(cols)].rename(columns=cols), limit=len(combined))
-    body += '<div class="scroll">'+fh+'</div><details><summary>Coefficients and separability</summary>'
+    fit_quality_note = 'Full-fit R² and residual RMS use equally weighted matched hourly means within this epoch. R² is 1 minus residual squared error divided by squared variation about the matched mean; constant response gives unavailable R². Complete-cycle counts describe each model’s own matched population, which can differ between amplitude-only and environmental models. Full-fit quality is separate from later-hour prediction error.'
+    body += '<p>'+fit_quality_note+'</p><div class="scroll">'+fh+'</div><details><summary>Coefficients and separability</summary>'
     sh, sm = table_renderer(fits, limit=len(fits))
     body += '<div class="scroll">'+sh+'</div><p>Slopes are withheld for rank-deficient predictors or a scaled condition number above 30. Time-series dependence, optical uncertainty and shared-edge measurement coupling remain.</p></details>'
     markdown = geometry+" "+CAPTION+"\n\n"+md
     for filename, title, caption in captions:
         markdown += f"\n\n![{title}](plots/{filename})\n\n{caption}"
-    markdown += "\n\n### Phase counts and observed spread\n\n"+pm+"\n\n### Amplitude and environment checks\n\n"+fm+"\n\n"+sm
+    markdown += "\n\n### Phase counts and observed spread\n\n"+pm+"\n\n### Amplitude and environment checks\n\n"+fit_quality_note+"\n\n"+fm+"\n\n"+sm
+    from .motion_pairs import render as render_pairs
+    pairs = render_pairs(tables, epoch, cfg, directory)
     return dict(title=f"Epoch {epoch}: Velocity and amplitude", html=fragment(f"motion-e{epoch}", body,
-                "motion.js" if obs.available.any() else None, CONTROL_STYLE), markdown=markdown, plots=used)
+                "motion.js" if obs.available.any() else None, CONTROL_STYLE)+pairs["html"],
+                markdown=markdown+pairs["markdown"], plots=used+pairs["plots"])

@@ -11,14 +11,17 @@ def motion_analysis(frame, blocks, cfg, bin_seconds):
     """Transform individual passages before aggregation; retain cycle exposure."""
     observations = frame[["epoch", "source_row", "sequence_extended", "phase15",
                           "calibrated_valid"]].copy()
-    observations["start_s"] = frame.elapsed_cycles / cfg.nominal_hz
+    # Passage timestamps remain tied to the observed block, independently of
+    # which interval convention is selected for period/amplitude estimates.
+    observations["start_s"] = frame.get("exit_elapsed_cycles", frame.elapsed_cycles) / cfg.nominal_hz
     observations["period_s"] = frame.full_pps_s
     observations["cycle"] = mechanical_cycles(frame, cfg)
+    observations["impulse_aligned"] = frame.get("impulse_aligned", False)
     for side in SIDES:
         observations[side + "_phase30"] = half_phases(frame, side)
         for suffix in ("_source_row", "_source_sequence"):
-            if side + suffix in frame:
-                observations[side + suffix] = frame[side + suffix]
+            fallback = "source_row" if suffix == "_source_row" else "sequence_extended"
+            observations[side + suffix] = frame.get(side + suffix, frame[fallback])
     valid = frame.calibrated_valid & np.isfinite(frame.full_pps_s) & frame.full_pps_s.gt(0)
     for side in SIDES:
         valid &= np.isfinite(frame[side + "_blocked_pps_s"]) & frame[side + "_blocked_pps_s"].gt(0)
@@ -38,7 +41,8 @@ def motion_analysis(frame, blocks, cfg, bin_seconds):
         first = half_phases(frame, side) % 2 == 0
         other = "tock" if side == "tick" else "tick"
         # Original tick-first inputs need not carry the unused tock-half column.
-        preceding = frame.get(other + "_half_pps_s", pd.Series(0., index=frame.index))
+        preceding = frame.get("exit_" + other + "_half_pps_s",
+                              frame.get(other + "_half_pps_s", pd.Series(0., index=frame.index)))
         offset = frame[side + "_open_pps_s"] + blocked / 2 + preceding.where(~first, 0)
         observations[side + "_time_s"] = observations.start_s + offset
         for epoch, group in observations.groupby("epoch"):
@@ -100,6 +104,9 @@ def motion_analysis(frame, blocks, cfg, bin_seconds):
                   swing_motion_evolution=pd.concat(evolution, ignore_index=True))
     from .motion_fits import motion_fits
     tables.update(motion_fits(frame, cycles, cfg))
+    from .motion_pairs import pair_analysis
+    pair_tables, pair_metadata = pair_analysis(observations, cycles, cfg, bin_seconds)
+    tables.update(pair_tables)
     metadata = dict(model="optical_passage_harmonic_semi_amplitude_v1",
                     effective_path_mm=cfg.optical_path_mm, pivot_to_beam_mm=cfg.pivot_to_beam_mm,
                     eligible_swings=int(valid.sum()), complete_cycles=int(cycles.available.sum()),
@@ -107,6 +114,7 @@ def motion_analysis(frame, blocks, cfg, bin_seconds):
                     speed_definition="Effective blocked path / PPS-calibrated blocked duration; passage speed magnitude, not signed velocity.",
                     amplitude_definition="Estimated centre-to-peak angle: v * full_period / (2*pi*pivot_to_beam), converted to degrees. Near-BDC harmonic approximation; provisional optical geometry; impulse overlap can violate the free-swing model.",
                     relative_reference="Separate epoch/side arithmetic mean of eligible individual passage estimates; no per-phase centring.",
-                    phase_population="Complete 15-swing cycles only; 30 half phases. Physical left/right and mechanical impulse phase unassigned.",
-                    evolution_definition="Percentage deviation from the equal-phase mean separately for each side and time bin; absolute drift retained in timeline.")
+                    phase_population="Complete 15-period cycles only; 30 swing phases. Physical left/right and mechanical impulse phase unassigned.",
+                    evolution_definition="Percentage deviation from the equal-phase mean separately for each side and time bin; absolute drift retained in timeline.",
+                    adjacent_pairs=pair_metadata)
     return tables, metadata

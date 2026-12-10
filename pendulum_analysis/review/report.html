@@ -1,0 +1,17 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Review · Pendulum timing</title><link rel="stylesheet" href="assets/style.css"><link rel="stylesheet" href="assets/explorer.css">
+</head><body><header><div class="header-meta"><span class="review-flag">Clock analysis</span></div><h1 id="title">Pendulum timing report</h1><p id="coverage"></p></header>
+<nav aria-label="Report sections"><a href="#assessment">Assessment</a><a href="#general">General horology</a><a id="profile-link" href="#mechanism">Synchronome</a><a href="#pps">PPS</a><a href="#quality">Data quality</a></nav>
+<main><div id="recording-selection"></div><div class="scope-box"><label for="scope">View</label><select id="scope"></select><span id="scope-range" class="scope-range"></span></div>
+<details><summary>What is a recording or continuous segment?</summary><p>A recording is one captured dataset. A continuous segment is a stretch within it whose timing can be followed without a counter or calibration break. These boundaries describe the measurement record. Recording numbers match the colour key and source exports.</p></details>
+<div id="session-key" class="session-key" role="group" aria-label="Recording colour key"></div>
+<details class="exceptions" id="exceptions" hidden><summary></summary><ul></ul><p><a href="#exclusion-reasons">Why observations were excluded and what remains usable ↓</a></p></details>
+<section id="assessment"><h2>Operating assessment</h2><div id="metrics"></div><div id="reference-note"></div><div id="assessment-content"></div><details><summary>Operating log</summary><div id="context"></div></details></section>
+<section id="general"><h2>General horology</h2><div id="trend"></div><h3 id="swing-history">Individual periods and swings</h3><div id="general-content"></div>
+<h3>Environmental response</h3><div id="environment"></div><div id="general-evidence"></div></section>
+<section id="mechanism"><h2>Synchronome impulse cycle</h2><div id="profile-content"></div></section>
+<details id="pps" class="appendix"><summary>PPS · capture clock</summary><div></div></details>
+<details id="quality" class="appendix"><summary>Data quality and source evidence</summary><div></div></details>
+<footer>Pooled clock analysis · Receipt times shown in GMT</footer></main>
+<script src="assets/scopes.js"></script><script src="assets/observations.js"></script><script src="assets/phase_history.js"></script><script src="assets/explorer.js"></script><script src="assets/variation.js"></script><script src="assets/report.js"></script>
+</body></html>

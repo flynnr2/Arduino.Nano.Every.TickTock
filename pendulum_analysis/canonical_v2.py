@@ -199,6 +199,9 @@ def build_bundle(
     allan_sampled = build_allan_sampled(allan, config)
     quality = build_quality_summary_v2(pcsw_full, pcps_full, pcps, discovered, config, inferred)
     quality["pps_timescale"] = pcsw_full.attrs.get("pps_timescale", {"status": "unavailable"})
+    if "utc_valid" in pcsw_full:
+        quality["capture_utc"] = dict(records_with_all_edges=int(pcsw_full.utc_valid.sum()),
+                                      records_with_any_edge=int(pcsw_full.utc_basis.ne("").sum()))
     quality["PCPS_timebase_health_warnings"] = pcps_health.warnings
     quality["clock_profile"] = profile_selection.to_dict()
     quality["capabilities"] = capabilities.to_dict()
@@ -328,7 +331,7 @@ def write_bundle(bundle: CanonicalV2Bundle, registry: ArtifactRegistry) -> None:
         slug="derived_intervals_sampled_v2",
         title="Derived PCSW intervals sampled v2",
         section="PCSW pendulum timing summary",
-        source_files=["PCSW.csv"],
+        source_files=["PCSW.csv"] + (["PCPS.csv"] if "PCPS" in bundle.quality["input_paths"] else []),
         analysis_name="basic_residuals",
     )
     for frame, namespace, slug, title, section, analysis_name in [
@@ -402,7 +405,7 @@ def write_bundle(bundle: CanonicalV2Bundle, registry: ArtifactRegistry) -> None:
 
 
 def _swing_statistics(frame: pd.DataFrame) -> pd.DataFrame:
-    """Exclude legacy PPS statistics from canonical swing-facing artifacts."""
+    """Exclude legacy PPS statistics from canonical period-record artifacts."""
     if frame.empty or "metric" not in frame.columns:
         return frame
     return frame.loc[~frame["metric"].astype(str).str.startswith("PCPS_")].reset_index(drop=True)
@@ -1139,7 +1142,7 @@ def write_report(
             "",
             "- The CANONICAL edge decomposition is evaluated as neutral open/block and half-cycle intervals.",
             "- PPS clock quality is presented in the standalone PPS report linked above.",
-            "- Swing sequence discontinuities and firmware drop flags are reported explicitly in the data quality table.",
+            "- Period sequence discontinuities and firmware drop flags are reported explicitly in the data quality table.",
             "",
             "Derived/inferred interpretation:",
             "",
@@ -1148,12 +1151,12 @@ def write_report(
             "## Key findings",
             "",
             "1. The output bundle is sufficient for repeatable canonical v2 timing review.",
-            "2. Swing mechanics and PPS clock quality are reported separately, with the standalone PPS report authoritative for PPS findings.",
+            "2. Pendulum mechanics and PPS clock quality are reported separately, with the standalone PPS report authoritative for PPS findings.",
             "3. The CSV files preserve the useful derived series needed for external checks.",
             "",
             "## Open questions / caveats",
             "",
-            "- PPS-calibrated swing intervals require valid captured PPS coverage.",
+            "- PPS-calibrated periods require valid captured PPS coverage.",
             "- Environmental correlations are association diagnostics and should not be read as causal models.",
             "- Long-tau Allan results depend on run duration and clean-row continuity.",
             "",
@@ -1317,7 +1320,7 @@ def _lineage_row(bundle: CanonicalV2Bundle, artifact: Artifact) -> Dict[str, Any
         aggregation = "overlapping Allan deviation"
         required = "period_s or full_s"
         robust_excluded = False
-        rationale = "Swing Allan includes deterministic phase structure; row policy is recorded in table columns."
+        rationale = "Period Allan includes deterministic phase structure; row policy is recorded in table columns."
     elif "statistics" in slug:
         aggregation = "describe_series statistics"
         required = "derived timing columns"
@@ -1878,17 +1881,17 @@ def build_sanity_checks(bundle: CanonicalV2Bundle) -> pd.DataFrame:
     rows.append({"check": "PCPS valid PPS intervals", "status": "PASS" if valid_pps > 0 else "WARN", "detail": f"{valid_pps:,} valid filtered intervals"})
 
     pps_status = quality.get("pps_adjustment_status") or "unavailable"
-    rows.append({"check": "Offline PPS-calibrated swing interval", "status": "PASS" if pps_status == "available" else "WARN", "detail": f"{pps_status}: {quality.get('pps_adjustment_reason', 'n/a')}"})
+    rows.append({"check": "Offline PPS-calibrated period", "status": "PASS" if pps_status == "available" else "WARN", "detail": f"{pps_status}: {quality.get('pps_adjustment_reason', 'n/a')}"})
 
     phase_empty = int((bundle.phase_fold.get("status", pd.Series(dtype=str)) == "empty").sum()) if not bundle.phase_fold.empty else 0
     rows.append({"check": "Phase-fold bin coverage", "status": "PASS" if phase_empty == 0 else "WARN", "detail": f"{phase_empty:,} empty bins across reported moduli"})
 
     allan = bundle.allan_sampled
     if allan.empty:
-        rows.append({"check": "Swing Allan deviation support", "status": "WARN", "detail": "no Allan tau rows survived filtering"})
+        rows.append({"check": "Period Allan deviation support", "status": "WARN", "detail": "no Allan tau rows survived filtering"})
     else:
         min_diffs = int(pd.to_numeric(allan.get("n_diffs"), errors="coerce").min())
-        rows.append({"check": "Swing Allan deviation support", "status": "PASS", "detail": f"{len(allan):,} tau rows; minimum {min_diffs:,} differences"})
+        rows.append({"check": "Period Allan deviation support", "status": "PASS", "detail": f"{len(allan):,} tau rows; minimum {min_diffs:,} differences"})
 
     env_status = "PASS" if not bundle.environmental.empty and pd.to_numeric(bundle.environmental.get("n"), errors="coerce").max() >= 3 else "WARN"
     rows.append({"check": "Environmental association inputs", "status": env_status, "detail": f"{len(bundle.environmental):,} correlation rows"})
@@ -2016,7 +2019,7 @@ def build_executive_summary(bundle: CanonicalV2Bundle) -> List[str]:
     residual_spread = _stat_value(stats, "full_resid_us", "robust_sigma")
     allan = bundle.allan_sampled
     if allan.empty:
-        allan_text = "No swing Allan tau row survived the configured confidence threshold."
+        allan_text = "No period Allan tau row survived the configured confidence threshold."
     else:
         best = allan.loc[pd.to_numeric(allan["adev_fractional"], errors="coerce").idxmin()]
         allan_text = f"The sampled Allan curve reaches its lowest reported point near tau={_fmt_report_value(best.get('tau_s'), 'tau_s')} s with {int(best.get('n_diffs')):,} differences."
@@ -2024,7 +2027,7 @@ def build_executive_summary(bundle: CanonicalV2Bundle) -> List[str]:
         f"- Dataset: {int(rows.get('PCSW', 0)):,} PCSW rows over {_fmt_report_value(duration.get('PCSW'), 'duration_hours')} hours and {int(rows.get('PCPS', 0)):,} PCPS rows over {_fmt_report_value(duration.get('PCPS'), 'duration_hours')} hours.",
         f"- Primary timing result: PPS-calibrated median full-cycle period is {_fmt_report_value(full_period, 'full_s')} s; robust residual spread is {_fmt_report_value(residual_spread, 'full_resid_us')} us.",
         f"- Stability view: {allan_text}",
-        f"- Data quality: swing PPS adjustment status is {quality.get('pps_adjustment_status', 'unavailable')}; standalone PPS diagnostics are linked below when PCPS/CPS input is available.",
+        f"- Data quality: period PPS adjustment status is {quality.get('pps_adjustment_status', 'unavailable')}; standalone PPS diagnostics are linked below when PCPS/CPS input is available.",
         "- Interpretation: mechanics, environmental associations, and phase structure are reported here; timebase health is reported by the standalone PPS analysis.",
     ]
 
@@ -2358,8 +2361,8 @@ def _pps_adjustment_report_note(quality: Dict[str, Any]) -> str:
     status = quality.get("pps_adjustment_status")
     reason = quality.get("pps_adjustment_reason") or "no usable PPS adjustment provenance"
     if status == "available":
-        return "- PPS-adjusted swing intervals are available and differ from raw full_s."
-    return f"- PPS-adjusted swing intervals unavailable/no-op for this dataset; raw full_s used ({reason})."
+        return "- PPS-adjusted periods are available and differ from raw full_s."
+    return f"- PPS-adjusted periods unavailable/no-op for this dataset; raw full_s used ({reason})."
 
 
 def _pcps_health_note(health: PcpsHealthResult, quality: Dict[str, Any]) -> str:

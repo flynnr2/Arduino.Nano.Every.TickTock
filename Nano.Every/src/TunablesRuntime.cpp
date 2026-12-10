@@ -2,6 +2,16 @@
 #include "PendulumProtocol.h"
 
 namespace Tunables {
+  uint8_t opticalBlockedHigh = 1;
+  uint8_t receiverProfile = 0;
+  uint8_t receiverTimingMode = 0;
+  uint8_t externalPpsQualified = 0;
+  uint32_t surveyMinSeconds = 600;
+  uint32_t positionAccuracyCm = 500;
+  int32_t fixedXcm = 0;
+  int32_t fixedYcm = 0;
+  int32_t fixedZcm = 0;
+
   uint8_t   ppsFastShift         = PPS_FAST_SHIFT_DEFAULT;
   uint8_t   ppsSlowShift         = PPS_SLOW_SHIFT_DEFAULT;
   uint16_t  ppsBlendLoPpm        = PPS_BLEND_LO_PPM_DEFAULT;
@@ -101,6 +111,16 @@ namespace Tunables {
   }
 
   void restoreDefaults() {
+    opticalBlockedHigh = 1;
+    receiverProfile = 0;
+    receiverTimingMode = 0;
+    externalPpsQualified = 0;
+    surveyMinSeconds = 600;
+    positionAccuracyCm = 500;
+    fixedXcm = 0;
+    fixedYcm = 0;
+    fixedZcm = 0;
+
     ppsFastShift = PPS_FAST_SHIFT_DEFAULT;
     ppsSlowShift = PPS_SLOW_SHIFT_DEFAULT;
     ppsBlendLoPpm = PPS_BLEND_LO_PPM_DEFAULT;

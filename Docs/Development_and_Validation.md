@@ -1,78 +1,112 @@
 # Development setup and validation
 
-Status: operating guide for the current combined repository. Run commands from
-the repository root. Source and tests define behaviour; passing host tests does
-not establish electrical correctness, physical timing accuracy or Pi durability.
+Run commands from the repository root. Use the shared validation runner for
+normal development; source and tests define behavior. The three validation routes
+below serve different purposes: affected checks, complete software checks, and
+explicit deployment or physical acceptance.
 
 ## Choose the environment
 
-Analysis and the laptop capture tool support Python 3.9 or newer. The Pi package
-requires Python 3.11 or newer. Use Python 3.11 or newer for the whole repository.
-The root package's test extra does not install the Pi dependencies.
-
-For a new analysis-only environment:
+The complete host environment requires Python 3.11+, a C++11 compiler available
+as `c++`, and Node. Create a new environment rather than changing the Python
+version of an existing one in place:
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install -e '.[test,seismic]' -e 'Raspberry.Pi[test]' 'Pillow>=10,<13'
+```
+
+The test extras include the wheel-building backend. The installed-package smoke
+builds both Pi wheels offline, installs them in a fresh environment outside the
+checkout, and checks CLI replay, redaction and packaged dashboard assets without
+the scientific stack. Host-installed runtime dependency files seed that temporary
+environment; `pip check` verifies the resulting dependencies. Hardware extras are
+for Pi deployment and are not required for host tests.
+
+For an analysis-only environment:
+
+```sh
 python -m pip install -e '.[test]'
 python -m pytest tests/test_suite.py tests/test_recording_collection.py
 ```
 
-These focused tests use the supported suite and collection reader. They do not
-run all retained historical-analysis or firmware regressions. The tests at the
-top level of `tests/` can be run together on a POSIX shell with
-`python -m pytest tests/test_*.py`; several compile Nano C++ helpers and skip
-when `c++` is unavailable.
+Analysis and laptop capture support Python 3.9+, while the complete repository
+requires Python 3.11+. Windows capture support does not imply that the complete
+POSIX test suite runs on Windows; host integration uses pseudo-terminals, sockets,
+filesystem locks and shell scripts. Use `python` and `.venv\Scripts\Activate.ps1`
+for an analysis-only Windows environment.
 
-For the complete Python environment, use a Python 3.11+ interpreter to create
-the virtual environment, activate it, and install both packages:
+Pillow enables OLED tests. The seismic extra enables waveform checks. Local real
+gpsd integration uses `GPSD_BIN` or `gpsd` on `PATH`; the external historical PPS
+baseline uses `PPS_67DAYS_DIR`. Read the skip summary: an unavailable dependency or
+recording does not establish that check passed. Socket tests require permission
+to bind local TCP and Unix sockets; checkpoint tests use temporary `/var/tmp`
+staging. A restricted execution sandbox may block those integration checks.
 
-```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e '.[test]' -e 'Raspberry.Pi[test]' 'Pillow>=10,<13'
-python -m pytest
-```
-
-Do not recreate an existing environment with a different Python version in
-place; create another environment directory if necessary. On Windows use
-`python` instead of `python3` and `.venv\Scripts\Activate.ps1` for PowerShell
-activation. The complete validation workflow is intended for macOS/Linux:
-Pi regressions include POSIX pseudo-terminals, filesystem locks and shell
-checks, and the Uno runner invokes a C++ compiler. Windows capture support does
-not imply that all repository tests run natively on Windows.
-
-The Pi hardware dependency group is for deployment, not required for host demo,
-replay or web tests. Pillow enables OLED image tests that otherwise skip. The
-historical long-run PPS regression also skips unless `PPS_67DAYS_DIR` points at
-the external recording. A skip is not a successful execution of that check.
-
-Dependencies have ranges rather than a repository lock file. Retain
-`python --version` and `python -m pip freeze` with a validation result when
-reproduction matters; a future install may resolve different versions.
+Dependencies use ranges. Retain `python --version`, `python -m pip freeze`, test
+results and toolchain versions when reproduction matters.
 
 ## Automated validation
 
-The [repository workflow](../.github/workflows/validation.yml) runs on pull
-requests and updates to `main`. It covers the complete Python suite on Python
-3.11 and 3.14, the deprecated Uno host runner on 3.11, all four dashboard checks
-on Node 24, documentation links and table alignment, and an actual Nano Every
-build with Arduino CLI 1.4.1 and megaAVR core 1.8.8. The board job also checks
-capture reconstruction and linked instructions. These are host checks; physical
-acceptance remains a separate obligation.
+For everyday changes, preview or run the checks selected from changed paths:
 
-Each Python job saves its interpreter version, resolved dependency versions and
-test results as workflow artifacts. The Nano job saves its toolchain and
-flash/SRAM report and includes the build report in the workflow summary. Review
-memory growth on firmware changes: the known working 2026-09-30 baseline uses
-43,073 of 49,152 flash bytes and 2,068 of 6,144 static RAM bytes with these flags.
-Remaining SRAM is not a measured stack high-water mark. Actions are pinned to
-commit IDs; update pins deliberately and rerun validation.
+```sh
+python scripts/validation.py --plan
+python scripts/validation.py
+```
 
-The Python 3.9 analysis/capture compatibility promise is separate from the
-whole-repository Python 3.11 minimum. The full CI matrix does not certify every
-older interpreter or perform the external 67-day historical-data regression.
+Selection compares with the merge base of `origin/main`, including staged,
+unstaged and non-ignored untracked files. Fetch first when a current comparison
+is needed; the runner does not fetch. `--base REF` chooses another base and
+`--head REF` excludes working changes. `--comparison exact` compares two trees;
+CI uses it for the complete main-push range. PR validation uses
+`--comparison merge-candidate` to verify and test the merged tree. Missing refs,
+unexpected merge relationships, shared dependency/configuration changes and
+unclassified source paths select the complete suite.
+
+For scheduled checks, releases, or changes spanning several subsystems, run the
+complete software validation:
+
+```sh
+python scripts/validation.py --full
+```
+
+This runs all maintained Python tests, all self-contained browser scripts,
+documentation audits and all three Nano build profiles. The Nano driver runs the
+independent reconstruction sweep and pinned-core UART harness once, then checks
+linked capture instructions for production, capture-only and latency-trace.
+Builds require Arduino CLI and megaAVR 1.8.8, as described below; the runner
+neither installs tools nor uploads firmware. Reports and manifests are retained
+under `build/validation/` and `build/nano-every/PROFILE/`.
+
+Use `--full --only python`, `--full --only dashboard`, `--full --only docs`, or
+`--full --only nano` to investigate one check type. Standalone Python validation
+retains the UART host check when its pinned core is available. A combined full
+run defers that check to the core-capable Nano driver. Split CI uses the explicit
+`--defer-board-host` option for the same ownership, avoiding a duplicate build.
+Local gpsd and external-recording checks remain conditional on availability.
+
+The [repository workflow](../.github/workflows/validation.yml) uses the same
+selector and complete Nano driver. PRs and main pushes run affected checks;
+Monday 04:17 UTC and manual runs select the full maintained suite. Python 3.13
+matches the deployed Pi major/minor runtime last verified on 8 November 2026.
+The optional manual `compatibility` input adds Python 3.11 and 3.14. It does not
+certify the separate Python 3.9 analysis promise or the private 67-day recording.
+
+CI provisions gpsd only when its test is selected and fails if that required
+executable is missing. The GPS-health group includes the real passive gpsd
+stream check. A selected macOS job exercises the actual backup schedule utilities
+on platform changes and full runs. Linux skips those platform cases. The final
+`Validation result` gate requires every selected job to succeed. Exact main-push
+ranges are retained independently; newer PR runs may supersede older PR runs.
+Interpreter/dependency versions, Python results and every available Nano profile
+report are retained, including reports from failed builds.
+
+The third route is [deployment and hardware acceptance](#deployment-and-hardware-checks).
+It verifies the installed revision, services and physical behavior. Host tests,
+package smoke checks, installer `--check` and board compilation each supply
+specific evidence; their success does not complete physical acceptance.
 
 ## Fresh-checkout analysis example
 
@@ -97,45 +131,69 @@ outputs. See [analysis semantics](Clock_Swing_Analysis.md).
 
 ## Existing test entry points
 
-Run the Python suite above for broad coverage. For a relevant smaller check:
+Use the affected-path command before submitting a change. For a deliberate
+subsystem check, `--components NAME` runs the declared group and its consumers:
+
+- `firmware-host`: compiled host firmware scenarios, without a board build.
+- `firmware`: firmware host scenarios, named wire/metrology/Pi consumers and all
+  three board builds. Pi command/tunable registries and diagnostic readers remain
+  part of this cross-component contract.
+- `capture`: laptop capture, emitted wire/schema and named metrology/Pi contracts.
+- `analysis`: current analysis, pooled reports, browser behavior and named Pi
+  consumers, including capture-to-analysis compatibility.
+- `offline-report`: current analysis/report tests and the three offline browser
+  scripts, without the unrelated Pi suite or firmware builds.
+- `historical-analysis`: retained historical CLI/numerical regressions. Relevant
+  historical sources, shared PPS resources, profiles and synthetic/golden inputs
+  select these in addition to current consumers; full runs always include them.
+- `pi`: all Pi Python/browser checks and the offline prepared-response handoff.
+  Existing narrower groups include `logbook`, `logbook-ui`, `pi-thingspeak`,
+  `pi-time-health`, `pi-cycle-ui`, `pi-motion-ui` and `pi-platform`.
+- `tooling` and `publication`: validation machinery and publication boundaries.
+
+For example:
 
 ```sh
-python -m pytest tests/test_nano_capture.py tests/test_capture_protocol.py
-python -m pytest tests/test_pps_firmware.py tests/test_firmware_parity.py tests/test_csv_formatter.py
-python -m pytest tests/raspberry_pi
+python scripts/validation.py --components firmware-host
+python scripts/validation.py --components offline-report --plan
 ```
 
-Nano helper tests require a host C++11 compiler available as `c++`. They use
-production code with hardware substitutes. They do not compile the complete
-AVR sketch or exercise GPIO timing. Read pytest's skip summary before reporting
-coverage.
+Explicit groups do not inspect other edited paths. The default changed-path
+command unions every changed component and its consumers, deduplicating targets.
+The [registry](../scripts/components.py) keeps validation aliases separate from
+source ownership: narrowing tests cannot change service restarts, deployment
+permissions or backup/recovery policy. Shared Pi sources remain broad until
+specific consumers have been reviewed. Unknown nested test layouts fall back to
+full discovery; the historical Uno and private workbench remain excluded.
 
-The Pi dashboard also has four standalone Node.js checks, outside pytest:
+The shared browser runner discovers `test_*.cjs` and declares the self-contained
+review `.js` scripts. It uses Node built-ins and isolated DOM/VM substitutes;
+there is no npm setup. Python-driven controls that first render synthetic data
+remain in their Python tests. The generated-report explorer check is a separate
+artifact acceptance command, requiring the report being assessed:
 
 ```sh
-node tests/raspberry_pi/test_charts.cjs
-node tests/raspberry_pi/test_correlation.cjs
-node tests/raspberry_pi/test_live.cjs
-node tests/raspberry_pi/test_phase.cjs
+node tests/pooled_review/test_explorer_data.js /path/to/generated/report
 ```
 
-They use Node's built-in modules and DOM substitutes; no npm installation is
-required. They do not replace visual browser or physical Pi checks. Node 24.19.0
-was used during the 2026-09-30 documentation verification; the repository does
-not declare a minimum Node version.
+Its generated-input requirements differ from the self-contained host checks.
+Visual browser and physical Pi acceptance remain explicit.
 
-The deprecated Uno has a separate runner that compiles every `*_test.cpp` and
-runs its standalone `*_test.py` checks. A root pytest run is not a substitute:
-
-```sh
-python tests/uno_r4/run_host_tests.py
-```
-
-It requires `c++` with C++11 support, uses temporary build directories and needs
-no board or credentials. See the [Uno guide](../Uno.R4.Deprecated/README.md)
-for board libraries, compilation and historical acceptance evidence.
+When changing tests, preserve an observable failure or external contract. Reuse
+compiled binaries when only runtime inputs vary, and reuse immutable generated
+reports when assertions inspect the same inputs. Keep at least one real export
+and bitmap-rendering smoke for each maintained report path. Prefer numerical,
+wire, filesystem and service outcomes over incidental source spelling or markup
+order. Add dependency/setup requirements alongside each new check. Verify named
+cross-component consumers before narrowing selection, then run the complete
+software checks. Record timing changes without treating test-count reduction as
+an objective. One-off investigations and their original evidence belong under
+`workbench/`; frozen hardware releases remain unchanged.
 
 ## Nano board build
+
+For first installation, start with the [Nano quick start](Nano_Every_Quick_Start.md)
+or [full setup guide](Nano_Every_Setup.md), including IDE alternatives and flashing.
 
 The capture investigations used Arduino CLI 1.4.1 and Arduino megaAVR core
 1.8.8 for `arduino:megaavr:nona4809`. Install the core if absent, then record the
@@ -146,14 +204,82 @@ arduino-cli core update-index
 arduino-cli core install arduino:megaavr@1.8.8
 arduino-cli version
 arduino-cli core list
-arduino-cli compile \
-  --fqbn arduino:megaavr:nona4809 \
-  --build-property compiler.cpp.extra_flags="-Os -ffunction-sections -fdata-sections -flto" \
-  --build-property compiler.c.extra_flags="-Os -ffunction-sections -fdata-sections -flto" \
-  --build-property compiler.elf.extra_flags="-Wl,--gc-sections -flto" \
-  --build-path build/nano-every \
-  Nano.Every
+python3 tools/build_nano.py --build-path build/nano-every
 ```
+
+The wrapper now explicitly uses
+`arduino:megaavr:nona4809:mode=off` and `build.f_cpu=16000000L`: native ATmega4809
+registers and a 16 MHz build. Stock core 1.8.8 has no Clock menu or `clock` FQBN
+option. The equivalent IDE register setting is **Registers emulation → None
+(ATMEGA4809)**. Core 1.8.8's bare FQBN defaults to ATMEGA328 emulation on.
+The application's external-clock handoff remains controlled by `USE_EXTCLK_MAIN`.
+
+The compile-only wrapper preserves `-Os -ffunction-sections -fdata-sections
+-flto -mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once` for both C and C++, with
+`-Wl,--gc-sections -Wl,--relax -flto` at link through the platform's
+`compiler.c.elf.extra_flags` property. It never uploads or installs a core. It stamps
+Git revision/dirty status, rejects unsafe build locations and writes a build
+manifest. Use `--dry-run` to inspect the exact command without compiling.
+Keeping functions that have one caller out of line also avoids large AVR
+caller frames under LTO; recheck linked capture reads when compiler flags change.
+
+All wrapper profiles enable buffer diagnostics by default. The wrapper checks
+that Arduino CLI selected megaAVR 1.8.8 and verifies the installed UART
+source hashes. It generates a build-only copy of the core in the sibling
+directory `<build-path>-core`, adds the instrumentation and records the source
+and overlay hashes in the build manifest. The installed Arduino15 core stays
+intact. A different core version or mismatched source hash fails the build.
+Use `--no-buffer-diagnostics` to compile with the stock core and disable
+`BUF` telemetry. The diagnostic reporter requires the strong UART snapshot symbol
+from the overlay, so a default-source compile against an unpatched stock IDE
+core fails to link.
+
+The default `production` profile includes stack watermark and buffer reporting
+every 10 seconds, and latency summaries with spike-only LT records.
+All three build profiles include all five receiver profiles and the PPS UTC
+association path for the Adafruit PMTK receiver profile. UTC uses the
+provisional 40–850 ms RMC-start window measured on the 38400-baud bench.
+Independent absolute UTC validation remains open. Set measured bounds with
+`--pps-utc-window-ms MIN MAX`. Specialized builds can disable stack watermark
+reporting with `--no-stack-canary`.
+For the capture baseline and optional every-event tracing:
+
+```sh
+python3 tools/build_nano.py --profile capture-only --build-path build/capture-only
+python3 tools/build_nano.py --profile latency-trace --build-path build/latency-trace
+```
+
+Only `ENABLE_TCB_LATENCY_DIAG` and `ENABLE_TCB_LATENCY_TRACE_ALL` vary by
+profile. `production` uses `1` / `0` for five-second
+summaries and spike-only LT records. `capture-only` uses `0` / `0` for a capture
+baseline with no LT or LTS records. `latency-trace` uses `1` / `1` for
+five-second summaries and LT for every retained optical or PPS trace event.
+See the [diagnostic inventory](Config_Defines_Guide.md#diagnostic-inventory-by-build-profile)
+and the [retired selector list](Config_Defines_Guide.md#retired-selectors) for
+custom builds. CI compiles the three wrapper profiles. Host checks exercise
+both runtime timebases and the individually selected forensic paths. Measure
+flash and static SRAM for the exact custom options before bench use.
+
+For retained forensic tools, start from `capture-only` and enable one family
+at a time: restart breadcrumbs, clock diagnostics (with optional EXTCLK handoff),
+or periodic serial diagnostics. The 9 December 2026 working-tree fit checks
+passed for each family individually. Enabling all three together used 50,491
+flash bytes against the 49,152-byte limit and is not a supported configuration.
+These custom builds still need board load and stack-margin checks.
+
+At boot and on `emit startup`, every profile emits a compact `build_id` record
+with source revision, dirty status, the stable feature mask, and additive
+`pps_utc`/`stack_canary` capability fields. `emit meta` retains its
+existing CFG/SCH-only scope. Direct custom Arduino CLI/IDE builds must inject
+`GIT_SHA` and `BUILD_DIRTY` themselves or the record explicitly reports unknown
+identity. Use the wrapper for the normal build path; it does not automatically
+stamp an independently built binary.
+
+Both C and C++ builds use `-mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once` to
+recover flash headroom while retaining all five receiver profiles. Preserve
+these options in both properties when adding overrides. Compiler outlining can
+change call timing; rerun the linked capture checker below after toolchain or
+flag changes, and retain physical capture/load acceptance as a separate check.
 
 Core installation needs network access; compiling with an installed core is a
 separate action from uploading. No serial port or board is needed to compile.
@@ -163,9 +289,28 @@ named snapshots, not every subsequent build.
 
 The default firmware requires an external clock on D2/PA0 at the build's
 `F_CPU` before boot. The default board configuration used here is 16 MHz.
-For an internal-clock build, append `-DUSE_EXTCLK_MAIN=0` to the C++ extra-flags
-value above. For the deprecated Uno UART connection, append
-`-DDATA_SERIAL=Serial1 -DCMD_SERIAL=Serial1`; USB `Serial` is the current default.
+For a custom internal-clock Arduino CLI build, append `-DUSE_EXTCLK_MAIN=0` to the C++ extra-flags
+value shown below. For the deprecated Uno UART connection, append
+`-DENABLE_GNSS_CONTROL=0 -DDATA_SERIAL=Serial1 -DCMD_SERIAL=Serial1`; USB
+`Serial` is the current default. GNSS control otherwise reserves `Serial1` for
+the receiver.
+For a custom direct compile with the stock core, retain these base properties
+and inject the two identity definitions from your Git checkout. The wrapper
+manifest shows the correct literal C-string quoting.
+
+```sh
+arduino-cli compile --fqbn arduino:megaavr:nona4809:mode=off \
+  --build-property build.f_cpu=16000000L \
+  --build-property compiler.cpp.extra_flags="-Os -ffunction-sections -fdata-sections -flto -mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once -DENABLE_BUFFER_DIAGNOSTICS=0" \
+  --build-property compiler.c.extra_flags="-Os -ffunction-sections -fdata-sections -flto -mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once -DENABLE_BUFFER_DIAGNOSTICS=0" \
+  --build-property compiler.c.elf.extra_flags="-Wl,--gc-sections -Wl,--relax -flto" \
+  --build-path build/custom-nano Nano.Every
+```
+
+The example intentionally has no invented revision stamp; used literally, its
+identity is `unknown`. Prefer a wrapper profile unless custom hardware settings
+require a separately recorded command.
+
 These are build selections, not runtime commands. Preserve the other flags
 when overriding the property. See [configuration](Config_Defines_Guide.md) and
 [wiring](Wiring.md) before running a binary.
@@ -174,7 +319,7 @@ For capture projection changes, the existing reconstruction checker exercises
 production arithmetic and verifies read-pair instructions in a linked build:
 
 ```sh
-python tools/capture_reconstruction/check_reconstruction.py --build-dir build/nano-every
+python tools/capture_reconstruction/check_reconstruction.py --build-dir build/nano-every/production
 ```
 
 It locates `avr-objdump` through the build's compilation database. It is a host
@@ -199,10 +344,10 @@ because a software regression passed.
 
 ## Documentation verification
 
-Run the existing audit:
+Run both documentation audits through the shared runner:
 
 ```sh
-python scripts/doc_audit.py
+python scripts/validation.py --full --only docs
 ```
 
 The audit checks tracked and non-ignored untracked documentation links, selected
@@ -215,7 +360,6 @@ compare prose with code or validate section anchors or image links.
 Check raw Markdown table alignment separately, or apply the mechanical fix:
 
 ```sh
-python scripts/markdown_tables.py
 python scripts/markdown_tables.py --write
 ```
 

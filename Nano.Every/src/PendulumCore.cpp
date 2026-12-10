@@ -7,18 +7,19 @@
 #include "EEPROMConfig.h"
 #include "PendulumCore.h"
 #include "PendulumCapture.h"
-#include "SwingAssembler.h"
+#include "PeriodAssembler.h"
 #include "StatusTelemetry.h"
 #include "CaptureInit.h"
 #include "PpsValidator.h"
 #include "PpsEdgeFilter.h"
+#include "PpsDiagnostics.h"
+#include "DiagnosticEventQueue.h"
 #include "FreqDiscipliner.h"
-#include "DisciplinedTime.h"
 #include "PlatformTime.h"
 #include "PpsFreshness.h"
-#include "MemoryTelemetry.h"
 #include "PendulumTelemetry.h"
 #include "RestartBreadcrumbs.h"
+#include "TimingReference.h"
 
 static_assert(sizeof(uint16_t) == 2, "Expected 16-bit capture modulo domain");
 static_assert(sizeof(uint32_t) == 4, "Expected 32-bit PPS tick domain");
@@ -29,16 +30,12 @@ static inline uint32_t elapsed32(uint32_t now, uint32_t then) {
 
 GpsStatus gpsStatus = GpsStatus::NO_PPS;
 
+uint8_t ppsReferenceStatus() { return uint8_t(gpsStatus); }
+
 static PpsValidator gPpsValidator;
+bool ppsHealthValid() { return gPpsValidator.isValid(); }
 static PpsEdgeFilter gPpsEdgeFilter;
 static FreqDiscipliner gFreqDiscipliner;
-#if PPS_TUNING_TELEMETRY
-static DisciplinedTime gDisciplinedTime;
-#endif
-
-// Telemetry/window formatting is isolated in PendulumTelemetry.cpp for
-// clearer module boundaries and lower PendulumCore churn.
-
 
 static bool metadata_reemit_pending = false;
 static bool startup_output_ready = false;
@@ -50,80 +47,139 @@ static bool pps_primed = false;
 static uint32_t pps_seen_prev = 0;
 static uint32_t last_pps_isr_change_ms = 0;
 static uint32_t last_pps_processed_ms = 0;
-#if ENABLE_PPS_BASELINE_TELEMETRY
-static uint32_t pps_last_edge32 = 0; // previous raw capture, for diagnostics only
-#endif
-#if ENABLE_MEMORY_TELEMETRY_STS
-static uint32_t last_mem_telemetry_ms = 0;
-#endif
+static DiagnosticEventQueue<PpsDiagnosticRecord, 3> pps_diagnostic_events;
+static PpsDiagnosticRecord pps_diagnostic_current;
+static uint32_t last_pps_diagnostic_ms = 0;
+static uint32_t last_pps_diagnostic_failure_ms = 0;
+static bool pps_diagnostic_retry_pending = false;
+static uint8_t pps_diagnostic_freshness_failures = 0;
 #if ENABLE_PERIODIC_SERIAL_DIAG_STS
 static uint32_t last_serial_diag_telemetry_ms = 0;
-#endif
-#if ENABLE_PPS_BASELINE_TELEMETRY
-static uint32_t pps_base_seq = 0;
 #endif
 #if ENABLE_TCB_LATENCY_DIAG
 static uint32_t tcb_latency_last_summary_ms = 0;
 #endif
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-static uint32_t dual_pps_matched_pairs = 0;
-static uint32_t dual_pps_skipped_pairs = 0;
-static uint32_t dual_pps_last_matched_tcb1_seq = 0;
+
+static uint8_t ppsDiagnosticFailureMask() {
+  uint8_t failures = pps_diagnostic_freshness_failures | gPpsValidator.diagnosticFailureMask();
+#if ENABLE_GNSS_CONTROL
+  if (!referencePpsAllowed()) failures |= PpsFailure::ReferenceIneligible;
 #endif
+  return failures;
+}
+
+static void refreshPpsDiagnosticContext(uint32_t now_ms) {
+  auto& record = pps_diagnostic_current;
+  record.ms = now_ms;
+  record.last_isr_ms = last_pps_isr_change_ms;
+  record.reference_failures = referenceFailureMask();
+}
+
+static void stagePpsDiagnosticEvidence(uint32_t interval_ticks = 0U,
+                                       uint8_t sample_class = PPS_DIAGNOSTIC_NO_SAMPLE) {
+  auto& record = pps_diagnostic_current;
+  record.interval_ticks = interval_ticks;
+  record.ok_streak = gPpsValidator.okStreak();
+  record.hard_glitches = gPpsValidator.hardGlitches();
+  record.sample_class = sample_class;
+}
+
+static void observePpsDiagnosticTransition(uint32_t now_ms, bool staged_evidence = false) {
+  auto& record = pps_diagnostic_current;
+  const uint8_t failure_mask = ppsDiagnosticFailureMask();
+  const uint8_t state = uint8_t(gFreqDiscipliner.state());
+  if (failure_mask == record.failure_mask && state == record.state) return;
+
+  ++record.seq;
+  record.previous_failure_mask = record.failure_mask;
+  record.previous_state = record.state;
+  record.failure_mask = failure_mask;
+  record.state = state;
+  if (auto* event = pps_diagnostic_events.append()) {
+    if (!staged_evidence) stagePpsDiagnosticEvidence();
+    refreshPpsDiagnosticContext(now_ms);
+    *event = record;
+  }
+}
+
+static void notePpsDiagnosticProcessed(uint32_t now_ms) {
+  pps_diagnostic_current.has_processed = true;
+  pps_diagnostic_current.last_processed_ms = now_ms;
+  pps_diagnostic_freshness_failures &= ~PpsFailure::ProcessingStale;
+}
+
+#define PPS_DIAG_SNPRINTF(buffer, size, format, ...) snprintf(buffer, size, format, __VA_ARGS__)
+
+static bool emitPpsDiagnostic(const PpsDiagnosticRecord& record, bool is_event) {
+  constexpr FormatBufferOwner owner = FormatBufferOwner::PendulumCore;
+  char* line = tryAcquireFormatBuffer(owner);
+  if (!line) return false;
+
+  const int len = PPS_DIAG_SNPRINTF(line, CSV_PAYLOAD_MAX,
+      "PPS_%s,v=1,seq=%lu,ms=%lu,fail=%02X,lost=%lu,%s=%u,ref=%04X,isr_age=%lu,proc_age=%s%lu,dt=%lu,cls=%u,streak=%u,hg=%u,prev=%02X,from=%u",
+      is_event ? "EVT" : "DIAG", (unsigned long)record.seq, (unsigned long)record.ms,
+      (unsigned)record.failure_mask, (unsigned long)pps_diagnostic_events.lost(),
+      is_event ? "to" : "state", (unsigned)record.state, (unsigned)record.reference_failures,
+      (unsigned long)elapsed32(record.ms, record.last_isr_ms), record.has_processed ? "" : "-",
+      record.has_processed ? (unsigned long)elapsed32(record.ms, record.last_processed_ms) : 1UL,
+      (unsigned long)record.interval_ticks, (unsigned)record.sample_class, (unsigned)record.ok_streak,
+      (unsigned)record.hard_glitches, (unsigned)record.previous_failure_mask,
+      (unsigned)record.previous_state);
+  bool sent = false;
+  constexpr int event_suffix_len = sizeof(",prev=00,from=0") - 1;
+  if (len > event_suffix_len && len < int(CSV_PAYLOAD_MAX)) {
+    // Version 1 masks are two hex digits and states are single digits.
+    if (!is_event) line[len - event_suffix_len] = '\0';
+    sent = trySendStatusFromOwnedBuffer(owner, StatusCode::ProgressUpdate, line);
+  }
+  releaseFormatBuffer(owner);
+  return sent;
+}
+
+#undef PPS_DIAG_SNPRINTF
+
+static void servicePpsDiagnostics(uint32_t now_ms) {
+  if (!startup_output_ready) return;
+  const auto* event = pps_diagnostic_events.front();
+  if (event) {
+    if (pps_diagnostic_retry_pending && elapsed32(now_ms, last_pps_diagnostic_failure_ms) < 100UL) return;
+    last_pps_diagnostic_failure_ms = now_ms;
+    pps_diagnostic_retry_pending = !emitPpsDiagnostic(*event, true);
+    if (!pps_diagnostic_retry_pending) pps_diagnostic_events.pop();
+  } else if (elapsed32(now_ms, last_pps_diagnostic_ms) >= 5000UL) {
+    last_pps_diagnostic_ms = now_ms;
+    stagePpsDiagnosticEvidence();
+    refreshPpsDiagnosticContext(now_ms);
+    emitPpsDiagnostic(pps_diagnostic_current, false);
+  }
+}
 
 void resetRuntimeStateAfterTunablesChange() {
   gpsStatus = GpsStatus::NO_PPS;
   captureResetAndReinit();
+  periodAssemblerReset();
   gPpsValidator.reset();
   gFreqDiscipliner.reset((uint32_t)MAIN_CLOCK_HZ);
-#if PPS_TUNING_TELEMETRY
-  gDisciplinedTime.begin((uint32_t)MAIN_CLOCK_HZ);
-#endif
   pps_primed = false;
   pps_seen_prev = 0;
   last_pps_isr_change_ms = 0;
   last_pps_processed_ms = 0;
-#if ENABLE_PPS_BASELINE_TELEMETRY
-  pps_last_edge32 = 0;
-#endif
+  pps_diagnostic_current.has_processed = false;
+  pps_diagnostic_current.failure_mask = PpsFailure::AwaitingValidStreak;
+  pps_diagnostic_current.state = uint8_t(FreqDiscipliner::DiscState::FREE_RUN);
+  pps_diagnostic_freshness_failures = 0;
   startup_output_ready = false;
   startup_replay_requested = false;
   command_activity_seen = false;
   startup_auto_retry_pending = false;
   startup_ready_ms = 0;
-#if ENABLE_MEMORY_TELEMETRY_STS
-  last_mem_telemetry_ms = 0;
-#endif
 #if ENABLE_PERIODIC_SERIAL_DIAG_STS
   last_serial_diag_telemetry_ms = 0;
-#endif
-#if ENABLE_PPS_BASELINE_TELEMETRY
-  pps_base_seq = 0;
 #endif
 #if ENABLE_TCB_LATENCY_DIAG
   tcb_latency_last_summary_ms = 0;
 #endif
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-  dual_pps_matched_pairs = 0;
-  dual_pps_skipped_pairs = 0;
-  dual_pps_last_matched_tcb1_seq = 0;
-#endif
 }
-
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-void getDualPpsRuntimeCounters(DualPpsRuntimeCounters& out) {
-  DualPpsProfilingCounters seen = {};
-  captureReadDualPpsSeenCounters(seen);
-  out.matched_pairs = dual_pps_matched_pairs;
-  out.unpaired_tcb1_rising = (seen.tcb1_rising_seen > dual_pps_matched_pairs)
-                                 ? (seen.tcb1_rising_seen - dual_pps_matched_pairs)
-                                 : 0U;
-  out.unpaired_tcb2_rising = (seen.tcb2_rising_seen > dual_pps_matched_pairs)
-                                 ? (seen.tcb2_rising_seen - dual_pps_matched_pairs)
-                                 : 0U;
-  out.skipped_pairs = dual_pps_skipped_pairs;
-}
-#endif
 
 void emitMetadataNow() {
   if (!startup_output_ready) {
@@ -132,7 +188,6 @@ void emitMetadataNow() {
     return;
   }
   // emit meta stays intentionally narrow for parser/schema recovery only.
-  // This path must remain always-on even with ENABLE_DIAGNOSTIC_TELEMETRY=0.
   // Emit only the metadata contract in strict order:
   //   1) CFG metadata row
   //   2) capture schema declarations (SCH)
@@ -166,6 +221,8 @@ void noteExplicitStartupReplayRequest() {
   startup_replay_requested = true;
 }
 
+uint8_t ppsDiagnosticBufferHighWater() { return pps_diagnostic_events.highWater(); }
+
 void pendulumSetup() {
   latchResetCauseOnceAtBoot();
   advanceBootSequenceForBoot();
@@ -186,17 +243,12 @@ void pendulumSetup() {
   TunableConfig cfg = {};
   if (loadConfig(cfg)) {
     applyConfig(cfg);
+    if (!migrateEepromConfig()) sendStatus(StatusCode::InternalError, "EEPROM migration failed; legacy record retained");
   }
 
   resetRuntimeStateAfterTunablesChange();
-#if ENABLE_MEMORY_TELEMETRY_STS
-  memoryTelemetryInitAtBoot();
-#endif
 
   metadata_reemit_pending = true;
-#if PPS_TUNING_TELEMETRY
-  // Startup snapshot should not be emitted until startup_output_ready is set.
-#endif
   cli();
   evsys_init();
   tcb0_init_free_running();
@@ -208,24 +260,34 @@ void pendulumSetup() {
   platformDelayMs((uint32_t)STARTUP_SERIAL_SETTLE_MS);
   startup_output_ready = true;
   startup_ready_ms = platformMillis();
+  referenceBegin(); // Start transaction deadlines after the serial settle delay.
   startup_auto_retry_pending = true;
 
   emitResetCauseOncePerBoot();
   sendStatus(StatusCode::ProgressUpdate, "Begin setup() ...");
-#if ENABLE_MEMORY_TELEMETRY_STS
-  memoryTelemetrySample();
-#endif
   emitStatusBootHeaders();
   emitEepromLoadStatus();
-#if PPS_TUNING_TELEMETRY
-  emitPpsTuningConfigSnapshot();
-#endif
   sendStatus(StatusCode::ProgressUpdate, "... end setup()");
   printCsvHeader();
   metadata_reemit_pending = true;
 }
 
-static void process_pps(uint8_t budget_remaining) {
+void resetPpsRuntimeAfterSettingsChange() {
+  const uint32_t now=platformMillis();
+  stagePpsDiagnosticEvidence();
+  captureDiscardPendingPps();
+  pps_primed=false;
+  gPpsValidator.reset();
+  gFreqDiscipliner.reset((uint32_t)MAIN_CLOCK_HZ);
+  gpsStatus=GpsStatus::NO_PPS;
+  last_pps_processed_ms=0;
+  last_pps_isr_change_ms=now;
+  pps_seen_prev=capturePpsSeen();
+  pps_diagnostic_freshness_failures = 0;
+  observePpsDiagnosticTransition(now, true);
+}
+
+static uint32_t process_pps(uint8_t budget_remaining) {
   const uint32_t now_ms = platformMillis();
   const uint32_t pps_seen_now = capturePpsSeen();
   if (pps_seen_now != pps_seen_prev) {
@@ -248,21 +310,41 @@ static void process_pps(uint8_t budget_remaining) {
   pps_freshness_inputs.pps_processing_stale_ms = Tunables::ppsStaleMsActive();
   pps_freshness_inputs.pps_primed = pps_primed;
   const PpsFreshnessResult pps_freshness = evaluatePpsFreshness(pps_freshness_inputs);
+  if (pps_freshness.pps_isr_stale) pps_diagnostic_freshness_failures |= PpsFailure::IsrEdgeStale;
+  else pps_diagnostic_freshness_failures &= ~PpsFailure::IsrEdgeStale;
+  // After the freshness reset, the processing predicate is disabled until the
+  // next prime. Keep the observed timeout visible until a capture is processed.
+  if (pps_freshness.pps_processing_stale) pps_diagnostic_freshness_failures |= PpsFailure::ProcessingStale;
   if (pps_freshness.pps_isr_stale || pps_freshness.pps_processing_stale) {
     #if ENABLE_RESTART_BREADCRUMBS
     restartBreadcrumbsSetFlag(RESTART_BC_FLAG_PPS_STALE);
 #endif
   }
   if (pps_freshness.shouldResetToNoPps()) {
+    stagePpsDiagnosticEvidence();
     // Reset PPS health tracking across an outage (including timer wraps).
     // Resume from a fresh candidate, then require a plausible interval.
     pps_primed = false;
     gPpsValidator.reset();
-    gFreqDiscipliner.observe(PpsValidator::SampleClass::GAP, false, (uint32_t)MAIN_CLOCK_HZ, now_ms, true);
-#if PPS_TUNING_TELEMETRY
-    gDisciplinedTime.sync(gFreqDiscipliner, false, now_ms);
+#if ENABLE_GNSS_CONTROL
+    // A delayed foreground pass must not start a new holdover clock after an
+    // outage has already exceeded it. Anchor loss to the freshness boundary.
+    if (gFreqDiscipliner.state()==FreqDiscipliner::DiscState::DISCIPLINED) {
+      const uint32_t elapsed=now_ms-last_pps_processed_ms;
+      const uint32_t timeout=Tunables::ppsStaleMsActive();
+      const uint32_t lost_at=elapsed>timeout ? now_ms-(elapsed-timeout) : now_ms;
+      gFreqDiscipliner.observe(PpsValidator::SampleClass::GAP,false,(uint32_t)MAIN_CLOCK_HZ,lost_at,true);
+      observePpsDiagnosticTransition(now_ms, true);
+    }
 #endif
+    gFreqDiscipliner.observe(PpsValidator::SampleClass::GAP, false, (uint32_t)MAIN_CLOCK_HZ, now_ms, true);
+#if ENABLE_GNSS_CONTROL
+    gpsStatus = gFreqDiscipliner.state()==FreqDiscipliner::DiscState::HOLDOVER
+        ? GpsStatus::HOLDOVER : GpsStatus::NO_PPS;
+#else
     gpsStatus = GpsStatus::NO_PPS;
+#endif
+    observePpsDiagnosticTransition(now_ms, true);
   }
 
   // Re-emit startup metadata exactly once from the runtime path after startup
@@ -299,55 +381,29 @@ static void process_pps(uint8_t budget_remaining) {
       canonicalPps.gps_status = gpsStatus;
       canonicalPps.holdover_age_ms = gFreqDiscipliner.holdoverAgeMs();
       canonicalPps.drop_pps = captureDroppedPpsEvents();
+#if ENABLE_GNSS_CONTROL
+      if (sendCanonicalPpsSample(canonicalPps)) referenceNotePpsCapture(cap.seq, t, now_ms);
+#else
       (void)sendCanonicalPpsSample(canonicalPps);
+#endif
     }
 
     if (!pps_primed) {
-#if ENABLE_PPS_BASELINE_TELEMETRY
-      pps_last_edge32 = t;
-#endif
       pps_primed = true;
       gPpsEdgeFilter.prime(t);
       last_pps_processed_ms = now_ms;
+      notePpsDiagnosticProcessed(now_ms);
       #if ENABLE_RESTART_BREADCRUMBS
       restartBreadcrumbsNotifyPpsProcessed(now_ms);
 #endif
+      observePpsDiagnosticTransition(now_ms);
       continue;
     }
 
-#if ENABLE_PPS_BASELINE_TELEMETRY
-    // Raw telemetry remains consecutive-capture data, even when a capture is
-    // rejected for calculations. Classify it before updating the reference.
-    const uint32_t raw_dt32_ticks = elapsed32(t, pps_last_edge32);
-    const PpsValidator::SampleClass raw_cls = gPpsValidator.classify(raw_dt32_ticks, false);
-    pps_last_edge32 = t;
-#endif
     last_pps_processed_ms = now_ms;
+    notePpsDiagnosticProcessed(now_ms);
 #if ENABLE_RESTART_BREADCRUMBS
     restartBreadcrumbsNotifyPpsProcessed(now_ms);
-#endif
-
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-    DualPpsTcb1RisingSnapshot tcb1_rising = {};
-    if (startup_output_ready && captureReadDualPpsTcb1RisingSnapshot(tcb1_rising)) {
-      if (tcb1_rising.rise_seq == cap.rise_seq && tcb1_rising.rise_seq != dual_pps_last_matched_tcb1_seq) {
-        const int32_t delta_ccmp = (int32_t)tcb1_rising.cap16 - (int32_t)cap.cap16;
-        const int32_t delta_ext = (int32_t)(tcb1_rising.edge32 - cap.edge32);
-        emit_dual_pps_edge_telemetry(tcb1_rising.rise_seq,
-                                     cap.cap16,
-                                     tcb1_rising.cap16,
-                                     delta_ccmp,
-                                     cap.edge32,
-                                     tcb1_rising.edge32,
-                                     delta_ext);
-        dual_pps_matched_pairs++;
-        dual_pps_last_matched_tcb1_seq = tcb1_rising.rise_seq;
-      } else if (tcb1_rising.rise_seq != cap.rise_seq) {
-        dual_pps_skipped_pairs++;
-      }
-    } else if (startup_output_ready) {
-      dual_pps_skipped_pairs++;
-    }
 #endif
 
     const PpsEdgeFilter::Sample filtered = gPpsEdgeFilter.observe(t, gPpsValidator);
@@ -356,13 +412,6 @@ static void process_pps(uint8_t budget_remaining) {
     if (filtered.early_extra) {
       // PCPS was already emitted above. Do not update calibration, health or
       // lock streaks for an edge outside the expected pulse window.
-#if ENABLE_PPS_BASELINE_TELEMETRY
-      if (startup_output_ready) {
-        emit_pps_baseline_telemetry(++pps_base_seq, now_ms, raw_dt32_ticks, raw_cls,
-                                    gPpsValidator.isValid(), gFreqDiscipliner,
-                                    cap.latency16, cap.cap16);
-      }
-#endif
       continue;
     }
     gPpsValidator.observe(cls, pps_dt32_ticks, now_ms);
@@ -372,54 +421,18 @@ static void process_pps(uint8_t budget_remaining) {
 #endif
     }
 
-    const bool pps_valid = gPpsValidator.isValid();
+    // Exactly one existing PPS interval-health algorithm serves every source.
+    // Receiver/source assurance only gates use of that health for disciplining.
+    const bool pps_valid = gPpsValidator.isValid()
+#if ENABLE_GNSS_CONTROL
+        && referencePpsAllowed()
+#endif
+        ;
     const bool anomaly = (cls != PpsValidator::SampleClass::OK);
-#if PPS_TUNING_TELEMETRY
-    const FreqDiscipliner::DiscState prev_disc_state = gFreqDiscipliner.state();
-    const DisciplinedTime::ExportMode prev_export_mode = gDisciplinedTime.exportMode();
-#endif
     gFreqDiscipliner.observe(cls, pps_valid, pps_dt32_ticks, now_ms, anomaly);
-#if PPS_TUNING_TELEMETRY
-    gDisciplinedTime.sync(gFreqDiscipliner, pps_valid, now_ms);
-#endif
+    stagePpsDiagnosticEvidence(pps_dt32_ticks, uint8_t(cls));
+    observePpsDiagnosticTransition(now_ms, true);
 
-#if ENABLE_PPS_BASELINE_TELEMETRY
-    if (startup_output_ready) {
-      emit_pps_baseline_telemetry(++pps_base_seq,
-                                  now_ms,
-                                  raw_dt32_ticks,
-                                  raw_cls,
-                                  pps_valid,
-                                  gFreqDiscipliner,
-                                  cap.latency16,
-                                  cap.cap16);
-    }
-#endif
-
-#if PPS_TUNING_TELEMETRY
-    if (startup_output_ready) {
-      tune_push_sample(gFreqDiscipliner.state(), cls, pps_valid, gFreqDiscipliner);
-      const FreqDiscipliner::DiscState curr_disc_state = gFreqDiscipliner.state();
-      const DisciplinedTime::ExportMode curr_export_mode = gDisciplinedTime.exportMode();
-      if (curr_disc_state != prev_disc_state) {
-        uint8_t streak = gFreqDiscipliner.transitionStreak();
-        if (streak == 0U) {
-          streak = (curr_disc_state == FreqDiscipliner::DiscState::DISCIPLINED) ?
-                   gFreqDiscipliner.lockStreak() :
-                   gFreqDiscipliner.unlockStreak();
-        }
-        emit_tune_event(prev_disc_state, curr_disc_state, now_ms, gFreqDiscipliner, streak);
-      }
-      if (curr_export_mode != prev_export_mode) {
-        emit_metrology_mode_event(prev_export_mode,
-                                  curr_export_mode,
-                                  curr_disc_state,
-                                  now_ms,
-                                  gDisciplinedTime.ticksPerSecond(),
-                                  gFreqDiscipliner.lastGoodSlow());
-      }
-    }
-#endif
 
     switch (gFreqDiscipliner.state()) {
       case FreqDiscipliner::DiscState::DISCIPLINED: gpsStatus = GpsStatus::LOCKED; break;
@@ -428,6 +441,9 @@ static void process_pps(uint8_t budget_remaining) {
       default: gpsStatus = GpsStatus::NO_PPS; break;
     }
   }
+  // The source gate can change on a pass with no validator sample.
+  observePpsDiagnosticTransition(now_ms);
+  return now_ms;
 }
 
 #if ENABLE_TCB_LATENCY_DIAG
@@ -476,68 +492,65 @@ void pendulumLoop() {
   restartBreadcrumbsSetLoopPhase(RESTART_BC_LOOP_PHASE_LOOP_TOP);
   restartBreadcrumbsMainloopTick(now_ms);
 #endif
-#if ENABLE_MEMORY_TELEMETRY_STS
-  memoryTelemetrySample();
-#endif
   #if ENABLE_RESTART_BREADCRUMBS
   restartBreadcrumbsSetLoopPhase(RESTART_BC_LOOP_PHASE_SERIAL_COMMANDS);
 #endif
   processSerialCommands();
+#if ENABLE_GNSS_CONTROL
+  referenceService();
+  if(referenceConsumeReset())resetPpsRuntimeAfterSettingsChange();
+#endif
   #if ENABLE_RESTART_BREADCRUMBS
   restartBreadcrumbsSetLoopPhase(RESTART_BC_LOOP_PHASE_PPS_PROCESS);
 #endif
-  process_pps(PPS_PROCESS_BUDGET_PER_LOOP);
+  const uint32_t pps_now_ms = process_pps(PPS_PROCESS_BUDGET_PER_LOOP);
+#if ENABLE_GNSS_CONTROL
+  referencePublishPpsUtc();
+#endif
 #if ENABLE_TCB_LATENCY_DIAG
   processTcbLatencyDiagnostics(now_ms);
 #endif
   #if ENABLE_RESTART_BREADCRUMBS
-  restartBreadcrumbsSetLoopPhase(RESTART_BC_LOOP_PHASE_SWING_EDGE_SCAN);
+  restartBreadcrumbsSetLoopPhase(RESTART_BC_LOOP_PHASE_PERIOD_EDGE_SCAN);
 #endif
-  swingAssemblerProcessEdges();
+  periodAssemblerProcessEdges();
 
   #if ENABLE_RESTART_BREADCRUMBS
-  restartBreadcrumbsSetLoopPhase(RESTART_BC_LOOP_PHASE_SWING_POP_EMIT);
+  restartBreadcrumbsSetLoopPhase(RESTART_BC_LOOP_PHASE_PERIOD_POP_EMIT);
 #endif
-  uint8_t swing_budget = SWING_PROCESS_BUDGET_PER_LOOP;
-  FullSwing fs{};
-  while (swing_budget-- > 0U && swingAssemblerTryPeekOldest(&fs)) {
+  uint8_t period_budget = PERIOD_PROCESS_BUDGET_PER_LOOP;
+  PeriodRecord record{};
+  while (period_budget-- > 0U && periodAssemblerTryPeekOldest(&record)) {
 
     if (!startup_output_ready) {
       break;
     }
     CanonicalSwingSample canonical{};
-    canonical.seq = fs.swing_seq;
-    canonical.edge0_tcb0 = fs.edge0_tcb0;
-    canonical.edge1_tcb0 = fs.edge1_tcb0;
-    canonical.edge2_tcb0 = fs.edge2_tcb0;
-    canonical.edge3_tcb0 = fs.edge3_tcb0;
-    canonical.edge4_tcb0 = fs.edge4_tcb0;
+    canonical.seq = record.period_seq;
+    canonical.edge0_tcb0 = record.edge0_tcb0;
+    canonical.edge1_tcb0 = record.edge1_tcb0;
+    canonical.edge2_tcb0 = record.edge2_tcb0;
+    canonical.edge3_tcb0 = record.edge3_tcb0;
+    canonical.edge4_tcb0 = record.edge4_tcb0;
     canonical.drop_ir = captureDroppedIrEvents();
     canonical.drop_pps = captureDroppedPpsEvents();
-    canonical.drop_swing = captureDroppedSwingRows();
-    const bool emitted = sendCanonicalSwingSample(canonical);
+    canonical.drop_swing = captureDroppedPeriodRecords();
+    const bool emitted = sendCanonicalPeriodSample(canonical);
 
     if (!emitted) {
       // Keep oldest row pending for retry on a later pass.
-      swingAssemblerRecordEmitAttemptFailed();
+      periodAssemblerRecordEmitAttemptFailed();
       break;
     }
-    if (!swingAssemblerRetireOldest()) {
+    if (!periodAssemblerRetireOldest()) {
       // Defensive consistency guard: treat as transient failure and retry later.
-      swingAssemblerRecordEmitAttemptFailed();
+      periodAssemblerRecordEmitAttemptFailed();
       break;
     }
   }
 
   #if ENABLE_RESTART_BREADCRUMBS
   restartBreadcrumbsSetLoopPhase(RESTART_BC_LOOP_PHASE_PERIODIC_TELEMETRY);
-#endif
-#if ENABLE_MEMORY_TELEMETRY_STS
-  if (startup_output_ready &&
-      (uint32_t)(now_ms - last_mem_telemetry_ms) >= (uint32_t)MEMORY_TELEMETRY_PERIOD_MS) {
-    last_mem_telemetry_ms = now_ms;
-    emitStatusMemoryTelemetry(true);
-  }
 #endif
 #if ENABLE_PERIODIC_SERIAL_DIAG_STS
   if (startup_output_ready &&
@@ -546,11 +559,5 @@ void pendulumLoop() {
     emitStatusSerialDiagnostics();
   }
 #endif
-#if ENABLE_PERIODIC_FLUSH
-  static uint32_t s_last_flush_ms = 0;
-  if ((uint32_t)(now_ms - s_last_flush_ms) >= FLUSH_PERIOD_MS) {
-    s_last_flush_ms = now_ms;
-    DATA_SERIAL.flush();
-  }
-#endif
+  servicePpsDiagnostics(pps_now_ms);
 }

@@ -6,6 +6,7 @@
 uint32_t platformTicks32();
 uint64_t platformTicks64();
 uint32_t platformMillis();
+uint32_t platformMicros();
 uint32_t platformMillisBackstepCount();
 void platformDelayMs(uint32_t ms);
 

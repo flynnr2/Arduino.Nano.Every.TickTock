@@ -1,9 +1,45 @@
 'use strict';
 const byId = id => document.getElementById(id);
 let filePath = '', nextCursor = null, catalogueCursor = null, busyStatus = false, latestState = null;
-let configuredTarget = null;
-const labels = {logging_enabled:['Record measurements','Stop/start recording without stopping monitoring.'],flush_seconds:['Flush interval (seconds)','Time between log flushes.'],segment_bytes:['Combined set limit (bytes)','Rotate every file together when the set reaches this size.'],file_bytes:['Individual file limit (bytes)','Any file reaching this limit rotates the entire set.'],segment_seconds:['Maximum set age (seconds)','Rotate the entire set after this recording duration.'],storage_budget_mb:['Local storage budget (MiB)','Delete eligible archived data before this budget is exhausted.'],measurement_retention_days:['Local measurement history (days)','Target retention, subject to the storage budget.'],diagnostic_retention_days:['Local diagnostic history (days)','Verified archived diagnostics may expire sooner.'],summary_retention_days:['Local summary history (days)','Keep one-minute summaries for long-term trends.'],export_max_mb:['Maximum download (MiB)','Reject larger packages; select a narrower range or summaries.'],compression_enabled:['Compress closed sets','Verify compressed files before removing originals.'],storage_interval_seconds:['Storage maintenance interval (seconds)','How often completed sets are processed.'],min_free_mb:['Minimum free space (MiB)','Stop recording before storage is exhausted.'],forecast_cycle_length:['Forecast cycle length (swings)','0 disables prediction; 1 predicts a uniform swing; use a measured repeating cycle (15 for this Synchronome).'],pps_holdover_seconds:['PPS holdover limit (seconds)','Reuse the last qualified calibration, then pause estimates until PPS recovers. Raw PPS recording continues.'],target_period_s:['Target full period (seconds)','Leave blank for no target. Gain/loss requires an explicitly chosen target.'],history_retention_days:['Display history retention (days)','Separate sampled history; does not delete raw recordings.'],history_max_mb:['Display history budget (MiB)','Bounded local cache of sampled display estimates.']};
-function pretty(key) {return key === 'block_delta_us' ? 'tick-block minus tock-block duration (µs)' : key === 'bpm' ? 'full swings/min' : key.replaceAll('_',' ');}
+let configuredTarget = null, nanoParameters = {};
+const labels = {logging_enabled:['Record measurements','Stop/start recording without stopping monitoring.'],flush_seconds:['Flush interval (seconds)','Time between log flushes.'],segment_bytes:['Combined set limit (bytes)','Rotate every file together when the set reaches this size.'],file_bytes:['Individual file limit (bytes)','Any file reaching this limit rotates the entire set.'],segment_seconds:['Maximum set age (seconds)','Rotate the entire set after this recording duration.'],storage_budget_mb:['Local storage budget (MiB)','Delete eligible archived data before this budget is exhausted.'],measurement_retention_days:['Local measurement history (days)','Target retention, subject to the storage budget.'],diagnostic_retention_days:['Local diagnostic history (days)','Verified archived diagnostics may expire sooner.'],summary_retention_days:['Local summary history (days)','Keep one-minute summaries for long-term trends.'],export_max_mb:['Maximum download (MiB)','Reject larger packages; select a narrower range or summaries.'],compression_enabled:['Compress closed sets','Verify compressed files before removing originals.'],storage_interval_seconds:['Storage maintenance interval (seconds)','How often completed sets are processed.'],min_free_mb:['Minimum free space (MiB)','Stop recording before storage is exhausted.'],forecast_cycle_length:['Forecast cycle length (periods)','0 disables prediction; 1 predicts a uniform period; use a measured repeating cycle (15 for this Synchronome).'],pps_holdover_seconds:['PPS holdover limit (seconds)','Reuse the last qualified calibration, then pause estimates until PPS recovers. Raw PPS recording continues.'],target_period_s:['Target full period (seconds)','Leave blank for no target. Gain/loss requires an explicitly chosen target.'],history_retention_days:['Display history retention (days)','Separate sampled history; does not delete raw recordings.'],history_max_mb:['Display history budget (MiB)','Bounded local cache of sampled display estimates.']};
+function backupView(backup, now=Date.now()){
+ if(backup.state!=='verified')return {notice:'No verified backup status available.',details:{}};
+ const timestamp=value=>typeof value==='string' ? Date.parse(value) : NaN;
+ const date=value=>Number.isFinite(timestamp(value)) ? new Date(timestamp(value)).toLocaleString() : 'Not recorded';
+ const boundary=timestamp(backup.snapshot_boundary_utc),age=now-boundary;
+ let boundaryAge='Not recorded';
+ if(Number.isFinite(age)){
+  if(age<0)boundaryAge='Timestamp is in the future; check the backup record';
+  else{
+   const [count,unit]=age>=86400000 ? [Math.floor(age/86400000),'day'] : age>=3600000 ? [Math.floor(age/3600000),'hour'] : [Math.floor(age/60000),'minute'];
+   boundaryAge=count ? `${count} ${unit}${count===1?'':'s'} old` : 'Less than a minute old';
+  }
+ }
+ const bytes=backup.verified_bytes;
+ let size='Not recorded';
+ if(Number.isFinite(bytes)&&bytes>=0){const unit=bytes>=1024**3 ? 3 : bytes>=1024**2 ? 2 : bytes>=1024 ? 1 : 0;size=`${(bytes/1024**unit).toLocaleString(undefined,{maximumFractionDigits:2})} ${['B','KiB','MiB','GiB'][unit]}`;}
+ return {
+  notice:Number.isFinite(age)&&age<0 ? 'Backup record has a future protected boundary; recording coverage needs checking.' : Number.isFinite(boundary) ? `Backup verification recorded. Recordings are protected through ${date(backup.snapshot_boundary_utc)}. Later recordings are not covered by this backup.` : 'Backup verification recorded, but its protected recording boundary is unavailable. Later recording coverage is unknown.',
+  details:{
+   'Last verification':date(backup.verified_utc),
+   'Recordings protected through':date(backup.snapshot_boundary_utc),
+   'Age of protected boundary':boundaryAge,
+   'Verified files':Number.isSafeInteger(backup.verified_files)&&backup.verified_files>=0 ? backup.verified_files.toLocaleString() : 'Not recorded',
+   'Verified data':size,
+   'Recovery checks':backup.recovery_check==='hashes+sqlite+enriched-records+analysis-offsets' ? 'Restored files, databases, enriched recordings and replay positions checked' : 'Not recorded',
+   'Physical recovery test':backup.physical_restore==='deferred' ? 'Deferred; no physical recovery test recorded' : 'Not recorded',
+   'Source recordings':backup.original_evidence_modified===false ? 'Unchanged by backup' : backup.original_evidence_modified===true ? 'Receipt reports changes; investigate' : 'Not recorded',
+  }
+ };
+}
+const fieldLabels = {
+ block_delta_us: 'tick-block minus tock-block duration (µs)',
+ beats_per_minute: 'beats/min', bpm: 'oscillations/min (legacy)',
+ drop_swing: 'dropped completed period records', swing_missing: 'missing period records',
+ last_swing_received_monotonic: 'last period record received (monotonic)',
+};
+function pretty(key) {return Object.hasOwn(fieldLabels,key) ? fieldLabels[key] : key.replaceAll('_',' ');}
 function valueText(value) {if(value === null || value === undefined) return '—'; if(typeof value === 'object') return JSON.stringify(value); if(typeof value === 'number' && !Number.isInteger(value)) return Number(value.toFixed(6)).toString(); return String(value);}
 function number(value, digits, suffix='') {return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) + suffix : '—';}
 function flatten(value,prefix='',result={}) {for(const [key,item] of Object.entries(value || {})){const name=prefix ? `${prefix} · ${pretty(key)}` : pretty(key); if(item && typeof item === 'object' && !Array.isArray(item)) flatten(item,name,result); else result[name]=item;}return result;}
@@ -20,16 +56,17 @@ async function refreshStatus() {
  byId('source-notice').textContent=source==='demo' ? 'DEMONSTRATION — generated measurements and simulated environmental readings. No live Nano or sensors are being monitored.' : source==='replay' ? 'REPLAY — previously recorded serial data. This is not a live Nano acquisition.' : 'The acquisition source has not yet been identified.';
  const analysis=state.analysis||{};
  byId('notice').textContent=stale ? 'Acquisition status is stale. Readings below are the last received values.' : state.stopped ? 'The acquisition service has stopped.' : state.config_error ? `Configuration fault: ${state.config_error}` : logging.error ? `Recording fault: ${logging.error}` : !state.connected ? `Waiting for ${sourceName.toLowerCase()} connection.` : !state.ready ? `${sourceName} connected; waiting for validated metadata.` : state.capture_stale ? 'No recent capture records. Check the acquisition source; displayed measurements may be stale.' : logging.enabled && !logging.active ? 'Recording is enabled but no log is active. Check acquisition health.' : analysis.error ? `Capturing; analysis needs attention: ${analysis.error}` : analysis.service_stale ? 'Capturing; waiting for the analysis service.' : Number.isFinite(analysis.processing_lag_seconds)&&analysis.processing_lag_seconds>3 ? `Capturing; analysis ${number(analysis.processing_lag_seconds,1,' seconds behind')}. Saved history will catch up.` : `${sourceName} connected. Saved measurements refresh independently of capture health.`;
- latestState=state; renderLive(state);
+ latestState=state; renderLive(state); renderNanoSettings(state);
  const storage=state.storage || {};showDefinitions(byId('storage-status'),{'Local recordings':typeof storage.usage_bytes==='number' ? sizeText(storage.usage_bytes) : '—','Storage budget':typeof storage.budget_bytes==='number' ? sizeText(storage.budget_bytes) : '—','Free space':typeof storage.free_bytes==='number' ? sizeText(storage.free_bytes) : '—','Free-space reserve':typeof storage.reserve_bytes==='number' ? sizeText(storage.reserve_bytes) : '—','Sets awaiting archive':storage.unarchived_segments,'Sets awaiting maintenance':storage.pending_segments,'Oldest unarchived set':storage.oldest_unarchived_utc,'Estimated time until full':typeof storage.seconds_until_full_estimate==='number' ? `${(storage.seconds_until_full_estimate/86400).toFixed(1)} days` : 'Not enough data yet','Last maintenance':storage.updated_utc});byId('archive-notice').textContent=storage.stale ? 'Storage status is stale or unavailable. Check the storage service; archive progress is unknown.' : !storage.archive_configured ? 'Archive setup required: configure an archive destination on the Pi. Unarchived recordings are preserved; recording will stop if storage fills.' : storage.errors?.length ? `Storage maintenance needs attention: ${storage.errors.join('; ')}` : !storage.archive_available ? 'Archive destination is unavailable; completed recordings are waiting locally.' : 'Archive destination configured. Verification and backlog details appear below.';
- showDefinitions(byId('counters'),flatten({analysis:state.analysis,views:state.views,thingspeak:state.thingspeak,receiver:state.receiver,source:state.source,connected:state.connected,metadata_ready:state.ready,capture_stale:state.capture_stale,last_capture_age_seconds:state.last_capture_age_seconds,snapshot_age_seconds:state.snapshot_age_seconds,config_error:state.config_error,logging,transport:state.transport,...(state.counters || {})}));showDefinitions(byId('environment'),flatten({...environment,oled:state.oled}));
+ const backup=backupView(state.backup || {});byId('backup-notice').textContent=backup.notice;showDefinitions(byId('backup-status'),backup.details);
+ showDefinitions(byId('counters'),flatten({analysis:state.analysis,thingspeak:state.thingspeak,receiver:state.receiver,source:state.source,connected:state.connected,metadata_ready:state.ready,capture_stale:state.capture_stale,last_capture_age_seconds:state.last_capture_age_seconds,snapshot_age_seconds:state.snapshot_age_seconds,config_error:state.config_error,logging,transport:state.transport,...(state.counters || {})}));showDefinitions(byId('environment'),flatten({...environment,oled:state.oled}));
  byId('latest').replaceChildren();for(const [name,item] of Object.entries({...state.latest,display})){const heading=document.createElement('h3'),data=document.createElement('dl');heading.textContent=name;showDefinitions(data,flatten(item));byId('latest').append(heading,data);}
- }catch(error){byId('health').textContent='Dashboard disconnected';byId('health').className='badge bad';byId('notice').textContent=`Unable to refresh: ${error.message}. Displayed values may be stale.`;byId('recording').textContent='Unknown';if(latestState) renderLive({...latestState,service_stale:true});}finally{busyStatus=false;}
+ }catch(error){byId('health').textContent='Dashboard disconnected';byId('health').className='badge bad';byId('notice').textContent=`Unable to refresh: ${error.message}. Displayed values may be stale.`;byId('recording').textContent='Unknown';if(latestState){latestState={...latestState,service_stale:true};renderLive(latestState);renderNanoSettings(latestState);}}finally{busyStatus=false;}
 }
 
 function renderSymmetry(name, horizon, available, stale) {
  const fields = {
-  tick:['tick_us',false,2], tock:['tock_us',false,2],
+  tick:['tick_open_us',false,2], tock:['tock_open_us',false,2],
   'tick-block':['tick_block_us',false,2], 'tock-block':['tock_block_us',false,2],
   'tick-delta':['tick_delta_us',true,2], 'block-delta':['block_delta_us',true,2],
   'half-delta':['half_delta_us',true,2,' µs'],
@@ -42,12 +79,14 @@ function renderSymmetry(name, horizon, available, stale) {
   const rounded=value===null ? null : Number(value.toFixed(digits));
   byId(`${name}-${id}`).textContent=stale ? 'Stale' : `${signed && rounded > 0 ? '+' : ''}${number(rounded,digits,suffix)}`;
  }
- const ready=available && ['tick_us','tock_us','tick_block_us','tock_block_us'].every(key=>Number.isFinite(horizon[key]));
- byId(name+'-symmetry-state').textContent=stale ? 'Stale — waiting for fresh measurements' : !ready ? 'Waiting for interval estimates' : `${horizon.learning ? 'Filling window' : 'Tracking'} · 300-swing mean`;
+ const ready=available && ['tick_open_us','tock_open_us','tick_block_us','tock_block_us'].every(key=>Number.isFinite(horizon[key]));
+ byId(name+'-symmetry-state').textContent=stale ? 'Stale — waiting for fresh measurements' : !ready ? 'Waiting for interval estimates' : `${horizon.learning ? 'Filling window' : 'Tracking'} · 300-period mean`;
 }
 function renderLive(state) {
  const display=state.display || {}, env=state.environment || {}, logging=state.logging || {};
- const stale=Boolean(state.service_stale || state.stopped || state.capture_stale || display.stale);
+ const captureStale=Boolean(state.service_stale || state.stopped || state.capture_stale || state.connected===false || state.ready===false);
+ const captureFresh=!captureStale && state.connected===true && state.ready===true && state.capture_stale===false;
+ const stale=Boolean(captureStale || display.stale);
  const target=Object.hasOwn(display,'target_period_s') ? display.target_period_s : configuredTarget;
  const hourly=byId('rate-unit').value==='hour', unit=hourly ? 's/hour' : 's/day';
  byId('target-note').textContent=target > 0 ? `Target full period: ${number(target,6,' s')} · rate uses this explicitly chosen target.` : 'No target chosen. Set a target full period in configuration to show gain or loss.';
@@ -55,25 +94,29 @@ function renderLive(state) {
  const available=display.available && period > 0 && !stale;
  renderSymmetry('window',horizon,available,stale);
  byId('window-period').textContent=stale ? 'Stale' : number(available ? period : null,6,' s');
- byId('window-bpm').textContent=stale ? 'Stale' : number(available ? horizon.bpm : null,6,' BPM');
+ byId('window-bpm').textContent=stale ? 'Stale' : number(available ? horizon.beats_per_minute : null,6,' BPM');
  byId('window-learning').textContent=stale ? 'Stale' : !available ? 'Waiting for measurements' : horizon.priming?.active ? 'Restored / provisional' : horizon.learning ? 'Filling window' : 'Tracking';
  const rate=available ? horizon.gain_seconds_per_day : null;
  byId('window-rate').textContent=!available ? 'Unavailable' : !Number.isFinite(rate) ? 'Choose a target for rate' : `${horizon.learning ? 'Filling window · ' : ''}${rate > 0 ? 'Gaining' : rate < 0 ? 'Losing' : 'Zero rate'} ${number(Math.abs(rate)/(hourly ? 24:1),3,` ${unit}`)}`;
- byId('window-period-note').textContent=`300-swing mean · ${horizon.count ?? 0}/300 swings · ${number(horizon.window_seconds,3,' s measured')} · dual-EWMA PPS calibration${horizon.priming?.active ? ` · restored checkpoint ${number(horizon.priming.checkpoint_age_seconds,0,' s old')} · ${number(horizon.priming.fresh_swings,0,' / 300 fresh swings')}` : ''} · ${display.timebase==='PPS' ? 'PPS-corrected timebase' : display.timebase==='HOLDOVER' ? 'PPS holdover' : display.timebase || 'Waiting for timebase'}`;
+ byId('window-period-note').textContent=`300-period mean · ${horizon.count ?? 0}/300 periods · ${number(horizon.window_seconds,3,' s measured')} · dual-EWMA PPS calibration${horizon.priming?.active ? ` · restored checkpoint ${number(horizon.priming.checkpoint_age_seconds,0,' s old')} · ${number(horizon.priming.fresh_periods,0,' / 300 fresh periods')}` : ''} · ${display.timebase==='PPS' ? 'PPS-corrected timebase' : display.timebase==='HOLDOVER' ? 'PPS holdover' : display.timebase || 'Waiting for timebase'}`;
  window.observatoryMotion?.update(display.motion,stale,display.timebase);
+ window.observatoryCycle?.update(display.motion,stale,display.timebase,display.available);
  byId('recording').textContent=state.service_stale ? 'Unknown' : logging.error ? 'Fault' : logging.active ? 'Recording' : logging.enabled ? 'Not recording' : 'Paused';
  byId('session').textContent=logging.session || 'No recording session';
- byId('freshness').textContent=stale ? 'Stale / unavailable' : display.available ? 'Recent measurements' : 'Waiting for measurements';
+ byId('freshness').textContent=captureStale ? 'Stale / unavailable' : captureFresh ? 'Recent captures' : 'Waiting for capture status';
+ byId('overview-freshness').textContent=stale ? 'Readings stale · check Health' : `Capture ${number(state.last_capture_age_seconds,1,' s ago')} · ${logging.active?'Recording':logging.enabled?'Recording unavailable':'Recording paused'} · ${display.timebase || 'Waiting for calibration'}`;
  byId('capture-age').textContent=state.service_stale ? 'Acquisition service unavailable' : `Last capture: ${number(state.last_capture_age_seconds,1,' s ago')}`;
  const analysis=state.analysis||{};
- if(analysis.data_through_utc)byId('capture-age').textContent+=` · Results through ${new Date(analysis.data_through_utc).toLocaleTimeString()}${Number.isFinite(analysis.processing_lag_seconds)&&analysis.processing_lag_seconds>3?` · Analysis ${number(analysis.processing_lag_seconds,1,' s behind')}`:''}`;
+ if(analysis.data_through_utc)byId('capture-age').textContent+=` · Saved results through ${new Date(analysis.data_through_utc).toLocaleTimeString()}${Number.isFinite(analysis.processing_lag_seconds)&&analysis.processing_lag_seconds>3?` · Analysis ${number(analysis.processing_lag_seconds,1,' s behind')}`:''}`;
  byId('timebase').textContent=stale ? 'Unavailable' : display.timebase==='PPS' ? 'PPS corrected' : display.timebase==='HOLDOVER' ? 'PPS holdover' : display.timebase==='NOMINAL' ? 'Nominal ticks' : 'Waiting';
  byId('timebase-note').textContent=display.timebase==='NOMINAL' ? 'PPS correction unavailable' : `PPS calibration: ${display.pps?.status || 'unknown'} · ${number(display.pps?.calibration_age_seconds,1,' s old')}`;
  const envStale=state.service_stale || env.stale;
  byId('temperature').textContent=envStale ? 'Stale' : number(env.temperature_C,2,' °C');
  byId('pressure').textContent=envStale ? 'Stale' : number(env.pressure_hPa,2,' hPa');
  byId('density').textContent=envStale ? 'Stale' : number(env.density_kg_m3,6,' kg/m³');
- byId('density-note').textContent=Number.isFinite(env.density_kg_m3) ? `CIPM-2007 · CO₂ assumed 400 ppm · previous ${number(env.density_legacy_kg_m3,6)} kg/m³` : 'Needs fresh readings within the CIPM-2007 range (15–27 °C).';
+ byId('density-note').textContent=Number.isFinite(env.density_kg_m3)
+   ? `CIPM-2007${env.density_extrapolated ? ' extrapolated' : ''} · CO₂ assumed 400 ppm · previous ${number(env.density_legacy_kg_m3,6)} kg/m³`
+   : 'Needs fresh readings within 0–40 °C, 600–1100 hPa and 0–100% RH.';
  byId('humidity').textContent=envStale ? 'Stale' : number(env.humidity_pct,1,' %');
  byId('environment-note').textContent=envStale ? 'Environmental data is stale' : 'Latest available sensor reading';
  byId('rate').textContent=stale || display.pps?.expired || !display.pps?.initialized ? 'Unavailable' : number(display.pps?.blended_hz,1,' Hz');
@@ -107,17 +150,67 @@ function renderLive(state) {
  else if(gpsKnown && Number.isInteger(gps.satellites_visible))gpsDetails['Satellite report age']='Not supplied by gpsd; counts came from a recent SKY report';
  if(gps?.error)gpsDetails['GPS check information']=gps.error;
  showDefinitions(byId('gps-health'),gpsDetails);
+ showDefinitions(byId('time-reference-details'),flatten({time_reference:time,gps_receiver:gps,nano_pps:display.pps,latest_pps:state.latest?.CPS}));
  showDefinitions(byId('history-health'),state.history ? flatten(state.history) : {'History service':'Unknown'});
 }
-byId('rate-unit').addEventListener('change',()=>{if(latestState)renderLive(latestState);if(window.observatoryHistory)window.observatoryHistory.render();});
+byId('rate-unit').addEventListener('change',()=>{byId('history-rate-unit').value=byId('rate-unit').value;if(latestState)renderLive(latestState);if(window.observatoryHistory)window.observatoryHistory.render();});
 
-async function loadSettings(){try{const config=await api('/api/config');configuredTarget=config.settings.target_period_s ?? null;byId('admin-state').textContent=config.administration_enabled ? 'An administrator token is required for changes. It is not saved by this page.' : 'Administration is disabled. Set an API token in the Pi configuration to enable changes.';byId('settings').replaceChildren();const hardware={};for(const [key,value] of Object.entries(config.settings)){if(!config.editable.includes(key)){hardware[pretty(key)]=value;continue;}const label=document.createElement('label'),input=document.createElement('input'),hint=document.createElement('small');label.textContent=labels[key]?.[0] || pretty(key);input.name=key;input.type=typeof value === 'boolean' ? 'checkbox':'number';if(input.type === 'checkbox') input.checked=value;else{input.value=value ?? '';input.step='any';input.required=key!=='target_period_s';if(key==='forecast_cycle_length'){input.min='0';input.max='120';input.step='1';}if(key==='target_period_s'){input.min='0.1';input.max='120';input.placeholder='Not chosen';}}hint.textContent=labels[key]?.[1] || '';label.append(input,hint);if(key==='target_period_s'){const preset=document.createElement('button');preset.type='button';preset.textContent='Use 2-second preset';preset.className='preset';preset.onclick=()=>{input.value='2';byId('settings-result').textContent='2-second target selected. Save live settings to apply it.';};label.append(preset);}byId('settings').append(label);}showDefinitions(byId('hardware'),hardware);}catch(error){byId('settings-result').textContent=error.message;}}
+byId('history-rate-unit').addEventListener('change',()=>{byId('rate-unit').value=byId('history-rate-unit').value;if(latestState)renderLive(latestState);window.observatoryHistory?.render();});
+
+function renderNanoSettings(state=latestState || {}) {
+ const snapshot=state.nano_tunables || {},values=snapshot.values || {},errors=snapshot.errors || {};
+ const connected=Boolean(!state.service_stale&&!state.stopped&&state.connected&&state.ready),live=connected&&snapshot.fresh;
+ const keys=Object.keys(nanoParameters),count=keys.filter(key=>Object.hasOwn(values,key)).length;
+ let message;
+ if(state.source&&state.source!=='serial')message='Nano tunables are unavailable for demo or replay data.';
+ else if(!connected)message='Waiting for current Nano values from a validated connection.';
+ else if(snapshot.state==='blocked')message='Nano readback stopped after a missing response. Commands are paused until a new validated Nano connection.';
+ else if(snapshot.complete)message=`${count}/${keys.length} current Nano values read. Reading needs no token; changes require the administrator token.`;
+ else if(snapshot.automatic_stopped)message=`${count}/${keys.length} Nano values read. Automatic reading paused after a failed read to protect capture; use Get parameter for individual reads.`;
+ else if(snapshot.state==='waiting')message='Waiting for fresh period and PPS captures before reading Nano values.';
+ else message=`${count}/${keys.length} Nano values read${Object.keys(errors).length ? ` · ${Object.keys(errors).length} could not be read; use Get parameter to try again` : ' · reading remaining parameters'}.`;
+ byId('nano-settings-state').textContent=message;
+ const rows=byId('nano-settings');rows.replaceChildren();
+ for(const [key,meta] of Object.entries(nanoParameters)){
+  const row=document.createElement('tr'),name=document.createElement('td'),value=document.createElement('td'),range=document.createElement('td'),title=document.createElement('strong'),detail=document.createElement('small');
+  title.textContent=`${meta.label || key} (${key})`;detail.textContent=meta.description || '';name.append(title,detail);
+  value.textContent=live&&Object.hasOwn(values,key) ? String(values[key]) : errors[key] ? 'Read unavailable' : 'Waiting';
+  range.textContent=`${meta.min}–${meta.max}`;row.append(name,value,range);rows.append(row);
+ }
+}
+function nanoInputSelection(){
+ const key=byId('parameter').value,meta=nanoParameters[key],input=byId('value');
+ input.required=byId('action').value==='set';
+ if(meta){input.min=String(meta.min);input.max=String(meta.max);input.step='1';}
+ if(byId('action').value==='set'&&!latestState?.service_stale&&!latestState?.stopped&&latestState?.connected&&latestState?.ready&&latestState?.nano_tunables?.fresh&&Object.hasOwn(latestState.nano_tunables.values || {},key))input.value=String(latestState.nano_tunables.values[key]);
+}
+async function loadSettings(){try{const config=await api('/api/config');configuredTarget=config.settings.target_period_s ?? null;nanoParameters=config.nano_parameters || {};const selected=byId('parameter').value;if(Object.keys(nanoParameters).length){byId('parameter').replaceChildren();for(const key of Object.keys(nanoParameters))byId('parameter').add(new Option(key,key));if(Object.hasOwn(nanoParameters,selected))byId('parameter').value=selected;}renderNanoSettings();byId('admin-state').textContent=config.administration_enabled ? 'An administrator token is required for changes. It is not saved by this page.' : 'Administration is disabled. Set an API token in the Pi configuration to enable changes.';byId('settings').replaceChildren();const hardware={};for(const [key,value] of Object.entries(config.settings)){if(!config.editable.includes(key)){hardware[pretty(key)]=value;continue;}const label=document.createElement('label'),input=document.createElement('input'),hint=document.createElement('small');label.textContent=labels[key]?.[0] || pretty(key);input.name=key;input.type=typeof value === 'boolean' ? 'checkbox':'number';if(input.type === 'checkbox') input.checked=value;else{input.value=value ?? '';input.step='any';input.required=key!=='target_period_s';if(key==='forecast_cycle_length'){input.min='0';input.max='120';input.step='1';}if(key==='target_period_s'){input.min='0.1';input.max='120';input.placeholder='Not chosen';}}hint.textContent=labels[key]?.[1] || '';label.append(input,hint);if(key==='target_period_s'){const preset=document.createElement('button');preset.type='button';preset.textContent='Use 2-second preset';preset.className='preset';preset.onclick=()=>{input.value='2';byId('settings-result').textContent='2-second target selected. Save live settings to apply it.';};label.append(preset);}byId('settings').append(label);}showDefinitions(byId('hardware'),hardware);}catch(error){byId('settings-result').textContent=error.message;}}
 byId('settings-form').addEventListener('submit',async event=>{event.preventDefault();const changes={};for(const input of byId('settings').querySelectorAll('input'))changes[input.name]=input.type==='checkbox' ? input.checked:input.name==='target_period_s' && input.value.trim()==='' ? null:Number(input.value);const button=event.submitter;button.disabled=true;try{await api('/api/config',mutation(changes));configuredTarget=changes.target_period_s ?? null;byId('settings-result').textContent='Saved. The acquisition service reloads live settings within one second.';}catch(error){byId('settings-result').textContent=error.message;}finally{button.disabled=false;}});
 function showFilePath(){byId('file-path').replaceChildren();const root=document.createElement('button');root.textContent='All sessions';root.type='button';root.onclick=()=>loadFiles('');byId('file-path').append(root);let prefix='';for(const part of filePath.split('/').filter(Boolean)){prefix=prefix ? `${prefix}/${part}`:part;const target=prefix,button=document.createElement('button');button.textContent=part;button.type='button';button.onclick=()=>loadFiles(target);byId('file-path').append(button);}}
-async function loadFiles(path=filePath,cursor=null){try{const data=await api(`/api/files?path=${encodeURIComponent(path)}&cursor=${cursor || 0}`);filePath=path;nextCursor=data.next_cursor;showFilePath();if(cursor===null)byId('files').replaceChildren();for(const entry of data.entries){const row=document.createElement('tr'),name=document.createElement('td'),size=document.createElement('td'),modified=document.createElement('td'),action=document.createElement('td');name.textContent=entry.name;size.textContent=entry.directory ? 'Folder':`${entry.bytes.toLocaleString()} B`;modified.textContent=new Date(entry.modified*1000).toLocaleString();if(entry.directory){const button=document.createElement('button');button.textContent='Open';button.onclick=()=>loadFiles(entry.path);action.append(button);}else{const link=document.createElement('a');link.href=`/api/download/${entry.path.split('/').map(encodeURIComponent).join('/')}`;link.textContent='Download';link.download=entry.name;action.append(link);}row.append(name,size,modified,action);byId('files').append(row);}byId('more-files').hidden=nextCursor===null;byId('files-error').textContent=byId('files').children.length ? '' : 'No recorded files yet.';}catch(error){byId('files-error').textContent=error.message;}}
+function recordedCoverage(entry){
+ const utc=value=>{const time=Date.parse(value);return Number.isFinite(time) ? new Date(time).toISOString().replace('T',' ').replace(/\.\d{3}Z$/,' UTC') : null;};
+ const first=utc(entry.recording_start_utc),last=utc(entry.recording_end_utc);
+ if(!first||!last)return 'Coverage not recorded';
+ const scope=entry.coverage_scope==='catalogued_closed_segments' ? 'Catalogued closed segments' : 'Enclosing recording segment';
+ return `${first} – ${last} · ${scope}${entry.recording_state==='active' ? ' · active; end not final' : ''}${entry.host_clock_warning ? ' · host clock changed; range may include gaps' : ''}`;
+}
+async function loadFiles(path=filePath,cursor=null){
+ try{
+  const data=await api(`/api/files?path=${encodeURIComponent(path)}&cursor=${cursor || 0}`);filePath=path;nextCursor=data.next_cursor;showFilePath();if(cursor===null)byId('files').replaceChildren();
+  for(const entry of data.entries){
+   const row=document.createElement('tr'),name=document.createElement('td'),coverage=document.createElement('td'),size=document.createElement('td'),modified=document.createElement('td'),action=document.createElement('td'),title=document.createElement('strong'),filename=document.createElement('small'),description=document.createElement('small');
+   title.textContent=entry.label || entry.name;filename.textContent=entry.name;description.textContent=entry.description || '';name.append(title,filename,description);
+   coverage.textContent=recordedCoverage(entry);size.textContent=entry.directory ? 'Folder':`${entry.bytes.toLocaleString()} B`;modified.textContent=new Date(entry.modified*1000).toLocaleString();
+   if(entry.directory){const button=document.createElement('button');button.textContent='Open';button.onclick=()=>loadFiles(entry.path);action.append(button);}else{const link=document.createElement('a');link.href=`/api/download/${entry.path.split('/').map(encodeURIComponent).join('/')}`;link.textContent='Download';link.download=entry.name;action.append(link);}
+   row.append(name,coverage,size,modified,action);byId('files').append(row);
+  }
+  byId('more-files').hidden=nextCursor===null;byId('files-error').textContent=byId('files').children.length ? '' : 'No recorded files yet.';
+ }catch(error){byId('files-error').textContent=error.message;}
+}
 byId('refresh-files').onclick=()=>loadFiles();byId('more-files').onclick=()=>loadFiles(filePath,nextCursor);
-byId('action').onchange=()=>{const action=byId('action').value;byId('parameter-label').hidden=(action.startsWith('emit') || action==='repair eeprom');byId('value-label').hidden=action!=='set';};
-byId('command-form').addEventListener('submit',async event=>{event.preventDefault();const action=byId('action').value,parameter=byId('parameter').value.trim(),value=byId('value').value.trim();const command=(action.startsWith('emit') || action==='repair eeprom') ? action : `${action} ${parameter}${action==='set' ? ` ${value}`:''}`;const button=event.submitter;button.disabled=true;try{const queued=await api('/api/commands',mutation({command}));byId('command-result').textContent=`Queued: ${command}`;const deadline=Date.now()+35000;let result=queued;while(Date.now()<deadline){await new Promise(resolve=>setTimeout(resolve,700));result=await api(`/api/commands/${queued.id}`);byId('command-result').textContent=`${result.state}: ${result.command}${result.response ? ` — ${valueText(result.response)}`:''}`;if(['ok','error','timeout'].includes(result.state))break;}if(!['ok','error','timeout'].includes(result.state))byId('command-result').textContent='No final acknowledgement. Inspect the Nano state before retrying.';}catch(error){byId('command-result').textContent=`Command status: ${error.message}`;}finally{button.disabled=false;}});
+byId('action').onchange=()=>{const action=byId('action').value;byId('parameter-label').hidden=(action.startsWith('emit') || action==='repair eeprom');byId('value-label').hidden=action!=='set';nanoInputSelection();};
+byId('parameter').onchange=nanoInputSelection;
+byId('command-form').addEventListener('submit',async event=>{event.preventDefault();const action=byId('action').value,parameter=byId('parameter').value.trim(),value=byId('value').value.trim();const command=(action.startsWith('emit') || action==='repair eeprom') ? action : `${action} ${parameter}${action==='set' ? ` ${value}`:''}`;const button=event.submitter;button.disabled=true;try{const queued=await api('/api/commands',action==='get' ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command})} : mutation({command}));byId('command-result').textContent=`Queued: ${command}`;const deadline=Date.now()+35000;let result=queued;while(Date.now()<deadline){await new Promise(resolve=>setTimeout(resolve,700));result=await api(`/api/commands/${queued.id}`);byId('command-result').textContent=`${result.state}: ${result.command}${result.response ? ` — ${valueText(result.response)}`:''}`;if(['ok','error','timeout'].includes(result.state))break;}if(!['ok','error','timeout'].includes(result.state))byId('command-result').textContent='No final acknowledgement. Inspect the Nano state before retrying.';}catch(error){byId('command-result').textContent=`Command status: ${error.message}`;}finally{button.disabled=false;}});
 function sizeText(bytes){return `${(bytes/1024/1024).toFixed(2)} MiB`;}
 async function loadCatalogue(cursor=null){try{const data=await api(`/api/catalogue?cursor=${cursor || 0}`);catalogueCursor=data.next_cursor;if(cursor===null)byId('catalogue').replaceChildren();for(const segment of data.segments){const row=document.createElement('tr');const values=[segment.id || segment.path,`${segment.started_utc} – ${segment.closed_utc}`,sizeText(Object.values(segment.files || {}).reduce((total,file)=>total+(file.expired ? 0 : (file.bytes || 0)),0)),segment.archive?.verified ? 'Verified' : 'Awaiting verified archive'];for(const value of values){const cell=document.createElement('td');cell.textContent=value;row.append(cell);}byId('catalogue').append(row);}byId('more-catalogue').hidden=catalogueCursor===null;byId('catalogue-error').textContent=data.total ? `${data.total} closed ${data.total===1 ? 'set' : 'sets'} available in the catalogue.` : 'No closed sets yet. The active set appears after rotation.';}catch(error){byId('catalogue-error').textContent=error.message;}}
 byId('refresh-catalogue').onclick=()=>loadCatalogue();byId('more-catalogue').onclick=()=>loadCatalogue(catalogueCursor);
@@ -125,7 +218,28 @@ const today=new Date();byId('export-end').value=new Date(Date.UTC(today.getUTCFu
 byId('export-form').addEventListener('input',()=>{byId('export-download').hidden=true;byId('export-result').textContent='Estimate this selection before downloading.';});
 byId('export-form').addEventListener('submit',async event=>{event.preventDefault();const query=new URLSearchParams({start:byId('export-start').value,end:byId('export-end').value,kind:byId('export-kind').value});const button=event.submitter;button.disabled=true;byId('export-download').hidden=true;try{const data=await api(`/api/export/estimate?${query}`);byId('export-result').textContent=`${data.segment_count} complete ${data.segment_count===1 ? 'set' : 'sets'}; ${sizeText(data.source_bytes)} retained contents. Download at most ${sizeText(data.maximum_download_bytes)} (limit ${sizeText(data.download_limit_bytes)}).${data.unavailable_file_count ? ` ${data.unavailable_file_count} files are unavailable or expired; package metadata identifies them.` : ''} The selection is checked again when download starts.`;byId('export-download').href=`/api/export?${query}`;byId('export-download').download='pendulum.tar.gz';byId('export-download').hidden=false;}catch(error){byId('export-result').textContent=error.message;}finally{button.disabled=false;}});
 window.observatoryMotion = new PendulumMotion();
-refreshStatus();setInterval(refreshStatus,1000);loadSettings();loadFiles();loadCatalogue();
+window.observatoryCycle = new PendulumCycle();
+refreshStatus();setInterval(refreshStatus,1000);
 window.observatoryHistory = new ObservatoryHistory(api);
 
-window.observatoryPhase = new ObservatoryPhase(api);
+const loadedViews=new Set();
+function selectView(name,focus=false){
+ const button=byId(`tab-${name}`);if(!button)return;
+ for(const tab of document.querySelectorAll('[data-view]')){const selected=tab.dataset.view===name;tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;byId(`view-${tab.dataset.view}`).hidden=!selected;}
+ if(focus)button.focus();
+ if(name==='history'){window.observatoryHistory.load();window.observatoryHistory.render();}
+ if(name==='cycle')window.observatoryCycle.draw();
+ if(name==='configuration'&&!loadedViews.has(name))loadSettings();
+ if(name==='data'&&!loadedViews.has(name)){loadFiles();loadCatalogue();}
+ loadedViews.add(name);
+ history.replaceState(null,'',`#${name}`);
+}
+for(const tab of document.querySelectorAll('[data-view]')){
+ tab.onclick=()=>selectView(tab.dataset.view);
+ tab.onkeydown=event=>{const tabs=[...document.querySelectorAll('[data-view]')],index=tabs.indexOf(tab);let next;if(event.key==='ArrowRight')next=(index+1)%tabs.length;else if(event.key==='ArrowLeft')next=(index+tabs.length-1)%tabs.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=tabs.length-1;else return;event.preventDefault();selectView(tabs[next].dataset.view,true);};
+}
+for(const button of document.querySelectorAll('[data-go]'))button.onclick=()=>selectView(button.dataset.go);
+window.addEventListener?.('hashchange',()=>selectView(location.hash.slice(1)||'overview'));
+selectView(location.hash.slice(1)||'overview');
+// Target fallback loads once; detailed configuration remains available on its tab.
+loadSettings();

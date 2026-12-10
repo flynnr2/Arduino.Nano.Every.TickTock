@@ -11,6 +11,7 @@ import pandas as pd
 
 from .allan import compute_allan
 from .config import AnalysisConfig
+from .measurement_csv import normalize_capture_frame
 from .schema import CANONICAL_PPS, FLAGS
 from .stats import describe_series
 from .timeline import delta_u32, duplicate_timestamps, suspicious_reverse_jumps, unwrap_u32
@@ -28,7 +29,7 @@ def analyze_pcps(path: Optional[Path], config: AnalysisConfig) -> PcpsAnalysis:
     if path is None:
         return PcpsAnalysis(pd.DataFrame(), {}, ["No PCPS/CPS file was available for dedicated PPS analysis"])
 
-    data = pd.read_csv(path)
+    data = normalize_capture_frame(pd.read_csv(path))
     required = [CANONICAL_PPS.seq, CANONICAL_PPS.edge_tcb0]
     missing = [column for column in required if column not in data.columns]
     if missing:

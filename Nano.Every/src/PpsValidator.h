@@ -78,6 +78,8 @@ public:
   uint16_t okStreak() const { return ok_streak_; }
   Health health() const;
   SeedDiagnostics seedDiagnostics() const;
+  uint8_t diagnosticFailureMask() const;
+  uint8_t hardGlitches() const { return hard_glitches_; }
 
 private:
   bool pps_valid_ = false;
@@ -97,4 +99,6 @@ private:
   SampleClass ring_[W_RATE] = {};
   uint8_t ring_head_ = 0;
   uint8_t ring_fill_ = 0;
+  uint8_t hard_glitches_ = 0;
+  uint8_t latched_failures_ = 0;
 };

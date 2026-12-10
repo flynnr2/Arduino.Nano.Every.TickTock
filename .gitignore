@@ -2,6 +2,7 @@
 # Scratch dirs
 #######################################
 Data/
+/workbench/
 analysis_real/
 analysis_test/
 Docs/datasheets/
@@ -76,13 +77,14 @@ secrets.h
 compile_commands.json
 .clangd/
 .cache/
-.venv/
+.venv*/
 .pytest_cache/
 *.egg-info/
 __pycache__/
 
 # Pi receiver settings contain an administrator token; recordings are local data.
 /Raspberry.Pi/config.json
+/Raspberry.Pi/station-reference.json
 /Raspberry.Pi/data/
 /Raspberry.Pi/runtime/
 /Raspberry.Pi/demo-config.json

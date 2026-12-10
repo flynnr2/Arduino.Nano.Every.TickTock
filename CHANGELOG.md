@@ -2,8 +2,58 @@
 
 ## Unreleased
 
+### Nano production defaults and flash budget
+
+- Enable PPS UTC association, 10-second stack watermark reports and latency
+  summaries/spike traces in the default build, retaining every receiver profile.
+  The Adafruit 40–850 ms pairing window remains provisional pending independent
+  absolute UTC validation.
+- Emit 10-second `BUF` reports with per-boot UART receive errors and buffer
+  high-water marks at the existing capacities. The build wrapper generates a
+  verified Arduino megaAVR 1.8.8 core overlay. Use `--no-buffer-diagnostics`
+  for stock-core builds.
+- Reduce flash with immutable PMTK frames, compact tunable metadata,
+  table-driven u-blox configuration, equivalent PPS bounds, seed and blend
+  arithmetic, and linker relaxation. Preserve PPS precision and history
+  depths, EEPROM layout, receiver command bytes and capture-ring capacities.
+- Report UTC/canary capabilities in additive build-identity fields; keep existing
+  feature-mask meanings stable and use the stamped wrapper for validation builds.
+- Save 54 additional flash bytes with equivalent PPS and u-blox index wrapping
+  and Adafruit RMC calendar conversion. The measured production build uses
+  48,966 bytes of flash with 186 bytes free, and 3,225 bytes of static SRAM.
+  Command help and buffer capacities are preserved.
+
+### Pendulum period, swing and beat units
+
+- Count both beats in each period. The Pi reports `beats_per_minute` as 120
+  divided by the period in seconds. A 2 s pendulum makes 60 beats/min. The
+  earlier `bpm` value counted 30 complete oscillations/min at this period.
+- Use period and swing units throughout the active firmware, receiver and
+  analysis documentation. The 300-period mean spans 600 swings, and each
+  15-period Synchronome impulse cycle spans 30 swings.
+
+### Documentation
+
+- Add Nano Every quick-start and full setup guides covering clone, dependencies,
+  IDE/CLI builds, profiles, flashing, receiver settings and the A.11 assembly
+  handoff; correct outdated IDE/GNSS instructions in the A.9 guide.
+- Explicitly disable ATMEGA328 register emulation and select 16 MHz in the Nano
+  build wrapper, matching IDE **None (ATMEGA4809)**. The bare core FQBN defaults
+  to emulation enabled. Set the frequency through `build.f_cpu`; stock megaAVR
+  1.8.8 has no `clock` menu option.
+- Add an A.9 PCB quick-start guide covering the revised power inputs, GNSS supply
+  selection, jumper settings, sensor wiring and first laptop recording.
+- Clarify the backup progress-file location and include the synthetic operator
+  context example in public snapshots so its documentation link resolves.
+- Document the optional IDE 16/20 MHz Clock menu through a local board override,
+  retaining 16 MHz as the supported instrument configuration.
+
 ### Public snapshot boundary
 
+- Include the frozen Reviewed A.11 hardware selection and matching assembly
+  guidance alongside the earlier A.9 reference, with public carrier checksums.
+- Select maintained helpers automatically from `scripts/`; collect tests on the
+  isolated export and refuse validation-created files or changed exported bytes.
 - Make public installation and rollback instructions independent of private
   remotes and tags; preserve operator observations in the private workbench.
 - Distinguish breadboard wiring from the A.9 carrier, repair forecast navigation,
@@ -30,19 +80,23 @@
 
 ### Raspberry Pi receiver
 
+- Read the optional clean-period declaration from station configuration instead
+  of imposing one instrument's date and operator note on every installation.
+  Prepared results retain their own declaration; existing results remain readable.
+  Diagnostics receiver commands now require an explicit SSH target.
 - Publish tick/tock mean optical velocity (mm/s) in ThingSpeak field 6 and
-  estimated semi-amplitude (degrees) in field 7, using the saved 300-swing
+  estimated semi-amplitude (degrees) in field 7, using the saved 300-period
   motion means at upload time. Omit unavailable or provisional motion fields
   independently of the existing clock and environmental fields.
 - Add separate tick/tock optical passage speeds and estimated angular
-  semi-amplitudes, 300-swing mean time-series charts, and a median 30-half-phase
+  semi-amplitudes, 300-period mean time-series charts, and a median 30-position swing
   Synchronome cycle view with an explicitly provisional impulse candidate.
   Preserve existing history and analysis checkpoints through additive upgrades.
 - Report when a selected chart range predates retained history. Add an explicit
   installer history-budget override so a larger disk cache can retain a full
   seven-day view without increasing the browser point limit.
 
-- Base OLED swing/PPS feed warnings on acquisition's accepted receipt timestamps,
+- Base OLED period/PPS feed warnings on acquisition's accepted receipt timestamps,
   preventing false stale banners between saved-analysis updates while preserving
   three-second feed-stoppage warnings and separate period freshness.
 
@@ -56,14 +110,14 @@
   shared by OLED, dashboard, beam diagnostics and ThingSpeak. Calibrate each
   observation using the unchanged PPS dual EWMA; preserve legacy history without
   relabelling its values as the new mean.
-- Add configurable causal individual-swing forecasts, frozen next-sequence
+- Add configurable causal individual-period forecasts, frozen next-sequence
   predictions, observed errors and recent RMSE against a mean-only baseline.
   Include production-model replay and implementation/configuration provenance.
 
 
-- Add a 600-second mean of full-swing tick counts calibrated by a 600-sample
+- Add a 600-second mean of period tick counts calibrated by a 600-sample
   mean of qualified one-second PPS intervals beside the live EWMA estimates and
-  on the pendulum time-series chart. Earlier raw-swing median history is not
+  on the pendulum time-series chart. Earlier raw-period median history is not
   shown as this new series.
 - Add coordinated, bounded nine-clock I²C recovery for the Zero 2 W's bus 1,
   with a persistent two-attempt fault budget, driver restoration and status.
@@ -76,8 +130,8 @@
   Independent workers protect serial capture, but a stuck bus can affect all
   three peripherals.
 
-- Show beats per minute beside both dashboard period estimates, counting a full
-  tick/tock cycle as one beat, with the same measurement freshness and timebase.
+- Earlier dashboards displayed oscillations/min under the label BPM, counting
+  each tick/tock pair once. See the corrected beat units above.
 - Add short/long averages for all four beam intervals, signed open/block and
   half-cycle differences, and normalised timing-balance diagnostics for sensor
   centring. Preserve capture records and flag stale or learning estimates.
@@ -96,7 +150,7 @@
   raw bytes, count capture/queue/storage loss, and acknowledge reboot gaps without
   resetting the Nano or fabricating measurements.
 - Preserve archived PCSW/PCPS CSV headers with environmental columns; leave
-  unavailable legacy swing diagnostics empty. Add Nano STS, Pi PI diagnostics,
+  unavailable legacy period diagnostics empty. Add Nano STS, Pi PI diagnostics,
   per-segment manifests and raw JSONL evidence.
 - Add a local-network dashboard, live receiver settings, bounded log downloads
   during recording and acknowledged Nano commands without automatic mutation retry.
@@ -125,12 +179,12 @@
 - Align raw PCPS/PCSW through shared TCB0 ranges instead of parser epoch IDs;
   reject ambiguous wrap/reset matches and keep PPS gaps separate from resets.
 - Use a common centred quadratic PPS phase fit (61-second configurable window)
-  for offline calibrated swings; retain nominal raw durations and gap masks.
+  for offline calibrated periods; retain nominal raw durations and gap masks.
 - Retain fractional fast/slow firmware frequency state so small oscillator
   errors accumulate. Add separately tested host replay of actual discipliner calls.
 - Make acquisition exclusively captured CSW/CPS boundaries; calculate duration
   and clock calibration on the host. Protocol v3 advertises CSW v2 (nine fields)
-  and CPS v1. Firmware swing rows contain only sequence and capture timestamps.
+  and CPS v1. Firmware period rows contain only sequence and capture timestamps.
 - Emit complete CFG metadata, including PPS schema and firmware identity.
 - Embed figures in HTML reports and restore PPS summary sections in the suite.
 
@@ -141,9 +195,9 @@
   Document the 5 October 20:50 adjustment, later evening change and 6 October
   reboot comparison, with optical calibration limits and unchanged raw captures.
 
-`pendulum-analyze` now runs the clock and swing suite, with PCPS required and
+`pendulum-analyze` now runs the clock and pendulum suite, with PCPS required and
 PCSW optional. Its output defaults to `RUN/analysis_suite/report.html`; see
-[Clock and swing analysis](Docs/Clock_Swing_Analysis.md) for current options and
+[Clock and pendulum analysis](Docs/Clock_Swing_Analysis.md) for current options and
 outputs. The artifact-registry entry below records an earlier implementation
 stage and is not the current command contract. Its retained regression harness
 is `python -m pendulum_analysis.historical_cli`; `--flat-output-aliases` is no

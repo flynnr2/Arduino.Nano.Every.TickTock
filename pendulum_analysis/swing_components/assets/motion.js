@@ -182,7 +182,7 @@
       }
       ctx.fillText('Observed elapsed days · phase colours · tick ○ / tock △ · cycle means: solid / dashed',L,842);
       ui.start.value=(lo/86400).toFixed(8);ui.duration.value=((hi-lo)/60).toFixed(4);
-      ui.status.textContent=`${number(lo/86400)}–${number(hi/86400)} elapsed days · ${(b-a).toLocaleString('en-GB')} source ${ui.sampling.value==='cycles'?'cycle groups':'swing records'} · scales fitted to this interval`;
+      ui.status.textContent=`${number(lo/86400)}–${number(hi/86400)} elapsed days · ${(b-a).toLocaleString('en-GB')} source ${ui.sampling.value==='cycles'?'cycle groups':'period records'} · scales fitted to this interval`;
       geometry={s,a,b,width,L,R};summary(s,a,b);
     }
     function setWindow(start,end){
@@ -209,7 +209,7 @@
       if(i>a&&Math.abs(s.t[i-1]-t)<Math.abs(s.t[i]-t))i--;
       const tolerance=spec.nominal*(ui.sampling.value==='cycles'?8:1.5);
       if(Math.abs(s.t[i]-t)>tolerance){ui.hover.textContent='No eligible support near this time.';return;}
-      ui.hover.textContent=`Day ${number(s.t[i]/86400)} · sequence ${number(s.seq[i])}${ui.sampling.value==='cycles'?'–'+number(s.seq[i]+14):' · phase '+number(s.phase[i])+' (half phases '+'tick '+number(s.tick_phase[i])+'/tock '+number(s.tock_phase[i])+')'} · `+sides.map(side=>side+': '+number(s[side+'_v'][i])+' mm/s, '+number(s[side+'_a'][i])+'°').join(' · ');
+      ui.hover.textContent=`Day ${number(s.t[i]/86400)} · sequence ${number(s.seq[i])}${ui.sampling.value==='cycles'?'–'+number(s.seq[i]+14):' · phase '+number(s.phase[i])+' (swing phases '+'tick '+number(s.tick_phase[i])+'/tock '+number(s.tock_phase[i])+')'} · `+sides.map(side=>side+': '+number(s[side+'_v'][i])+' mm/s, '+number(s[side+'_a'][i])+'°').join(' · ');
     };
     let pending;new ResizeObserver(()=>{cancelAnimationFrame(pending);pending=requestAnimationFrame(()=>{if(series[ui.sampling.value])draw();});}).observe(canvas);
     draw();

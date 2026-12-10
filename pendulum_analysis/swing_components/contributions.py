@@ -39,7 +39,7 @@ def render(cycle,epoch,directory,table_renderer):
     for p in range(15):
         frame[f'phase{p}_nominal_us']=a[:,p];frame[f'phase{p}_departure_us']=delta[:,p]
     export=f'swing_e{epoch}_cycle_phase_contributions.csv.gz';frame.to_csv(directory/export,index=False)
-    plots=[];body=f'<p>Epoch {epoch}. Every coloured bar is one real group of 15 consecutive eligible full swings. A phase contribution is its measured duration minus {nominal:g} seconds. The black line is the signed sum: total cycle duration minus {15*nominal:g} seconds. There is no division by 15 and no temporal averaging.</p>'
+    plots=[];body=f'<p>Epoch {epoch}. Every coloured bar is one real group of 15 consecutive eligible periods. A phase contribution is its measured duration minus {nominal:g} seconds. The black line is the signed sum: total cycle duration minus {15*nominal:g} seconds. There is no division by 15 and no temporal averaging.</p>'
     for mode,values,title in [('nominal',a,f'Cycle duration − {15*nominal:g} seconds'),
                               ('comparison',delta,'Cycle duration − sum of own-run phase medians')]:
         fig,ax=plt.subplots(figsize=(15,5.8))

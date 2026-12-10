@@ -60,13 +60,13 @@ def render(cycle,epoch,directory,table_renderer):
         ax.set(xlim=(edges[0],edges[-1]),ylim=(0,peaks[p]*1.08 if p in own else common),
                xlabel=f'Full period − {nominal:g} s (µs)',ylabel='Cycles / bin (%)')
         ax.grid(axis='y',alpha=.15);ax.tick_params(labelsize=8)
-    fig.suptitle(f'Epoch {epoch} · phase-15 full-swing distributions · {n:,} complete cycles',fontsize=14,y=.995)
+    fig.suptitle(f'Epoch {epoch} · phase-15 period distributions · {n:,} complete cycles',fontsize=14,y=.995)
     fig.tight_layout(rect=(0,0,1,.975))
     filename=f'swing_e{epoch}_phase15_distributions.png';fig.savefig(directory/filename,dpi=140);plt.close(fig)
     caption=(f'Every phase uses the same {n:,} complete cycles and {width:g} µs bins. Solid line: median; dashed line: mean. '
              'All observations are retained. Bold OWN SCALE titles identify independent vertical limits; other phases share one vertical scale.')
     body=f'<p>Epoch {epoch}. Whole-run distributions describe mixtures of operating conditions, drift and changing phase behaviour. Skewness and excess kurtosis are descriptive moments, not tests of normality or impulse identity.</p>'
-    body+=image(directory/filename,'Phase-15 full-swing distributions',caption)
+    body+=image(directory/filename,'Phase-15 period distributions',caption)
     body+=f'<p class="meta">Layout hints: isolated phase medians more than six typical phase IQRs from the median phase level are given separate scales with two neighbours on each side. Here the seed phases are {", ".join(map(str,seeds)) or "none"}. This selects a readable layout; it does not locate the mechanical impulse. Dispersed offsets retain shared scales. Bin width is derived from this dataset alone.</p>'
     body+='''<details><summary>Adjust scales and inspect individual phases</summary><div class="controls">
 <label>Vertical units<select id="units"><option value="percent">Cycles per bin (%)</option><option value="count">Cycles per bin (count)</option></select></label>
@@ -77,7 +77,7 @@ def render(cycle,epoch,directory,table_renderer):
     view=stats[['phase','mean','median','sd','skew','kurt']].rename(columns={'phase':'Phase','mean':'Mean offset (µs)','median':'Median offset (µs)','sd':'SD (µs)','skew':'Skewness','kurt':'Excess kurtosis'})
     h,md=table_renderer(view,limit=15)
     body+='<details><summary>Phase distribution statistics</summary><div class="scroll">'+h+'</div></details>'
-    body+=f'<p><a href="plots/{csvname}">Full phase statistics CSV</a></p>'
+    body+=f'<p><a href="plots/{csvname}">Period phase statistics CSV</a></p>'
     data={f'Epoch {epoch}':dict(metrics={'full':phases},seeds=seeds,nominal=nominal,colors=PHASE_COLORS)}
     body+='<script id="data" type="application/json">'+safe_json(data)+'</script>'
     css=CONTROL_STYLE+'''.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:24px;margin-top:16px}.panel{min-width:0}.phase-title{display:flex;gap:10px;align-items:baseline;width:100%;border:0;background:none;text-align:left;font-size:16px;padding:0;font-weight:400}.own .phase-title{font-weight:700}.scale-label{font-size:11px;text-transform:uppercase}.moments,.tail,.scale-note{font-size:12px;color:#536b78}svg{width:100%;height:228px;display:block;overflow:visible}svg text{fill:#26343d;font:11px system-ui}svg .gridline{stroke:#e9edef;stroke-width:1}svg .axis{stroke:#8c999f;stroke-width:.7}#tooltip{display:none;position:fixed;pointer-events:none;z-index:20;background:white;border:1px solid #a9b6bd;padding:8px;font-size:12px;white-space:pre}'''

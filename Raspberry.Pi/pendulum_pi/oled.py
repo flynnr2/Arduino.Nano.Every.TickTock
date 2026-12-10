@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 import math
 import time
 
+from .rating import display_rows
+
 
 class ChangedPagesOLED:
     """Use the driver's framebuffer, sending only changed spans of 8-pixel pages.
@@ -92,18 +94,23 @@ def warnings(status, now, drop_warning=False):
         faults.append('! SD LOG OFF')
     elif log.get('error'):
         faults.append('! SD LOG NOT READY')
-    # Feed arrivals belong to acquisition, independently of saved analysis
-    # publication. Keep the legacy fallback for standalone snapshots.
-    swing_at = status.get('last_swing_received_monotonic', display.get('last_swing_monotonic'))
-    swing_stale = isinstance(swing_at, (int, float)) and now - swing_at >= 3
+    # Judge accepted feeds at acquisition's observation time. Aging an older
+    # snapshot at OLED render time can falsely stale a healthy two-second feed.
+    # A stopped publisher retains the separate acquisition-stale warning.
+    updated = status.get('updated_monotonic')
+    feed_now = (updated if type(updated) in (int, float) and math.isfinite(updated)
+                and 0 <= now - updated < 5 else now)
+    period_at = status.get('last_swing_received_monotonic', display.get('last_period_monotonic'))
+    period_now = feed_now if 'last_swing_received_monotonic' in status else now
+    period_stale = isinstance(period_at, (int, float)) and period_now - period_at >= 3
     if 'last_pps_received_monotonic' in status:
         pps_at = status['last_pps_received_monotonic']
-        age = now - pps_at if isinstance(pps_at, (int, float)) else None
+        age = feed_now - pps_at if isinstance(pps_at, (int, float)) else None
     else:
         age = pps.get('record_age_seconds')
     pps_stale = isinstance(age, (int, float)) and age >= 3
-    if swing_stale:
-        faults.append('! SWING FEED STALE')
+    if period_stale:
+        faults.append('! PERIOD FEED STALE')
     if pps_stale:
         faults.append('! PPS FEED STALE')
     if drop_warning:
@@ -142,13 +149,18 @@ def body_rows(status, screen):
     display = status.get('display') or {}
     pps = display.get('pps') or {}
     if screen == 0:
-        return (list(display.get('rows') or ['Waiting for swings']) + [''] * 6)[:6]
+        # An old worker can leave preformatted "30 BPM" rows during an upgrade.
+        # The current renderer omits the beat rate until its explicit field arrives.
+        if 'bpm' in (display.get('window') or {}):
+            return display_rows(display)
+        return (list(display.get('rows') or ['Waiting for periods']) + [''] * 6)[:6]
     if screen == 1:
         env, log = status.get('environment') or {}, status.get('logging') or {}
         window, forecast = display.get('window') or {}, display.get('forecast') or {}
-        model_line = f"MEAN {window.get('window_swings', 300):g} swings"
+        period_count = f"{window.get('window_periods', 300):g} periods"
+        model_line = f"MEAN {period_count}"
         if forecast.get('enabled') and forecast.get('cycle_length'):
-            model_line += f" FC:{forecast['cycle_length']}"
+            model_line = f"{period_count} FC:{forecast['cycle_length']}"
         age, gps = pps.get('record_age_seconds'), pps.get('gps_status')
         gps_line = 'GPS:--- AGE:--s'
         if isinstance(age, (int, float)) and age >= 0 and gps is not None:
@@ -243,7 +255,7 @@ class OledView:
         phase = (now - started) % 60
         screen = 0 if phase < 30 else 1 if phase < 45 else 2
         display = status.get('display') or {}
-        key = (screen, (display.get('window') or {}).get('window_swings'),
+        key = (screen, (display.get('window') or {}).get('window_periods'),
                (display.get('forecast') or {}).get('cycle_length'),
                (display.get('forecast') or {}).get('enabled'), fresh)
         if key != self.key or now >= self.next_body:

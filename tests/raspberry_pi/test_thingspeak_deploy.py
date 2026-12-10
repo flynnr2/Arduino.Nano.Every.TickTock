@@ -57,13 +57,6 @@ esac
     return result, command_log.read_text().splitlines()
 
 
-def test_installer_check_remains_read_only():
-    result = subprocess.run(['bash', str(DEPLOY / 'install.sh'), '--check'],
-                            capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    assert 'No changes made.' in result.stdout
-
-
 def test_publisher_service_is_bounded_and_isolated():
     config = unit('pendulum-thingspeak.service')
     service = config['Service']

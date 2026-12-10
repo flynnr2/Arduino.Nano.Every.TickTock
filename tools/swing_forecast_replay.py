@@ -41,20 +41,28 @@ def raw_records(path):
 
 
 def first_edge(path, name):
+    from pendulum_pi.measurement_csv import recorded_wire_columns
     with path.open(newline='') as handle:
-        row = next(csv.DictReader(handle), None)
+        reader = csv.DictReader(handle)
+        row = next(reader, None)
         if row is None:
             raise ValueError(f'empty capture stream: {path}')
-        return int(row[name])
+        return int(row[recorded_wire_columns('CPS', reader.fieldnames)[name]])
 
 
 def event_stream(path, tag, edge_name, origin):
-    from pendulum_pi.protocol import decode, SCHEMAS
+    from pendulum_pi.measurement_csv import recorded_wire_columns
+    from pendulum_pi.protocol import Record
     previous_edge = previous_seq = None
     ticks = 0
     with path.open(newline='') as handle:
-        for row in csv.DictReader(handle):
-            record = decode((','.join([tag] + [row[key] for key in SCHEMAS[tag][1]]) + '\n').encode('ascii'))
+        reader = csv.DictReader(handle)
+        columns = recorded_wire_columns(tag, reader.fieldnames or [])
+        for row in reader:
+            values = {key: int(row[column]) for key, column in columns.items()}
+            if any(not 0 <= value <= MASK32 for value in values.values()):
+                raise ValueError(f'Invalid capture integer in {path}')
+            record = Record(tag, [], values)
             edge, seq = record.values[edge_name], record.values['seq']
             if previous_edge is None:
                 # Align the first edges in the common timer domain. Assumes the
@@ -74,11 +82,11 @@ def event_stream(path, tag, edge_name, origin):
 
 def reconstructed_records(directory, nominal_hz):
     pps = directory / 'PCPS.CSV'
-    swing = directory / 'PCSW.CSV'
+    periods = directory / 'PCSW.CSV'
     origin = first_edge(pps, 'edge_tcb0')
     streams = [event_stream(pps, 'CPS', 'edge_tcb0', origin),
-               event_stream(swing, 'CSW', 'edge4_tcb0', origin)]
-    # Stable stream-index tie breaking: PPS before swing at an identical edge.
+               event_stream(periods, 'CSW', 'edge4_tcb0', origin)]
+    # Stable stream-index tie breaking: PPS before the period record at an identical edge.
     for ticks, _, record in heapq.merge(*streams, key=lambda item: (item[0], item[1])):
         yield ticks / nominal_hz, record
 
@@ -164,7 +172,7 @@ def main(argv=None):
     parser.add_argument('source', type=Path, help='RAW.jsonl, recording segment, or PCPS/PCSW directory')
     parser.add_argument('--reconstruct', action='store_true', help='explicitly permit hardware-event-order reconstruction')
     parser.add_argument('--nominal-hz', type=int, help='RAW fallback or required CSV timer frequency')
-    parser.add_argument('--cycle-length', type=int, default=0, help='0 disables, 1 mean-only, 2..120 repeating cycle')
+    parser.add_argument('--cycle-length', type=int, default=0, help='0 disables, 1 mean-only, 2..120 periods per repeating cycle')
     parser.add_argument('--pps-holdover-seconds', type=int, default=180)
     parser.add_argument('--output', type=Path, help='new JSON result file; otherwise stdout')
     parser.add_argument('--scores-csv', type=Path, help='new per-target frozen-prediction score file')
@@ -189,7 +197,7 @@ def main(argv=None):
         limitations = ['Timer-domain event order cannot establish original receipt batching or transport staleness.',
                        'First stream edges must be less than half a uint32 timer wrap apart; adjacent stream gaps must be less than half a wrap.',
                        'A timer-wrap-sized silent gap cannot be resolved from separate streams; sequence restarts are rejected.',
-                       'At equal timestamps PPS is processed before swing.']
+                       'At equal timestamps PPS is processed before the period record.']
     result = replay(records, args.nominal_hz, args.cycle_length,
                     args.pps_holdover_seconds, args.scores_csv)
     from pendulum_pi.forecast import MODEL, VERSION, HALF_LIFE_SECONDS

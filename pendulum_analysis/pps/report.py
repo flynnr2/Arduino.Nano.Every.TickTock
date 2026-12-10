@@ -18,6 +18,7 @@ import pandas as pd
 
 from .core import PpsResult, sha256
 from ..report_assets import png_data_uri
+from ..environment_fit_quality import finite, metric, r_squared
 
 BLUE = "#245a78"
 RED = "#bb4f32"
@@ -144,7 +145,7 @@ def make_plots(result: PpsResult, directory: Path) -> list[tuple[str, str, str]]
                   "per-phase minima, not a firmware timing model. No projection correction is applied."))
 
     fig, axes = plt.subplots(2, 2, figsize=(13, 9), constrained_layout=True)
-    fig.suptitle("Latency over time and relative to swing completion", fontsize=17)
+    fig.suptitle("Latency over time and relative to period completion", fontsize=17)
     daily = t["daily_rates"]
     ax = axes[0, 0]
     ax.plot(daily.day, daily.latency_max, ".-", color=BLUE, label="Daily maximum")
@@ -164,9 +165,9 @@ def make_plots(result: PpsResult, directory: Path) -> list[tuple[str, str, str]]
         if len(view):
             ax.hexbin(view.since_edge4_us, view.latency16, gridsize=(100, 60), mincnt=1, norm=LogNorm(), cmap="Blues", linewidths=0)
         ax.scatter(large.since_edge4_us, large.latency16, s=12, color=RED, label="Every large spike")
-        ax.set(xlabel="Time since preceding edge4 (µs)", ylabel="Capture latency (cycles)", title="First 2 ms following completed swings", xlim=(0, 2000))
+        ax.set(xlabel="Time since preceding edge4 (µs)", ylabel="Capture latency (cycles)", title="First 2 ms following completed periods", xlim=(0, 2000))
         ax.legend(fontsize=8)
-        ax.text(.98, .96, f"{int((large.since_edge4_us > 2000).sum()):,} large spikes outside 2 ms\n{int(large.since_edge4_us.isna().sum()):,} without a swing match", ha="right", va="top", transform=ax.transAxes, fontsize=8)
+        ax.text(.98, .96, f"{int((large.since_edge4_us > 2000).sum()):,} large spikes outside 2 ms\n{int(large.since_edge4_us.isna().sum()):,} without a period-record match", ha="right", va="top", transform=ax.transAxes, fontsize=8)
     else:
         _empty(ax, s["swing_association"]["reason"])
     ax = axes[1, 1]
@@ -174,12 +175,12 @@ def make_plots(result: PpsResult, directory: Path) -> list[tuple[str, str, str]]
     b = b[b.since_edge4_us_end <= 2000]
     if len(b):
         ax.bar((b.since_edge4_us_start + b.since_edge4_us_end) / 2, b.large_per_million, width=45, color=RED)
-        ax.set(xlabel="Time since preceding edge4 (µs)", ylabel="Large spikes per million captures in bin", title="Spike incidence accounts for swing-phase coverage")
+        ax.set(xlabel="Time since preceding edge4 (µs)", ylabel="Large spikes per million captures in bin", title="Spike incidence accounts for period-phase coverage")
     else:
-        _empty(ax, "Swing-phase exposure unavailable")
+        _empty(ax, "Period-phase exposure unavailable")
     filename = "02_latency_and_swings.png"
     _finish(fig, directory / filename)
-    plots.append((filename, "Latency and swing completion", "The swing histogram divides spike counts by all associated captures in each bin. Unmatched records are reported separately."))
+    plots.append((filename, "Latency and period completion", "The period-completion histogram divides spike counts by all associated captures in each bin. Unmatched records are reported separately."))
 
     fig, axes = plt.subplots(2, 2, figsize=(13, 9), constrained_layout=True)
     fig.suptitle("Oscillator frequency, recording gaps and exceptional captures", fontsize=17)
@@ -255,13 +256,15 @@ def summary_sections(result):
 def table_markdown(table):
     def cell(value):
         return _fmt(value, digits=8).replace("|", "\\|").replace("\n", " ")
-    return "\n".join(["| " + " | ".join(table.columns) + " |",
-                       "| " + " | ".join(["---"]*len(table.columns)) + " |"] +
-                      ["| " + " | ".join(cell(v) for v in row) + " |"
-                       for row in table.itertuples(index=False, name=None)])
+    rows = [list(table.columns), *[[cell(v) for v in row]
+            for row in table.itertuples(index=False, name=None)]]
+    widths = [max(3, *(len(row[i]) for row in rows)) for i in range(len(table.columns))]
+    rows.insert(1, ['-' * width for width in widths])
+    return "\n".join('| ' + ' | '.join(v.ljust(w) for v, w in zip(row, widths)) + ' |' for row in rows)
 
 
-def write_report(result: PpsResult, output: Path, export_intervals: bool = False) -> None:
+
+def write_report(result: PpsResult, output: Path, export_intervals: bool = False, *, render_detail=True) -> None:
     output.mkdir(parents=True, exist_ok=True)
     csv_dir = output / "csv"
     csv_dir.mkdir(exist_ok=True)
@@ -269,46 +272,90 @@ def write_report(result: PpsResult, output: Path, export_intervals: bool = False
         table.to_csv(csv_dir / (name + ".csv"), index=False)
     if export_intervals:
         result.frame.to_csv(csv_dir / "intervals.csv.gz", index=False, compression="gzip")
-    plots = make_plots(result, output / "plots")
     s = result.summary
+    from ..environment_presentation import preference_metadata
+    s.update(preference_metadata(unavailable_reason=(
+        'The dedicated PPS diagnostic report fits temperature only; temperature + air density is unavailable here. '
+        'Use the clock and pendulum suite or shared report for matched density models.')))
     s["warnings"] = result.warnings
     s["provenance"] = {
         "inputs": {role: {"path": str(path), "bytes": path.stat().st_size, "sha256": sha256(path)} for role, path in result.inputs.items()},
-        "analysis_source_sha256": {p.name: sha256(p) for p in sorted(Path(__file__).parent.glob("*.py"))},
+        "analysis_source_sha256": {p.name: sha256(p) for p in sorted(Path(__file__).parent.glob("*.py")) + [Path(__file__).parent.parent/"environment_presentation.py"]},
+        "presentation_source_sha256": {name: sha256(Path(__file__).parent.parent / name)
+                                       for name in ("pps_presentation.py", "combined.py", "environment_fit_quality.py")},
         "python": platform.python_version(), "numpy": np.__version__, "pandas": pd.__version__, "matplotlib": matplotlib.__version__,
     }
     s["complete"] = True
+    s['detail_report'] = render_detail
+    if not render_detail:
+        (output / 'summary.json').write_text(json.dumps(plain(s), indent=2, allow_nan=False) + '\n', encoding='utf-8')
+        return
+    write_detail_report(result, output)
+    # Publish completion only after all report artifacts have been materialized.
+    (output / "summary.json").write_text(json.dumps(plain(s), indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
+
+def temperature_fit_quality(result):
+    """Evaluate stored coefficients on the original matched segment-hour rows."""
+    fit, cfg = result.summary['temperature_fit'], result.config
+    hourly = result.tables.get('hourly_frequency', pd.DataFrame())
+    quality = {'Hours': fit.get('hours'), 'Matched temperature/frequency captures': None,
+               'Full-fit RMSE (ppm)': None, 'Full-fit R²': None,
+               'Chronological holdout': 'Unavailable: not computed for this temperature-only fit'}
+    required = {'adjusted_count', 'temperature_count', 'temperature_C', 'temperature_frequency_mean_cycles'}
+    if required.issubset(hourly):
+        # Match core.py exactly, including its complete-hour-row requirement.
+        matched = hourly.loc[(hourly.adjusted_count >= cfg.min_hourly_samples) &
+                             (hourly.temperature_count >= cfg.min_hourly_samples)].dropna()
+        if len(matched) == fit.get('hours'):
+            quality['Matched temperature/frequency captures'] = int(matched.temperature_count.sum())
+            slope, intercept = fit.get('slope_cycles_per_second_per_C'), fit.get('intercept_cycles_per_second')
+            if len(matched) and finite(slope) and finite(intercept):
+                observed = matched.temperature_frequency_mean_cycles.to_numpy(float)
+                prediction = matched.temperature_C.to_numpy(float) * slope + intercept
+                if np.isfinite(observed).all() and np.isfinite(prediction).all():
+                    quality['Full-fit RMSE (ppm)'] = float(np.sqrt(np.mean((observed-prediction)**2)) / cfg.nominal_hz * 1e6)
+                    quality['Full-fit R²'] = r_squared(observed, prediction)
+    return {key: metric(value) if key != 'Chronological holdout' else value for key, value in quality.items()}
+
+
+def write_detail_report(result: PpsResult, output: Path) -> None:
+    """Render local evidence without rewriting exported data or provenance."""
+    output = Path(output)
+    s = result.summary
+    plots = make_plots(result, output / "plots")
     cfg = result.config
+    mean = s["raw_frequency_offset_cycles"]["mean"]
     summary_rows = [
-        ("Recorded captures", s["records"]), ("Observed duration (days)", s["observed_duration_days"]),
-        ("Timeline segments", s["segments"]), ("Eligible one-second frequency intervals", s["frequency_valid_intervals"]),
-        ("Malformed records", s["malformed_records"]), ("Missing sequence records", s["missing_sequence_records"]),
-        (f"Latency exactly {cfg.rail_latency_cycles} cycles", s["rail_records"]),
-        ("Changed projection", s["projection_shifted_records"]), ("Positive six-cycle projection shift", s["six_cycle_shift_records"]),
-        (f"Latency above {cfg.large_latency_cycles} cycles", s["event_counts"]["large_latency"]),
-        ("Largest spike (µs)", s["large_latency_max_us"]),
-        ("Large spikes with changed projection", s["large_latency_projection_shifted_records"]),
-        ("Inconsistent now32 − edge = latency records", s["event_counts"]["reconstruction_mismatch"]),
+        ("Recorded captures", s["records"]),
+        ("Eligible one-second frequency intervals", s["frequency_valid_intervals"]),
+        ("Observed duration (days)", s["observed_duration_days"]),
+        ("Timeline segments", s["segments"]),
+        ("Raw mean oscillator offset (ppm)", mean / cfg.nominal_hz * 1e6 if mean is not None else None),
     ]
     events = result.tables["events"]
     relevant = ["event", "source_row", "seq", "seq_delta", "interval_cycles", "latency16", "projection_shift_cycles", "since_edge4_us"]
     relevant = [c for c in relevant if c in events]
     integrity = events[events.event.str.contains("sequence_gap|possible_extra_capture|ambiguous_timeline|malformed_record|reconstruction_mismatch")][relevant]
-    largest = events[events.event.str.contains("large_latency")].nlargest(12, "latency16")[relevant]
+    large = events[events.event.str.contains("large_latency")]
+    largest = (large.nlargest(12, "latency16") if not large.empty else large)[relevant]
     offset = result.tables["projection_offsets"]
     temp = s["temperature_fit"]
     swing = s["swing_association"]
     findings = [
+        "Preferred environmental model: temperature + CIPM-2007 air density. Unavailable in this dedicated PPS report, which fits temperature only; its temperature fit remains a comparison diagnostic.",
         f"The modal capture-to-timestamp relationship is computed separately in each timeline segment. {s['projection_shifted_records']:,} records differ from it; {s['rail_shifted_records']:,} of the {s['rail_records']:,} rail records differ.",
         f"There are {s['event_counts']['possible_extra_capture']:,} candidate extra captures, {s['event_counts']['sequence_gap']:,} sequence gaps and {s['event_counts']['gps_state_change']:,} GPS state changes. These are observations; the CSV alone does not locate a missing record within the logging chain.",
         f"The raw mean oscillator offset is {_fmt(s['raw_frequency_offset_cycles']['mean'])} cycles per GPS second; the diagnostic-normalized mean is {_fmt(s['diagnostic_adjusted_frequency_offset_cycles']['mean'])}. Assuming stable GPS PPS, this measures the oscillator, not GPS frequency drift.",
         f"Temperature fit: {_fmt(temp['slope_ppm_per_C'])} ppm/°C, correlation {_fmt(temp['correlation'])}, using {temp['hours']:,} hours with at least {cfg.min_hourly_samples} eligible temperature/frequency samples. This is an environmental sensor correlation, not an oscillator-temperature calibration or causal test.",
     ]
-    if swing["available"]:
+    if swing["available"] and not swing["large_latency_records"]:
+        findings.append(f"No capture latency exceeded {cfg.large_latency_cycles} cycles; the period-completion chart retains ordinary-capture exposure.")
+    elif swing["available"]:
         d = swing["large_latency_since_edge4_us"]
-        findings.append(f"{swing['associated_large_latency_records']:,} of {swing['large_latency_records']:,} large spikes were associated with preceding swing completion, {_fmt(d['min'])}–{_fmt(d['max'])} µs later. {s['large_latency_projection_shifted_records']:,} large spikes have changed projection. Preserved projection is evidence of compensation, but cannot itself bound unseen capture loss or modulo-latency aliasing.")
+        findings.append(f"{swing['associated_large_latency_records']:,} of {swing['large_latency_records']:,} large spikes were associated with preceding period completion, {_fmt(d['min'])}–{_fmt(d['max'])} µs later. {s['large_latency_projection_shifted_records']:,} large spikes have changed projection. Preserved projection is evidence of compensation, but cannot itself bound unseen capture loss or modulo-latency aliasing.")
     else:
-        findings.append("Swing association unavailable: " + swing["reason"] + ".")
+        findings.append("Period-record association unavailable: " + swing["reason"] + ".")
     methods = [
         "All statistics, histograms, anomaly classifications and phase-bin counts use the full input. The event CSV retains every classified record, with semicolon-separated reasons. Report tables are explicitly limited selections; event windows include every event and never cross segment boundaries.",
         "source_row is the CSV record ordinal with the header counted as 1. Inputs are read in file order, never sorted or edited. Invalid unsigned integer fields remain events and break interval continuity. Broken CSV syntax or missing required columns fail the command with a nonzero exit code.",
@@ -317,46 +364,75 @@ def write_report(result: PpsResult, output: Path, export_intervals: bool = False
         "Projection offset = (cap16 − edge_tcb0) mod 65536. Edge shift = signed circular difference between the segment's modal offset and the observed offset. Diagnostic interval normalization subtracts the change in edge shift between endpoints. Only shifts within the configured maximum are normalized. No source timestamp is replaced, and no rule uses latency=152 as a correction trigger.",
         "A +6-cycle shifted edge lengthens the incoming interval by six cycles and shortens the following interval if that edge returns to baseline. The normalization tests a stable timer-phase model. It cannot distinguish all physical timer-phase changes from reconstruction changes.",
         "latency16 is modulo 65536. At 16 MHz it cannot distinguish a delay from that delay plus 4.096 ms. now32−edge consistency is an arithmetic check, not an independent proof of physical timestamp accuracy. Firmware execution bounds and a fresh recording are needed to validate a firmware fix.",
-        "Swing association requires single ordered overlapping streams. Their starts are assumed to differ by less than half a 32-bit wrap. The shared raw counter selects the initial epoch; missing/late matches are masked. Without external epoch information, a whole-counter-wrap file offset cannot be independently excluded. Per-bin spike rates include the exposure from ordinary PPS captures.",
+        "Period-record association requires single ordered overlapping streams. Their starts are assumed to differ by less than half a 32-bit wrap. The shared raw counter selects the initial epoch; missing/late matches are masked. Without external epoch information, a whole-counter-wrap file offset cannot be independently excluded. Per-bin spike rates include the exposure from ordinary PPS captures.",
         "A possible extra capture is identified by two positive consecutive short intervals adding to a normal second within 1%. This is an electrical/recording hypothesis, not a diagnosis of GPS hardware. Status transitions and exceptional intervals remain visible regardless of frequency exclusions.",
         "No network services, AI models, credentials, interactive prompts or UNO.CSV access are used. The resolved settings and input/code SHA-256 fingerprints are in summary.json.",
     ]
-    def table_html(table, limit=20):
-        if table.empty:
-            return "<p>No matching records.</p>"
-        view = table.head(limit).copy().astype(object)
-        for column in view:
-            view[column] = view[column].map(lambda v: _fmt(v, digits=8))
-        return f"<p>Showing {min(len(table), limit):,} of {len(table):,} rows.</p>" + view.to_html(index=False, border=0, escape=True)
-    body = ["<h1>PPS capture analysis</h1>", "<p>Automatic analysis of captured PPS timing, oscillator frequency and swing-associated latency.</p>",
-            "<table><thead><tr><th>Measurement</th><th>Result</th></tr></thead><tbody>" + "".join(f"<tr><td>{html.escape(k)}</td><td>{html.escape(_fmt(v))}</td></tr>" for k,v in summary_rows) + "</tbody></table>",
-            "<h2>Findings</h2>" + "".join("<p>" + html.escape(x) + "</p>" for x in findings),
-            "<h2>Coverage and limitations</h2>" + ("<ul>" + "".join("<li>" + html.escape(x) + "</li>" for x in result.warnings) + "</ul>" if result.warnings else "<p>No input coverage warnings.</p>")]
-    for name, title, caption in summary_sections(result):
-        body += [f"<h2>{html.escape(title)}</h2><p>{html.escape(caption)}</p>",
-                 table_html(result.tables[name]), f"<p><a href='csv/{name}.csv'>Complete CSV</a></p>"]
-    for filename, title, caption in plots:
-        body += [f"<h2>{html.escape(title)}</h2><img src='{png_data_uri(output / 'plots' / filename)}' alt='{html.escape(title)}'><p>{html.escape(caption)}</p>"]
-    body += ["<h2>Projection states</h2>", table_html(offset), "<h2>Recording anomalies</h2>", table_html(integrity),
-             "<h2>Largest latency events</h2>", table_html(largest), "<h2>Methods</h2>",
-             "".join("<p>" + html.escape(x) + "</p>" for x in methods), "<h2>Data and reproducibility</h2><p>Charts are embedded in this HTML; CSV and summary links require the companion output files.</p><ul>"]
-    for name in result.tables:
-        body.append(f"<li><a href='csv/{name}.csv'>{name.replace('_', ' ')}</a></li>")
-    body += ["<li><a href='summary.json'>Summary, settings and provenance</a></li></ul>"]
-    document = "<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>PPS capture analysis</title><style>body{max-width:1100px;margin:40px auto;padding:0 24px;font:16px/1.6 system-ui,sans-serif;color:#24323b}h1,h2{line-height:1.2}h2{margin-top:2.3em}img{width:100%;height:auto}table{border-collapse:collapse;width:100%;font-size:13px;display:block;overflow-x:auto}td,th{padding:7px 10px;border-bottom:1px solid #ddd;text-align:left}th{background:#f1f5f6}a{color:#245a78}</style><body>" + "\n".join(body) + "</body></html>"
-    (output / "report.html").write_text(document, encoding="utf-8")
-    lines = ["# PPS capture analysis", "", "| Measurement | Result |", "|---|---:|"]
-    lines += [f"| {k} | {_fmt(v)} |" for k,v in summary_rows]
-    lines += ["", "## Findings", ""] + [x + "\n" for x in findings]
-    lines += ["## Coverage and limitations", ""] + ["- " + x for x in result.warnings]
-    for name, title, caption in summary_sections(result):
-        lines += ["", f"## {title}", "", caption, "", table_markdown(result.tables[name]),
-                  "", f"[Complete CSV](csv/{name}.csv)"]
-    for filename, title, caption in plots:
-        lines += ["", f"## {title}", "", f"![{title}](plots/{filename})", "", caption]
-    lines += ["", "## Methods", ""] + [x + "\n" for x in methods]
-    lines += ["## Data", ""] + [f"- [{name.replace('_', ' ')}](csv/{name}.csv)" for name in result.tables]
-    lines += ["- [Summary, settings and provenance](summary.json)"]
-    (output / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    # Publish completion only after all report artifacts have been materialized.
-    (output / "summary.json").write_text(json.dumps(plain(s), indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    from ..pps_presentation import Report
+    report = Report(output, embedded=True)
+    report.heading("Overview")
+    report.paragraph("Spot captures and eligible one-second frequency intervals are distinct populations. "
+                     "Frequency measures oscillator offset against PPS, assuming stable GPS PPS. "
+                     "Intervals and event windows never bridge gaps or timeline segments. "
+                     "Local elapsed time is not UTC.")
+    report.table(pd.DataFrame(summary_rows, columns=["Measurement", "Result"]), digits=6)
+    for warning in result.warnings:
+        report.paragraph(warning)
+
+    specs = {name: (title, caption) for name, title, caption in summary_sections(result)}
+    def table(name):
+        title, caption = specs[name]
+        report.heading(title, level=3)
+        report.paragraph(caption)
+        report.table(result.tables[name])
+    plots_by_filename = {filename: (title, caption) for filename, title, caption in plots}
+    def chart(filename):
+        if filename in plots_by_filename:
+            title, caption = plots_by_filename[filename]
+            report.figure(filename, caption, title=title)
+
+    report.heading("Capture timing")
+    report.paragraph("All valid captures contribute, including unlocked states. "
+                     "Latency measures capture/ISR service, not pendulum jitter. "
+                     "latency16 is modulo 65,536 cycles; longer delays can alias. "
+                     "Raw TCB0 wrap phase and captured cap16 phase are different coordinates.")
+    chart("01_capture_overview.png")
+    chart("02_latency_and_swings.png")
+    report.paragraph(findings[1] if s["projection_shifted_records"] else
+                     "No capture-to-timestamp projection shifts were detected.")
+    report.paragraph(findings[-1])
+    with report.details("Capture quality, projection states and exceptional events"):
+        for name in ("pps_data_quality", "pps_gps_states", "pps_timebase_health",
+                     "pps_latency_summary", "pps_cap16_coverage"):
+            table(name)
+        report.heading("Projection states", level=3)
+        report.table(offset)
+        for title, rows in (("Recording anomalies", integrity), ("Largest latency events", largest)):
+            report.heading(title, level=3)
+            report.paragraph("Up to 12 largest latency events; all classified records remain in events.csv."
+                             if title.startswith("Largest") else
+                             "First 20 matching records; all classified records remain in events.csv.")
+            report.table(rows.head(12 if title.startswith("Largest") else 20))
+
+    report.heading("Frequency and stability")
+    report.paragraph("Raw frequency is primary; projection normalization is a diagnostic. "
+                     "This local report does not estimate Allan deviation; the combined package reports within-run stability.")
+    chart("03_frequency_and_integrity.png")
+    with report.details("PPS timing characteristics and interval definitions"):
+        table("pps_characteristics")
+
+    report.heading("Environment")
+    report.table(pd.DataFrame([temperature_fit_quality(result)]))
+    report.paragraph("Fit quality uses equally weighted retained segment-hour means of the matched diagnostic-normalized frequency offsets, evaluated with the stored temperature-fit coefficients. R² compares residual squared error with variation about their mean; constant response gives unavailable R². This historical temperature-only fit has no chronological holdout.")
+    report.paragraph(findings[4])
+    report.paragraph(findings[0])
+    with report.details("Methods and interpretation"):
+        for method in methods:
+            report.paragraph(method)
+    with report.details("Data exports and reproducibility"):
+        report.paragraph("Charts are embedded in this HTML. Keep companion CSVs and summary.json for complete data and provenance.")
+        report.links(("csv/" + name + ".csv", name.replace("_", " ")) for name in result.tables)
+        if (output / "csv/intervals.csv.gz").is_file():
+            report.link("csv/intervals.csv.gz", "Full interval export")
+        report.link("summary.json", "Summary, settings and provenance")
+    report.write("PPS capture analysis")

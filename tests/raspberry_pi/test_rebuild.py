@@ -51,7 +51,7 @@ def test_rebuild_replaces_old_results_and_replays_captures(rig, raw_only):
     assert connection.execute("SELECT DISTINCT json_extract(payload,'$.settings.estimator_model') FROM observations").fetchall() == [(MEAN_MODEL,)]
     connection.close()
     points = query_history(rig.settings.data_dir, 1_800_000_000., 1_800_000_650.)['points']
-    assert points[-1]['settings']['window_swings'] == 300
+    assert points[-1]['settings']['window_periods'] == 300
     assert points[-1]['window_period_s'] == pytest.approx(2.)
     assert not points[-1]['quality']['window_learning']
     assert points[-1]['quality']['pps_status'] == 'LOCKED'

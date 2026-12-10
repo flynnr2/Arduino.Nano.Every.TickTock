@@ -18,7 +18,7 @@ def main(argv=None):
     initialize = sub.add_parser('init', help='write a new local configuration; never overwrite an existing file')
     initialize.add_argument('--config', type=Path, default=Path('config.json'))
     initialize.add_argument('--lan', action='store_true', help='listen on all interfaces instead of localhost')
-    for name in ('acquire', 'web', 'sensors', 'oled', 'storage', 'replay', 'demo', 'check-config', 'thingspeak', 'analyze', 'views', 'rebuild-history'):
+    for name in ('acquire', 'web', 'sensors', 'oled', 'storage', 'replay', 'demo', 'check-config', 'thingspeak', 'analyze', 'rebuild-history'):
         command = sub.add_parser(name)
         command.add_argument('--config', type=Path, required=True)
         if name == 'thingspeak':
@@ -58,13 +58,12 @@ def main(argv=None):
     elif args.action == 'web':
         from .web import run_web
         run_web(settings, args.config)
-    elif args.action in ('analyze', 'views'):
+    elif args.action == 'analyze':
         from .analysis import run_analysis
-        from .views import run_views
         stop = threading.Event()
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: stop.set())
-        (run_analysis if args.action == 'analyze' else run_views)(settings, args.config, stop)
+        run_analysis(settings, args.config, stop)
     elif args.action == 'storage':
         from .storage import run_storage
         stop = threading.Event()

@@ -3,6 +3,9 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
+from pathlib import Path
+from matplotlib.lines import Line2D
+from ..suite.plot_limits import flag_offscale
 from ..phase_colors import phase_colors, phase_ticks
 
 plt.rcParams.update({'font.size':10,'axes.spines.top':False,'axes.spines.right':False,
@@ -22,33 +25,52 @@ def broken(t,y,run):
 
 
 def rolling(series,path,label):
+    path=Path(path)
     fig,axes=plt.subplots(2,1,figsize=(14,7.5),sharex=True)
     xx,yy=broken(series.t,series.mean,series.run)
-    axes[0].plot(xx,yy,color=BLUE,lw=.55)
+    axes[0].plot(xx,yy,color=BLUE,lw=.8)
     axes[0].axhline(0,color='#777777',lw=.6)
-    axes[0].set(title=f'{label} · 15-swing arithmetic average · updated every swing',
+    axes[0].set(title=f'{label} · 15-period arithmetic average · updated every period',
                 ylabel=f'Mean full period − {series.nominal_s:g} s (µs)')
     xx,yy=broken(series.t,series.range,series.run)
-    axes[1].plot(xx,yy,color=ORANGE,lw=.5)
+    axes[1].plot(xx,yy,color=ORANGE,lw=.8)
     axes[1].set(title='Trailing two-minute range of those averaged periods',
         ylabel='Local peak-to-peak variation (µs)',xlabel='Elapsed days from first source row',ylim=(0,None))
     for ax in axes:
         ax.grid(axis='y',alpha=.18)
         ax.set_xlim(series.t[0]/86400.,series.t[-1]/86400.)
+    full=path.with_name(path.stem+'_full_range.png')
+    fig.tight_layout();fig.savefig(full,dpi=145)
+    rows=[]
+    for ax,metric,values,zero in ((axes[0],'mean_period_minus_nominal_us',series.mean,False),
+                                   (axes[1],'trailing_range_us',series.range,True)):
+        side,bounds=flag_offscale(ax,series.t/86400.,values,
+                                 quantiles=(0.,.98) if zero else (.01,.99),zero=zero)
+        for index in np.flatnonzero(side):
+            rows.append(dict(panel=metric,end_seq=int(series.seq[index]),
+                elapsed_end_s=float(series.t[index]),value=float(values[index]),
+                display_low=bounds[0],display_high=bounds[1],side='below' if side[index]<0 else 'above'))
     save(fig,path)
+    return rows
 
 
 def stability(table,path,label):
     fig,ax=plt.subplots(figsize=(11,5.5))
     if len(table):
-        for col,color,name in [('adev_ppm',BLUE,'Allan'),('hdev_ppm',ORANGE,'Hadamard')]:
+        for col,color,name,marker,style in [('adev_ppm',BLUE,'Allan','o','-'),('hdev_ppm',ORANGE,'Hadamard','^','--')]:
             positive=table[col]>0
-            ax.loglog(table.loc[positive,'tau_s'],table.loc[positive,col],color=color,lw=1,label=name)
+            ax.loglog(table.loc[positive,'tau_s'],table.loc[positive,col],color=color,lw=2,ls=style,label=name)
             strong=positive&~table.low_support
             weak=positive&table.low_support
-            ax.scatter(table.loc[strong,'tau_s'],table.loc[strong,col],s=20,color=color,zorder=3)
-            ax.scatter(table.loc[weak,'tau_s'],table.loc[weak,col],s=24,facecolors='none',edgecolors=color,zorder=3)
-        ax.legend(frameon=False)
+            ax.scatter(table.loc[strong,'tau_s'],table.loc[strong,col],s=48,marker=marker,
+                       facecolors=color,edgecolors=color,linewidths=1.4,zorder=3)
+            ax.scatter(table.loc[weak,'tau_s'],table.loc[weak,col],s=64,marker=marker,
+                       facecolors='white',edgecolors=color,linewidths=1.8,zorder=4)
+        handles,labels=ax.get_legend_handles_labels()
+        handles += [Line2D([],[],ls='none',marker='o',ms=7,mfc='#444',mec='#444'),
+                    Line2D([],[],ls='none',marker='o',ms=8,mfc='white',mec='#444',mew=1.8)]
+        labels += ['Filled: ≥10 disjoint three-block spans','Open: <10 disjoint three-block spans']
+        ax.legend(handles,labels,frameon=True,fontsize=9,ncol=2)
         if not table[['adev_ppm','hdev_ppm']].gt(0).any().any():
             ax.text(.5,.5,'Zero measured variation at the supported scales',ha='center',transform=ax.transAxes)
     ax.set(title=f'{label} · frequency stability of complete nonoverlapping cycles',

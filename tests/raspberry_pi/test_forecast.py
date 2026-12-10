@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pendulum_pi.forecast import MASK32, SwingForecaster
+from pendulum_pi.forecast import MASK32, PeriodForecaster
 
 
 def observe(model, seq, period=500000.0, baseline=500000.0, **kwargs):
@@ -16,7 +16,7 @@ def observe(model, seq, period=500000.0, baseline=500000.0, **kwargs):
 
 
 def test_disabled_by_default_and_configuration_does_not_reset_unchanged_model():
-    model = SwingForecaster()
+    model = PeriodForecaster()
     assert not model.snapshot()['enabled']
     observe(model, 0)
     assert model.snapshot()['next'] is None
@@ -32,11 +32,11 @@ def test_disabled_by_default_and_configuration_does_not_reset_unchanged_model():
 @pytest.mark.parametrize('value', [-1, 121, 2.5, True, None, '2', float('inf'), float('nan')])
 def test_configuration_rejects_ambiguous_cycle_lengths(value):
     with pytest.raises(ValueError):
-        SwingForecaster(value)
+        PeriodForecaster(value)
 
 
 def test_target_is_scored_against_frozen_origin_before_learning():
-    model = SwingForecaster(1)
+    model = PeriodForecaster(1)
     before = observe(model, 7, baseline=500010)
     after = observe(model, 8, period=500020, baseline=500030)
     assert before['next']['target_seq'] == 8
@@ -52,7 +52,7 @@ def test_target_is_scored_against_frozen_origin_before_learning():
 
 
 def test_duplicate_does_not_refresh_duration_or_learn_and_gap_cannot_score():
-    model = SwingForecaster(3)
+    model = PeriodForecaster(3)
     observe(model, 0)
     before = observe(model, 1)
     observe(model, 1, period=900000)
@@ -65,7 +65,7 @@ def test_duplicate_does_not_refresh_duration_or_learn_and_gap_cannot_score():
 
 
 def test_uint32_rollover_keeps_pattern_phase_and_scores_exact_target():
-    model = SwingForecaster(3)
+    model = PeriodForecaster(3)
     observe(model, MASK32 - 1)
     observe(model, MASK32)
     state = observe(model, 0)
@@ -76,7 +76,7 @@ def test_uint32_rollover_keeps_pattern_phase_and_scores_exact_target():
 
 
 def test_shape_uses_complete_cycle_mean_and_phase_captured_duration():
-    model = SwingForecaster(2)
+    model = PeriodForecaster(2)
     observe(model, 0, period=400000)
     observe(model, 1, period=600000)
     weight = -math.expm1(-math.log(2) * 1.0 / 600)
@@ -90,7 +90,7 @@ def test_shape_uses_complete_cycle_mean_and_phase_captured_duration():
 
 
 def test_adaptive_pattern_improves_on_same_generic_baseline_without_rate_change():
-    model = SwingForecaster(3)
+    model = PeriodForecaster(3)
     mean = 500000
     for seq in range(15000):
         observe(model, seq, period=mean + (-200, -100, 300)[seq % 3])
@@ -108,7 +108,7 @@ def test_adaptive_pattern_improves_on_same_generic_baseline_without_rate_change(
     (500000, 500000, 'STALE'),
 ])
 def test_invalid_observation_or_unavailable_calibration_clears_model(period, baseline, timebase):
-    model = SwingForecaster(2)
+    model = PeriodForecaster(2)
     observe(model, 0)
     observe(model, 1)
     model.observe(2, period, baseline, .5, timebase=timebase)
@@ -119,7 +119,7 @@ def test_invalid_observation_or_unavailable_calibration_clears_model(period, bas
 
 
 def test_holdover_is_labelled_and_stale_snapshot_withholds_next_prediction():
-    model = SwingForecaster(1)
+    model = PeriodForecaster(1)
     observe(model, 0, timebase='HOLDOVER')
     assert model.snapshot()['next']['timebase'] == 'HOLDOVER'
     assert model.snapshot(stale=True)['next'] is None
@@ -129,13 +129,13 @@ def test_holdover_is_labelled_and_stale_snapshot_withholds_next_prediction():
 
 @pytest.mark.parametrize('values', [(True, 500000, .5), (500000, True, .5), (500000, 500000, True)])
 def test_boolean_numeric_measurements_are_invalid(values):
-    model = SwingForecaster(1)
+    model = PeriodForecaster(1)
     model.observe(0, *values)
     assert model.snapshot()['next'] is None
 
 
 def test_negative_shape_prediction_is_withheld_and_cannot_score_next_target():
-    model = SwingForecaster(2)
+    model = PeriodForecaster(2)
     observe(model, 0, period=400000)
     observe(model, 1, period=600000, baseline=.000001)
     assert model.snapshot()['next'] is None
@@ -145,15 +145,15 @@ def test_negative_shape_prediction_is_withheld_and_cannot_score_next_target():
 
 
 def test_extreme_measurements_cannot_create_nonfinite_scores():
-    model = SwingForecaster(1)
+    model = PeriodForecaster(1)
     model.observe(0, 1, 1e308, 1)
     model.observe(1, 1, 1, 1)
     assert model.snapshot()['recent']['count'] == 0
     assert model.snapshot()['reset_reason'] == 'nonfinite prediction error'
 
 
-def test_score_window_is_300_swings_and_memory_is_bounded():
-    model = SwingForecaster(1)
+def test_score_window_is_300_periods_and_memory_is_bounded():
+    model = PeriodForecaster(1)
     for seq in range(1000):
         model.observe(seq, 1000000, 1000000, 1)
     assert model.snapshot()['recent']['count'] == 300
@@ -214,7 +214,7 @@ def test_reconstructed_event_order_is_timer_based_across_wrap(tmp_path):
 
 
 def test_scored_results_backfill_browser_misses_are_bounded_and_reset_together():
-    model = SwingForecaster(1)
+    model = PeriodForecaster(1)
     for seq in range(200):
         model.observe(seq, 500000., 500000., .5, observed_epoch=1800000000. + seq * .5)
     state = model.snapshot()

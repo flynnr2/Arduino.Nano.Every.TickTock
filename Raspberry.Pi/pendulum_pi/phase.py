@@ -20,10 +20,10 @@ from .common import read_json
 from .exports import secure_open
 from .storage import storage_lock
 
-SWING_LIMIT = 1800
-# For the nominal two-second swing, keep the PPS tail less than one 32-bit
-# counter wrap longer than the swing tail. A wider window can give two equally
-# good hardware-range alignments and exclude every otherwise valid swing.
+PERIOD_LIMIT = 1800
+# For the nominal two-second period, keep the PPS tail less than one 32-bit
+# counter wrap longer than the period tail. A wider window can give two equally
+# good hardware-range alignments and exclude every otherwise valid period.
 PPS_LIMIT = 3800
 TAIL_BYTES = 2 * 1024**2
 REFRESH_SECONDS = 60
@@ -55,9 +55,10 @@ def capture_tail(root, path, limit, committed_bytes=None):
     return names, rows, start > len(header) or len(lines) > limit, first_seq
 
 
-def phase_statistics(swing_data, pps_data, nominal_hz):
+def phase_statistics(period_data, pps_data, nominal_hz, *, frame_only=False):
     """Use exactly the package's validity, calibration, bins and pooled medians."""
     import pandas as pd
+    from pendulum_analysis.measurement_csv import normalize_capture_frame
     from pendulum_analysis.suite.common import Settings, finite_json
     from pendulum_analysis.suite.swings import REQUIRED, analyze_swings
     from pendulum_analysis.suite.clock import REQUIRED as PPS_REQUIRED
@@ -65,31 +66,36 @@ def phase_statistics(swing_data, pps_data, nominal_hz):
 
     def frame(data, required):
         names, rows = data[:2]
-        if set(required) - set(names):
+        result = normalize_capture_frame(pd.DataFrame(rows, columns=names))
+        if set(required) - set(result):
             raise ValueError('Required capture fields are missing')
-        result = pd.DataFrame(rows, columns=names).apply(pd.to_numeric, errors='coerce')
+        result = result.apply(pd.to_numeric, errors='coerce')
         result.insert(0, 'source_row', range(2, len(result) + 2))
         return result
 
-    swings, pps = frame(swing_data, REQUIRED), frame(pps_data, PPS_REQUIRED)
-    if swings.empty or len(pps) < 5:
-        return {'charts': [], 'message': 'Waiting for recorded swings and at least five PPS captures.'}
+    periods, pps = frame(period_data, REQUIRED), frame(pps_data, PPS_REQUIRED)
+    if periods.empty or len(pps) < 5:
+        if frame_only:
+            return pd.DataFrame(), {}
+        return {'charts': [], 'message': 'Waiting for recorded periods and at least five PPS captures.'}
     # The receiver starts a new segment/session on sequence restart. Preserve a
     # sequence wrap that preceded the bounded tail, otherwise advancing the
     # window past the wrap would rotate the charts by 2**32 modulo 15.
-    first_seq = pd.to_numeric(swing_data[3], errors='coerce')
-    start_seq = swings.seq.iloc[0]
+    first_seq = pd.to_numeric(period_data[3], errors='coerce')
+    start_seq = periods.seq.iloc[0]
     offset = 0
     if pd.notna(first_seq) and 0 <= first_seq < 2**32 and 0 <= start_seq < first_seq:
         if (start_seq - first_seq) % 2**32 < 2**31:
             offset = 2**32
-    steps = swings.seq.diff()
-    wraps = (swings.seq.shift() > 2**32 - 65536) & (swings.seq < 65536)
+    steps = periods.seq.diff()
+    wraps = (periods.seq.shift() > 2**32 - 65536) & (periods.seq < 65536)
     if ((steps < 0) & ~wraps).any():
         offset = 0  # Only the latest reset epoch will be displayed.
     cfg = Settings(nominal_hz=nominal_hz, phase_origin=-offset)
     scale = build_timescale(pps, TimescaleConfig(nominal_hz=nominal_hz))
-    result = analyze_swings(swings, SimpleNamespace(timescale=scale), cfg)
+    result = analyze_swings(periods, SimpleNamespace(timescale=scale), cfg)
+    if frame_only:
+        return result.frame, scale.metadata
     # Show the latest epoch only, including when it has no eligible records.
     epoch = int(result.frame.epoch.iloc[-1])
     selected = result.frame[result.frame.epoch == epoch]
@@ -114,8 +120,8 @@ def phase_statistics(swing_data, pps_data, nominal_hz):
     return finite_json(dict(charts=charts, epoch=epoch, records=len(selected), eligible=eligible,
         excluded=len(selected) - eligible, first_seq=selected.seq.iloc[0], last_seq=selected.seq.iloc[-1],
         observed_span_seconds=float((selected.elapsed_cycles.iloc[-1] - selected.elapsed_cycles.iloc[0]) / nominal_hz),
-        limited=swing_data[2], pps_limited=pps_data[2], calibration=scale.metadata,
-        message='' if eligible else 'No swings have complete valid PPS coverage in the latest capture epoch.'))
+        limited=period_data[2], pps_limited=pps_data[2], calibration=scale.metadata,
+        message='' if eligible else 'No periods have complete valid PPS coverage in the latest capture epoch.'))
 
 
 def build_snapshot(settings, segment):
@@ -124,16 +130,18 @@ def build_snapshot(settings, segment):
         with secure_open(settings.data_dir, f'{segment}/manifest.json') as stream:
             manifest = json.loads(stream.read(128 * 1024))
         nominal_hz = float(manifest['contract']['cfg']['nhz'])
-        swing_data = capture_tail(settings.data_dir, f'{segment}/PCSW.CSV', SWING_LIMIT, manifest.get('committed_bytes', {}).get('PCSW.CSV'))
+        period_data = capture_tail(settings.data_dir, f'{segment}/PCSW.CSV', PERIOD_LIMIT, manifest.get('committed_bytes', {}).get('PCSW.CSV'))
         pps_data = capture_tail(settings.data_dir, f'{segment}/PCPS.CSV', PPS_LIMIT, manifest.get('committed_bytes', {}).get('PCPS.CSV'))
-    data = phase_statistics(swing_data, pps_data, nominal_hz)
+    data = phase_statistics(period_data, pps_data, nominal_hz)
     return dict(data, segment=segment, generated_at=time.time(), nominal_hz=nominal_hz,
                 committed_capture=manifest.get('committed_capture'))
 
 
 class PhaseSnapshots:
     """One scheduled job and one cached result per saved-view worker, regardless of client count."""
-    def __init__(self):
+    def __init__(self, *, builder=None, period_limit=PERIOD_LIMIT):
+        self.builder = builder
+        self.period_limit = period_limit
         self.lock = threading.Lock()
         self.key = None
         self.result = None
@@ -156,7 +164,7 @@ class PhaseSnapshots:
             committed = recording['committed_bytes']
             if (committed.get('PCSW.CSV', 0) <= len(csv_line(PCSW_FIELDS))
                     or committed.get('PCPS.CSV', 0) <= len(csv_line(PCPS_FIELDS))):
-                return dict(charts=[], state='waiting', message='Waiting for committed swing and PPS captures.')
+                return dict(charts=[], state='waiting', message='Waiting for committed period and PPS captures.')
         key = (str(settings.data_dir), segment)
         now = time.monotonic()
         age = now - status.get('updated_monotonic', float('-inf'))
@@ -175,7 +183,7 @@ class PhaseSnapshots:
             data.update(segment=segment,
                         state='updating' if self.busy else 'unavailable' if self.error else 'ready',
                         updating=self.busy, source=status.get('source', 'unknown'), live=live,
-                        refresh_seconds=REFRESH_SECONDS, swing_limit=SWING_LIMIT)
+                        refresh_seconds=REFRESH_SECONDS, period_limit=self.period_limit)
             if self.error:
                 data['message'] = self.error
                 data['stale'] = True
@@ -184,7 +192,7 @@ class PhaseSnapshots:
     def _build(self, settings, segment, key):
         result, error = None, None
         try:
-            result = build_snapshot(settings, segment)
+            result = (self.builder or build_snapshot)(settings, segment)
         except ImportError as exc:
             logging.getLogger(__name__).exception('Phase analysis import failed')
             if isinstance(exc, ModuleNotFoundError) and exc.name == 'pendulum_analysis':

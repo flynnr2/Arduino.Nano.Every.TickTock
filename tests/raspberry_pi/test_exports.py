@@ -10,6 +10,7 @@ import pytest
 
 from pendulum_pi.common import atomic_json
 from pendulum_pi.config import Settings, save_settings
+from pendulum_pi.exports import describe_recorded_files
 from pendulum_pi.web import create_app
 
 
@@ -48,6 +49,93 @@ def seed(settings, compressed=False):
                 segment(settings.data_dir, 2, '2026-01-08T00:00:00Z', '2026-01-15T00:00:00Z', compressed)]
     atomic_json(settings.data_dir / 'catalogue.json', {'format_version': 1, 'segments': segments})
     return segments
+
+
+def listing_entry(path, directory=False):
+    return {'name': path.rsplit('/', 1)[-1], 'path': path, 'directory': directory,
+            'bytes': None if directory else 42, 'modified': 1}
+
+
+def test_recorded_file_descriptions_use_catalogue_without_reading_logs(setup, monkeypatch):
+    _, settings, _ = setup
+    seed(settings, compressed=True)
+    from pendulum_pi import exports
+    original = exports.secure_open
+    opened = []
+    def tracked(root, path):
+        opened.append(path)
+        return original(root, path)
+    monkeypatch.setattr(exports, 'secure_open', tracked)
+    entries = [listing_entry('session', True),
+               listing_entry('session/segment-000001', True),
+               listing_entry('session/segment-000001/PCSW.CSV.gz')]
+    result = describe_recorded_files(settings.data_dir, entries)
+    assert opened == ['catalogue.json']
+    assert result[0]['recording_start_utc'] == '2026-01-01T00:00:00Z'
+    assert result[0]['recording_end_utc'] == '2026-01-15T00:00:00Z'
+    assert result[0]['coverage_scope'] == 'catalogued_closed_segments'
+    assert result[1]['label'] == 'Recording segment 1'
+    assert result[2]['label'] == 'Pendulum periods'
+    assert 'Gzip compressed' in result[2]['description']
+    assert result[2]['recording_end_utc'] == '2026-01-08T00:00:00Z'
+    assert result[2]['coverage_scope'] == 'segment'
+    assert 'label' not in entries[0]
+
+
+def test_recorded_file_metadata_reads_active_manifest_once_and_preserves_clock_excursions(setup, monkeypatch):
+    _, settings, _ = setup
+    directory = settings.data_dir / 'live/segment-000003'
+    directory.mkdir(parents=True)
+    atomic_json(directory / 'manifest.json', {
+        'started_utc': '2026-02-02T00:00:00Z', 'closed_utc': None,
+        'last_record_utc': '2026-02-02T01:00:00Z',
+        'min_record_utc': '2026-02-01T00:00:00Z',
+        'max_record_utc': '2026-02-03T00:00:00Z', 'host_clock_discontinuities': 2})
+    from pendulum_pi import exports
+    original = exports.secure_open
+    opened = []
+    def tracked(root, path):
+        opened.append(path)
+        return original(root, path)
+    monkeypatch.setattr(exports, 'secure_open', tracked)
+    results = describe_recorded_files(settings.data_dir, [
+        listing_entry('live/segment-000003/PCPS.CSV'),
+        listing_entry('live/segment-000003/manifest.json')])
+    assert opened == ['catalogue.json', 'live/segment-000003/manifest.json']
+    for result in results:
+        assert result['recording_state'] == 'active'
+        assert result['recording_start_utc'] == '2026-02-01T00:00:00Z'
+        assert result['recording_end_utc'] == '2026-02-03T00:00:00Z'
+        assert result['host_clock_warning']
+
+
+@pytest.mark.parametrize('manifest', [None, {'started_utc': 'invalid'},
+                                      {'started_utc': '2026-01-01T00:00:00'}])
+def test_recorded_files_with_missing_or_invalid_metadata_never_use_mtime(setup, manifest):
+    _, settings, _ = setup
+    directory = settings.data_dir / 'legacy/segment-000001'
+    directory.mkdir(parents=True)
+    if manifest is not None:
+        atomic_json(directory / 'manifest.json', manifest)
+    (settings.data_dir / 'catalogue.json').write_text('broken catalogue')
+    result = describe_recorded_files(settings.data_dir,
+                                    [listing_entry('legacy/segment-000001/STS.CSV')])[0]
+    assert result['label'] == 'Nano status'
+    assert result['recording_start_utc'] is None
+    assert result['recording_end_utc'] is None
+    assert result['coverage_scope'] is None
+
+
+def test_recorded_file_metadata_refuses_symlink_manifest(setup, tmp_path):
+    _, settings, _ = setup
+    directory = settings.data_dir / 'session/segment-000001'
+    directory.mkdir(parents=True)
+    secret = tmp_path / 'other.json'
+    atomic_json(secret, {'started_utc': '2026-01-01T00:00:00Z'})
+    (directory / 'manifest.json').symlink_to(secret)
+    result = describe_recorded_files(settings.data_dir,
+                                    [listing_entry('session/segment-000001', True)])[0]
+    assert result['recording_start_utc'] is None
 
 
 def params(**kwargs):

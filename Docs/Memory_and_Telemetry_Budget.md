@@ -19,20 +19,25 @@ Firmware must preserve:
 
 Use explicit compile-time budget controls and small, power-of-two rings as baseline:
 
-- swing row ring: `RING_SIZE_SWING_ROWS = 8`
+- period row ring: `RING_SIZE_PERIOD_RECORDS = 8`
 - IR edge ring: `RING_SIZE_IR_SENSOR = 32`
 - PPS ring: `RING_SIZE_PPS = 8`
-- each completed swing holds six uint32 values (24 bytes; 192 bytes for eight slots)
+- each completed period holds six uint32 values (24 bytes; 192 bytes for eight slots)
 
 Keep line formatting bounded:
 
 - `CSV_LINE_MAX = 384`
 - bounded status payload wrapping and static assertions for header/message fit
 
-Use profile-based optional telemetry defaults:
+Use explicit controls for optional telemetry:
 
-- `ENABLE_PROFILING=0` baseline for lower overhead
-- optional diagnostics (`TUNE_*`, `PPS_BASE`, memory telemetry cadence) enabled/disabled by compile-time flags with profile-dependent defaults
+- production includes five-second LTS and spike-only LT; capture-only omits
+  both, and latency-trace reports every retained event.
+- each profile defaults to UTC association and stack watermark reporting.
+- restart breadcrumbs, clock and EXTCLK handoff diagnostics, and periodic
+  serial reports are individually selectable for investigation.
+- offline analysis uses raw CPS/CSW records, with compact PPS/reference
+  transitions for operational health context.
 
 ## Consequences
 
@@ -43,7 +48,7 @@ Positive:
 
 Tradeoffs:
 - less out-of-box diagnostics in low-overhead profile
-- deeper troubleshooting may require profiling-enabled builds
+- deeper troubleshooting may require a build with explicit diagnostic flags
 - schema/telemetry additions require memory budget re-check
 
 ## Operational guidance
@@ -52,7 +57,7 @@ When adding telemetry or sample fields:
 1. re-check static SRAM impact (rings + format buffers + telemetry workspaces),
 2. verify line-length limits and related static assertions,
 3. run representative burst tests for queue pressure,
-4. review whether profiling defaults should change.
+4. review the cost of enabling the report by default.
 
 ## Revisit triggers
 
@@ -60,3 +65,75 @@ When adding telemetry or sample fields:
 - Sample schema expansion
 - Increased ISR-side buffering
 - Additional runtime caches/workspaces
+
+## Required production observability and flash trims
+
+The production default retains UTC/PPS association, 10-second stack watermark
+and buffer reporting, latency summaries/spike traces and every receiver profile.
+Compact registry metadata, immutable PMTK command frames, table-driven u-blox
+settings and linker relaxation recover flash. The PPS validator precomputes
+equivalent integer bounds and compares seed products directly. The blend
+weight uses a bounded intermediate that preserves the existing Q16 result
+and integer rounding. PPS precision and history depths remain the same.
+
+The canary is painted before setup with a 32-byte active-stack guard. Its
+non-increasing untouched minimum is observed runtime evidence, not a static
+allocation estimate or a guarantee against overflow. Heap movement is reported.
+Hardware soak and absolute UTC validation remain separate from host and linked
+capture checks; compiling does not update the installed firmware.
+
+## Buffer capacities and high-water marks
+
+The `BUF` diagnostics retain boot-lifetime peaks with the existing capacities.
+The index-based rings reserve one slot to distinguish full from empty.
+
+| Buffer                                   | Allocated  | Usable                  |
+| ---------------------------------------- | ---------- | ----------------------- |
+| USART1 and USART3 RX and TX rings, each  | 64 bytes   | 63 bytes                |
+| IR capture ring                          | 32 records | 31 records              |
+| PPS capture ring                         | 8 records  | 7 records               |
+| Completed-period ring                    | 8 records  | 7 records               |
+| Shared latency-trace ring                | 16 records | 15 records              |
+| PPS-event and reference-event FIFO, each | 3 records  | 3 records               |
+| Command line                             | 64 bytes   | 63 characters           |
+| Shared formatting buffer                 | 384 bytes  | 384 bytes including NUL |
+| UBX RX payload buffer                    | 384 bytes  | 384 payload bytes       |
+| UBX TX frame buffer                      | 64 bytes   | 64 frame bytes          |
+| PMTK/NMEA RX sentence buffer             | 128 bytes  | 127 stored characters   |
+
+Full capacity records the maximum observed occupancy. For a loss diagnosis,
+read it alongside the capture and transport drop counters and the UART error
+fields. [Wire layout](Protocol_Wire_Contract.md#buffer-diagnostics).
+
+## Measured flash and SRAM tradeoffs
+
+The production build saves 54 bytes of flash by advancing the bounded PPS and
+u-blox indices with explicit wraparound and using month-start offsets for
+Adafruit RMC date conversion. Flash use fell from 49,020 to 48,966 of 49,152
+bytes, leaving 186 bytes. Static SRAM stayed at 3,225 of 6,144 bytes. The
+changes preserve the PPS history lengths, u-blox poll order, RMC calendar
+validation, command help and buffer capacities.
+
+Flash usage is fixed at link time and stays constant while the image runs.
+Static SRAM accounts for globals and fixed buffers. The remaining 2,919 bytes
+before runtime use are shared by the stack and any heap allocations.
+The stack canary measures observed use during a run. Queue high-water marks
+measure peak occupancy within memory already allocated.
+
+The following experiments were measured against the 49,020-byte flash and
+3,225-byte static SRAM baseline. The production build retains its existing
+help, buffer sizes and schema accessors.
+
+| Trial                                | Flash change | Static SRAM change | Review                                                                |
+| ------------------------------------ | ------------ | ------------------ | --------------------------------------------------------------------- |
+| Remove range-hint metadata from help | −128 bytes   | 0 bytes            | Would omit range hints from help. Commands and validation still work. |
+| Command buffer from 64 to 48 bytes   | 0 bytes      | −16 bytes          | Would reduce maximum stored command length from 63 to 47 characters.  |
+| Latency ring from 16 to 8 slots      | 0 bytes      | −128 bytes         | Would reduce pending trace capacity from 15 to 7 records.             |
+| Share the schema ID accessor         | +18 bytes    | 0 bytes            | Rejected because the image grew.                                      |
+
+Retain the current buffer sizes when the goal is flash headroom. A smaller
+latency ring would leave less room for bursts, and the review did not exercise
+bursts from alternative GNSS receivers. Combining the cursor and calendar
+changes with help range-hint removal produced an experimental 48,838-byte
+image with 314 bytes of free flash and 3,225 bytes of static SRAM. The
+production figures above include the original help.

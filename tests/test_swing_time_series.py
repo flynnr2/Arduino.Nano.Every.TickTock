@@ -129,21 +129,25 @@ def test_default_report_and_optional_views(tmp_path):
         "swing_autocorrelation.png", "clock_frequency.png", "clock_stability.png",
         "clock_environment_associations.png","swing_environment_associations.png","swing_phase_exposure.png",
         "swing_e0_phase15_distributions.png","swing_e0_contributions_nominal.png","swing_e0_contributions_comparison.png",
-        "swing_e0_average_and_range.png","swing_e0_allan_hadamard.png","swing_e0_weekly_pattern.png","swing_period.png",
+        "swing_e0_average_and_range.png","swing_e0_average_and_range_full_range.png",
+        "swing_e0_allan_hadamard.png","swing_e0_weekly_pattern.png","swing_period.png",
         "swing_e0_motion_time_series.png","swing_e0_motion_detail.png","swing_e0_motion_phase.png",
-        "swing_e0_motion_evolution.png","swing_e0_motion_period.png"}
+        "swing_e0_motion_evolution.png","swing_e0_motion_period.png",
+        "swing_e0_motion_pairs_phase.png","swing_e0_motion_pairs_evolution.png","swing_e0_motion_pairs_asymmetry.png"}
     html = (out / "report.html").read_text()
     assert html.count("data:image/png;base64,") == len(result['plots'])
     assert html.index("Pendulum behaviour over time") < html.index("PPS data quality")
-    assert "Raw swing characteristics" not in html
+    assert "Raw pendulum timing characteristics" not in html
     assert "Environmental model validation" not in html
     assert "physical travel direction" in html
     assert "Edge 0→1" in html
-    assert "Swing period and environment" in html and "Prediction of later hours" in html
+    assert "Pendulum period and environment" in html and "Prediction of later hours" in html
     assert "insufficient hourly coverage" in html
     blocks = pd.read_csv(out / "csv" / "swing_cycles.csv")
-    assert blocks.available.all()
-    assert blocks.mean_period_s.to_numpy() == pytest.approx(np.full(10, 2.))
+    assert not blocks.available.iloc[0]  # first midpoint needs a preceding blocked passage
+    assert blocks.available.iloc[1:].all()
+    assert np.isnan(blocks.mean_period_s.iloc[0])
+    assert blocks.mean_period_s.iloc[1:].to_numpy() == pytest.approx(np.full(9, 2.))
     # Generated Markdown tables have aligned separators and outer pipes.
     tables = (out / "report.md").read_text().split("\n\n")
     for paragraph in tables:

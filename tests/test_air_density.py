@@ -2,7 +2,7 @@
 import math
 import numpy as np
 import pytest
-from pendulum_analysis.air_density import cipm2007, legacy_density, density_array, density_values, CLEAN_START
+from pendulum_analysis.air_density import cipm2007, legacy_density, density_array, density_values
 
 
 def test_reference_values_and_original_equation():
@@ -20,7 +20,17 @@ def test_reference_values_and_original_equation():
 @pytest.mark.parametrize('values',[(14.99,50,1000),(27.01,50,1000),(20,-1,1000),(20,101,1000),(20,50,599),(20,50,1101),(None,50,1000),(True,50,1000),(math.nan,50,1000),(20,math.inf,1000)])
 def test_unavailable_outside_recommended_range(values):
     assert cipm2007(*values) is None
-    assert density_values(*values)['density_delta_ppm'] is None
+
+
+@pytest.mark.parametrize('t,reference', [(0,1.2916247681483926),(5,1.2677096381431936),
+                                        (9,1.249036628590448),(40,1.1119887690097336)])
+def test_operating_range_matches_coolprop_reference(t, reference):
+    # CoolProp 7.2.0 ASHRAE RP-1485 moist-air density at 50% RH and 1013.25 hPa.
+    values = density_values(t,50,1013.25)
+    assert cipm2007(t,50,1013.25) is None
+    assert values['density_extrapolated'] is True
+    assert values['density_kg_m3'] == pytest.approx(reference, rel=5e-5)
+    assert density_array(t,50,1013.25) == values['density_kg_m3']
 
 
 def test_boundary_units_and_array_adapter():
@@ -30,6 +40,10 @@ def test_boundary_units_and_array_adapter():
     actual=density_array([[20],[21]], [0,50,100],1013.25)
     assert actual.shape==(2,3)
     assert actual[0,1]==cipm2007(20,50,1013.25)
-    assert np.isnan(density_array([14,20],50,1000)[0])
-    from datetime import datetime,timezone
-    assert CLEAN_START==datetime(2026,11,1,13,tzinfo=timezone.utc).timestamp()
+    assert density_values(15,50,1000)['density_extrapolated'] is False
+    assert density_values(27,50,1000)['density_extrapolated'] is False
+    assert density_values(14.99,50,1000)['density_kg_m3'] > cipm2007(15,50,1000)
+    assert density_values(27.01,50,1000)['density_kg_m3'] < cipm2007(27,50,1000)
+    assert np.isnan(density_array([-0.01,40.01],50,1000)).all()
+    assert density_values(5,50,101325)['density_extrapolated'] is None
+    assert density_values(5,None,1000)['density_kg_m3'] is None

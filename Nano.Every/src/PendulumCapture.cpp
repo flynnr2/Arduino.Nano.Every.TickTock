@@ -5,11 +5,12 @@
 
 #include "PendulumCapture.h"
 #include "CaptureEvctrl.h"
+#include "OpticalPolarity.h"
 
 static volatile uint32_t pps_seen = 0;
 static volatile uint32_t droppedIrEvents = 0;
 static volatile uint32_t droppedPpsEvents = 0;
-static volatile uint32_t droppedSwingRows = 0;
+static volatile uint32_t droppedPeriodRecords = 0;
 #if ENABLE_TCB_LATENCY_DIAG
 static volatile uint32_t droppedTcbLatencyTraceEvents = 0;
 static volatile uint32_t tcb1LatencyTraceSeq = 0;
@@ -17,8 +18,6 @@ static volatile uint32_t tcb1LatencyTraceSeq = 0;
 
 static volatile uint16_t tcb0Ovf = 0;
 static volatile uint32_t tcb0WrapDetected = 0;
-static volatile uint32_t coherentOvfFlagSeenCount = 0;
-static volatile uint32_t coherentOvfAppliedCount = 0;
 
 enum Tcb1CaptureSide : uint8_t {
   TCB1_CAPTURE_SIDE_TICK = 0,
@@ -38,12 +37,13 @@ static TcbLatencyTraceEvent tcbLatencyTraceBuffer[TCB_LATENCY_TRACE_RING_SIZE];
 static volatile uint8_t tcbLatencyTraceHead = 0;
 static volatile uint8_t tcbLatencyTraceTail = 0;
 #endif
-
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-static volatile uint32_t dual_tcb1_rising_seq = 0;
-static volatile uint32_t dual_tcb2_rising_seq = 0;
-static volatile uint16_t dual_tcb1_rising_cap16 = 0;
-static volatile uint32_t dual_tcb1_rising_edge32 = 0;
+#if ENABLE_BUFFER_DIAGNOSTICS
+// Boot-lifetime peaks survive runtime capture and source resets.
+static volatile uint8_t irHighWater = 0;
+static volatile uint8_t ppsHighWater = 0;
+#if ENABLE_TCB_LATENCY_DIAG
+static volatile uint8_t traceHighWater = 0;
+#endif
 #endif
 
 static bool captureHardwareInitialized = false;
@@ -68,10 +68,18 @@ constexpr uint8_t TCB_CAPTURE_MODE = TCB_CNTMODE_CAPT_gc;
 // EVCTRL values used to arm the next TCB1 capture edge.
 // Important: this table is indexed by the NEXT side, not the side just captured.
 // Check this carefully before changing polarity definitions.
-static constexpr uint8_t TCB1_EVCTRL_FOR_NEXT_SIDE[2] = {
-    EVCTRL_CAPTURE_EDGE_HIGH_TO_LOW,  // next side = tick (0): arm high->low
+// Defaults describe a blocked-HIGH sensor; configureOpticalEdges() replaces
+// both entries before capture starts or the runtime polarity changes.
+static volatile uint8_t TCB1_EVCTRL_FOR_NEXT_SIDE[2] = {
+    EVCTRL_IR_INITIAL_CAPTURE,        // next side = tick (0): arm high->low
     EVCTRL_CAPTURE_EDGE_LOW_TO_HIGH,  // next side = tock (1): arm low->high
 };
+
+static inline void configureOpticalEdges() {
+  for (uint8_t phase=0; phase<2; ++phase)
+    TCB1_EVCTRL_FOR_NEXT_SIDE[phase] = opticalEdgeRising(Tunables::opticalBlockedHigh,phase)
+        ? EVCTRL_CAPTURE_EDGE_LOW_TO_HIGH : EVCTRL_CAPTURE_EDGE_HIGH_TO_LOW;
+}
 
 struct CaptureMathResult {
   uint32_t now32;
@@ -113,8 +121,6 @@ static inline CaptureMathResult capture_math_from_regs_isr_only(uint16_t ccmp) {
   if (TCB0.INTFLAGS & TCB_CAPT_bm) {
     ovf++;
     read_capture_counter_pair<CaptureCntAddress>(tcb0Cnt, cnt);
-    coherentOvfFlagSeenCount++;
-    coherentOvfAppliedCount++;
   }
   // Align the extended TCB0 sample to the later capture-counter sample. Do the
   // addition in 32 bits so a wrap during the pair carries into the epoch.
@@ -128,18 +134,17 @@ static inline CaptureMathResult capture_math_from_regs_isr_only(uint16_t ccmp) {
 }
 
 static inline void resetCaptureSoftwareState() {
+  configureOpticalEdges();
   pps_seen = 0;
   droppedIrEvents = 0;
   droppedPpsEvents = 0;
-  droppedSwingRows = 0;
+  droppedPeriodRecords = 0;
 #if ENABLE_TCB_LATENCY_DIAG
   droppedTcbLatencyTraceEvents = 0;
   tcb1LatencyTraceSeq = 0;
 #endif
   tcb0Ovf = 0;
   tcb0WrapDetected = 0;
-  coherentOvfFlagSeenCount = 0;
-  coherentOvfAppliedCount = 0;
 
   tcb1CaptureSide = TCB1_CAPTURE_SIDE_TICK;
   ev_head = 0;
@@ -149,12 +154,6 @@ static inline void resetCaptureSoftwareState() {
 #if ENABLE_TCB_LATENCY_DIAG
   tcbLatencyTraceHead = 0;
   tcbLatencyTraceTail = 0;
-#endif
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-  dual_tcb1_rising_seq = 0;
-  dual_tcb2_rising_seq = 0;
-  dual_tcb1_rising_cap16 = 0;
-  dual_tcb1_rising_edge32 = 0;
 #endif
 }
 
@@ -179,7 +178,8 @@ static inline void tcbLatencyTracePushIsr(uint8_t tcb,
                                           uint16_t cnt16,
                                           uint16_t latency16) {
   const uint8_t n = tcbLatency_mask((uint8_t)(tcbLatencyTraceHead + 1U));
-  if (n != tcbLatencyTraceTail) {
+  const uint8_t tail = tcbLatencyTraceTail;
+  if (n != tail) {
     TcbLatencyTraceEvent& slot = tcbLatencyTraceBuffer[tcbLatencyTraceHead];
     slot.seq_or_edge_index = seqOrEdgeIndex;
     slot.edge32 = edge32;
@@ -189,6 +189,10 @@ static inline void tcbLatencyTracePushIsr(uint8_t tcb,
     slot.tcb = tcb;
     slot.edge_kind = edgeKind;
     tcbLatencyTraceHead = n;
+#if ENABLE_BUFFER_DIAGNOSTICS
+    const uint8_t depth = tcbLatency_mask(n - tail);
+    if (depth > traceHighWater) traceHighWater = depth;
+#endif
   } else {
     droppedTcbLatencyTraceEvents++;
   }
@@ -199,23 +203,21 @@ static inline void ppsData_push_isr(uint32_t seq,
                                     uint32_t edge32,
                                     uint32_t now32,
                                     uint16_t cap16,
-                                    uint16_t latency16
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-                                    , uint32_t rise_seq
-#endif
-                                    ) {
+                                    uint16_t latency16) {
   uint8_t n = pps_mask(ppsHead + 1);
-  if (n != ppsTail) {
+  const uint8_t tail = ppsTail;
+  if (n != tail) {
     PpsCapture &slot = ppsBuffer[ppsHead];
     slot.seq = seq;
     slot.edge32 = edge32;
     slot.now32 = now32;
     slot.cap16 = cap16;
     slot.latency16 = latency16;
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-    slot.rise_seq = rise_seq;
-#endif
     ppsHead = n;
+#if ENABLE_BUFFER_DIAGNOSTICS
+    const uint8_t depth = pps_mask(n - tail);
+    if (depth > ppsHighWater) ppsHighWater = depth;
+#endif
   } else {
     droppedPpsEvents_inc_isr();
   }
@@ -229,9 +231,7 @@ static inline uint32_t tcb0_now_coherent_isr_only() {
   uint8_t intflags2 = TCB0.INTFLAGS;
 
   if (intflags2 & TCB_CAPT_bm) {
-    coherentOvfFlagSeenCount++;
     ovf++;
-    coherentOvfAppliedCount++;
     cnt2 = read_TCB0_CNT();
   }
 
@@ -246,9 +246,25 @@ uint32_t capturePpsSeen() {
   return seen;
 }
 
-void captureRecordSwingRowDrop() {
+void captureBufferHighWater(uint8_t& ir, uint8_t& pps, uint8_t& trace) {
+#if ENABLE_BUFFER_DIAGNOSTICS
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    droppedSwingRows++;
+    ir = irHighWater;
+    pps = ppsHighWater;
+#if ENABLE_TCB_LATENCY_DIAG
+    trace = traceHighWater;
+#else
+    trace = 0;
+#endif
+  }
+#else
+  ir = pps = trace = 0;
+#endif
+}
+
+void captureRecordPeriodDrop() {
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    droppedPeriodRecords++;
   }
 }
 
@@ -268,35 +284,13 @@ uint32_t captureDroppedPpsEvents() {
   return dropped;
 }
 
-uint32_t captureDroppedSwingRows() {
+uint32_t captureDroppedPeriodRecords() {
   uint32_t dropped = 0;
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    dropped = droppedSwingRows;
+    dropped = droppedPeriodRecords;
   }
   return dropped;
 }
-
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-bool captureReadDualPpsTcb1RisingSnapshot(DualPpsTcb1RisingSnapshot& out) {
-  bool valid = false;
-  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    if (dual_tcb1_rising_seq != 0U) {
-      out.rise_seq = dual_tcb1_rising_seq;
-      out.edge32 = dual_tcb1_rising_edge32;
-      out.cap16 = dual_tcb1_rising_cap16;
-      valid = true;
-    }
-  }
-  return valid;
-}
-
-void captureReadDualPpsSeenCounters(DualPpsProfilingCounters& out) {
-  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    out.tcb1_rising_seen = dual_tcb1_rising_seq;
-    out.tcb2_rising_seen = dual_tcb2_rising_seq;
-  }
-}
-#endif
 
 bool captureTryPopEdge(EdgeEvent* out) {
   if (out == nullptr) {
@@ -421,7 +415,7 @@ void captureResetAndReinit() {
   TCB0.CTRLB = TCB0_MODE_FREE_RUNNING;
   TCB1.CTRLB = TCB_CAPTURE_MODE;
   TCB2.CTRLB = TCB_CAPTURE_MODE;
-  TCB1.EVCTRL = EVCTRL_CAPTURE_EDGE_LOW_TO_HIGH;
+  TCB1.EVCTRL = TCB1_EVCTRL_FOR_NEXT_SIDE[TCB1_CAPTURE_SIDE_TICK];
   TCB2.EVCTRL = EVCTRL_PPS_CAPTURE;
 
   TCB0.INTCTRL = TCB_CAPT_bm;
@@ -434,6 +428,28 @@ void captureResetAndReinit() {
   TCB2.CTRLA = TCB2_ENABLE;
 
   SREG = sreg;
+}
+
+void captureDiscardPendingPps() {
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    droppedPpsEvents += (uint8_t)(ppsHead-ppsTail) & (CAPTURE_PPS_RING_SIZE-1);
+    ppsTail=ppsHead;
+  }
+}
+
+void captureResetOptical() {
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    if (captureHardwareInitialized) TCB1.CTRLA=0;
+    configureOpticalEdges();
+    droppedIrEvents += (uint8_t)(ev_head-ev_tail) & (CAPTURE_EDGE_BUFFER_SIZE-1);
+    ev_head=ev_tail=0;
+    tcb1CaptureSide=TCB1_CAPTURE_SIDE_TICK;
+    if (captureHardwareInitialized) {
+      TCB1.INTFLAGS=TCB_CAPT_bm;
+      TCB1.EVCTRL=TCB1_EVCTRL_FOR_NEXT_SIDE[0];
+      TCB1.CTRLA=TCB1_ENABLE;
+    }
+  }
 }
 
 void captureResetState() {
@@ -495,12 +511,6 @@ ISR(TCB1_INT_vect) {
   const uint8_t side = tcb1CaptureSide;
   const uint8_t nextSide = side ^ 1u;
 
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-  const uint8_t tickSideCaptured = (uint8_t)(side == TCB1_CAPTURE_SIDE_TICK);
-  dual_tcb1_rising_seq += tickSideCaptured;
-  dual_tcb1_rising_cap16 = tickSideCaptured != 0U ? ccmp : dual_tcb1_rising_cap16;
-  dual_tcb1_rising_edge32 = tickSideCaptured != 0U ? captureMath.edge32 : dual_tcb1_rising_edge32;
-#endif
   uint8_t next = (uint8_t)(ev_head + 1) & (CAPTURE_EDGE_BUFFER_SIZE - 1);
 #if ENABLE_TCB_LATENCY_DIAG
   tcb1LatencyTraceSeq++;
@@ -508,10 +518,15 @@ ISR(TCB1_INT_vect) {
                          tcb1LatencyTraceSeq, captureMath.edge32, ccmp,
                          (uint16_t)(ccmp + captureMath.latency16), captureMath.latency16);
 #endif
-  if (next != ev_tail) {
+  const uint8_t tail = ev_tail;
+  if (next != tail) {
     evbuf[ev_head].ticks = captureMath.edge32;
     evbuf[ev_head].type  = side;
     ev_head = next;
+#if ENABLE_BUFFER_DIAGNOSTICS
+    const uint8_t depth = (uint8_t)(next - tail) & (CAPTURE_EDGE_BUFFER_SIZE - 1);
+    if (depth > irHighWater) irHighWater = depth;
+#endif
   } else {
     droppedIrEvents_inc_isr();
   }
@@ -539,16 +554,11 @@ ISR(TCB2_INT_vect) {
 #if ENABLE_TCB_LATENCY_DIAG
   tcbLatencyTracePushIsr(2U, TCB_LATENCY_EDGE_PPS, pps_seen, captureMath.edge32, ccmp, cnt, captureMath.latency16);
 #endif
-#if ENABLE_PROFILING && DUAL_PPS_PROFILING
-  dual_tcb2_rising_seq++;
-  ppsData_push_isr(pps_seen, captureMath.edge32, captureMath.now32, ccmp, captureMath.latency16, dual_tcb2_rising_seq);
-#else
   ppsData_push_isr(pps_seen, captureMath.edge32, captureMath.now32, ccmp, captureMath.latency16);
-#endif
 }
 
 /*
-PPS_BASE `l` is raw latency16: elapsed TCB2 ticks from the hardware capture to
+retired PPS baseline `l` is raw latency16: elapsed TCB2 ticks from the hardware capture to
 its CNT sample. A high latency can result from another ISR or a pending TCB0
 wrap. It is not itself a timestamp error: reconstruction must use counters with
 fixed sampling separation. The old coherent-now-then-CNT implementation broke

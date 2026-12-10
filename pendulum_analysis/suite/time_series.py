@@ -53,7 +53,7 @@ def cycle_series(frame, cfg):
     metadata = dict(
         complete_cycles=int(blocks.available.sum()), incomplete_cycles=int((~blocks.available).sum()),
         evolution_bin_seconds=bin_seconds,
-        cycle_definition="Nonoverlapping sequence phases 0..14; all 15 consecutive swings must be PPS-calibrated and eligible. No gap filling.",
+        cycle_definition="Nonoverlapping sequence phases 0..14; all 15 consecutive periods must be PPS-calibrated and eligible. No gap filling.",
         evolution_definition="Mean full period by phase within complete cycles; subtract equal-phase mean of each time bin. Physical direction and impulse position are not inferred.",
     )
     return blocks, evolution, metadata
