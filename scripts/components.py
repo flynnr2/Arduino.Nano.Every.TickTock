@@ -200,7 +200,7 @@ VALIDATION_PATHS = {
     "scripts/markdown_tables.py": ("docs",),
     **{test: ("docs",) for test in COMPONENTS["docs"]["python"]},
     **{name: ("pi-consumers",) for name in
-       ("scripts/render_prepared_response.py", "scripts/prepared_response_viewer.js")},
+       ("tools/render_prepared_response.py", "tools/prepared_response_viewer.js")},
     "scripts/nano_validation.py": ("nano-validation",),
     "tools/derive_pps_utc.py": ("derive-pps-utc",),
     "tools/swing_forecast_replay.py": ("swing-forecast-replay",),

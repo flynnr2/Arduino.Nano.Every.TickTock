@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render a validated prepared response as a self-contained, offline HTML view.
 
-Usage: python scripts/render_prepared_response.py result.json --output result.html
+Usage: python tools/render_prepared_response.py result.json --output result.html
 No evidence, reference cache, or prepared result is modified or recalculated.
 """
 from __future__ import annotations

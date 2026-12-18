@@ -34,6 +34,7 @@
 
 ### Documentation
 
+- Run the offline prepared response renderer at `tools/render_prepared_response.py`.
 - Add Nano Every quick-start and full setup guides covering clone, dependencies,
   IDE/CLI builds, profiles, flashing, receiver settings and the A.11 assembly
   handoff; correct outdated IDE/GNSS instructions in the A.9 guide.

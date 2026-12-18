@@ -5,13 +5,14 @@ Capture firmware, logging and display software, and analysis tooling for high-pr
 ## System Layout
 
 ```text
-Arduino.Pendulum.Timer/
+Arduino.Nano.Every.TickTock/
 ├── Nano.Every/         Precision capture firmware
 ├── Uno.R4.Deprecated/  Deprecated Uno receiver, retained for reference
 ├── Raspberry.Pi/       Pi Zero 2 W receiver, sensors, OLED and web
 ├── Docs/               System, protocol and component documentation
-├── tests/              Capture, Pi, analysis and deprecated Uno tests
-├── tools/              Minimal Nano serial capture tool
+├── scripts/            Repository validation, CI and deployment support
+├── tests/              Regression suites, harnesses and fixtures
+├── tools/              Host commands for build, capture, diagnostics and offline analysis
 └── pendulum_analysis/  Offline clock and pendulum analysis
 ```
 
