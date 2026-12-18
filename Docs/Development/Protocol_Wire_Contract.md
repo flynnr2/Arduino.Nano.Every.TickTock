@@ -2,14 +2,14 @@
 
 ## Source of truth
 
-[Nano.Every/src/PendulumProtocol.h](../Nano.Every/src/PendulumProtocol.h) owns
+[Nano.Every/src/PendulumProtocol.h](../../Nano.Every/src/PendulumProtocol.h) owns
 record tags, schema IDs, field order, version constants and shared data models.
 The Nano and receiving Uno must use byte-for-byte identical copies of this header.
 `SerialParser.cpp` and `StatusTelemetry.cpp` own serialization. Receiver-specific
 validation for the retained Uno belongs in its `PendulumProtocolReceiver.h`.
 The Python consumers implement this same wire layout in
-[`tools/nano_capture.py`](../tools/nano_capture.py) and
-[`Raspberry.Pi/pendulum_pi/protocol.py`](../Raspberry.Pi/pendulum_pi/protocol.py);
+[`tools/nano_capture.py`](../../tools/nano_capture.py) and
+[`Raspberry.Pi/pendulum_pi/protocol.py`](../../Raspberry.Pi/pendulum_pi/protocol.py);
 consumer recovery policies are documented separately in the
 [host parser guide](Host_Parser_State_Machine.md).
 
@@ -107,7 +107,7 @@ The counter timestamps and sequence numbers wrap modulo 2^32. At 16 MHz a full
 counter wrap takes about 268.4 seconds. Reconstruct chronology from ordered
 records and sequence continuity; the shared counter is not UTC. `gps_status`
 describes Nano PPS health, not the Pi's chrony/gpsd status or UTC accuracy.
-See [Pi timekeeping](Raspberry.Pi/TIMEKEEPING.md) for the separate host time
+See [Pi timekeeping](../Raspberry.Pi/TIMEKEEPING.md) for the separate host time
 sources and the current limit on associating captures with UTC.
 
 ## PPS UTC association
@@ -131,7 +131,7 @@ An RMC leap-second value of 60 is ineligible. The Nano emits this record only
 for a successfully sent CPS. A raw pulse without a usable RMC association
 has no follow-up record. The record does not assert the quality of the Pi's
 system clock or the absolute phase accuracy of the GNSS receiver. See
-[commissioning](Raspberry.Pi/TIMEKEEPING.md#pps-utc-in-pcps).
+[commissioning](../Raspberry.Pi/TIMEKEEPING.md#pps-utc-in-pcps).
 
 ## Estimated PPS UTC
 
@@ -202,7 +202,7 @@ STS,PROGRESS_UPDATE,BUF,1,<ms>,<UART1 hex>,<UART3 hex>,<buffer hex>
 `ms` is unsigned 32-bit decimal firmware uptime in milliseconds. The next
 three fields are fixed-width hexadecimal blocks, encoded as two digits per byte
 with no separators within each block. All 16-bit values are little-endian.
-[Python decoder](../tools/nano_buffer_diagnostics.py).
+[Python decoder](../../tools/nano_buffer_diagnostics.py).
 
 | Block      | Hex digits | Layout in byte order                                                                   |
 | ---------- | ---------- | -------------------------------------------------------------------------------------- |
@@ -320,7 +320,7 @@ counts. PCPS also provides two optional PPS UTC association columns and retains
 the three latency cross-check columns. The cross-check columns are blank for
 `canonical_pps_v2`. The receiver retains the original wire bytes for diagnostics.
 File schemas and missing-value semantics are in the
-[laptop tool guide](../tools/README.md) and [Pi recording format](Raspberry.Pi/DATA_FORMAT.md).
+[laptop tool guide](../../tools/README.md) and [Pi recording format](../Raspberry.Pi/DATA_FORMAT.md).
 
 
 ### Experimental versioned RMC recovery status

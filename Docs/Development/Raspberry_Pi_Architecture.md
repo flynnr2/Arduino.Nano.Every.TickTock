@@ -156,7 +156,7 @@ The bounded prepared artifact and its standalone HTML viewer stay on the
 computer. The Pi has no prepared-response viewer or HTTP lookup route, and this
 workflow requires no result transfer or import to it. Previously imported derived
 artifacts remain preserved; they are not inputs to the live Cycle shape tab.
-See [OFFLINE_RESPONSE.md](OFFLINE_RESPONSE.md).
+See [OFFLINE_RESPONSE.md](../Analysis/OFFLINE_RESPONSE.md).
 
 The finite receive queue and shared SD card remain practical limits. Recording
 errors, receiver overflow, analysis errors and storage pressure stay visible;
@@ -164,9 +164,9 @@ this architecture does not promise capture through arbitrary disk outages.
 
 ## Installation and local exercises
 
-Establish a verified [off-device recovery backup](BACKUP.md) before changing the
+Establish a verified [off-device recovery backup](../Raspberry.Pi/BACKUP.md) before changing the
 installed application. Source changes are committed and merged, then pulled through
-Git on the Pi. The [clean installer](INSTALL.md) builds a fresh versioned environment,
+Git on the Pi. The [clean installer](../Raspberry.Pi/INSTALL.md) builds a fresh versioned environment,
 retains resolved wheels, records source/file/dependency inventories and validates
 configuration before any service stop:
 

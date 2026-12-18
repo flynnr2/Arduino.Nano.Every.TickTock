@@ -112,5 +112,5 @@ for 0–5.25 V signals with LOW ≤0.4 V and HIGH ≥2.2 V.
    logger records the discontinuity and resumes after a cold start.
 
 Record the installed board, Nano and firmware revisions, shunts, cable, host,
-accessory loads, measured limits and results. The [firmware setup guide](../../../Docs/Nano_Every_Setup.md)
+accessory loads, measured limits and results. The [firmware setup guide](../../../Docs/Nano.Every/Nano_Every_Setup.md)
 covers building and identifying the binary.

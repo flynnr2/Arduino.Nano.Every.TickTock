@@ -141,7 +141,7 @@ Sources and distinctions:
   4.5 V. The emitter is a separate LED and needs its existing correctly sized
   series resistor/current driver; do not put 5 V directly across it. The fitted
   **OPB912W55Z** is confirmed; the older OPB718Z reference has been corrected in
-  [the capture wiring guide](../Wiring.md).
+  [the capture wiring guide](../Nano.Every/Wiring.md).
 - [ECS oscillator specification](https://ecsxtal.com/store/pdf/ECS-TXO-5032.pdf),
   p. 1: the documented TCXO uses 3.3 V. Keep its supply on the capture side so
   an ordinary Pi reboot does not interrupt the clock. With USB-powered capture,

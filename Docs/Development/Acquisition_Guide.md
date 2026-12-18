@@ -10,5 +10,5 @@ ISR latency and the configured input-filter delay.
 
 - [Protocol_Wire_Contract.md](Protocol_Wire_Contract.md) defines exact tags and schemas.
 - [Host_Parser_State_Machine.md](Host_Parser_State_Machine.md) defines readiness and replay.
-- [Pendulum_Data_Record_Guide.md](Pendulum_Data_Record_Guide.md) explains interpretation.
-- [Clock_Swing_Analysis.md](Clock_Swing_Analysis.md) documents offline analysis.
+- [Pendulum_Data_Record_Guide.md](../Analysis/Pendulum_Data_Record_Guide.md) explains interpretation.
+- [Clock_Swing_Analysis.md](../Analysis/Clock_Swing_Analysis.md) documents offline analysis.

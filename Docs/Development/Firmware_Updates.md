@@ -339,7 +339,7 @@ The shared receiver stream can include UBX/PMTK configuration replies as well
 as NMEA; passive gpsd parsing must continue through those replies. Verify
 complete streamed SKY reports and TPV/HDOP on the board, rather than inferring
 compatibility from a serial port opening successfully. See the
-[A.8 commissioning variant](Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant).
+[A.8 commissioning variant](../Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant).
 
 Every GNSS target requires advancing valid RMC UTC date/time epochs matched
 to PPS to establish trusted receiver time. Duplicate or replayed epochs cannot
@@ -465,24 +465,24 @@ and `ENABLE_DIAGNOSTIC_TELEMETRY=0`. The legacy build changes
 - [x] Recorded source scope, toolchain, build flags and compact diagnostic
   default. Both default and legacy AVR builds passed.
 - [x] Broad top-level Python tests: **331 passed, 1 skipped**. The skipped
-  historical 67-day regression in [test_pps.py](../tests/test_pps.py) requires
+  historical 67-day regression in [test_pps.py](../../tests/test_pps.py) requires
   external data through `PPS_67DAYS_DIR`, which was not configured. That test
   was not executed successfully.
 - [x] Final focused firmware regressions: **22 passed in 10.95 seconds**.
   Coverage includes saved settings/EEPROM, source integration and PPS behavior
-  in [test_pps_firmware.py](../tests/test_pps_firmware.py), u-blox protocol in
-  [test_gnss_controller.py](../tests/test_gnss_controller.py), PMTK configuration
-  and RMC validation in [test_adafruit_gps.py](../tests/test_adafruit_gps.py),
+  in [test_pps_firmware.py](../../tests/test_pps_firmware.py), u-blox protocol in
+  [test_gnss_controller.py](../../tests/test_gnss_controller.py), PMTK configuration
+  and RMC validation in [test_adafruit_gps.py](../../tests/test_adafruit_gps.py),
   shared source/status integration and runtime Serial1 conflict checks in
-  [test_timing_reference.py](../tests/test_timing_reference.py), optical capture
-  in [test_optical_polarity.py](../tests/test_optical_polarity.py), and
-  [firmware parity](../tests/test_firmware_parity.py). These cover failure,
+  [test_timing_reference.py](../../tests/test_timing_reference.py), optical capture
+  in [test_optical_polarity.py](../../tests/test_optical_polarity.py), and
+  [firmware parity](../../tests/test_firmware_parity.py). These cover failure,
   freshness, rollover and recovery cases without establishing hardware timing
   accuracy.
 - [x] Capture reconstruction: six sweeps of **5,500,164 cases each** passed,
   including both-polarity alignment. The final linked AVR check verified the
   initial/retry four-`LDS` read pairs for TCB1 and TCB2 and their six-tick skew.
-  See the [capture checker](../tools/capture_reconstruction/check_reconstruction.py).
+  See the [capture checker](../../tools/capture_reconstruction/check_reconstruction.py).
 - [x] Reviewed flash/static SRAM use and estimated EEPROM-operation stack use.
   Static allocation and stack estimates do not establish measured board margin.
 - [x] Documentation audit, explicit new/edited-file link checks, raw Markdown
@@ -531,14 +531,14 @@ sets `ENABLE_GNSS_CONTROL=0`.
   confirmed gpsd sent no bytes back toward the simulated receiver.
 - [x] Final broad top-level and Pi health regression run: **340 passed,
   1 skipped in 66.78 seconds**. The sole skip was the historical 67-day test
-  in [test_pps.py](../tests/test_pps.py), because `PPS_67DAYS_DIR` was not
+  in [test_pps.py](../../tests/test_pps.py), because `PPS_67DAYS_DIR` was not
   configured. The real-gpsd integration test executed with host gpsd 3.27.5
   through `GPSD_BIN`; it was not skipped. The final source was unchanged from
   the measured 47,894-byte default build.
 - [x] Documentation audit passed; updated guide links, Markdown table alignment
   and whitespace were checked.
 
-The [real-gpsd integration test](../tests/raspberry_pi/test_gpsd_nmea_integration.py)
+The [real-gpsd integration test](../../tests/raspberry_pi/test_gpsd_nmea_integration.py)
 uses `GPSD_BIN` or a `gpsd` executable on `PATH`; it skips when neither is
 available. CI installs gpsd for the Python matrix and retains its version with
 the validation artifacts. The successful pseudo-terminal test used real gpsd
@@ -638,7 +638,7 @@ a test within a later date range is not automatically a clean measurement.
 - [ ] **A1 — Inspect before power.** Record board revision, fitted parts,
   connector orientation and all jumper positions. Check shorts, ground paths,
   rail separation and the actual source-detect/jack wiring against that
-  revision's schematic. The earlier [wiring guide](Wiring.md) supplies signal
+  revision's schematic. The earlier [wiring guide](../Nano.Every/Wiring.md) supplies signal
   constraints; it does not replace the new carrier's pin schedule.
 - [ ] **A2 — Check rails and signal domains.** Measure supply rails under load,
   including the capture-side 5 V rail and receiver/oscillator supplies. Confirm
@@ -892,8 +892,8 @@ oscillator being disciplined by those pulses.
 
 ### G. Shared GNSS output and Pi Zero 2 W integration
 
-Use the [A.8 passive-monitor commissioning guide](Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant)
-and [Pi acceptance checks](Raspberry.Pi/HARDWARE_TESTS.md#a8-receive-only-gps-monitor-acceptance).
+Use the [A.8 passive-monitor commissioning guide](../Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant)
+and [Pi acceptance checks](../Raspberry.Pi/HARDWARE_TESTS.md#a8-receive-only-gps-monitor-acceptance).
 Verify the installed Pi application revision separately from its checkout.
 This checklist does not install/update the Pi application or change its services.
 

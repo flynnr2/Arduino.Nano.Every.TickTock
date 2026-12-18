@@ -67,7 +67,7 @@ field `swings` contains individual period observations. Display reduction keeps
 original extrema per continuous run. Retrospective support and RAW receipt UTC
 labels are explicit; these plots are not the live causal estimate. Inferred
 startup receipt labels retain the original RAW timestamp and an inference flag.
-If your station has a [declared clean-period boundary](OBSERVATORY.md#station-reference),
+If your station has a [declared clean-period boundary](../Raspberry.Pi/OBSERVATORY.md#station-reference),
 add `--station-reference FILE` with a copy of its declaration. Artifact coverage
 records the timestamp and whether the requested range spans it. With no
 declaration, the boundary is null. Capture validity and continuity checks

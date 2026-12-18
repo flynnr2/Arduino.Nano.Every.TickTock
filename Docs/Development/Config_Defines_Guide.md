@@ -151,7 +151,7 @@ Enables UART RX error counters and buffer high-water tracking.
 milliseconds. Its default is `10000UL` and it accepts values from 1 through
 2147483647. The `BUF` report shows zero for disabled producers, such as the
 latency-trace ring in `capture-only`. Both controls are in the freestanding
-[BufferDiagnosticsConfig.h](../Nano.Every/src/BufferDiagnosticsConfig.h).
+[BufferDiagnosticsConfig.h](../../Nano.Every/src/BufferDiagnosticsConfig.h).
 The default requires the wrapper's checked Arduino megaAVR core overlay.
 [Build instructions](Development_and_Validation.md#nano-board-build),
 [BUF record](Protocol_Wire_Contract.md#buffer-diagnostics).
@@ -238,7 +238,7 @@ Compile-time serial routing macros (declared in `SerialParser.h`):
 - `CMD_SERIAL`: input stream for CLI commands
 
 The default uses the Nano's USB connector for both data and commands, including
-the [laptop capture workflow](../tools/README.md). Override both macros to
+the [laptop capture workflow](../../tools/README.md). Override both macros to
 `Serial1` for a UART connection on D1/TX and D0/RX only in a legacy build with
 `ENABLE_GNSS_CONTROL=0`. With GNSS control enabled, `Serial1` is reserved for
 the receiver. Command and data streams should generally remain aligned unless a split-channel integration is intentional.

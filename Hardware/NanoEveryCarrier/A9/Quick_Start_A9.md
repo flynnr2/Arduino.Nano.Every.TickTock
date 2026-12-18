@@ -6,13 +6,13 @@ This guide supersedes the earlier A.8 quick-start draft: **do not reuse A.8
 jumper settings on A.9**.
 
 For current firmware tools, builds, upload and saved receiver settings, use the
-[Nano firmware quick start](Nano_Every_Quick_Start.md) and
-[full setup guide](Nano_Every_Setup.md). This page's power and connector
+[Nano firmware quick start](../../../Docs/Nano.Every/Nano_Every_Quick_Start.md) and
+[full setup guide](../../../Docs/Nano.Every/Nano_Every_Setup.md). This page's power and connector
 instructions apply to A.9, not A.11.
 
 **Prototype status:** A.9 is documented as an unbuilt prototype. Before relying
 on measurements, complete the first-board acceptance checks in the
-[assembly guide](../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf).
+[assembly guide](output/pdf/NanoEveryCarrier-Assembly-A9.pdf).
 The steps below describe the intended setup, not a physically validated result.
 
 ## 1. Gather the parts
@@ -114,7 +114,7 @@ Verify the receiver's required timing configuration before relying on capture:
 
 Current firmware identifies and configures supported receivers in RAM when a
 matching receiver profile is saved on the Nano. Follow the
-[receiver setup instructions](Nano_Every_Quick_Start.md#6-check-identity-and-select-the-receiver)
+[receiver setup instructions](../../../Docs/Nano.Every/Nano_Every_Quick_Start.md#6-check-identity-and-select-the-receiver)
 and verify readiness after restart. For unsupported receivers or legacy builds,
 configure the receiver separately and review compatibility before connection.
 The Nano USB port is not a transparent GNSS configuration bridge.
@@ -155,7 +155,7 @@ configuration-command input is provided.
 
 1. Connect the qualified 5 V USB-C supply to **J6**.
 2. Connect the Nano's **Micro-USB** data cable to the computer.
-3. Follow the [firmware build and upload guide](Nano_Every_Setup.md) if the
+3. Follow the [firmware build and upload guide](../../../Docs/Nano.Every/Nano_Every_Setup.md) if the
    intended firmware is not already installed. Select Nano Every with
    **Registers emulation → None (ATMEGA4809)**. Default source needs the wrapper's
    diagnostic core overlay; ordinary unconfigured IDE Upload is insufficient.
@@ -164,7 +164,7 @@ configuration-command input is provided.
 The carrier has a **16 MHz external oscillator**. Use `USE_EXTCLK_MAIN=1` and
 ensure both `F_CPU` and `MAIN_CLOCK_HZ` are **16000000**. The oscillator must be
 working before the firmware switches to it. Follow the
-[board build instructions](Development_and_Validation.md#nano-board-build) for
+[board build instructions](../../../Docs/Development/Development_and_Validation.md#nano-board-build) for
 toolchain setup and build details; A.9's power circuit needs no firmware change.
 
 For first-board acceptance, check the loaded capture supply is preferably
@@ -233,7 +233,7 @@ gaps, resets and Nano drop counters before treating a run as continuous.
 Use a **new output folder for every recording**, including the main run after
 the trial. Existing capture files are not overwritten. After a USB disconnection,
 reconnect and start another recording. See the
-[capture tool guide](../tools/README.md) for file details and troubleshooting.
+[capture tool guide](../../../tools/README.md) for file details and troubleshooting.
 
 ## Optional connections and servicing
 
@@ -279,8 +279,8 @@ discharge and reconnect. Returning to 5.25 V alone may not reset the protection.
 
 ## Further reference
 
-- [Hardware overview and current A.9 build files](../Hardware/README.md)
-- [A.9 schematic](../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Schematic-A9.pdf)
-- [A.9 assembly and acceptance guide](../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf)
-- [Firmware build and validation](Development_and_Validation.md#nano-board-build)
-- [Laptop capture tool](../tools/README.md)
+- [Hardware overview and current A.9 build files](../../README.md)
+- [A.9 schematic](output/pdf/NanoEveryCarrier-Schematic-A9.pdf)
+- [A.9 assembly and acceptance guide](output/pdf/NanoEveryCarrier-Assembly-A9.pdf)
+- [Firmware build and validation](../../../Docs/Development/Development_and_Validation.md#nano-board-build)
+- [Laptop capture tool](../../../tools/README.md)

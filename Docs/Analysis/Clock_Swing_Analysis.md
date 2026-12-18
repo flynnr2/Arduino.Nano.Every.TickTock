@@ -24,7 +24,7 @@ python -m pendulum_analysis.suite examples/synthetic --out analysis_test/synthet
 This checked-in example runs without private recordings. Open
 `analysis_test/synthetic/report.html`; its short synthetic span cannot establish
 long-term stability or environmental effects. For real data, replace
-`examples/synthetic` with your recording directory. See the [examples guide](../examples/README.md)
+`examples/synthetic` with your recording directory. See the [examples guide](../../examples/README.md)
 for current CSV format samples. `Data/67Days` referenced in
 historical investigations is local data, not part of a fresh checkout.
 
@@ -194,7 +194,7 @@ retain their normal boundaries and exclusions.
 Both commands accept `--operator-context FILE`. The optional JSON contains
 observations only; it cannot request a split, reset, exclusion or a closing time.
 For example, this deliberately synthetic observation is also supplied in
-[examples/operator-context.json](../examples/operator-context.json):
+[examples/operator-context.json](../../examples/operator-context.json):
 
 ```json
 {
@@ -415,7 +415,7 @@ with latency diagnostics and every-event tracing enabled (bits 3 and 4). The
 report discloses trace coverage and missing evidence. Spike-only traces represent
 selected threshold crossings. Latency summaries and spike traces can describe
 that evidence, but they cannot supply an unbiased event histogram. The firmware
-build mask and status records are documented in the [diagnostic inventory](Config_Defines_Guide.md#diagnostic-inventory-by-build-profile).
+build mask and status records are documented in the [diagnostic inventory](../Development/Config_Defines_Guide.md#diagnostic-inventory-by-build-profile).
 
 For an existing complete combined PPS output, refresh the report from the stored
 analysis and any saved diagnostic evidence.
@@ -511,7 +511,7 @@ period record per sequence number, with five edge timestamps and the optical
 and period-record drop counters. In measurement CSV v1 these timestamps are
 `edge_tick` and `edge0_tick` through `edge4_tick`; older recordings and
 internal calculations use `*_tcb0`. The historical counter name `drop_swing`
-counts lost period records. See the [measurement headers](Raspberry.Pi/DATA_FORMAT.md#measurement-csvs)
+counts lost period records. See the [measurement headers](../Raspberry.Pi/DATA_FORMAT.md#measurement-csvs)
 for the exact recorded columns and receipt-time semantics.
 
 File-name case is ignored, but ambiguous case variants fail. The input may
@@ -650,7 +650,7 @@ period calibration.
 The suite can timestamp each recorded optical edge using the optional `pps_utc`
 and `pps_utc_source` columns in PCPS. The `nmea_rmc` source identifies a GNSS UTC
 second associated with the specific hardware-captured rising PPS edge by the
-receiver and recorder. The [measurement format](Raspberry.Pi/DATA_FORMAT.md#measurement-csvs)
+receiver and recorder. The [measurement format](../Raspberry.Pi/DATA_FORMAT.md#measurement-csvs)
 describes how these labels reach PCPS.
 
 The shared TCB0 range establishes the counter alignment for both the UTC mapping
@@ -1160,7 +1160,7 @@ them into the output directory; reusing a directory overwrites matching names
 but does not delete obsolete files from previous runs. Use a fresh `--out`
 directory when changing inputs or settings to keep the output set unambiguous.
 
-Use the [development and validation guide](Development_and_Validation.md) for
+Use the [development and validation guide](../Development/Development_and_Validation.md) for
 the analysis-only environment, affected checks and the maintained `analysis`
 component group.
 

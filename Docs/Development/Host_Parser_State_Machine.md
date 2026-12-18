@@ -85,7 +85,7 @@ framer checks LF before its size bound: a line ending with LF as byte 2048 is a
 complete frame; 2048 non-LF bytes begin discarded fragments until the next LF.
 Pi queue capacity is configurable; a full queue can lose raw bytes as well as
 structured rows. Pi raw retention also depends on logging/storage availability.
-See [Pi recording guarantees](Raspberry.Pi/DATA_FORMAT.md) for those limits.
+See [Pi recording guarantees](../Raspberry.Pi/DATA_FORMAT.md) for those limits.
 
 ## Example sequence
 
@@ -106,7 +106,7 @@ capture tool requests this replay automatically unless `--passive` is selected.
 
 ## Bundled laptop capture tool
 
-The [Nano capture tool](../tools/README.md) writes received bytes to
+The [Nano capture tool](../../tools/README.md) writes received bytes to
 `wire_raw.log` before parsing, including malformed input and original line
 endings. It counts malformed and pre-readiness rows and continues waiting.
 Unknown tags are counted and skipped. Valid data rows must have the declared
@@ -123,16 +123,16 @@ as host parse-error counts; no single counter reports every possible loss.
 
 ## Implementation and verification owners
 
-- [`tools/nano_capture.py`](../tools/nano_capture.py): framing, readiness,
+- [`tools/nano_capture.py`](../../tools/nano_capture.py): framing, readiness,
   fatal contract changes, output files and serial request deadline.
-- [`Raspberry.Pi/pendulum_pi/protocol.py`](../Raspberry.Pi/pendulum_pi/protocol.py):
+- [`Raspberry.Pi/pendulum_pi/protocol.py`](../../Raspberry.Pi/pendulum_pi/protocol.py):
   decoding, contract comparison, framing and modular sequence classification.
-- [`Raspberry.Pi/pendulum_pi/service.py`](../Raspberry.Pi/pendulum_pi/service.py):
+- [`Raspberry.Pi/pendulum_pi/service.py`](../../Raspberry.Pi/pendulum_pi/service.py):
   recovery, session boundaries, raw retention and sequence acceptance.
-- [`Raspberry.Pi/pendulum_pi/transport.py`](../Raspberry.Pi/pendulum_pi/transport.py):
+- [`Raspberry.Pi/pendulum_pi/transport.py`](../../Raspberry.Pi/pendulum_pi/transport.py):
   metadata retries, reconnects and bounded receive queue.
 
 Existing checks are in `tests/test_nano_capture.py`,
 `tests/test_capture_protocol.py`, and `tests/raspberry_pi/test_acquisition.py`.
 They complement code inspection; hardware reconnect and logging acceptance are
-separate checks in [Pi hardware tests](Raspberry.Pi/HARDWARE_TESTS.md).
+separate checks in [Pi hardware tests](../Raspberry.Pi/HARDWARE_TESTS.md).

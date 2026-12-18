@@ -236,7 +236,7 @@ and initial acquisition are shown separately from later disruptions.
 Versioned `REF_EVT`, `ref`, `PPS_EVT` and `PPS_DIAG` records add reference
 eligibility and PPS failure reasons. The report decodes their masks alongside
 the optional receiver-input `rx` mask described in
-[Timing_Diagnostics.md](Timing_Diagnostics.md). This can expose rejected frames,
+[Timing_Diagnostics.md](../Development/Timing_Diagnostics.md). This can expose rejected frames,
 invalid RMC reports, duplicate/backward timestamps, accepted timestamp gaps,
 incomplete frames or unframed bytes even while the reference remains eligible.
 Reserved bits, malformed records, unsupported versions, transition-sequence

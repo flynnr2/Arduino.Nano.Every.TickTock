@@ -4,6 +4,10 @@ The three carriers are prototypes. Use the assembly, power and PPS wiring
 instructions for the revision on your PCB. Each revision keeps its KiCad
 project, local libraries and manufacturing files together.
 
+After assembly, use the [Nano firmware quick start](../../Docs/Nano.Every/Nano_Every_Quick_Start.md)
+to flash the Nano and make a first recording. The [full setup guide](../../Docs/Nano.Every/Nano_Every_Setup.md)
+covers alternate builds and receiver settings.
+
 ## Nano Every carrier B.1 (compact prototype)
 
 B.1 is a 75 × 55 mm, two-layer revision derived from Reviewed A.11. Start with
@@ -37,7 +41,7 @@ host, cable, sensor and GNSS receiver.
 
 ## Nano Every carrier A.9 (earlier reference)
 
-Start with the [A.9 Quick Start Steps](../../Docs/Quick_Start_A9.md) for jumper
+Start with the [A.9 Quick Start Steps](A9/Quick_Start_A9.md) for jumper
 settings, sensor/GNSS connections, power and a first laptop recording.
 
 Open [the KiCad project](A9/NanoEveryCarrier.kicad_pro) with
@@ -63,7 +67,7 @@ Nano firmware or the receiver.
 
 Earlier A.6/A.8 wiring discussions describe their named revisions. Use the current
 schematic and assembly guide for A.9 connector and power details. The
-[system wiring guide](../../Docs/Wiring.md) and
+[system wiring guide](../../Docs/Nano.Every/Wiring.md) and
 [Pi wiring schedule](../../Docs/Raspberry.Pi/WIRING.md) describe capture connections.
 
 ## Verify the carrier files

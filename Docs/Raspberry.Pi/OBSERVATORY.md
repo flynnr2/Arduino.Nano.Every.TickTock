@@ -231,7 +231,7 @@ is absent. The note is visible to dashboard readers, so use only text you want
 to share on your dashboard.
 
 Keep a copy with the station's configuration backups. To label coverage in
-an [offline response](OFFLINE_RESPONSE.md) from the same instrument, pass the
+an [offline response](../Analysis/OFFLINE_RESPONSE.md) from the same instrument, pass the
 copied file to the prepare command.
 
 ## Operator adjustment annotations
@@ -296,7 +296,7 @@ periods corrected by a frozen zero-mean phase template, with original coverage,
 reference lineage and target. The Pi no longer serves `/api/response` or a
 prepared-result viewer. Existing derived artifacts are not deleted by this update.
 
-Use the [offline response workflow](OFFLINE_RESPONSE.md) and downloadable
+Use the [offline response workflow](../Analysis/OFFLINE_RESPONSE.md) and downloadable
 [command reference](../../Raspberry.Pi/pendulum_pi/static/offline-response.txt). Work from a verified
 complete copy of enriched recordings and required frozen reference history.
 Ordinary dashboard exports are bounded recording downloads; they do not promise

@@ -4,7 +4,7 @@
 // Performs capture + PPS disciplining + output packaging on-board; deeper analytics can be offloaded downstream
 // --------------------------------------------------------------
 
-// Firmware updates and board acceptance are tracked in Docs/Firmware_Updates.md.
+// Firmware updates and board acceptance are tracked in Docs/Development/Firmware_Updates.md.
 
 #include "src/ClockSource.h"
 #include "src/PendulumCore.h"

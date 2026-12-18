@@ -3,7 +3,7 @@
 > Deprecated Uno R4 reference. New receiver development targets
 > [Raspberry.Pi](../../Raspberry.Pi/README.md).
 
-The shared [wire contract](../Protocol_Wire_Contract.md) is implemented by
+The shared [wire contract](../Development/Protocol_Wire_Contract.md) is implemented by
 `Nano.Every/src/PendulumProtocol.h` and its byte-for-byte identical Uno copy,
 `Uno.R4.Deprecated/src/PendulumProtocol.h`. The receiver accepts protocol version **3** and
 reports STS schema version **5**. Deploy matching Nano and Uno firmware together;

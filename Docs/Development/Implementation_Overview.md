@@ -2,13 +2,14 @@
 
 Status: implementation overview. This document maps firmware responsibilities and source modules. It intentionally cross-links to specialised docs rather than duplicating full schemas, command tables, or config tables.
 
-Companion subsystem docs:
-- `Docs/Memory_and_Telemetry_Budget.md` (memory/telemetry tradeoffs)
-- `Docs/Capture_Timebase_Architecture.md` (EVSYS/TCB and shared-timeline projection)
-- `Docs/Config_Defines_Guide.md` (src/Config.h #defines)
-- `Docs/Acquisition_Guide.md` (capture and host responsibilities)
-- `Docs/Pendulum_Data_Record_Guide.md` (pendulum record interpretation)
-- `Docs/PPS_Discipliner_Guide.md` (EWMA model, state machine, tuning workflow)
+Companion subsystem guides
+
+- [Memory and telemetry budget](Memory_and_Telemetry_Budget.md)
+- [EVSYS/TCB routing and shared-timeline projection](Capture_Timebase_Architecture.md)
+- [Compile-time settings](Config_Defines_Guide.md)
+- [Capture and host responsibilities](Acquisition_Guide.md)
+- [Pendulum record interpretation](../Analysis/Pendulum_Data_Record_Guide.md)
+- [PPS model, state machine and tuning](PPS_Discipliner_Guide.md)
 
 ## Document status
 

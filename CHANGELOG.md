@@ -34,6 +34,9 @@
 
 ### Documentation
 
+- Group guides under Nano Every, Raspberry Pi, Analysis and Development. Move
+  the A.9 quick start beside the board files and place archive directories last
+  in the documentation index.
 - Run the offline prepared response renderer at `tools/render_prepared_response.py`.
 - Move the Raspberry Pi guides to `Docs/Raspberry.Pi/` and keep the receiver
   quick start alongside its source.
@@ -200,7 +203,7 @@
 
 `pendulum-analyze` now runs the clock and pendulum suite, with PCPS required and
 PCSW optional. Its output defaults to `RUN/analysis_suite/report.html`; see
-[Clock and pendulum analysis](Docs/Clock_Swing_Analysis.md) for current options and
+[Clock and pendulum analysis](Docs/Analysis/Clock_Swing_Analysis.md) for current options and
 outputs. The artifact-registry entry below records an earlier implementation
 stage and is not the current command contract. Its retained regression harness
 is `python -m pendulum_analysis.historical_cli`; `--flat-output-aliases` is no

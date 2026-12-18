@@ -184,7 +184,7 @@ are null with fewer than two applicable samples. Timing bounds subtract the
 same selected-window direction median as `half_period_deviation_us`; velocity
 and amplitude bounds remain in their absolute units. These ranges describe
 observed spread, not confidence intervals.
-Detailed response preparation and viewing are [offline only](OFFLINE_RESPONSE.md);
+Detailed response preparation and viewing are [offline only](../Analysis/OFFLINE_RESPONSE.md);
 `/api/response` is absent.
 
 ## History queries
@@ -366,7 +366,7 @@ Monitoring never supplies a default as a current value.
 `PARAM` starts with an ASCII letter followed by letters, digits or underscores.
 A set value uses decimal digits and must not exceed 4294967295. The Pi validates
 syntax; the Nano validates supported parameters and firmware value limits. See
-[Command_Interface_Contract.md](../Command_Interface_Contract.md) for exact
+[Command_Interface_Contract.md](../Development/Command_Interface_Contract.md) for exact
 firmware meanings, EEPROM saving/repair and acknowledgement content.
 
 Success returns `202 {"id":"<32 lowercase hex characters>","state":"queued"}`.
@@ -509,5 +509,5 @@ with CO₂ assumed at 400 ppm. The extrapolation flag is true outside the paper'
 Density is exposed in `/api/status` and derived for returned `/api/history`
 sensor observations. Historical environmental relationship endpoints are not
 part of the current Pi API. Seismic work runs offline; see
-[offline earthquake analysis](EARTHQUAKES.md) and
-[offline response analysis](OFFLINE_RESPONSE.md).
+[offline earthquake analysis](../Analysis/EARTHQUAKES.md) and
+[offline response analysis](../Analysis/OFFLINE_RESPONSE.md).

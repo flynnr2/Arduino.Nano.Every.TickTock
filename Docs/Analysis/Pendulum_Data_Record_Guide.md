@@ -1,6 +1,6 @@
 # Pendulum Data Record Guide
 
-Use the [wire contract](Protocol_Wire_Contract.md) for exact field order, schema
+Use the [wire contract](../Development/Protocol_Wire_Contract.md) for exact field order, schema
 IDs and parser requirements. Captured timestamps are the evidence for all timing
 calculations.
 
@@ -57,7 +57,7 @@ timestamps. Preserve metadata and raw captures for later analysis.
 - PPS capture quality and oscillator frequency variation.
 - Environmental association studies with valid, time-aligned measurements.
 
-Use [Host_Parser_State_Machine.md](Host_Parser_State_Machine.md) for readiness and
+Use [Host_Parser_State_Machine.md](../Development/Host_Parser_State_Machine.md) for readiness and
 replay. Use [Clock_Swing_Analysis.md](Clock_Swing_Analysis.md) for current analysis
 settings. Robust outlier exclusion must be labelled, and environmental
 correlations alone do not establish causation.

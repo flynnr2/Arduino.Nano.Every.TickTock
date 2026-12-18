@@ -8,14 +8,16 @@ Source commit: [7f82a0961299f28db00adc5e682e49f8e6b37609](https://github.com/fly
 clean at import. This is a source snapshot; earlier Git history remains in that
 repository. No source-repository files or remote archive settings were changed.
 
-## File Mapping
+## File mapping
 
-| Source location | Destination                      |
-| --------------- | -------------------------------- |
-| `Uno.R4/`       | `Uno.R4.Deprecated/`             |
-| `tests/`        | `tests/uno_r4/`                  |
-| `Docs/`         | `Docs/Uno.R4.Deprecated/`        |
-| `TODO.md`       | `Docs/Uno.R4.Deprecated/TODO.md` |
+The destination column uses current paths. The imported documentation originally lived under `Docs/Uno.R4.Deprecated/`.
+
+| Source location | Current destination                 |
+| --------------- | ----------------------------------- |
+| `Uno.R4/`       | `Uno.R4.Deprecated/`                |
+| `tests/`        | `tests/uno_r4/`                     |
+| `Docs/`         | `Docs/Z.Uno.R4.Deprecated/`         |
+| `TODO.md`       | `Docs/Z.Uno.R4.Deprecated/TODO.md`  |
 
 The source README's setup instructions are maintained in
 [Uno.R4.Deprecated/README.md](../../Uno.R4.Deprecated/README.md). Documentation paths and repository
@@ -40,7 +42,7 @@ were not imported.
 Maintain the system in this repository. The Uno implementation is deprecated
 and retained for reference; new receiver work targets `Raspberry.Pi/`.
 The canonical protocol
-owner is [Protocol_Wire_Contract.md](../Protocol_Wire_Contract.md). The Nano and
+owner is [Protocol_Wire_Contract.md](../Development/Protocol_Wire_Contract.md). The Nano and
 Uno copies of `PendulumProtocol.h` must remain byte for byte identical.
 
 Historical validation reports under this directory describe the original board

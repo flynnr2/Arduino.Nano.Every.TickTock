@@ -77,4 +77,4 @@ local network.
 
 - [Configuration settings, validation, and reload rules](../Docs/Raspberry.Pi/CONFIGURATION.md)
 - [HTTP access and Nano commands](../Docs/Raspberry.Pi/HTTP_API.md)
-- [Development environments and tests](../Docs/Development_and_Validation.md)
+- [Development environments and tests](../Docs/Development/Development_and_Validation.md)

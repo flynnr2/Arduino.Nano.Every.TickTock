@@ -231,7 +231,7 @@ modes. The Pi uses RMC for timekeeping in either mode. Its dashboard reads the
 firmware's `gnss_diag` setting to decide whether to wait for the satellite view.
 The shared receiver stream may contain UBX/PMTK configuration replies. Verify
 gpsd produces fresh TPV in either mode and full SKY in diagnostics mode.
-See the [firmware stream contract](../Firmware_Updates.md#shared-receiver-stream-for-the-pi).
+See the [firmware stream contract](../Development/Firmware_Updates.md#shared-receiver-stream-for-the-pi).
 
 After configuring this variant, repeat the GPS/PPS/chrony acceptance checks,
 including correct UTC date and PPS second association against an independent

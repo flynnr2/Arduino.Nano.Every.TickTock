@@ -16,5 +16,5 @@
 ## Nano connections
 
 IR capture and GPS PPS wiring belong to the Nano firmware under `Nano.Every/`.
-See the [Nano wiring guide](../Wiring.md) and verify its pin/timer configuration
+See the [Nano wiring guide](../Nano.Every/Wiring.md) and verify its pin/timer configuration
 before wiring.

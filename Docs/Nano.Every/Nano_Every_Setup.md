@@ -3,8 +3,8 @@
 Use the [quick start](Nano_Every_Quick_Start.md) for the current production
 recipe. This guide covers prerequisites, Arduino IDE choices, alternative
 builds, hardware configuration and loading an identified binary. Detailed
-settings remain in the [configuration reference](Config_Defines_Guide.md) and
-[firmware settings guide](Firmware_Updates.md).
+settings remain in the [configuration reference](../Development/Config_Defines_Guide.md) and
+[firmware settings guide](../Development/Firmware_Updates.md).
 
 ## Hardware companion
 
@@ -12,12 +12,12 @@ Select the hardware instructions by **PCB revision and assembly edition**.
 The firmware guide owns software setup; the assembly guide owns connectors,
 shunts, power, voltage limits and physical acceptance.
 
-- **Reviewed A.11:** use the [illustrated assembly guide](../Hardware/NanoEveryCarrier/A11/Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf)
-  and [commissioning notes](../Hardware/NanoEveryCarrier/A11/A11_Assembly.md) for the 18 November 2026
+- **Reviewed A.11:** use the [illustrated assembly guide](../../Hardware/NanoEveryCarrier/A11/Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf)
+  and [commissioning notes](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md) for the 18 November 2026
   Reviewed board and schematic. Find the editable design and matching
-  fabrication files in the [hardware index](../Hardware/NanoEveryCarrier/README.md#nano-every-carrier-a11-reviewed).
-- **A.9:** use the [hardware index](../Hardware/README.md) and its assembly guide.
-  The [A.9 quick start](Quick_Start_A9.md) describes that revision's hardware;
+  fabrication files in the [hardware index](../../Hardware/NanoEveryCarrier/README.md#nano-every-carrier-a11-reviewed).
+- **A.9:** use the [hardware index](../../Hardware/README.md) and its assembly guide.
+  The [A.9 quick start](../../Hardware/NanoEveryCarrier/A9/Quick_Start_A9.md) describes that revision's hardware;
   use this firmware guide for current compilation and receiver setup.
 - **Discrete breadboard:** the [wiring guide](Wiring.md) describes a separate
   arrangement, including a Pi-owned GNSS UART. Check that UART ownership against
@@ -32,20 +32,14 @@ before running the normal firmware. Do not copy jumper settings across revisions
 
 Record the board/assembly revision, receiver identity, optical polarity,
 clock source/frequency, jumper state, firmware identity and saved settings.
-The firmware [board acceptance checklist](Firmware_Updates.md#board-acceptance-on-arrival)
+The firmware [board acceptance checklist](../Development/Firmware_Updates.md#board-acceptance-on-arrival)
 complements the assembly guide's electrical and mechanical checks.
 
 ## Get the source
 
-The [quick start](Nano_Every_Quick_Start.md#3-clone-and-install-the-board-package)
-clones the public repository. For a full source checkout with access:
+Follow the [quick start](Nano_Every_Quick_Start.md#3-clone-and-install-the-board-package)
+to clone the production repository and install the board package.
 
-```sh
-git clone https://github.com/flynnr2/Arduino.Pendulum.Timer.git
-cd Arduino.Pendulum.Timer
-```
-
-Both layouts use the same `Nano.Every` sketch and root-level build commands.
 Clone the whole repository: the small `.ino` file depends on the complete
 `Nano.Every/src` directory and the build tools. A ZIP download lacks the Git
 identity required by the wrapper; use Git for the supported build path.
@@ -174,7 +168,7 @@ and stack watermark. The stock core omits `BUF` reports, and missing UART
 integrity counters prevent fast reporting recovery. Identity reports unknown unless you separately inject
 `GIT_SHA` and `BUILD_DIRTY`; use the wrapper for reproducible identity stamping.
 The equivalent stock-core CLI compile is documented in the
-[development guide](Development_and_Validation.md#nano-board-build).
+[development guide](../Development/Development_and_Validation.md#nano-board-build).
 
 ### Optional IDE Clock menu
 
@@ -233,7 +227,7 @@ so it works with either installation.
 The wrapper also accepts `latency-trace` as an alias for `production`.
 Every-event builds retain the eight-field PPS record. The two reduced-output
 profiles use the compact PPS record, which requires a recorder with
-[`canonical_pps_v2` support](Protocol_Wire_Contract.md#pps-records).
+[`canonical_pps_v2` support](../Development/Protocol_Wire_Contract.md#pps-records).
 
 Compile from the repository root, keeping each build in its own directory:
 
@@ -272,8 +266,8 @@ PPS remains available through the qualified selector on GNSS builds.
 discipline. It needs no receiver UART configuration and produces no receiver
 UTC labels. In this target, the physical signal drives qualification without
 the GNSS/external source selector checks. Use it with a known PPS source.
-See the [diagnostic inventory](Config_Defines_Guide.md#diagnostic-inventory-by-build-profile)
-and the [persistent settings](Firmware_Updates.md#persistent-settings).
+See the [diagnostic inventory](../Development/Config_Defines_Guide.md#diagnostic-inventory-by-build-profile)
+and the [persistent settings](../Development/Firmware_Updates.md#persistent-settings).
 
 The wrapper generates a hash-checked core copy beside each output directory,
 stamps source identity and retains the exact compile command in the manifest.
@@ -337,7 +331,7 @@ For the Adafruit recipe use the quick start's ordered setup commands. A successf
 To roll back, upload the retained known-good HEX, verify its startup identity
 and inspect settings again. Receiver RAM/baud configuration and EEPROM schema
 compatibility can also affect recovery; loading an older image alone is not
-proof of restoration. Follow the [EEPROM recovery contract](Firmware_Updates.md#eeprom-layout-and-recovery).
+proof of restoration. Follow the [EEPROM recovery contract](../Development/Firmware_Updates.md#eeprom-layout-and-recovery).
 
 ## Troubleshooting and validation
 
@@ -353,7 +347,7 @@ proof of restoration. Follow the [EEPROM recovery contract](Firmware_Updates.md#
 | GNSS never eligible                  | Inspect saved receiver profile (0 means none), mode, source selectors, UART wiring and receiver validity     |
 | PPS present, no optical periods      | Check sensor alignment, polarity, conditioning and complete pendulum cycles                                  |
 
-Run the [documented software checks](Development_and_Validation.md#nano-board-build)
+Run the [documented software checks](../Development/Development_and_Validation.md#nano-board-build)
 for custom timing/toolchain changes. The reconstruction checker verifies linked
 capture instructions; physical capture, load, continuity and stack-margin checks
 remain separate. A short healthy trial recording is the final startup check,

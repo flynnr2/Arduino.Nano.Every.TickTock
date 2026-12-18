@@ -5,7 +5,7 @@ needs Python 3.9 or later and `pyserial`; the analysis package is not required
 for capture. The current firmware uses USB `Serial` at **115200 baud** for data
 and commands. Connect the Nano using a USB data cable and close any other serial
 monitor using the same port. The Nano still needs its configured clock and
-capture inputs; see [wiring](../Docs/Wiring.md).
+capture inputs; see [wiring](../Docs/Nano.Every/Wiring.md).
 
 ## Quick start
 
@@ -139,8 +139,8 @@ Check resets and sequence gaps before combining recordings. For meanings of
 the receipt coordinates and measurement fields, see the
 [Pi recording format](../Docs/Raspberry.Pi/DATA_FORMAT.md#measurement-csvs),
 the
-[wire contract](../Docs/Protocol_Wire_Contract.md) for field definitions and
-[period and swing analysis](../Docs/Clock_Swing_Analysis.md) for interpretation.
+[wire contract](../Docs/Development/Protocol_Wire_Contract.md) for field definitions and
+[period and swing analysis](../Docs/Analysis/Clock_Swing_Analysis.md) for interpretation.
 
 Capture refuses to start if **any** of those target files already exists. Other
 files in the directory are allowed. Choose another directory or remove earlier
@@ -170,7 +170,7 @@ accepted. An unsupported contract or change to the protocol, capture schemas,
 nominal frequency or firmware identity stops the recording with an error;
 start a new recording after resolving the cause. Extra configuration keys are
 preserved as metadata and may change. See the
-[host parser state machine](../Docs/Host_Parser_State_Machine.md).
+[host parser state machine](../Docs/Development/Host_Parser_State_Machine.md).
 
 A reset with identical metadata is not an automatic file boundary: the original
 counters remain in the same files. Check sequence gaps, resets and Nano drop
@@ -200,7 +200,7 @@ The former serial reference logger and Nano ingest example have been replaced
 by this single capture command. Strict protocol checks live in the regression
 tests, including comparison with actual firmware serialization. Fixtures are in
 `tests/fixtures/nano_capture/`. Use the `capture` component group in the
-[development and validation guide](../Docs/Development_and_Validation.md#existing-test-entry-points)
+[development and validation guide](../Docs/Development/Development_and_Validation.md#existing-test-entry-points)
 for the wire checks and their metrology/Pi consumers.
 
 ## Replay the live period mean and forecast

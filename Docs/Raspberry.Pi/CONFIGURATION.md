@@ -4,7 +4,7 @@ This document owns the shared Pi application's JSON configuration. The implement
 validator is [config.py](../../Raspberry.Pi/pendulum_pi/config.py); installation and service setup
 remain in [INSTALL.md](INSTALL.md). The separate ThingSpeak publisher file and
 credentials are owned by [THINGSPEAK.md](THINGSPEAK.md), and are not fields in this
-configuration. Nano tunables use the [firmware command contract](../Command_Interface_Contract.md)
+configuration. Nano tunables use the [firmware command contract](../Development/Command_Interface_Contract.md)
 rather than this file.
 
 ## Loading, validation and application

@@ -23,13 +23,20 @@ protocol and analysis tools.
 - [Optional ThingSpeak clock diary](THINGSPEAK.md)
 - [Shared I²C bus recovery](I2C_RECOVERY.md)
 - [Reboot diagnostics](REBOOT_DIAGNOSTICS.md)
-- [Bounded overnight capture experiment](DIAGNOSTICS_STRESS.md)
 
-## Reference and offline analysis
+## Reference
 
-- [Capture and saved-result architecture](ARCHITECTURE.md)
 - [Configuration reference](CONFIGURATION.md)
 - [HTTP interface](HTTP_API.md)
 - [Recording format and recovery](DATA_FORMAT.md)
-- [Offline response analysis](OFFLINE_RESPONSE.md)
-- [Offline earthquake analysis](EARTHQUAKES.md)
+
+## Offline analysis
+
+- [Analysis guides](../Analysis/README.md)
+- [Offline response analysis](../Analysis/OFFLINE_RESPONSE.md)
+- [Offline earthquake analysis](../Analysis/EARTHQUAKES.md)
+
+## Development
+
+- [Capture and saved-result architecture](../Development/Raspberry_Pi_Architecture.md)
+- [Bounded overnight capture experiment](../Development/Raspberry_Pi_Diagnostics_Stress.md)

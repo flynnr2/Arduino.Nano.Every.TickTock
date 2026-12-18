@@ -144,7 +144,7 @@ health. Profile 5 operates at **38400 baud on Serial1**, independently of the
 Healthy reference output includes `src=gnss`, `cfg=4` (Ready), `err=0`,
 `eligible=1` and `pps_health=1`. The separate `pps` field moves from `1`
 (acquiring) to `2` (locked); these fields can take time to settle. See
-[reference status interpretation](Firmware_Updates.md#reference-status-interpretation).
+[reference status interpretation](../Development/Firmware_Updates.md#reference-status-interpretation).
 Regular pulses alone do not establish a valid reference. The production
 Adafruit UTC pairing window is provisional; absolute UTC validation remains a
 separate commissioning check.
@@ -169,5 +169,5 @@ python tools/nano_capture.py --out workbench/recordings/my-first-recording
 With PPS present and the pendulum moving, check that `PCPS.CSV`, `PCSW.CSV` and
 `wire_raw.log` receive data. Stop with Ctrl+C. Check continuity, unexpected
 resets and increases in capture-drop counters before starting a long run in a
-new folder. See the [capture guide](../tools/README.md) for port selection and
-file handling, or the [Pi guide](../Raspberry.Pi/README.md) for continuous logging.
+new folder. See the [capture guide](../../tools/README.md) for port selection and
+file handling, or the [Pi guide](../../Raspberry.Pi/README.md) for continuous logging.

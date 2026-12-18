@@ -95,7 +95,7 @@ run defers that check to the core-capable Nano driver. Split CI uses the explici
 `--defer-board-host` option for the same ownership, avoiding a duplicate build.
 Local gpsd and external-recording checks remain conditional on availability.
 
-The [repository workflow](../.github/workflows/validation.yml) uses the same
+The [repository workflow](../../.github/workflows/validation.yml) uses the same
 selector and complete Nano driver. PRs and main pushes run affected checks;
 Monday 04:17 UTC and manual runs select the full maintained suite. Python 3.13
 matches the deployed Pi major/minor runtime last verified on 8 November 2026.
@@ -118,7 +118,7 @@ specific evidence; their success does not complete physical acceptance.
 
 ## Fresh-checkout analysis example
 
-The [checked-in example](../examples/README.md) contains current-format PCPS and PCSW CSVs.
+The [checked-in example](../../examples/README.md) contains current-format PCPS and PCSW CSVs.
 
 ```sh
 python -m pendulum_analysis.suite examples/synthetic --out analysis_test/synthetic
@@ -135,7 +135,7 @@ axis. It is not physical acceptance data.
 ignored and are not included in a fresh checkout. Use your own recording for
 those investigations. Use a fresh output directory when inputs or settings
 change: generation overwrites matching names but does not remove obsolete
-outputs. See [analysis semantics](Clock_Swing_Analysis.md).
+outputs. See [analysis semantics](../Analysis/Clock_Swing_Analysis.md).
 
 ## Existing test entry points
 
@@ -168,7 +168,7 @@ python scripts/validation.py --components offline-report --plan
 
 Explicit groups do not inspect other edited paths. The default changed-path
 command unions every changed component and its consumers, deduplicating targets.
-The [registry](../scripts/components.py) keeps validation aliases separate from
+The [registry](../../scripts/components.py) keeps validation aliases separate from
 source ownership: narrowing tests cannot change service restarts, deployment
 permissions or backup/recovery policy. Shared Pi sources remain broad until
 specific consumers have been reviewed. Unknown nested test layouts fall back to
@@ -200,8 +200,8 @@ an objective. One-off investigations and their original evidence belong under
 
 ## Nano board build
 
-For first installation, start with the [Nano quick start](Nano_Every_Quick_Start.md)
-or [full setup guide](Nano_Every_Setup.md), including IDE alternatives and flashing.
+For first installation, start with the [Nano quick start](../Nano.Every/Nano_Every_Quick_Start.md)
+or [full setup guide](../Nano.Every/Nano_Every_Setup.md), including IDE alternatives and flashing.
 
 The capture investigations used Arduino CLI 1.4.1 and Arduino megaAVR core
 1.8.8 for `arduino:megaavr:nona4809`. Install the core if absent, then record the
@@ -239,7 +239,7 @@ and overlay hashes in the build manifest. The installed Arduino15 core stays
 intact. A different core version or mismatched source hash fails the build.
 Use `--no-buffer-diagnostics` to compile with the stock core and disable
 `BUF` telemetry. The diagnostic reporter requires the strong UART snapshot symbol
-from the overlay. The [project IDE board](Nano_Every_Setup.md#build-in-arduino-ide-with-the-receiver-menu) includes the same checked overlay.
+from the overlay. The [project IDE board](../Nano.Every/Nano_Every_Setup.md#build-in-arduino-ide-with-the-receiver-menu) includes the same checked overlay.
 
 The default `production` profile includes stack watermark and buffer reporting
 every 10 seconds, five-second latency summaries and LT records for every
@@ -328,7 +328,7 @@ require a separately recorded command.
 
 These are build selections, not runtime commands. Preserve the other flags
 when overriding the property. See [configuration](Config_Defines_Guide.md) and
-[wiring](Wiring.md) before running a binary.
+[wiring](../Nano.Every/Wiring.md) before running a binary.
 
 For capture projection changes, the existing reconstruction checker exercises
 production arithmetic and verifies read-pair instructions in a linked build:
@@ -350,8 +350,8 @@ The Pi installer offers a read-only prerequisites check:
 bash Raspberry.Pi/deploy/install.sh --check
 ```
 
-Use [Pi installation](Raspberry.Pi/INSTALL.md) for deployment, service
-configuration and updates, and [hardware acceptance](Raspberry.Pi/HARDWARE_TESTS.md)
+Use [Pi installation](../Raspberry.Pi/INSTALL.md) for deployment, service
+configuration and updates, and [hardware acceptance](../Raspberry.Pi/HARDWARE_TESTS.md)
 for power, input levels, shared I²C, GPS/chrony, sustained acquisition, storage
 pressure and reboot testing. Demo/replay, host tests and board compilation do
 not prove those results. Do not mark unchecked physical acceptance items done
@@ -380,5 +380,5 @@ python scripts/markdown_tables.py --write
 
 The checker preserves cell contents and alignment colons, aligns the column
 separators, and skips fenced code examples. Both documentation commands run in CI.
-Use the [documentation review checklist](README.md#documentation-governance)
+Use the [documentation review checklist](Documentation_Guide.md#documentation-governance)
 to check ownership, current behaviour, examples, history and formatting.

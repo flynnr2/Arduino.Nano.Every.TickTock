@@ -5,7 +5,7 @@ It does not replace captured counters with serial-arrival times or apply its
 OLED/PPS estimates to the recorded measurements. These file formats belong to
 this Pi producer: the laptop capture tool and retained Uno receiver have their
 own output contracts. Wire-field meanings remain
-owned by the [protocol contract](../Protocol_Wire_Contract.md).
+owned by the [protocol contract](../Development/Protocol_Wire_Contract.md).
 
 ## UTC and capture time
 
@@ -500,7 +500,7 @@ committed `ANALYSIS.jsonl` inputs. It saves full causal model state, replay curs
 and derived history/minute summaries atomically in SQLite. Processing delay is
 not an observation timestamp. The acquisition process has no estimator or
 history queue; it records inputs and publishes capture health. See
-[architecture](ARCHITECTURE.md) for the durable frontier and restart contract.
+[architecture](../Development/Raspberry_Pi_Architecture.md) for the durable frontier and restart contract.
 Routine observations are persisted every ten seconds; observed settings,
 timebase, UTC quality, sensor validity, capture/reset and recording transitions
 are persisted immediately at the next capture observation. Chrony diagnostic

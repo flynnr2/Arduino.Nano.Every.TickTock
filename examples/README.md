@@ -16,7 +16,7 @@ context**. The CSVs have host receipt timestamps and omit the audited receipt
 provenance needed to put the adjustment on a calendar plot. The synthetic data
 covers about 90 seconds of PPS and 60 seconds of pendulum periods. Use a longer
 recording to evaluate long-term stability or environmental effects. See the
-[analysis guide](../Docs/Clock_Swing_Analysis.md) for other inputs and options.
+[analysis guide](../Docs/Analysis/Clock_Swing_Analysis.md) for other inputs and options.
 
 ## Compare current capture CSVs
 
@@ -53,7 +53,7 @@ profile changes the fields sent over the wire. The recorders use the same
 The three-row CSVs are excerpts for comparing formats. Use `examples/synthetic`
 for the complete runnable example. See the
 [measurement CSV contract](../Docs/Raspberry.Pi/DATA_FORMAT.md#measurement-csvs) and
-[build profile inventory](../Docs/Config_Defines_Guide.md#diagnostic-inventory-by-build-profile).
+[build profile inventory](../Docs/Development/Config_Defines_Guide.md#diagnostic-inventory-by-build-profile).
 
 ## Configure a station reference
 
