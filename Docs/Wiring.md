@@ -4,9 +4,9 @@
 > SN74AHCT125 breadboard arrangement, with the Pi owning the GPS UART. They are
 > not the connector or jumper schedule for a carrier PCB.
 >
-> For the published [A.9 carrier](../Hardware/README.md#nano-every-carrier-a9), use
-> its [schematic](../Hardware/NanoEveryCarrierA9/output/pdf/NanoEveryCarrier-Schematic-A9.pdf)
-> and [assembly and acceptance guide](../Hardware/NanoEveryCarrierA9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf).
+> For the published [A.9 carrier](../Hardware/NanoEveryCarrier/README.md#nano-every-carrier-a9-earlier-reference), use
+> its [schematic](../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Schematic-A9.pdf)
+> and [assembly and acceptance guide](../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf).
 > The carrier supplies its own input conditioning; do not add the breadboard
 > buffer stages to its inputs or infer A.9 shunt settings from older revisions.
 

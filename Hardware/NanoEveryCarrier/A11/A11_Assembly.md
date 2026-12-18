@@ -1,15 +1,15 @@
 # Reviewed A.11 carrier assembly and commissioning
 
 These notes apply to the 18 November 2026 Reviewed A.11 prototype. Use the
-matching [illustrated guide](NanoEveryCarrierA11/Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf),
-[component placement drawing](NanoEveryCarrierA11/Reviewed/output/pdf/NanoEveryCarrier-Assembly-Drawing-A11.pdf)
-and [schematic](NanoEveryCarrierA11/Reviewed/output/pdf/NanoEveryCarrier-Schematic-A11.pdf).
+matching [illustrated guide](Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf),
+[component placement drawing](Reviewed/output/pdf/NanoEveryCarrier-Assembly-Drawing-A11.pdf)
+and [schematic](Reviewed/output/pdf/NanoEveryCarrier-Schematic-A11.pdf).
 This is the companion for the detailed commissioning checks on page 8 of the
 illustrated guide.
 
 ## Fabrication and assembly
 
-The [Gerber archive](NanoEveryCarrierA11/Reviewed/output/NanoEveryCarrier-A11-Gerbers.zip)
+The [Gerber archive](Reviewed/output/NanoEveryCarrier-A11-Gerbers.zip)
 contains nine Gerber X2 layers, a Gerber job file, separate plated and non-plated
 Excellon files and an IPC-D-356 bare-board test netlist. The design calls for a
 100 × 65 mm outline, two copper layers on 1.60 mm FR-4, 35 µm copper on each
@@ -18,11 +18,11 @@ Use the Edge.Cuts centreline as the finished outline, maintain the plated slots
 and tent ordinary vias on both sides. Keep the quiet area around the bottom
 silkscreen QR code clear. The bottom stencil has no apertures.
 
-The [BOM](NanoEveryCarrierA11/Reviewed/output/assembly/Carrier-A11-BOM.csv)
+The [BOM](Reviewed/output/assembly/Carrier-A11-BOM.csv)
 covers 46 surface-mount components on the top side and 19 through-hole pieces.
 The single A1 footprint takes two Samtec SSW-115-01-G-S female 15-way socket
 strips. The test pads and mounting holes require no fitted parts. The
-[SMD positions](NanoEveryCarrierA11/Reviewed/output/assembly/Carrier-A11-SMD-positions.csv)
+[SMD positions](Reviewed/output/assembly/Carrier-A11-SMD-positions.csv)
 are KiCad footprint origins in millimetres, using the same absolute origin as
 the Gerbers, with negative Y and rotations in degrees. Verify machine placement
 origins and rotations against the placement drawing and physical pin 1 before
@@ -71,7 +71,7 @@ equipment before connecting leads, inserting the Nano or moving shunts.
 | JP11        | Open              | Optional pull-down on raw GNSS PPS. Check receiver startup before fitting.                                                             |
 | JP12 / JP13 | 1–2 / open        | GNSS PPS. To select external PPS, move JP12 to 2–3 and bridge JP13. Change both together.                                              |
 
-The [accessories list](NanoEveryCarrierA11/Reviewed/output/assembly/Carrier-A11-Accessories.csv)
+The [accessories list](Reviewed/output/assembly/Carrier-A11-Accessories.csv)
 specifies seven fitted shunts and four spares, with one spare parked on JP11
 pin 2 only. JP12 routes the PPS to Nano A3 and JP13 changes the mode read on
 Nano D3. In external mode an empty J4 leaves the input idle. Independently powered
@@ -112,5 +112,5 @@ for 0–5.25 V signals with LOW ≤0.4 V and HIGH ≥2.2 V.
    logger records the discontinuity and resumes after a cold start.
 
 Record the installed board, Nano and firmware revisions, shunts, cable, host,
-accessory loads, measured limits and results. The [firmware setup guide](../Docs/Nano_Every_Setup.md)
+accessory loads, measured limits and results. The [firmware setup guide](../../../Docs/Nano_Every_Setup.md)
 covers building and identifying the binary.

@@ -27,13 +27,13 @@ GENERATED_NAMES = {".DS_Store", "__MACOSX"}
 # exception exact so an unexpected copy is still reported.
 INTENTIONAL_DUPLICATE_FILES = {
     frozenset({
-        Path("Hardware/NanoEveryCarrierA9/LICENSE-KiCad-libraries.txt"),
-        Path("Hardware/NanoEveryCarrierA11/Reviewed/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrier/A9/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrier/A11/Reviewed/LICENSE-KiCad-libraries.txt"),
     }),
     frozenset({
-        Path("Hardware/NanoEveryCarrierA9/LICENSE-KiCad-libraries.txt"),
-        Path("Hardware/NanoEveryCarrierA11/Reviewed/LICENSE-KiCad-libraries.txt"),
-        Path("Hardware/NanoEveryCarrierB1/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrier/A9/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrier/A11/Reviewed/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrier/B1/LICENSE-KiCad-libraries.txt"),
     }),
     frozenset({
         Path("Hardware/NanoEveryCarrier/validation/connectivity.txt"),
@@ -41,19 +41,19 @@ INTENTIONAL_DUPLICATE_FILES = {
     }),
     frozenset({
         Path("Hardware/NanoEveryCarrier/LICENSE-KiCad-libraries.txt"),
-        Path("Hardware/NanoEveryCarrierA9/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrier/A9/LICENSE-KiCad-libraries.txt"),
     }),
     frozenset({
         Path("Hardware/NanoEveryCarrier/LICENSE-KiCad-libraries.txt"),
         Path("Hardware/NanoEveryCarrierA10/LICENSE-KiCad-libraries.txt"),
-        Path("Hardware/NanoEveryCarrierA11/LICENSE-KiCad-libraries.txt"),
-        Path("Hardware/NanoEveryCarrierA11/Reviewed/LICENSE-KiCad-libraries.txt"),
-        Path("Hardware/NanoEveryCarrierA9/LICENSE-KiCad-libraries.txt"),
-        Path("Hardware/NanoEveryCarrierB1/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrier/A11/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrier/A11/Reviewed/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrier/A9/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrier/B1/LICENSE-KiCad-libraries.txt"),
     }),
     frozenset({
-        Path("Hardware/NanoEveryCarrierA9/WiredReadable/validation/original-wired/equivalence.txt"),
-        Path("Hardware/NanoEveryCarrierA9/WiredSchematic/validation/equivalence.txt"),
+        Path("Hardware/NanoEveryCarrier/A9/WiredReadable/validation/original-wired/equivalence.txt"),
+        Path("Hardware/NanoEveryCarrier/A9/WiredSchematic/validation/equivalence.txt"),
     }),
 }
 GENERATED_REFERENCE_PREFIXES = ("report/", "metadata/", "pcsw/", "pcps/", "combined/", "csv/", "plots/")

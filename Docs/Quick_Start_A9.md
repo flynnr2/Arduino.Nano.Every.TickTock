@@ -12,7 +12,7 @@ instructions apply to A.9, not A.11.
 
 **Prototype status:** A.9 is documented as an unbuilt prototype. Before relying
 on measurements, complete the first-board acceptance checks in the
-[assembly guide](../Hardware/NanoEveryCarrierA9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf).
+[assembly guide](../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf).
 The steps below describe the intended setup, not a physically validated result.
 
 ## 1. Gather the parts
@@ -280,7 +280,7 @@ discharge and reconnect. Returning to 5.25 V alone may not reset the protection.
 ## Further reference
 
 - [Hardware overview and current A.9 build files](../Hardware/README.md)
-- [A.9 schematic](../Hardware/NanoEveryCarrierA9/output/pdf/NanoEveryCarrier-Schematic-A9.pdf)
-- [A.9 assembly and acceptance guide](../Hardware/NanoEveryCarrierA9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf)
+- [A.9 schematic](../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Schematic-A9.pdf)
+- [A.9 assembly and acceptance guide](../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf)
 - [Firmware build and validation](Development_and_Validation.md#nano-board-build)
 - [Laptop capture tool](../tools/README.md)

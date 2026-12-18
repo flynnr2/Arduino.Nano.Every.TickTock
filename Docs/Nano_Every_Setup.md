@@ -12,10 +12,10 @@ Select the hardware instructions by **PCB revision and assembly edition**.
 The firmware guide owns software setup; the assembly guide owns connectors,
 shunts, power, voltage limits and physical acceptance.
 
-- **Reviewed A.11:** use the [illustrated assembly guide](../Hardware/NanoEveryCarrierA11/Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf)
-  and [commissioning notes](../Hardware/A11_Assembly.md) for the 18 November 2026
+- **Reviewed A.11:** use the [illustrated assembly guide](../Hardware/NanoEveryCarrier/A11/Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf)
+  and [commissioning notes](../Hardware/NanoEveryCarrier/A11/A11_Assembly.md) for the 18 November 2026
   Reviewed board and schematic. Find the editable design and matching
-  fabrication files in the [hardware index](../Hardware/README.md#nano-every-carrier-a11-reviewed).
+  fabrication files in the [hardware index](../Hardware/NanoEveryCarrier/README.md#nano-every-carrier-a11-reviewed).
 - **A.9:** use the [hardware index](../Hardware/README.md) and its assembly guide.
   The [A.9 quick start](Quick_Start_A9.md) describes that revision's hardware;
   use this firmware guide for current compilation and receiver setup.

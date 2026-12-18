@@ -44,11 +44,11 @@ def test_inventory_includes_new_docs_but_not_ignored_files(tmp_path, monkeypatch
 
 
 def test_carrier_export_rules_keep_release_files_but_exclude_desktop_metadata(tmp_path, monkeypatch):
-    rules = (Path(__file__).resolve().parents[1] / 'Hardware/NanoEveryCarrierA9/.gitignore').read_text()
+    rules = (Path(__file__).resolve().parents[1] / 'Hardware/NanoEveryCarrier/A9/.gitignore').read_text()
     monkeypatch.setattr(doc_audit, 'ROOT', tmp_path)
     subprocess.run(['git', 'init', str(tmp_path)], check=True, capture_output=True)
     (tmp_path / '.gitignore').write_text('output/\n.DS_Store\n__MACOSX/\n')
-    carrier = tmp_path / 'Hardware/NanoEveryCarrierA9'
+    carrier = tmp_path / 'Hardware/NanoEveryCarrier/A9'
     output = carrier / 'output'
     output.mkdir(parents=True)
     (carrier / '.gitignore').write_text(rules)
@@ -57,7 +57,7 @@ def test_carrier_export_rules_keep_release_files_but_exclude_desktop_metadata(tm
     (output / '__MACOSX').mkdir()
     (output / '__MACOSX/metadata.txt').write_text('desktop metadata')
     inventory = doc_audit.tracked_files()
-    assert Path('Hardware/NanoEveryCarrierA9/output/release.zip') in inventory
+    assert Path('Hardware/NanoEveryCarrier/A9/output/release.zip') in inventory
     assert not any(path.name == '.DS_Store' or '__MACOSX' in path.parts for path in inventory)
 
 
@@ -68,11 +68,11 @@ def test_carrier_export_rules_keep_release_files_but_exclude_desktop_metadata(tm
     ],
     [
         'Hardware/NanoEveryCarrier/LICENSE-KiCad-libraries.txt',
-        'Hardware/NanoEveryCarrierA9/LICENSE-KiCad-libraries.txt',
+        'Hardware/NanoEveryCarrier/A9/LICENSE-KiCad-libraries.txt',
     ],
     [
-        'Hardware/NanoEveryCarrierA9/WiredReadable/validation/original-wired/equivalence.txt',
-        'Hardware/NanoEveryCarrierA9/WiredSchematic/validation/equivalence.txt',
+        'Hardware/NanoEveryCarrier/A9/WiredReadable/validation/original-wired/equivalence.txt',
+        'Hardware/NanoEveryCarrier/A9/WiredSchematic/validation/equivalence.txt',
     ],
 ])
 def test_matching_frozen_carrier_files_are_expected(tmp_path, monkeypatch, names):

@@ -4,9 +4,9 @@
 > arrangement, where the Pi owns the GPS UART. Its SN74AHCT125 pin numbers are
 > not A.9 carrier connector or jumper numbers.
 >
-> For the published [A.9 carrier](../Hardware/README.md#nano-every-carrier-a9), use
-> its [schematic](../Hardware/NanoEveryCarrierA9/output/pdf/NanoEveryCarrier-Schematic-A9.pdf)
-> and [assembly and acceptance guide](../Hardware/NanoEveryCarrierA9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf)
+> For the published [A.9 carrier](../Hardware/NanoEveryCarrier/README.md#nano-every-carrier-a9-earlier-reference), use
+> its [schematic](../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Schematic-A9.pdf)
+> and [assembly and acceptance guide](../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf)
 > for carrier connections, level conditioning, power and shunt settings. Use only
 > the wiring/receiver-ownership arrangement supported by your selected firmware.
 >
