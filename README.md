@@ -1,4 +1,4 @@
-# Arduino Pendulum Timer
+# Pendulum Observatory
 
 <a name="system-layout"></a>
 <a name="what-is-this"></a>
