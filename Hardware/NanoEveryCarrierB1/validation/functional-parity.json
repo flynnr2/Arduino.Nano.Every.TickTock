@@ -1,0 +1,16 @@
+{
+  "reference": "Reviewed A.11 schematic export",
+  "matching_terminals": 217,
+  "matching_net_partitions": 67,
+  "deleted_selectors": [
+    "JP9",
+    "JP10"
+  ],
+  "pps_nodes": {
+    "JP12.2": "/03 PPS/PPS_JACK",
+    "R8.2": "/03 PPS/PPS_SELECTED",
+    "U8.4": "PPS_NANO",
+    "A1.22": "PPS_NANO"
+  },
+  "equivalent_except_specified_changes": true
+}

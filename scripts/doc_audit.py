@@ -24,11 +24,16 @@ DOC_EXTS = {".md", ".rst", ".txt"}
 YAML_EXTS = {".yaml", ".yml"}
 GENERATED_NAMES = {".DS_Store", "__MACOSX"}
 # Frozen schematic views share reports and vendored licensing. Keep each
-# exception exact so an unexpected third copy is still reported.
+# exception exact so an unexpected copy is still reported.
 INTENTIONAL_DUPLICATE_FILES = {
     frozenset({
         Path("Hardware/NanoEveryCarrierA9/LICENSE-KiCad-libraries.txt"),
         Path("Hardware/NanoEveryCarrierA11/Reviewed/LICENSE-KiCad-libraries.txt"),
+    }),
+    frozenset({
+        Path("Hardware/NanoEveryCarrierA9/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrierA11/Reviewed/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrierB1/LICENSE-KiCad-libraries.txt"),
     }),
     frozenset({
         Path("Hardware/NanoEveryCarrier/validation/connectivity.txt"),

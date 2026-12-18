@@ -1,9 +1,16 @@
 # Hardware designs
 
-The public hardware selection includes the Reviewed A.11 USB-powered Nano Every
-carrier, the earlier A.9 carrier and the optical sensor mount. Both carrier
-revisions are prototypes. Use the assembly, power and PPS wiring instructions for
-the revision on your PCB.
+The hardware designs include the compact B.1 Nano Every carrier, the Reviewed
+A.11 carrier, the earlier A.9 carrier and the optical sensor mount. The carriers
+are prototypes. Use the assembly, power and PPS wiring instructions for the
+revision on your PCB.
+
+## Nano Every carrier B.1 (compact prototype)
+
+B.1 is a 75 × 55 mm, two-layer revision derived from Reviewed A.11. Start with
+the [B.1 project notes](NanoEveryCarrierB1/README.md) for the KiCad project,
+assembly guide, fabrication files and verification records. The project notes
+also list the mechanical and electrical checks for the first assembled boards.
 
 ## Nano Every carrier A.11 (Reviewed)
 
@@ -67,6 +74,14 @@ Reviewed A.11 project and production files. Run from the repository root:
 
 ```sh
 shasum -a 256 -c Hardware/Public_Carrier_Files.sha256
+```
+
+B.1 has its own [project checksum manifest](NanoEveryCarrierB1/MANIFEST.sha256).
+Run the check from its project directory.
+
+```sh
+cd Hardware/NanoEveryCarrierB1
+shasum -a 256 -c MANIFEST.sha256
 ```
 
 ## Optical sensor mount

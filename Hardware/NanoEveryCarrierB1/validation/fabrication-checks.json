@@ -1,0 +1,31 @@
+{
+  "revision": "B.1",
+  "board_sha256": "41b9e33de6c25468b7db32a4be72ca2946bcb0e629e8bdb655d758f2cbdc4431",
+  "kicad": "10.0.4",
+  "outline_mm": [
+    75,
+    55
+  ],
+  "layers": 2,
+  "thickness_mm": 1.6,
+  "gerber_layers": 9,
+  "drills_by_plating": {
+    "PTH": 270,
+    "NPTH": 14
+  },
+  "connected_lands_checked": 199,
+  "smt_placements": 49,
+  "through_hole_placements": 17,
+  "unique_fitted_types": 29,
+  "local_model_files": 17,
+  "gerber_zip_members": 13,
+  "checks": [
+    "Gerber file roles, units, revision and end records",
+    "Gerber X2 pad flashes and IPC-D-356 net and pin locations",
+    "CAD and Excellon drill sizes, positions and plating",
+    "BOM/CPL reference coverage and SMT positions",
+    "top paste and empty bottom paste",
+    "CPL includes two physical Nano rows",
+    "local 3D model paths"
+  ]
+}

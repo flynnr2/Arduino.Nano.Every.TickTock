@@ -1,0 +1,61 @@
+{
+  "board_sha256": "41b9e33de6c25468b7db32a4be72ca2946bcb0e629e8bdb655d758f2cbdc4431",
+  "bom_sha256": "90739536de64672bcba0501e8eea445a869de25b0b6fa6c525d60d4663a9efe0",
+  "schematics_sha256": {
+    "NanoEveryCarrier.kicad_sch": "38090a5e40f9eb32bbefa2ee5871e3a11cb91bd34aa05b6ce5f35791c85e17df",
+    "Wired_Accessories.kicad_sch": "4782e86b331b615a8fda9ea8de868695c9c3c78ebf22f42cbc215811ce4ac236",
+    "Wired_Optical.kicad_sch": "eeb887e1f451bb678ecdb6fc18feb4e061890660599e4065b7fd3b4c3fabb65a",
+    "Wired_PPS.kicad_sch": "c1918316ac16f6c43f9162fa6963085b7f5411ec8378aaba5edd8e90c96b98ba",
+    "Wired_UART.kicad_sch": "4f228ad12d3f35949365caae7a459249ff9af1e4d57836d9cb46d0516215caaa"
+  },
+  "page_counts": {
+    "Assembly-Drawing": 1,
+    "Assembly-Guide": 8,
+    "Schematic": 5
+  },
+  "board_image_dimensions_px": {
+    "Carrier-B1-With-Nano.png": [
+      2184,
+      1544
+    ],
+    "Carrier-B1-Front.png": [
+      2184,
+      1544
+    ],
+    "Carrier-B1-Back.png": [
+      2184,
+      1544
+    ]
+  },
+  "printed_board_mm": [
+    75.0,
+    55.0
+  ],
+  "printed_scale_bar_mm": 50.0,
+  "printed_mounts_from_top_left_mm": [
+    [
+      4.0,
+      4.0
+    ],
+    [
+      4.0,
+      51.0
+    ],
+    [
+      71.0,
+      4.0
+    ],
+    [
+      71.0,
+      51.0
+    ]
+  ],
+  "output_sha256": {
+    "Carrier-B1-Back.png": "cba7950e82fcb14ccd9e82e9331a2eca419177e4bdfdab8d8810f0aaf9cd4d82",
+    "Carrier-B1-Front.png": "4be53ee866c9439ae360e3ec10e1c8926b1a479c93b88a3807869c86fe5f6393",
+    "Carrier-B1-With-Nano.png": "02ac3f7df22d816c15fdc1d006b69b55a1df27bbff7bd1fdfa6ce6bb2c219734",
+    "NanoEveryCarrier-Assembly-Drawing-B1.pdf": "3ba809a92fcd8e942e435c4347d7bff0334a61ea3b74c2481123a7bb9d00cbb2",
+    "NanoEveryCarrier-Assembly-Guide-B1.pdf": "50eb7d3da54c94d0fd4edc18dd4721900bb70424362546a669568fb3b9a93dbd",
+    "NanoEveryCarrier-Schematic-B1.pdf": "b0c6b1386d8d7d711c527f11dce4a45ce21a84c7664d988e11fd03d17777058e"
+  }
+}

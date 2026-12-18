@@ -1,0 +1,3236 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<export version="E">
+  <design>
+    <source>NanoEveryCarrier.kicad_sch</source>
+    <date>2026-12-12T15:59:43</date>
+    <tool>Eeschema 10.0.4</tool>
+    <sheet number="1" name="/" tstamps="/">
+      <title_block>
+        <title>01  NANO / CLOCK / QUIET SUPPLY</title>
+        <company>Pendulum observatory</company>
+        <rev>B.1</rev>
+        <date>2026-12-12</date>
+        <source>NanoEveryCarrier.kicad_sch</source>
+        <comment number="1" value="Nano Every USB power"/>
+        <comment number="2" value=""/>
+        <comment number="3" value=""/>
+        <comment number="4" value=""/>
+        <comment number="5" value=""/>
+        <comment number="6" value=""/>
+        <comment number="7" value=""/>
+        <comment number="8" value=""/>
+        <comment number="9" value=""/>
+      </title_block>
+    </sheet>
+    <sheet number="2" name="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/">
+      <title_block>
+        <title>02  OPTICAL SENSOR / JACK INPUT</title>
+        <company>Pendulum observatory</company>
+        <rev>B.1</rev>
+        <date>2026-12-12</date>
+        <source>Wired_Optical.kicad_sch</source>
+        <comment number="1" value="Nano Every USB power"/>
+        <comment number="2" value=""/>
+        <comment number="3" value=""/>
+        <comment number="4" value=""/>
+        <comment number="5" value=""/>
+        <comment number="6" value=""/>
+        <comment number="7" value=""/>
+        <comment number="8" value=""/>
+        <comment number="9" value=""/>
+      </title_block>
+    </sheet>
+    <sheet number="3" name="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/">
+      <title_block>
+        <title>03  GNSS / EXTERNAL PPS SELECTION</title>
+        <company>Pendulum observatory</company>
+        <rev>B.1</rev>
+        <date>2026-12-12</date>
+        <source>Wired_PPS.kicad_sch</source>
+        <comment number="1" value="Nano Every USB power"/>
+        <comment number="2" value=""/>
+        <comment number="3" value=""/>
+        <comment number="4" value=""/>
+        <comment number="5" value=""/>
+        <comment number="6" value=""/>
+        <comment number="7" value=""/>
+        <comment number="8" value=""/>
+        <comment number="9" value=""/>
+      </title_block>
+    </sheet>
+    <sheet number="4" name="/04 UART/" tstamps="/ae4cebe3-76e1-5397-9900-b537a5190067/">
+      <title_block>
+        <title>04  GNSS UART / LEVEL TRANSLATION</title>
+        <company>Pendulum observatory</company>
+        <rev>B.1</rev>
+        <date>2026-12-12</date>
+        <source>Wired_UART.kicad_sch</source>
+        <comment number="1" value="Nano Every USB power"/>
+        <comment number="2" value=""/>
+        <comment number="3" value=""/>
+        <comment number="4" value=""/>
+        <comment number="5" value=""/>
+        <comment number="6" value=""/>
+        <comment number="7" value=""/>
+        <comment number="8" value=""/>
+        <comment number="9" value=""/>
+      </title_block>
+    </sheet>
+    <sheet number="5" name="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/">
+      <title_block>
+        <title>05  GNSS / JACK POWER SUPPLIES</title>
+        <company>Pendulum observatory</company>
+        <rev>B.1</rev>
+        <date>2026-12-12</date>
+        <source>Wired_Accessories.kicad_sch</source>
+        <comment number="1" value="Nano Every USB power"/>
+        <comment number="2" value=""/>
+        <comment number="3" value=""/>
+        <comment number="4" value=""/>
+        <comment number="5" value=""/>
+        <comment number="6" value=""/>
+        <comment number="7" value=""/>
+        <comment number="8" value=""/>
+        <comment number="9" value=""/>
+      </title_block>
+    </sheet>
+  </design>
+  <components>
+    <comp ref="A1">
+      <value>Arduino_Nano_Every</value>
+      <footprint>Carrier:Nano_Every_Sockets</footprint>
+      <datasheet>https://docs.arduino.cc/resources/schematics/ABX00028-schematics.pdf</datasheet>
+      <fields>
+        <field name="Assembly">Fit two PM254V-11-15-H85 female 1x15 socket strips in A1. Customer supplies and inserts the Nano Every.</field>
+        <field name="Manufacturer">XFCN</field>
+        <field name="MPN">PM254V-11-15-H85</field>
+        <field name="JLCPCB">C46595979</field>
+        <field name="Footprint">Carrier:Nano_Every_Sockets</field>
+        <field name="Datasheet">https://docs.arduino.cc/resources/schematics/ABX00028-schematics.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Arduino_Nano_Every" description="Arduino Nano Every"/>
+      <property name="Assembly" value="Fit two PM254V-11-15-H85 female 1x15 socket strips in A1. Customer supplies and inserts the Nano Every."/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="MPN" value="PM254V-11-15-H85"/>
+      <property name="JLCPCB" value="C46595979"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <property name="ki_keywords" value="Arduino nano microcontroller module USB UPDI AATMega4809 AVR"/>
+      <property name="ki_fp_filters" value="Arduino*Nano* Carrier:Nano_Every_Sockets"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>351c812f-61e2-5cfb-b089-61f10647759c</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+            <pin num="5"/>
+            <pin num="6"/>
+            <pin num="7"/>
+            <pin num="8"/>
+            <pin num="9"/>
+            <pin num="10"/>
+            <pin num="11"/>
+            <pin num="12"/>
+            <pin num="13"/>
+            <pin num="14"/>
+            <pin num="15"/>
+            <pin num="16"/>
+            <pin num="30"/>
+            <pin num="4"/>
+            <pin num="29"/>
+            <pin num="17"/>
+            <pin num="27"/>
+            <pin num="3"/>
+            <pin num="28"/>
+            <pin num="18"/>
+            <pin num="19"/>
+            <pin num="20"/>
+            <pin num="21"/>
+            <pin num="22"/>
+            <pin num="23"/>
+            <pin num="24"/>
+            <pin num="25"/>
+            <pin num="26"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C1">
+      <value>100n</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Yageo</field>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="Assembly">100 nF, 50 V, X7R, ±10%, 0603.</field>
+        <field name="JLCPCB">C14663</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Yageo"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="Assembly" value="100 nF, 50 V, X7R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C14663"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>78d8f52b-5fa8-5fc3-b43d-3b4864829deb</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C2">
+      <value>1u</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="MPN">CL10A105KB8NNNC</field>
+        <field name="Assembly">1 µF, 50 V, X5R, ±10%, 0603.</field>
+        <field name="JLCPCB">C15849</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="MPN" value="CL10A105KB8NNNC"/>
+      <property name="Assembly" value="1 µF, 50 V, X5R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C15849"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>30800db6-69f0-5c40-b48d-23c895b668a4</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C3">
+      <value>100n</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Yageo</field>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="Assembly">100 nF, 50 V, X7R, ±10%, 0603.</field>
+        <field name="JLCPCB">C14663</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Yageo"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="Assembly" value="100 nF, 50 V, X7R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C14663"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>e408cdcf-4ce0-5f60-9642-4c91c98b8297</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C4">
+      <value>4.7u</value>
+      <footprint>Carrier:C_0805_2012Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="MPN">CL21A475KAQNNNE</field>
+        <field name="Assembly">4.7 µF, 25 V, X5R, ±10%, 0805. Check effective capacitance and regulator stability.</field>
+        <field name="JLCPCB">C1779</field>
+        <field name="Footprint">Carrier:C_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="MPN" value="CL21A475KAQNNNE"/>
+      <property name="Assembly" value="4.7 µF, 25 V, X5R, ±10%, 0805. Check effective capacitance and regulator stability."/>
+      <property name="JLCPCB" value="C1779"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>deb82930-5551-5c62-8543-7203d08264e4</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C16">
+      <value>10u</value>
+      <footprint>Carrier:C_0805_2012Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="MPN">CL21A106KAYNNNE</field>
+        <field name="Assembly">10 µF, 25 V, X5R, ±10%, 0805. TCXO supply input filter.</field>
+        <field name="JLCPCB">C15850</field>
+        <field name="Footprint">Carrier:C_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="MPN" value="CL21A106KAYNNNE"/>
+      <property name="Assembly" value="10 µF, 25 V, X5R, ±10%, 0805. TCXO supply input filter."/>
+      <property name="JLCPCB" value="C15850"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>9af1779e-bfd1-5899-850b-e08a8f60a8c0</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R1">
+      <value>22R</value>
+      <footprint>Carrier:R_0805_2012Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0805W8F220JT5E</field>
+        <field name="Assembly">1%, 0805</field>
+        <field name="JLCPCB">C17561</field>
+        <field name="Footprint">Carrier:R_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0805W8F220JT5E"/>
+      <property name="Assembly" value="1%, 0805"/>
+      <property name="JLCPCB" value="C17561"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>f281b53c-27f1-57b0-a333-099d7d84a9d5</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R2">
+      <value>33R</value>
+      <footprint>Carrier:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0603WAF330JT5E</field>
+        <field name="Assembly">Clock termination. Place at U1 output and validate Nano D2 waveform.</field>
+        <field name="JLCPCB">C23140</field>
+        <field name="Footprint">Carrier:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0603WAF330JT5E"/>
+      <property name="Assembly" value="Clock termination. Place at U1 output and validate Nano D2 waveform."/>
+      <property name="JLCPCB" value="C23140"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>ed20098a-0744-5f88-8df1-2156d66ee165</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="TP1">
+      <value>ECS_RAW</value>
+      <footprint>Carrier:TestPoint_Pad_D1.0mm</footprint>
+      <fields>
+        <field name="Footprint">Carrier:TestPoint_Pad_D1.0mm</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TestPoint" description="test point"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <property name="exclude_from_bom"/>
+      <property name="ki_keywords" value="test point tp"/>
+      <property name="ki_fp_filters" value="Pin* Test*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>835706af-9141-5e74-8b60-0bbe867c9dde</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="TP2">
+      <value>CLK_NANO</value>
+      <footprint>Carrier:TestPoint_Pad_D1.0mm</footprint>
+      <fields>
+        <field name="Footprint">Carrier:TestPoint_Pad_D1.0mm</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TestPoint" description="test point"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <property name="exclude_from_bom"/>
+      <property name="ki_keywords" value="test point tp"/>
+      <property name="ki_fp_filters" value="Pin* Test*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>86c80e36-b581-5a4a-ba71-82eaba826e21</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="TP8">
+      <value>5V_CAPTURE</value>
+      <footprint>Carrier:TestPoint_Pad_D1.0mm</footprint>
+      <fields>
+        <field name="Footprint">Carrier:TestPoint_Pad_D1.0mm</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TestPoint" description="test point"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <property name="exclude_from_bom"/>
+      <property name="ki_keywords" value="test point tp"/>
+      <property name="ki_fp_filters" value="Pin* Test*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>b8b7c805-6a47-51ab-983d-29253d662fec</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="TP9">
+      <value>3V3_TCXO</value>
+      <footprint>Carrier:TestPoint_Pad_D1.0mm</footprint>
+      <fields>
+        <field name="Footprint">Carrier:TestPoint_Pad_D1.0mm</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TestPoint" description="test point"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <property name="exclude_from_bom"/>
+      <property name="ki_keywords" value="test point tp"/>
+      <property name="ki_fp_filters" value="Pin* Test*"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>361b8a22-5463-5bc6-af7d-2f5c040e4235</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U1">
+      <value>SN74AHCT1G125DBVR</value>
+      <footprint>Carrier:SOT-23-5</footprint>
+      <datasheet>https://www.ti.com/lit/ds/symlink/sn74ahct1g125.pdf</datasheet>
+      <fields>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="MPN">SN74AHCT1G125DBVR</field>
+        <field name="Assembly">TTL-input non-inverting three-state buffer. OE held low. Place the local 100 nF bypass nearby.</field>
+        <field name="JLCPCB">C7484</field>
+        <field name="Footprint">Carrier:SOT-23-5</field>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/sn74ahct1g125.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="SN74AHCT1G125" description="TI single non-inverting TTL-input buffer with active-low three-state enable."/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="MPN" value="SN74AHCT1G125DBVR"/>
+      <property name="Assembly" value="TTL-input non-inverting three-state buffer. OE held low. Place the local 100 nF bypass nearby."/>
+      <property name="JLCPCB" value="C7484"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>5736d8da-46fd-5c19-8cc0-4185e8f77949</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="2"/>
+            <pin num="1"/>
+            <pin num="5"/>
+            <pin num="3"/>
+            <pin num="4"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U7">
+      <value>TPS7A2033PDBVR</value>
+      <footprint>Carrier:SOT-23-5</footprint>
+      <datasheet>https://www.ti.com/lit/ds/symlink/tps7a20.pdf</datasheet>
+      <fields>
+        <field name="MPN">TPS7A2033PDBVR</field>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="Assembly"/>
+        <field name="JLCPCB">C2862740</field>
+        <field name="Footprint">Carrier:SOT-23-5</field>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/tps7a20.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TPS7A2033" description=""/>
+      <property name="MPN" value="TPS7A2033PDBVR"/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="Assembly" value=""/>
+      <property name="JLCPCB" value="C2862740"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>4822c691-35cc-5b70-bd96-8bacaa535208</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="3"/>
+            <pin num="2"/>
+            <pin num="5"/>
+            <pin num="4"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="X1">
+      <value>ASTX-H11-16.000MHZ-I25-T</value>
+      <footprint>Carrier:TCXO_Abracon_ASTX_H11_3225</footprint>
+      <datasheet>https://abracon.com/Oscillators/ASTX-H11.pdf</datasheet>
+      <fields>
+        <field name="Manufacturer">Abracon</field>
+        <field name="MPN">ASTX-H11-16.000MHZ-I25-T</field>
+        <field name="Assembly">16 MHz 3.3 V HCMOS TCXO. Pin 1 is OE. Leave open for enabled output.</field>
+        <field name="JLCPCB">C2007320</field>
+        <field name="Footprint">Carrier:TCXO_Abracon_ASTX_H11_3225</field>
+        <field name="Datasheet">https://abracon.com/Oscillators/ASTX-H11.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="ASTX_H11" description="3.3 V HCMOS TCXO. Pin 1 open enables the output."/>
+      <property name="Manufacturer" value="Abracon"/>
+      <property name="MPN" value="ASTX-H11-16.000MHZ-I25-T"/>
+      <property name="Assembly" value="16 MHz 3.3 V HCMOS TCXO. Pin 1 is OE. Leave open for enabled output."/>
+      <property name="JLCPCB" value="C2007320"/>
+      <property name="Sheetname" value="NanoEveryCarrier"/>
+      <property name="Sheetfile" value="NanoEveryCarrier.kicad_sch"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>3dcb426a-373c-54f0-a2a9-be05fdb8fd3d</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="4"/>
+            <pin num="2"/>
+            <pin num="3"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C5">
+      <value>100n</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Yageo</field>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="Assembly">100 nF, 50 V, X7R, ±10%, 0603.</field>
+        <field name="JLCPCB">C14663</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Yageo"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="Assembly" value="100 nF, 50 V, X7R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C14663"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>77fe86d7-673b-52a7-934f-f5f215a36e2f</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C6">
+      <value>1u</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="MPN">CL10A105KB8NNNC</field>
+        <field name="Assembly">1 µF, 50 V, X5R, ±10%, 0603.</field>
+        <field name="JLCPCB">C15849</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="MPN" value="CL10A105KB8NNNC"/>
+      <property name="Assembly" value="1 µF, 50 V, X5R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C15849"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>31cf8f91-0456-578a-92b7-ddedd14419c1</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C11">
+      <value>100n</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Yageo</field>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="Assembly">100 nF, 50 V, X7R, ±10%, 0603.</field>
+        <field name="JLCPCB">C14663</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Yageo"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="Assembly" value="100 nF, 50 V, X7R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C14663"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>ef97432c-6774-5584-8c76-faaaa9d49543</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="D1">
+      <value>TPD2E2U06DCKR</value>
+      <footprint>Carrier:SOT-323_SC-70</footprint>
+      <datasheet>https://www.ti.com/lit/ds/symlink/tpd2e2u06.pdf</datasheet>
+      <fields>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="MPN">TPD2E2U06DCKR</field>
+        <field name="Assembly">Two low-capacitance ESD channels at the jack rings. Check orientation.</field>
+        <field name="JLCPCB">C1855726</field>
+        <field name="Footprint">Carrier:SOT-323_SC-70</field>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/tpd2e2u06.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TPD2E2U06DCK" description="Dual-Channel High-Speed ESD Protection, SC-70"/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="MPN" value="TPD2E2U06DCKR"/>
+      <property name="Assembly" value="Two low-capacitance ESD channels at the jack rings. Check orientation."/>
+      <property name="JLCPCB" value="C1855726"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="ki_keywords" value="TVS"/>
+      <property name="ki_fp_filters" value="*SC?70*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>f1b3e5d0-ef68-5006-909a-dade2b327446</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+            <pin num="3"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="J1">
+      <value>PENDULUM / SCREW</value>
+      <footprint>Carrier:TerminalBlock_KEFA_KF128-2.54-5P</footprint>
+      <datasheet>https://www.lcsc.com/datasheet/lcsc_datasheet_2303171000_Cixi-Kefa-Elec-KF128-2-54-5P_C474923.pdf</datasheet>
+      <fields>
+        <field name="MPN">KF128-2.54-5P</field>
+        <field name="Manufacturer">Cixi Kefa Elec</field>
+        <field name="Assembly">Keep sensor harness order. Verify finished holes, wire retention and tool clearance.</field>
+        <field name="JLCPCB">C474923</field>
+        <field name="Footprint">Carrier:TerminalBlock_KEFA_KF128-2.54-5P</field>
+        <field name="Datasheet">https://www.lcsc.com/datasheet/lcsc_datasheet_2303171000_Cixi-Kefa-Elec-KF128-2-54-5P_C474923.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Terminal5" description="Carrier connector; pin numbers match OPB912 lead numbers. Pin directions represent attached remote sensor."/>
+      <property name="MPN" value="KF128-2.54-5P"/>
+      <property name="Manufacturer" value="Cixi Kefa Elec"/>
+      <property name="Assembly" value="Keep sensor harness order. Verify finished holes, wire retention and tool clearance."/>
+      <property name="JLCPCB" value="C474923"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>daa3a3b1-e398-5368-a251-240b2af5b960</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+            <pin num="3"/>
+            <pin num="5"/>
+            <pin num="4"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="J3">
+      <value>OPTO TRS</value>
+      <footprint>Carrier:Jack_3.5mm_BOOMELE_PJ-307C</footprint>
+      <datasheet>https://www.lcsc.com/datasheet/lcsc_datasheet_1811040611_BOOMELE-Boom-Precision-Elec-PJ-307C_C16684.pdf</datasheet>
+      <fields>
+        <field name="Manufacturer">BOOMELE</field>
+        <field name="MPN">PJ-307C</field>
+        <field name="Assembly">PJ-307C. J3 accepts optical input on ring and connects J1 detector to ring when empty. Tip optional +5 V OUT through JP3. Check switch continuity, sample fit and plug clearance.</field>
+        <field name="JLCPCB">C16684</field>
+        <field name="Footprint">Carrier:Jack_3.5mm_BOOMELE_PJ-307C</field>
+        <field name="Datasheet">https://www.lcsc.com/datasheet/lcsc_datasheet_1811040611_BOOMELE-Boom-Precision-Elec-PJ-307C_C16684.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="AudioJack3_SwitchTR" description="PJ-307C switched TRS jack. Manufacturer pin 1=S, 2=R, 3=RN, 4=TN, 5=T. Ring-normal and tip-normal pairs open on plug insertion."/>
+      <property name="Manufacturer" value="BOOMELE"/>
+      <property name="MPN" value="PJ-307C"/>
+      <property name="Assembly" value="PJ-307C. J3 accepts optical input on ring and connects J1 detector to ring when empty. Tip optional +5 V OUT through JP3. Check switch continuity, sample fit and plug clearance."/>
+      <property name="JLCPCB" value="C16684"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="ki_keywords" value="audio jack receptacle stereo headphones phones TRS connector"/>
+      <property name="ki_fp_filters" value="Jack*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>4f51e3a8-4277-54d0-835b-fbe34cdc0620</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="S"/>
+            <pin num="R"/>
+            <pin num="RN"/>
+            <pin num="T"/>
+            <pin num="TN"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="JP5">
+      <value>OPT PULLUP</value>
+      <footprint>Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</footprint>
+      <fields>
+        <field name="Manufacturer">XFCN</field>
+        <field name="MPN">PZ254V-11-02P</field>
+        <field name="Assembly">Fit shunt: optical 10k pull-up to 5V. Fitted for installed OPB912; remove for a qualified push-pull or separately pulled-up source.</field>
+        <field name="JLCPCB">C492401</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Conn_01x02" description="Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="MPN" value="PZ254V-11-02P"/>
+      <property name="Assembly" value="Fit shunt: optical 10k pull-up to 5V. Fitted for installed OPB912; remove for a qualified push-pull or separately pulled-up source."/>
+      <property name="JLCPCB" value="C492401"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="ki_keywords" value="connector"/>
+      <property name="ki_fp_filters" value="Connector*:*_1x??_* Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>4743199e-b85b-57a2-9bf8-46bed027d3d5</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="JP7">
+      <value>LED RESISTOR BYPASS</value>
+      <footprint>Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</footprint>
+      <fields>
+        <field name="Manufacturer">XFCN</field>
+        <field name="MPN">PZ254V-11-02P</field>
+        <field name="Assembly">Leave open for a bare or unknown LED lead. Bridge only with a verified resistor-equipped lead. With the shunt open, R3 and R18 provide 150 Ω series resistance.</field>
+        <field name="JLCPCB">C492401</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Conn_01x02" description="Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="MPN" value="PZ254V-11-02P"/>
+      <property name="Assembly" value="Leave open for a bare or unknown LED lead. Bridge only with a verified resistor-equipped lead. With the shunt open, R3 and R18 provide 150 Ω series resistance."/>
+      <property name="JLCPCB" value="C492401"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="ki_keywords" value="connector"/>
+      <property name="ki_fp_filters" value="Connector*:*_1x??_* Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>7750fe4d-d26c-5b36-973d-f0b32c178ae4</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R3">
+      <value>300R</value>
+      <footprint>Carrier:R_0805_2012Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0805W8F3000T5E</field>
+        <field name="Assembly">Fit both resistors. 300 Ω in parallel gives 150 Ω total and 250 mW combined nominal rating.</field>
+        <field name="JLCPCB">C17617</field>
+        <field name="Footprint">Carrier:R_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0805W8F3000T5E"/>
+      <property name="Assembly" value="Fit both resistors. 300 Ω in parallel gives 150 Ω total and 250 mW combined nominal rating."/>
+      <property name="JLCPCB" value="C17617"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>a40fc789-965e-561c-b2c2-d0020201a5b6</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R4">
+      <value>0R</value>
+      <footprint>Carrier:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0603WAF0000T5E</field>
+        <field name="Assembly">Optical output isolation and damping position.</field>
+        <field name="JLCPCB">C21189</field>
+        <field name="Footprint">Carrier:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0603WAF0000T5E"/>
+      <property name="Assembly" value="Optical output isolation and damping position."/>
+      <property name="JLCPCB" value="C21189"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>024a4e27-0a95-58b8-b470-b68a5273bce2</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R6">
+      <value>100R</value>
+      <footprint>Carrier:R_0805_2012Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0805W8F1000T5E</field>
+        <field name="Assembly">Optical input series protection.</field>
+        <field name="JLCPCB">C17408</field>
+        <field name="Footprint">Carrier:R_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0805W8F1000T5E"/>
+      <property name="Assembly" value="Optical input series protection."/>
+      <property name="JLCPCB" value="C17408"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>4914f5b1-82ef-5f6e-b9a2-0c6ae4c43ef4</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R7">
+      <value>10k</value>
+      <footprint>Carrier:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="Assembly">Optical pull-up to 5V; supports open-collector optical outputs; sensor must tolerate pull-up.</field>
+        <field name="JLCPCB">C25804</field>
+        <field name="Footprint">Carrier:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="Assembly" value="Optical pull-up to 5V; supports open-collector optical outputs; sensor must tolerate pull-up."/>
+      <property name="JLCPCB" value="C25804"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>39f76321-994f-56fa-ad64-6d9fceefaf83</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R18">
+      <value>300R</value>
+      <footprint>Carrier:R_0805_2012Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0805W8F3000T5E</field>
+        <field name="Assembly">Fit both resistors. 300 Ω in parallel gives 150 Ω total and 250 mW combined nominal rating.</field>
+        <field name="JLCPCB">C17617</field>
+        <field name="Footprint">Carrier:R_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0805W8F3000T5E"/>
+      <property name="Assembly" value="Fit both resistors. 300 Ω in parallel gives 150 Ω total and 250 mW combined nominal rating."/>
+      <property name="JLCPCB" value="C17617"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>03c3c254-fafe-563c-9a98-fdbbfd2dec03</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="TP3">
+      <value>OPT_SELECTED</value>
+      <footprint>Carrier:TestPoint_Pad_D1.0mm</footprint>
+      <fields>
+        <field name="Footprint">Carrier:TestPoint_Pad_D1.0mm</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TestPoint" description="test point"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="exclude_from_bom"/>
+      <property name="ki_keywords" value="test point tp"/>
+      <property name="ki_fp_filters" value="Pin* Test*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>08316dd3-9587-5405-9edb-1d74cbb43672</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="TP4">
+      <value>OPT_NANO</value>
+      <footprint>Carrier:TestPoint_Pad_D1.0mm</footprint>
+      <fields>
+        <field name="Footprint">Carrier:TestPoint_Pad_D1.0mm</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TestPoint" description="test point"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="exclude_from_bom"/>
+      <property name="ki_keywords" value="test point tp"/>
+      <property name="ki_fp_filters" value="Pin* Test*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>4d584eba-64a0-500a-a7e9-8bc0856623f4</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="TP10">
+      <value>GND</value>
+      <footprint>Carrier:TestPoint_Pad_D1.0mm</footprint>
+      <fields>
+        <field name="Footprint">Carrier:TestPoint_Pad_D1.0mm</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TestPoint" description="test point"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <property name="exclude_from_bom"/>
+      <property name="ki_keywords" value="test point tp"/>
+      <property name="ki_fp_filters" value="Pin* Test*"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>6818f785-589f-577d-a698-67338e37d7fe</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U3">
+      <value>TC7SET17F</value>
+      <footprint>Carrier:SOT-23-5</footprint>
+      <datasheet>https://toshiba.semicon-storage.com/info/TC7SET17F_datasheet_en_20171221.pdf?did=382&amp;prodName=TC7SET17F</datasheet>
+      <fields>
+        <field name="Manufacturer">Toshiba</field>
+        <field name="MPN">TC7SET17F,LJ(CT</field>
+        <field name="Assembly">Non-inverting TTL Schmitt buffer, SMV/SOT-25. Pin 1 NC, 2 input, 3 ground, 4 output, 5 supply.</field>
+        <field name="JLCPCB">C5981387</field>
+        <field name="Footprint">Carrier:SOT-23-5</field>
+        <field name="Datasheet">https://toshiba.semicon-storage.com/info/TC7SET17F_datasheet_en_20171221.pdf?did=382&amp;prodName=TC7SET17F</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TC7SET17F" description="Toshiba non-inverting TTL-input Schmitt buffer, SMV/SOT-25."/>
+      <property name="Manufacturer" value="Toshiba"/>
+      <property name="MPN" value="TC7SET17F,LJ(CT"/>
+      <property name="Assembly" value="Non-inverting TTL Schmitt buffer, SMV/SOT-25. Pin 1 NC, 2 input, 3 ground, 4 output, 5 supply."/>
+      <property name="JLCPCB" value="C5981387"/>
+      <property name="Sheetname" value="02 OPTICAL"/>
+      <property name="Sheetfile" value="Wired_Optical.kicad_sch"/>
+      <sheetpath names="/02 OPTICAL/" tstamps="/b226d7cf-8c4d-5bec-b6dc-bfe7c647cceb/"/>
+      <tstamps>49579c89-b1b2-56ed-9725-ca68bb59ee55</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="2"/>
+            <pin num="1"/>
+            <pin num="5"/>
+            <pin num="3"/>
+            <pin num="4"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C7">
+      <value>100n</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Yageo</field>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="Assembly">100 nF, 50 V, X7R, ±10%, 0603.</field>
+        <field name="JLCPCB">C14663</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Yageo"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="Assembly" value="100 nF, 50 V, X7R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C14663"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>5463511d-72c7-5a95-8c15-7edf9ccf9185</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C8">
+      <value>1u</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="MPN">CL10A105KB8NNNC</field>
+        <field name="Assembly">1 µF, 50 V, X5R, ±10%, 0603.</field>
+        <field name="JLCPCB">C15849</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="MPN" value="CL10A105KB8NNNC"/>
+      <property name="Assembly" value="1 µF, 50 V, X5R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C15849"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>d2f745a3-eba8-51a2-b96f-5d9c8a5e103d</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C17">
+      <value>100n</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Yageo</field>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="Assembly">100 nF, 50 V, X7R, ±10%, 0603.</field>
+        <field name="JLCPCB">C14663</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Yageo"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="Assembly" value="100 nF, 50 V, X7R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C14663"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>9a84fd87-72bd-535e-9ef0-cac9a491c162</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C18">
+      <value>100n</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Yageo</field>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="Assembly">100 nF, 50 V, X7R, ±10%, 0603.</field>
+        <field name="JLCPCB">C14663</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Yageo"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="Assembly" value="100 nF, 50 V, X7R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C14663"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>28568d4e-1c9e-5a90-ad14-07fcf4f616db</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="J2">
+      <value>GNSS MONITOR</value>
+      <footprint>Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</footprint>
+      <fields>
+        <field name="MPN">PZ254V-11-03P</field>
+        <field name="Manufacturer">XFCN</field>
+        <field name="Assembly"/>
+        <field name="JLCPCB">C2937625</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Header3" description="Read-only GNSS monitor: 1 GND, 2 raw GNSS PPS, 3 GNSS TX to Pi/host RX. No power or receiver RX/configuration connection."/>
+      <property name="MPN" value="PZ254V-11-03P"/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="Assembly" value=""/>
+      <property name="JLCPCB" value="C2937625"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>6ae58cb1-cec3-5717-8aae-0fa70029d9a1</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+            <pin num="3"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="J4">
+      <value>EXT PPS TRS</value>
+      <footprint>Carrier:Jack_3.5mm_BOOMELE_PJ-307C</footprint>
+      <datasheet>https://www.lcsc.com/datasheet/lcsc_datasheet_1811040611_BOOMELE-Boom-Precision-Elec-PJ-307C_C16684.pdf</datasheet>
+      <fields>
+        <field name="Manufacturer">BOOMELE</field>
+        <field name="MPN">PJ-307C</field>
+        <field name="Assembly">PJ-307C. Ring accepts external PPS and is grounded when empty. Tip optional +5 V OUT through JP4. Check switch continuity, sample fit and plug clearance.</field>
+        <field name="JLCPCB">C16684</field>
+        <field name="Footprint">Carrier:Jack_3.5mm_BOOMELE_PJ-307C</field>
+        <field name="Datasheet">https://www.lcsc.com/datasheet/lcsc_datasheet_1811040611_BOOMELE-Boom-Precision-Elec-PJ-307C_C16684.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="AudioJack3_SwitchTR" description="PJ-307C switched TRS jack. Manufacturer pin 1=S, 2=R, 3=RN, 4=TN, 5=T. Ring-normal and tip-normal pairs open on plug insertion."/>
+      <property name="Manufacturer" value="BOOMELE"/>
+      <property name="MPN" value="PJ-307C"/>
+      <property name="Assembly" value="PJ-307C. Ring accepts external PPS and is grounded when empty. Tip optional +5 V OUT through JP4. Check switch continuity, sample fit and plug clearance."/>
+      <property name="JLCPCB" value="C16684"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="audio jack receptacle stereo headphones phones TRS connector"/>
+      <property name="ki_fp_filters" value="Jack*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>84df0976-e96e-5cc7-b6f2-fbf34481c2c0</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="S"/>
+            <pin num="R"/>
+            <pin num="RN"/>
+            <pin num="T"/>
+            <pin num="TN"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="J5">
+      <value>GNSS / SELECTED VCC</value>
+      <footprint>Carrier:PinHeader_XFCN_PZ254V_1x05_P2.54mm_Vertical</footprint>
+      <fields>
+        <field name="MPN">PZ254V-11-05P</field>
+        <field name="Manufacturer">XFCN</field>
+        <field name="Assembly">J5/1 is selected GNSS VCC from JP2. Default3.3V; fitJP2 2-3 for5V only for a qualified receiver. J5 signals remain nominal3.3V.</field>
+        <field name="JLCPCB">C492404</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x05_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Header5" description=""/>
+      <property name="MPN" value="PZ254V-11-05P"/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="Assembly" value="J5/1 is selected GNSS VCC from JP2. Default3.3V; fitJP2 2-3 for5V only for a qualified receiver. J5 signals remain nominal3.3V."/>
+      <property name="JLCPCB" value="C492404"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>97b95b62-0b13-536d-92fa-763ab880992a</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+            <pin num="3"/>
+            <pin num="4"/>
+            <pin num="5"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="JP6">
+      <value>REF PULLUP</value>
+      <footprint>Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</footprint>
+      <fields>
+        <field name="Manufacturer">XFCN</field>
+        <field name="MPN">PZ254V-11-02P</field>
+        <field name="Assembly">Fit shunt: external PPS 10k pull-up to 5V. Leave OPEN by default; fit only for a qualified open-collector source without its own pull-up.</field>
+        <field name="JLCPCB">C492401</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Conn_01x02" description="Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="MPN" value="PZ254V-11-02P"/>
+      <property name="Assembly" value="Fit shunt: external PPS 10k pull-up to 5V. Leave OPEN by default; fit only for a qualified open-collector source without its own pull-up."/>
+      <property name="JLCPCB" value="C492401"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="connector"/>
+      <property name="ki_fp_filters" value="Connector*:*_1x??_* Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>44167eaf-f0ca-52af-95b9-8b1ff1957a51</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="JP11">
+      <value>PPS BIAS</value>
+      <footprint>Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</footprint>
+      <fields>
+        <field name="Manufacturer">XFCN</field>
+        <field name="MPN">PZ254V-11-02P</field>
+        <field name="Assembly">Leave OPEN by default. Fit only for a verified pull-down-tolerant source or no-source idle test.</field>
+        <field name="JLCPCB">C492401</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Conn_01x02" description="Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="MPN" value="PZ254V-11-02P"/>
+      <property name="Assembly" value="Leave OPEN by default. Fit only for a verified pull-down-tolerant source or no-source idle test."/>
+      <property name="JLCPCB" value="C492401"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="connector"/>
+      <property name="ki_fp_filters" value="Connector*:*_1x??_* Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>fd9bbbfe-ec11-5317-bcda-2b633cfcb818</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="JP12">
+      <value>PPS INPUT SELECT</value>
+      <footprint>Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</footprint>
+      <fields>
+        <field name="Manufacturer">XFCN</field>
+        <field name="MPN">PZ254V-11-03P</field>
+        <field name="Assembly">Fit one shunt on 1-2 for GNSS (default) or 2-3 for conditioned external PPS. Set JP12 and JP13 together with power off.</field>
+        <field name="JLCPCB">C2937625</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Jumper_3_Open" description="Jumper, 3-pole, no default shunt position"/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="MPN" value="PZ254V-11-03P"/>
+      <property name="Assembly" value="Fit one shunt on 1-2 for GNSS (default) or 2-3 for conditioned external PPS. Set JP12 and JP13 together with power off."/>
+      <property name="JLCPCB" value="C2937625"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="Jumper SPDT"/>
+      <property name="ki_fp_filters" value="Jumper* TestPoint*3Pads* TestPoint*Bridge* Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>a31664bb-143b-5165-893f-d0aa6cce39a7</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+            <pin num="3"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="JP13">
+      <value>EXT PPS MODE</value>
+      <footprint>Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</footprint>
+      <fields>
+        <field name="Manufacturer">XFCN</field>
+        <field name="MPN">PZ254V-11-02P</field>
+        <field name="Assembly">Leave open for GNSS (default); fit shunt across 1-2 for external PPS. JP13 sets Nano D3 low in external mode, independent of J4 plug state.</field>
+        <field name="JLCPCB">C492401</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Conn_01x02" description="Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="MPN" value="PZ254V-11-02P"/>
+      <property name="Assembly" value="Leave open for GNSS (default); fit shunt across 1-2 for external PPS. JP13 sets Nano D3 low in external mode, independent of J4 plug state."/>
+      <property name="JLCPCB" value="C492401"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="connector"/>
+      <property name="ki_fp_filters" value="Connector*:*_1x??_* Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>87b1b595-5309-5df0-af36-0feecc9b3298</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R5">
+      <value>10k</value>
+      <footprint>Carrier:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="Assembly">10k PPS bias through JP11 only; JP11 open by default for boot-shared GNSS outputs.</field>
+        <field name="JLCPCB">C25804</field>
+        <field name="Footprint">Carrier:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="Assembly" value="10k PPS bias through JP11 only; JP11 open by default for boot-shared GNSS outputs."/>
+      <property name="JLCPCB" value="C25804"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>6dafa65b-92dc-5903-aada-f3cf9eef7de5</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R8">
+      <value>100R</value>
+      <footprint>Carrier:R_0805_2012Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0805W8F1000T5E</field>
+        <field name="Assembly">Selected PPS series input protection at U8.</field>
+        <field name="JLCPCB">C17408</field>
+        <field name="Footprint">Carrier:R_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0805W8F1000T5E"/>
+      <property name="Assembly" value="Selected PPS series input protection at U8."/>
+      <property name="JLCPCB" value="C17408"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>4534fceb-a31e-5431-ab06-4b1a5ac44451</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R14">
+      <value>10k</value>
+      <footprint>Carrier:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="Assembly">10k manual mode pull-up to Nano 5 V, independent of JP4.</field>
+        <field name="JLCPCB">C25804</field>
+        <field name="Footprint">Carrier:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="Assembly" value="10k manual mode pull-up to Nano 5 V, independent of JP4."/>
+      <property name="JLCPCB" value="C25804"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>7db75bf1-11d8-585e-a985-20a7b7f19a31</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R15">
+      <value>1k</value>
+      <footprint>Carrier:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0603WAF1001T5E</field>
+        <field name="Assembly">1k series protection from JP13 mode strap to Nano D3. No internal pull-up required.</field>
+        <field name="JLCPCB">C21190</field>
+        <field name="Footprint">Carrier:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0603WAF1001T5E"/>
+      <property name="Assembly" value="1k series protection from JP13 mode strap to Nano D3. No internal pull-up required."/>
+      <property name="JLCPCB" value="C21190"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>fe375eae-a974-5323-a5c8-db5d3f2a95d2</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R16">
+      <value>10k</value>
+      <footprint>Carrier:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0603WAF1002T5E</field>
+        <field name="Assembly">Optional external PPS pull-up to 5 V through JP6.</field>
+        <field name="JLCPCB">C25804</field>
+        <field name="Footprint">Carrier:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0603WAF1002T5E"/>
+      <property name="Assembly" value="Optional external PPS pull-up to 5 V through JP6."/>
+      <property name="JLCPCB" value="C25804"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>8c5c8b9c-b730-55d2-80db-d663a83eb4ff</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R17">
+      <value>100R</value>
+      <footprint>Carrier:R_0805_2012Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0805W8F1000T5E</field>
+        <field name="Assembly">External PPS ring input series protection at U6.</field>
+        <field name="JLCPCB">C17408</field>
+        <field name="Footprint">Carrier:R_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0805W8F1000T5E"/>
+      <property name="Assembly" value="External PPS ring input series protection at U6."/>
+      <property name="JLCPCB" value="C17408"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>3ac17c95-d72a-5f91-a5c2-23cc73b2c1fa</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="TP5">
+      <value>PPS_RAW</value>
+      <footprint>Carrier:TestPoint_Pad_D1.0mm</footprint>
+      <fields>
+        <field name="Footprint">Carrier:TestPoint_Pad_D1.0mm</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TestPoint" description="test point"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="exclude_from_bom"/>
+      <property name="ki_keywords" value="test point tp"/>
+      <property name="ki_fp_filters" value="Pin* Test*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>d486d29d-088c-5f4b-9b7e-91d17bfef656</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="TP6">
+      <value>PPS_NANO</value>
+      <footprint>Carrier:TestPoint_Pad_D1.0mm</footprint>
+      <fields>
+        <field name="Footprint">Carrier:TestPoint_Pad_D1.0mm</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TestPoint" description="test point"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="exclude_from_bom"/>
+      <property name="ki_keywords" value="test point tp"/>
+      <property name="ki_fp_filters" value="Pin* Test*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>21e66dde-8a34-5bd8-9d4f-7958bf6443d4</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="TP7">
+      <value>PPS_NANO</value>
+      <footprint>Carrier:TestPoint_Pad_D1.0mm</footprint>
+      <fields>
+        <field name="Footprint">Carrier:TestPoint_Pad_D1.0mm</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TestPoint" description="test point"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <property name="exclude_from_bom"/>
+      <property name="ki_keywords" value="test point tp"/>
+      <property name="ki_fp_filters" value="Pin* Test*"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>7b79e2d8-22ad-5cae-beea-0f7b14aa66c7</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U6">
+      <value>TC7SET17F</value>
+      <footprint>Carrier:SOT-23-5</footprint>
+      <datasheet>https://toshiba.semicon-storage.com/info/TC7SET17F_datasheet_en_20171221.pdf?did=382&amp;prodName=TC7SET17F</datasheet>
+      <fields>
+        <field name="MPN">TC7SET17F,LJ(CT</field>
+        <field name="Manufacturer">Toshiba</field>
+        <field name="Assembly">Non-inverting TTL Schmitt buffer, SMV/SOT-25. Pin 1 NC, 2 input, 3 ground, 4 output, 5 supply.</field>
+        <field name="JLCPCB">C5981387</field>
+        <field name="Footprint">Carrier:SOT-23-5</field>
+        <field name="Datasheet">https://toshiba.semicon-storage.com/info/TC7SET17F_datasheet_en_20171221.pdf?did=382&amp;prodName=TC7SET17F</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TC7SET17F" description="Toshiba non-inverting TTL-input Schmitt buffer, SMV/SOT-25."/>
+      <property name="MPN" value="TC7SET17F,LJ(CT"/>
+      <property name="Manufacturer" value="Toshiba"/>
+      <property name="Assembly" value="Non-inverting TTL Schmitt buffer, SMV/SOT-25. Pin 1 NC, 2 input, 3 ground, 4 output, 5 supply."/>
+      <property name="JLCPCB" value="C5981387"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>1493bd8b-1749-5058-b30a-bcdfd62a0530</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="2"/>
+            <pin num="1"/>
+            <pin num="5"/>
+            <pin num="3"/>
+            <pin num="4"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U8">
+      <value>SN74AHCT1G125DBVR</value>
+      <footprint>Carrier:SOT-23-5</footprint>
+      <datasheet>https://www.ti.com/lit/ds/symlink/sn74ahct1g125.pdf</datasheet>
+      <fields>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="MPN">SN74AHCT1G125DBVR</field>
+        <field name="Assembly">TTL-input non-inverting three-state buffer. OE held low. Place the local 100 nF bypass nearby.</field>
+        <field name="JLCPCB">C7484</field>
+        <field name="Footprint">Carrier:SOT-23-5</field>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/sn74ahct1g125.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="SN74AHCT1G125" description="TI single non-inverting TTL-input buffer with active-low three-state enable."/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="MPN" value="SN74AHCT1G125DBVR"/>
+      <property name="Assembly" value="TTL-input non-inverting three-state buffer. OE held low. Place the local 100 nF bypass nearby."/>
+      <property name="JLCPCB" value="C7484"/>
+      <property name="Sheetname" value="03 PPS"/>
+      <property name="Sheetfile" value="Wired_PPS.kicad_sch"/>
+      <sheetpath names="/03 PPS/" tstamps="/5887bf07-bc26-535e-954f-faf5b5c1b05b/"/>
+      <tstamps>f304379a-23de-5c6b-9e3d-44fc63d3d33b</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="2"/>
+            <pin num="1"/>
+            <pin num="5"/>
+            <pin num="3"/>
+            <pin num="4"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C14">
+      <value>100n</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Yageo</field>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="Assembly">100 nF, 50 V, X7R, ±10%, 0603.</field>
+        <field name="JLCPCB">C14663</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Yageo"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="Assembly" value="100 nF, 50 V, X7R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C14663"/>
+      <property name="Sheetname" value="04 UART"/>
+      <property name="Sheetfile" value="Wired_UART.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/04 UART/" tstamps="/ae4cebe3-76e1-5397-9900-b537a5190067/"/>
+      <tstamps>2fd403f3-b1ff-50d4-a408-911afefc7c65</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C15">
+      <value>100n</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Yageo</field>
+        <field name="MPN">CC0603KRX7R9BB104</field>
+        <field name="Assembly">100 nF, 50 V, X7R, ±10%, 0603.</field>
+        <field name="JLCPCB">C14663</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Yageo"/>
+      <property name="MPN" value="CC0603KRX7R9BB104"/>
+      <property name="Assembly" value="100 nF, 50 V, X7R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C14663"/>
+      <property name="Sheetname" value="04 UART"/>
+      <property name="Sheetfile" value="Wired_UART.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/04 UART/" tstamps="/ae4cebe3-76e1-5397-9900-b537a5190067/"/>
+      <tstamps>b2be9050-8814-50a7-9a50-7185ee6be5b7</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="JP8">
+      <value>NANO UART ENABLE</value>
+      <footprint>Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</footprint>
+      <fields>
+        <field name="Manufacturer">XFCN</field>
+        <field name="MPN">PZ254V-11-03P</field>
+        <field name="Assembly">JP8 1-2: Nano GNSS UART enabled (default). JP8 2-3: U5 disabled for receiver USB servicing. Change with all equipment powered off.</field>
+        <field name="JLCPCB">C2937625</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="UART_Selector" description="Jumper, 3-pole, pins 1+2 closed/bridged"/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="MPN" value="PZ254V-11-03P"/>
+      <property name="Assembly" value="JP8 1-2: Nano GNSS UART enabled (default). JP8 2-3: U5 disabled for receiver USB servicing. Change with all equipment powered off."/>
+      <property name="JLCPCB" value="C2937625"/>
+      <property name="Sheetname" value="04 UART"/>
+      <property name="Sheetfile" value="Wired_UART.kicad_sch"/>
+      <property name="ki_keywords" value="Jumper SPDT"/>
+      <property name="ki_fp_filters" value="Jumper* TestPoint*3Pads* TestPoint*Bridge* Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical"/>
+      <sheetpath names="/04 UART/" tstamps="/ae4cebe3-76e1-5397-9900-b537a5190067/"/>
+      <tstamps>bc11f75c-09ec-52cf-80f1-5dd7c371709f</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+            <pin num="3"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R11">
+      <value>47k</value>
+      <footprint>Carrier:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0603WAF4702T5E</field>
+        <field name="Assembly">47k idle pull-up on 5V Nano UART only.</field>
+        <field name="JLCPCB">C25819</field>
+        <field name="Footprint">Carrier:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0603WAF4702T5E"/>
+      <property name="Assembly" value="47k idle pull-up on 5V Nano UART only."/>
+      <property name="JLCPCB" value="C25819"/>
+      <property name="Sheetname" value="04 UART"/>
+      <property name="Sheetfile" value="Wired_UART.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/04 UART/" tstamps="/ae4cebe3-76e1-5397-9900-b537a5190067/"/>
+      <tstamps>6cac1d2b-85d8-5cfb-b613-5abd2eef8aa4</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R12">
+      <value>47k</value>
+      <footprint>Carrier:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0603WAF4702T5E</field>
+        <field name="Assembly">47k idle pull-up on 5V Nano UART only.</field>
+        <field name="JLCPCB">C25819</field>
+        <field name="Footprint">Carrier:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0603WAF4702T5E"/>
+      <property name="Assembly" value="47k idle pull-up on 5V Nano UART only."/>
+      <property name="JLCPCB" value="C25819"/>
+      <property name="Sheetname" value="04 UART"/>
+      <property name="Sheetfile" value="Wired_UART.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/04 UART/" tstamps="/ae4cebe3-76e1-5397-9900-b537a5190067/"/>
+      <tstamps>53121b37-ec7a-5584-9526-dc8b6e63e525</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R13">
+      <value>100k</value>
+      <footprint>Carrier:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0603WAF1003T5E</field>
+        <field name="Assembly">100k OE pull-down; translator disabled with JP8 shunt removed.</field>
+        <field name="JLCPCB">C25803</field>
+        <field name="Footprint">Carrier:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0603WAF1003T5E"/>
+      <property name="Assembly" value="100k OE pull-down; translator disabled with JP8 shunt removed."/>
+      <property name="JLCPCB" value="C25803"/>
+      <property name="Sheetname" value="04 UART"/>
+      <property name="Sheetfile" value="Wired_UART.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/04 UART/" tstamps="/ae4cebe3-76e1-5397-9900-b537a5190067/"/>
+      <tstamps>49075e46-d44a-59e6-b675-35c2363c24fa</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U5">
+      <value>TXU0202DCUR</value>
+      <footprint>Carrier:TI_DCU0008A_VSSOP-8_2.3x2mm_P0.5mm</footprint>
+      <datasheet>https://www.ti.com/lit/ds/symlink/txu0202.pdf</datasheet>
+      <fields>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="MPN">TXU0202DCUR</field>
+        <field name="Assembly">UART-only dual-supply translator; VCCA 5V, VCCB 3.3V. Pins 1/8 GNSS side; pins 4/5 Nano side; no PPS routing through U5.</field>
+        <field name="JLCPCB">C5186957</field>
+        <field name="Footprint">Carrier:TI_DCU0008A_VSSOP-8_2.3x2mm_P0.5mm</field>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/txu0202.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TXU0202" description=""/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="MPN" value="TXU0202DCUR"/>
+      <property name="Assembly" value="UART-only dual-supply translator; VCCA 5V, VCCB 3.3V. Pins 1/8 GNSS side; pins 4/5 Nano side; no PPS routing through U5."/>
+      <property name="JLCPCB" value="C5186957"/>
+      <property name="Sheetname" value="04 UART"/>
+      <property name="Sheetfile" value="Wired_UART.kicad_sch"/>
+      <sheetpath names="/04 UART/" tstamps="/ae4cebe3-76e1-5397-9900-b537a5190067/"/>
+      <tstamps>b81f839c-fb07-5ae1-896d-fb84f7012976</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="5"/>
+            <pin num="4"/>
+            <pin num="6"/>
+            <pin num="3"/>
+            <pin num="2"/>
+            <pin num="7"/>
+            <pin num="8"/>
+            <pin num="1"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C9">
+      <value>1u</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="MPN">CL10A105KB8NNNC</field>
+        <field name="Assembly">1 µF, 50 V, X5R, ±10%, 0603.</field>
+        <field name="JLCPCB">C15849</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="MPN" value="CL10A105KB8NNNC"/>
+      <property name="Assembly" value="1 µF, 50 V, X5R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C15849"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>06c35380-35d7-58b9-8a19-5cab7123ad91</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C10">
+      <value>1u</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="MPN">CL10A105KB8NNNC</field>
+        <field name="Assembly">1 µF, 50 V, X5R, ±10%, 0603.</field>
+        <field name="JLCPCB">C15849</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="MPN" value="CL10A105KB8NNNC"/>
+      <property name="Assembly" value="1 µF, 50 V, X5R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C15849"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>94db668c-dd09-51dc-8f93-ec9d2645d59d</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C12">
+      <value>1u</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="MPN">CL10A105KB8NNNC</field>
+        <field name="Assembly">1 µF, 50 V, X5R, ±10%, 0603.</field>
+        <field name="JLCPCB">C15849</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="MPN" value="CL10A105KB8NNNC"/>
+      <property name="Assembly" value="1 µF, 50 V, X5R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C15849"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>f09ebbf4-6ad2-5eca-904c-2a683d489349</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C13">
+      <value>1u</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="MPN">CL10A105KB8NNNC</field>
+        <field name="Assembly">1 µF, 50 V, X5R, ±10%, 0603.</field>
+        <field name="JLCPCB">C15849</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="MPN" value="CL10A105KB8NNNC"/>
+      <property name="Assembly" value="1 µF, 50 V, X5R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C15849"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>9c2e03d3-7786-5695-ad91-4125a72165a3</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C33">
+      <value>1u</value>
+      <footprint>Carrier:C_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="MPN">CL10A105KB8NNNC</field>
+        <field name="Assembly">1 µF, 50 V, X5R, ±10%, 0603.</field>
+        <field name="JLCPCB">C15849</field>
+        <field name="Footprint">Carrier:C_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="MPN" value="CL10A105KB8NNNC"/>
+      <property name="Assembly" value="1 µF, 50 V, X5R, ±10%, 0603."/>
+      <property name="JLCPCB" value="C15849"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>2f53a500-9c6e-52b3-81ff-17f97b520c22</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="C34">
+      <value>4.7u</value>
+      <footprint>Carrier:C_0805_2012Metric</footprint>
+      <fields>
+        <field name="Manufacturer">Samsung Electro-Mechanics</field>
+        <field name="MPN">CL21A475KAQNNNE</field>
+        <field name="Assembly">4.7 µF, 25 V, X5R, ±10%, 0805. Check effective capacitance and regulator stability.</field>
+        <field name="JLCPCB">C1779</field>
+        <field name="Footprint">Carrier:C_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="C" description="Unpolarized capacitor"/>
+      <property name="Manufacturer" value="Samsung Electro-Mechanics"/>
+      <property name="MPN" value="CL21A475KAQNNNE"/>
+      <property name="Assembly" value="4.7 µF, 25 V, X5R, ±10%, 0805. Check effective capacitance and regulator stability."/>
+      <property name="JLCPCB" value="C1779"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>abbd22f8-7a17-53dd-aaf4-364bd89536a8</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="JP2">
+      <value>GNSS VCC / 3V3-5V</value>
+      <footprint>Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</footprint>
+      <fields>
+        <field name="Manufacturer">XFCN</field>
+        <field name="MPN">PZ254V-11-03P</field>
+        <field name="Assembly">ONE shunt only:1-2=3.3V DEFAULT;2-3=5V;removed disconnectsJ5 power. Power off all attached equipment and discharge before moving. Never bridge all3. Remove before independently powering receiver.</field>
+        <field name="JLCPCB">C2937625</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Jumper_3_Bridged12" description="Jumper, 3-pole, pins 1+2 closed/bridged"/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="MPN" value="PZ254V-11-03P"/>
+      <property name="Assembly" value="ONE shunt only:1-2=3.3V DEFAULT;2-3=5V;removed disconnectsJ5 power. Power off all attached equipment and discharge before moving. Never bridge all3. Remove before independently powering receiver."/>
+      <property name="JLCPCB" value="C2937625"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <property name="ki_keywords" value="Jumper SPDT"/>
+      <property name="ki_fp_filters" value="Jumper* TestPoint*3Pads* TestPoint*Bridge* Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>14a8c445-feef-5c97-aa1a-42beaeb3eb4b</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+            <pin num="3"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="JP3">
+      <value>OPTO POWER</value>
+      <footprint>Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</footprint>
+      <fields>
+        <field name="Manufacturer">XFCN</field>
+        <field name="MPN">PZ254V-11-02P</field>
+        <field name="Assembly">Fit shunt: jack J3 tip power. Remove for independently powered accessory.</field>
+        <field name="JLCPCB">C492401</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Conn_01x02" description="Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="MPN" value="PZ254V-11-02P"/>
+      <property name="Assembly" value="Fit shunt: jack J3 tip power. Remove for independently powered accessory."/>
+      <property name="JLCPCB" value="C492401"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <property name="ki_keywords" value="connector"/>
+      <property name="ki_fp_filters" value="Connector*:*_1x??_* Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>9c5ec9c2-2237-5ba4-9a77-2ec25c0c700d</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="JP4">
+      <value>PPS POWER</value>
+      <footprint>Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</footprint>
+      <fields>
+        <field name="Manufacturer">XFCN</field>
+        <field name="MPN">PZ254V-11-02P</field>
+        <field name="Assembly">Fit the header and leave it OPEN by default. Bridge 1-2 only for a qualified 5 V external PPS accessory that draws power from J4's tip.</field>
+        <field name="JLCPCB">C492401</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="Conn_01x02" description="Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"/>
+      <property name="Manufacturer" value="XFCN"/>
+      <property name="MPN" value="PZ254V-11-02P"/>
+      <property name="Assembly" value="Fit the header and leave it OPEN by default. Bridge 1-2 only for a qualified 5 V external PPS accessory that draws power from J4's tip."/>
+      <property name="JLCPCB" value="C492401"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <property name="ki_keywords" value="connector"/>
+      <property name="ki_fp_filters" value="Connector*:*_1x??_* Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>6398d3c9-bc0b-507d-9cda-72f8836868fb</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R9">
+      <value>220k</value>
+      <footprint>Carrier:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0603WAF2203T5E</field>
+        <field name="Assembly">TPS2553 ILIM. Combined jack-tip limit about 123 mA nominal.</field>
+        <field name="JLCPCB">C22961</field>
+        <field name="Footprint">Carrier:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0603WAF2203T5E"/>
+      <property name="Assembly" value="TPS2553 ILIM. Combined jack-tip limit about 123 mA nominal."/>
+      <property name="JLCPCB" value="C22961"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>8c5dd027-0a88-5c6f-af74-d74badcf98ba</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R10">
+      <value>91k</value>
+      <footprint>Carrier:R_0603_1608Metric</footprint>
+      <fields>
+        <field name="Manufacturer">UNI-ROYAL</field>
+        <field name="MPN">0603WAF9102T5E</field>
+        <field name="Assembly">TPS2553 ILIM. GNSS limit about 292 mA nominal.</field>
+        <field name="JLCPCB">C23265</field>
+        <field name="Footprint">Carrier:R_0603_1608Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="R" description="Resistor"/>
+      <property name="Manufacturer" value="UNI-ROYAL"/>
+      <property name="MPN" value="0603WAF9102T5E"/>
+      <property name="Assembly" value="TPS2553 ILIM. GNSS limit about 292 mA nominal."/>
+      <property name="JLCPCB" value="C23265"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>5c13fa5a-5c95-51ab-a708-186a4c250719</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U2">
+      <value>TPS2553DBVR</value>
+      <footprint>Carrier:SOT-23-6</footprint>
+      <datasheet>https://www.ti.com/lit/ds/symlink/tps2553.pdf</datasheet>
+      <fields>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="MPN">TPS2553DBVR</field>
+        <field name="Assembly">Shared current-limited 5V supply for J3/J4; R9 sets limit; /FAULT unused.</field>
+        <field name="JLCPCB">C55266</field>
+        <field name="Footprint">Carrier:SOT-23-6</field>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/tps2553.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TPS2553" description="TI TPS2553DBVR; SOT23-6 active-high enable, auto-retry current limit"/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="MPN" value="TPS2553DBVR"/>
+      <property name="Assembly" value="Shared current-limited 5V supply for J3/J4; R9 sets limit; /FAULT unused."/>
+      <property name="JLCPCB" value="C55266"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>7f1e87bc-2403-5f57-8a05-c4dd9b3f60b5</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="3"/>
+            <pin num="5"/>
+            <pin num="2"/>
+            <pin num="6"/>
+            <pin num="4"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U4">
+      <value>TPS2553DBVR</value>
+      <footprint>Carrier:SOT-23-6</footprint>
+      <datasheet>https://www.ti.com/lit/ds/symlink/tps2553.pdf</datasheet>
+      <fields>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="MPN">TPS2553DBVR</field>
+        <field name="Assembly">Dedicated GNSS current-limited 5 V branch. R10 sets about 292 mA nominal. FAULT is unused.</field>
+        <field name="JLCPCB">C55266</field>
+        <field name="Footprint">Carrier:SOT-23-6</field>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/tps2553.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Carrier" part="TPS2553" description="TI TPS2553DBVR; SOT23-6 active-high enable, auto-retry current limit"/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="MPN" value="TPS2553DBVR"/>
+      <property name="Assembly" value="Dedicated GNSS current-limited 5 V branch. R10 sets about 292 mA nominal. FAULT is unused."/>
+      <property name="JLCPCB" value="C55266"/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>6e9bcdba-4911-522d-929c-a1b73b6cfed5</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="3"/>
+            <pin num="5"/>
+            <pin num="2"/>
+            <pin num="6"/>
+            <pin num="4"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U14">
+      <value>TLV1117LV33DCYR</value>
+      <footprint>Carrier:SOT-223-3_TabPin2</footprint>
+      <datasheet>https://www.ti.com/lit/ds/symlink/tlv1117lv.pdf</datasheet>
+      <description>Dedicated GNSS3.3V LDO; fixed3.3V,ceramic-stable,SOT223;tab is OUTPUT</description>
+      <fields>
+        <field name="Manufacturer">Texas Instruments</field>
+        <field name="MPN">TLV1117LV33DCYR</field>
+        <field name="JLCPCB">C15578</field>
+        <field name="Assembly">Pin1GND;pin2ANDtabGNSS_3V3;pin3GNSS_5V_LIMITED. Solid output-tab copper spread;never connect tab toGND.200mA GNSS+antenna allowance requires thermal acceptance. Unprotected OUT-to-IN body diode: no external receiver power withJP2 fitted.</field>
+        <field name="Footprint">Carrier:SOT-223-3_TabPin2</field>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/tlv1117lv.pdf</field>
+        <field name="Description">Dedicated GNSS3.3V LDO; fixed3.3V,ceramic-stable,SOT223;tab is OUTPUT</field>
+      </fields>
+      <libsource lib="Carrier" part="TLV1117LV33" description=""/>
+      <property name="Manufacturer" value="Texas Instruments"/>
+      <property name="MPN" value="TLV1117LV33DCYR"/>
+      <property name="JLCPCB" value="C15578"/>
+      <property name="Assembly" value="Pin1GND;pin2ANDtabGNSS_3V3;pin3GNSS_5V_LIMITED. Solid output-tab copper spread;never connect tab toGND.200mA GNSS+antenna allowance requires thermal acceptance. Unprotected OUT-to-IN body diode: no external receiver power withJP2 fitted."/>
+      <property name="Sheetname" value="05 ACCESSORIES"/>
+      <property name="Sheetfile" value="Wired_Accessories.kicad_sch"/>
+      <sheetpath names="/05 ACCESSORIES/" tstamps="/375ba62e-23f8-57a5-a5eb-4b073a82a2a4/"/>
+      <tstamps>62e5166d-b79a-585c-8c4e-15f0659b927b</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="3"/>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+  </components>
+  <libparts>
+    <libpart lib="Carrier" part="ASTX_H11">
+      <description>3.3 V HCMOS TCXO. Pin 1 open enables the output.</description>
+      <docs>https://abracon.com/Oscillators/ASTX-H11.pdf</docs>
+      <fields>
+        <field name="Reference">X</field>
+        <field name="Value">ASTX-H11-16.000MHZ-I25-T</field>
+        <field name="Footprint">Carrier:TCXO_Abracon_ASTX_H11_3225</field>
+        <field name="Datasheet">https://abracon.com/Oscillators/ASTX-H11.pdf</field>
+        <field name="Description">3.3 V HCMOS TCXO. Pin 1 open enables the output.</field>
+      </fields>
+      <pins>
+        <pin num="1" name="OE" type="input"/>
+        <pin num="2" name="GND" type="power_in"/>
+        <pin num="3" name="OUT" type="output"/>
+        <pin num="4" name="VDD" type="power_in"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="Arduino_Nano_Every">
+      <description>Arduino Nano Every</description>
+      <docs>https://content.arduino.cc/assets/NANOEveryV3.0_sch.pdf</docs>
+      <footprints>
+        <fp>Arduino*Nano*</fp>
+        <fp>Carrier:Nano_Every_Sockets</fp>
+      </footprints>
+      <fields>
+        <field name="Reference">A</field>
+        <field name="Value">Arduino_Nano_Every</field>
+        <field name="Footprint">Module:Arduino_Nano</field>
+        <field name="Datasheet">https://content.arduino.cc/assets/NANOEveryV3.0_sch.pdf</field>
+        <field name="Description">Arduino Nano Every</field>
+      </fields>
+      <pins>
+        <pin num="1" name="TX1" type="bidirectional"/>
+        <pin num="2" name="RX1" type="bidirectional"/>
+        <pin num="3" name="~{RESET}" type="input"/>
+        <pin num="4" name="GND" type="power_in"/>
+        <pin num="5" name="D2" type="bidirectional"/>
+        <pin num="6" name="D3" type="bidirectional"/>
+        <pin num="7" name="D4" type="bidirectional"/>
+        <pin num="8" name="D5" type="bidirectional"/>
+        <pin num="9" name="D6" type="bidirectional"/>
+        <pin num="10" name="D7" type="bidirectional"/>
+        <pin num="11" name="D8" type="bidirectional"/>
+        <pin num="12" name="D9" type="bidirectional"/>
+        <pin num="13" name="D10" type="bidirectional"/>
+        <pin num="14" name="MOSI" type="bidirectional"/>
+        <pin num="15" name="MISO" type="bidirectional"/>
+        <pin num="16" name="SCK" type="bidirectional"/>
+        <pin num="17" name="3V3" type="power_out"/>
+        <pin num="18" name="AREF" type="input"/>
+        <pin num="19" name="A0" type="bidirectional"/>
+        <pin num="20" name="A1" type="bidirectional"/>
+        <pin num="21" name="A2" type="bidirectional"/>
+        <pin num="22" name="A3" type="bidirectional"/>
+        <pin num="23" name="SDA/A4" type="bidirectional"/>
+        <pin num="24" name="SCL/A5" type="bidirectional"/>
+        <pin num="25" name="A6" type="bidirectional"/>
+        <pin num="26" name="A7" type="bidirectional"/>
+        <pin num="27" name="+5V" type="power_out"/>
+        <pin num="28" name="~{RESET}" type="input"/>
+        <pin num="29" name="GND" type="passive"/>
+        <pin num="30" name="VIN" type="power_in"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="AudioJack3_SwitchTR">
+      <description>PJ-307C switched TRS jack. Manufacturer pin 1=S, 2=R, 3=RN, 4=TN, 5=T. Ring-normal and tip-normal pairs open on plug insertion.</description>
+      <docs>https://www.lcsc.com/datasheet/lcsc_datasheet_1811040611_BOOMELE-Boom-Precision-Elec-PJ-307C_C16684.pdf</docs>
+      <footprints>
+        <fp>Jack*</fp>
+      </footprints>
+      <fields>
+        <field name="Reference">J</field>
+        <field name="Value">AudioJack3_SwitchTR</field>
+        <field name="Footprint">Carrier:Jack_3.5mm_BOOMELE_PJ-307C</field>
+        <field name="Datasheet">https://www.lcsc.com/datasheet/lcsc_datasheet_1811040611_BOOMELE-Boom-Precision-Elec-PJ-307C_C16684.pdf</field>
+        <field name="Description">PJ-307C switched TRS jack. Manufacturer pin 1=S, 2=R, 3=RN, 4=TN, 5=T. Ring-normal and tip-normal pairs open on plug insertion.</field>
+      </fields>
+      <pins>
+        <pin num="R" name="" type="passive"/>
+        <pin num="RN" name="" type="passive"/>
+        <pin num="S" name="" type="passive"/>
+        <pin num="T" name="" type="passive"/>
+        <pin num="TN" name="" type="passive"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="C">
+      <description>Unpolarized capacitor</description>
+      <footprints>
+        <fp>C_*</fp>
+      </footprints>
+      <fields>
+        <field name="Reference">C</field>
+        <field name="Value">C</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description">Unpolarized capacitor</field>
+      </fields>
+      <pins>
+        <pin num="1" name="" type="passive"/>
+        <pin num="2" name="" type="passive"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="Conn_01x02">
+      <description>Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)</description>
+      <footprints>
+        <fp>Connector*:*_1x??_*</fp>
+        <fp>Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</fp>
+      </footprints>
+      <fields>
+        <field name="Reference">J</field>
+        <field name="Value">Conn_01x02</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description">Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)</field>
+      </fields>
+      <pins>
+        <pin num="1" name="Pin_1" type="passive"/>
+        <pin num="2" name="Pin_2" type="passive"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="Header3">
+      <description>Read-only GNSS monitor: 1 GND, 2 raw GNSS PPS, 3 GNSS TX to Pi/host RX. No power or receiver RX/configuration connection.</description>
+      <docs>https://www.jst-mfg.com/product/pdf/eng/eXH.pdf</docs>
+      <fields>
+        <field name="Reference">J</field>
+        <field name="Value">GNSS monitor / 3V3 OUT</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</field>
+        <field name="Datasheet">https://www.jst-mfg.com/product/pdf/eng/eXH.pdf</field>
+        <field name="Description">Read-only GNSS monitor: 1 GND, 2 raw GNSS PPS, 3 GNSS TX to Pi/host RX. No power or receiver RX/configuration connection.</field>
+      </fields>
+      <pins>
+        <pin num="1" name="GND" type="passive"/>
+        <pin num="2" name="GNSS_PPS" type="input"/>
+        <pin num="3" name="GNSS_TX" type="input"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="Header5">
+      <fields>
+        <field name="Reference">J</field>
+        <field name="Value">GNSS 5V / 3V3 IO</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x05_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <pins>
+        <pin num="1" name="VCC_IN" type="passive"/>
+        <pin num="2" name="GND" type="passive"/>
+        <pin num="3" name="PPS_OUT_3V3" type="output"/>
+        <pin num="4" name="TX_OUT_3V3" type="output"/>
+        <pin num="5" name="RX_IN_3V3" type="input"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="Jumper_3_Bridged12">
+      <description>Jumper, 3-pole, pins 1+2 closed/bridged</description>
+      <footprints>
+        <fp>Jumper*</fp>
+        <fp>TestPoint*3Pads*</fp>
+        <fp>TestPoint*Bridge*</fp>
+        <fp>Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</fp>
+      </footprints>
+      <fields>
+        <field name="Reference">JP</field>
+        <field name="Value">Jumper_3_Bridged12</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description">Jumper, 3-pole, pins 1+2 closed/bridged</field>
+      </fields>
+      <pins>
+        <pin num="1" name="A" type="passive"/>
+        <pin num="2" name="C" type="passive"/>
+        <pin num="3" name="B" type="passive"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="Jumper_3_Open">
+      <description>Jumper, 3-pole, no default shunt position</description>
+      <footprints>
+        <fp>Jumper*</fp>
+        <fp>TestPoint*3Pads*</fp>
+        <fp>TestPoint*Bridge*</fp>
+        <fp>Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</fp>
+      </footprints>
+      <fields>
+        <field name="Reference">JP</field>
+        <field name="Value">Jumper_3_Open</field>
+        <field name="Footprint">Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</field>
+        <field name="Datasheet"/>
+        <field name="Description">Jumper, 3-pole, no default shunt position</field>
+      </fields>
+      <pins>
+        <pin num="1" name="A" type="passive"/>
+        <pin num="2" name="C" type="passive"/>
+        <pin num="3" name="B" type="passive"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="R">
+      <description>Resistor</description>
+      <footprints>
+        <fp>R_*</fp>
+      </footprints>
+      <fields>
+        <field name="Reference">R</field>
+        <field name="Value">R</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description">Resistor</field>
+      </fields>
+      <pins>
+        <pin num="1" name="" type="passive"/>
+        <pin num="2" name="" type="passive"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="SN74AHCT1G125">
+      <description>TI single non-inverting TTL-input buffer with active-low three-state enable.</description>
+      <docs>https://www.ti.com/lit/ds/symlink/sn74ahct1g125.pdf</docs>
+      <fields>
+        <field name="Reference">U</field>
+        <field name="Value">SN74AHCT1G125DBVR</field>
+        <field name="Footprint">Carrier:SOT-23-5</field>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/sn74ahct1g125.pdf</field>
+        <field name="Description">TI single non-inverting TTL-input buffer with active-low three-state enable.</field>
+      </fields>
+      <pins>
+        <pin num="1" name="~{OE}" type="input"/>
+        <pin num="2" name="A" type="input"/>
+        <pin num="3" name="GND" type="power_in"/>
+        <pin num="4" name="Y" type="tri_state"/>
+        <pin num="5" name="VCC" type="power_in"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="TC7SET17F">
+      <description>Toshiba non-inverting TTL-input Schmitt buffer, SMV/SOT-25.</description>
+      <docs>https://toshiba.semicon-storage.com/info/TC7SET17F_datasheet_en_20171221.pdf?did=382&amp;prodName=TC7SET17F</docs>
+      <fields>
+        <field name="Reference">U</field>
+        <field name="Value">TC7SET17F</field>
+        <field name="Footprint">Carrier:SOT-23-5</field>
+        <field name="Datasheet">https://toshiba.semicon-storage.com/info/TC7SET17F_datasheet_en_20171221.pdf?did=382&amp;prodName=TC7SET17F</field>
+        <field name="Description">Toshiba non-inverting TTL-input Schmitt buffer, SMV/SOT-25.</field>
+      </fields>
+      <pins>
+        <pin num="1" name="NC" type="no_connect"/>
+        <pin num="2" name="A" type="input"/>
+        <pin num="3" name="GND" type="power_in"/>
+        <pin num="4" name="Y" type="output"/>
+        <pin num="5" name="VCC" type="power_in"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="TLV1117LV33">
+      <fields>
+        <field name="Reference">U</field>
+        <field name="Value">TLV1117LV33DCYR</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <pins>
+        <pin num="1" name="GND" type="power_in"/>
+        <pin num="2" name="OUT/TAB" type="power_out"/>
+        <pin num="3" name="IN" type="power_in"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="TPD2E2U06DCK">
+      <description>Dual-Channel High-Speed ESD Protection, SC-70</description>
+      <docs>https://www.ti.com/lit/ds/symlink/tpd2e2u06.pdf</docs>
+      <footprints>
+        <fp>*SC?70*</fp>
+      </footprints>
+      <fields>
+        <field name="Reference">U</field>
+        <field name="Value">TPD2E2U06DCK</field>
+        <field name="Footprint">Package_TO_SOT_SMD:SOT-323_SC-70</field>
+        <field name="Datasheet">https://www.ti.com/lit/ds/symlink/tpd2e2u06.pdf</field>
+        <field name="Description">Dual-Channel High-Speed ESD Protection, SC-70</field>
+      </fields>
+      <pins>
+        <pin num="1" name="" type="passive"/>
+        <pin num="2" name="" type="passive"/>
+        <pin num="3" name="" type="passive"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="TPS2553">
+      <description>TI TPS2553DBVR; SOT23-6 active-high enable, auto-retry current limit</description>
+      <fields>
+        <field name="Reference">U</field>
+        <field name="Value">TPS2553DBVR</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description">TI TPS2553DBVR; SOT23-6 active-high enable, auto-retry current limit</field>
+      </fields>
+      <pins>
+        <pin num="1" name="IN" type="power_in"/>
+        <pin num="2" name="GND" type="power_in"/>
+        <pin num="3" name="EN" type="input"/>
+        <pin num="4" name="~{FAULT}" type="open_collector"/>
+        <pin num="5" name="ILIM" type="passive"/>
+        <pin num="6" name="OUT" type="power_out"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="TPS7A2033">
+      <fields>
+        <field name="Reference">U</field>
+        <field name="Value">TPS7A2033</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <pins>
+        <pin num="1" name="IN" type="power_in"/>
+        <pin num="2" name="GND" type="power_in"/>
+        <pin num="3" name="EN" type="input"/>
+        <pin num="4" name="NC" type="no_connect"/>
+        <pin num="5" name="OUT" type="power_out"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="TXU0202">
+      <fields>
+        <field name="Reference">U</field>
+        <field name="Value">TXU0202</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <pins>
+        <pin num="1" name="B2" type="input"/>
+        <pin num="2" name="GND" type="power_in"/>
+        <pin num="3" name="VCCA" type="power_in"/>
+        <pin num="4" name="A2Y" type="tri_state"/>
+        <pin num="5" name="A1" type="input"/>
+        <pin num="6" name="OE" type="input"/>
+        <pin num="7" name="VCCB" type="power_in"/>
+        <pin num="8" name="B1Y" type="tri_state"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="Terminal5">
+      <description>Carrier connector; pin numbers match OPB912 lead numbers. Pin directions represent attached remote sensor.</description>
+      <docs>https://www.lcsc.com/datasheet/lcsc_datasheet_2303171000_Cixi-Kefa-Elec-KF128-2-54-5P_C474923.pdf</docs>
+      <fields>
+        <field name="Reference">J</field>
+        <field name="Value">OPB912W55Z cable</field>
+        <field name="Footprint">Carrier:TerminalBlock_KEFA_KF128-2.54-5P</field>
+        <field name="Datasheet">https://www.lcsc.com/datasheet/lcsc_datasheet_2303171000_Cixi-Kefa-Elec-KF128-2-54-5P_C474923.pdf</field>
+        <field name="Description">Carrier connector; pin numbers match OPB912 lead numbers. Pin directions represent attached remote sensor.</field>
+      </fields>
+      <pins>
+        <pin num="1" name="RED_LED+" type="passive"/>
+        <pin num="2" name="BLACK_LED-" type="passive"/>
+        <pin num="3" name="WHITE_VCC" type="power_in"/>
+        <pin num="4" name="BLUE_OUT" type="output"/>
+        <pin num="5" name="GREEN_GND" type="power_in"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="TestPoint">
+      <description>test point</description>
+      <footprints>
+        <fp>Pin*</fp>
+        <fp>Test*</fp>
+      </footprints>
+      <fields>
+        <field name="Reference">TP</field>
+        <field name="Value">TestPoint</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description">test point</field>
+      </fields>
+      <pins>
+        <pin num="1" name="1" type="passive"/>
+      </pins>
+    </libpart>
+    <libpart lib="Carrier" part="UART_Selector">
+      <description>Jumper, 3-pole, pins 1+2 closed/bridged</description>
+      <footprints>
+        <fp>Jumper*</fp>
+        <fp>TestPoint*3Pads*</fp>
+        <fp>TestPoint*Bridge*</fp>
+        <fp>Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical</fp>
+      </footprints>
+      <fields>
+        <field name="Reference">JP</field>
+        <field name="Value">Jumper_3_Bridged12</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description">Jumper, 3-pole, pins 1+2 closed/bridged</field>
+      </fields>
+      <pins>
+        <pin num="1" name="A" type="input"/>
+        <pin num="2" name="C" type="output"/>
+        <pin num="3" name="B" type="input"/>
+      </pins>
+    </libpart>
+  </libparts>
+  <libraries>
+    <library logical="Carrier">
+      <uri>${KIPRJMOD}/Carrier.kicad_sym</uri>
+    </library>
+  </libraries>
+  <nets>
+    <net code="1" name="/02 OPTICAL/OPT_J1" class="Default">
+      <node ref="J1" pin="4" pinfunction="BLUE_OUT_4" pintype="output"/>
+      <node ref="J3" pin="RN" pintype="passive"/>
+    </net>
+    <net code="2" name="/02 OPTICAL/OPT_SCHMITT" class="Default">
+      <node ref="R4" pin="1" pintype="passive"/>
+      <node ref="U3" pin="4" pinfunction="Y_4" pintype="output"/>
+    </net>
+    <net code="3" name="/02 OPTICAL/OPT_SELECTED" class="Default">
+      <node ref="R6" pin="2" pintype="passive"/>
+      <node ref="R7" pin="2" pintype="passive"/>
+      <node ref="TP3" pin="1" pinfunction="1_1" pintype="passive"/>
+      <node ref="U3" pin="2" pinfunction="A_2" pintype="input"/>
+    </net>
+    <net code="4" name="/03 PPS/EXT_PPS_CLEAN" class="Default">
+      <node ref="JP12" pin="3" pinfunction="B_3" pintype="passive"/>
+      <node ref="U6" pin="4" pinfunction="Y_4" pintype="output"/>
+    </net>
+    <net code="5" name="/03 PPS/J4_MODE_N" class="Default">
+      <node ref="JP13" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
+      <node ref="R14" pin="2" pintype="passive"/>
+      <node ref="R15" pin="1" pintype="passive"/>
+    </net>
+    <net code="6" name="/03 PPS/PPS_JACK" class="Default">
+      <node ref="JP12" pin="2" pinfunction="C_2" pintype="passive"/>
+      <node ref="R8" pin="1" pintype="passive"/>
+    </net>
+    <net code="7" name="/03 PPS/PPS_RAW" class="Default">
+      <node ref="J2" pin="2" pinfunction="GNSS_PPS_2" pintype="input"/>
+      <node ref="J5" pin="3" pinfunction="PPS_OUT_3V3_3" pintype="output"/>
+      <node ref="JP12" pin="1" pinfunction="A_1" pintype="passive"/>
+      <node ref="R5" pin="1" pintype="passive"/>
+      <node ref="TP5" pin="1" pinfunction="1_1" pintype="passive"/>
+    </net>
+    <net code="8" name="/03 PPS/PPS_SELECTED" class="Default">
+      <node ref="R8" pin="2" pintype="passive"/>
+      <node ref="U8" pin="2" pinfunction="A_2" pintype="input"/>
+    </net>
+    <net code="9" name="/3V3_TCXO" class="Default">
+      <node ref="C3" pin="1" pintype="passive"/>
+      <node ref="C4" pin="1" pintype="passive"/>
+      <node ref="TP9" pin="1" pinfunction="1_1" pintype="passive"/>
+      <node ref="U7" pin="5" pinfunction="OUT_5" pintype="power_out"/>
+      <node ref="X1" pin="4" pinfunction="VDD_4" pintype="power_in"/>
+    </net>
+    <net code="10" name="/04 UART/UART_ENABLE" class="Default">
+      <node ref="JP8" pin="2" pinfunction="C_2" pintype="output"/>
+      <node ref="R13" pin="1" pintype="passive"/>
+      <node ref="U5" pin="6" pinfunction="OE_6" pintype="input"/>
+    </net>
+    <net code="11" name="/05 ACCESSORIES/GNSS_3V3" class="Default">
+      <node ref="C34" pin="1" pintype="passive"/>
+      <node ref="JP2" pin="1" pinfunction="A_1" pintype="passive"/>
+      <node ref="U14" pin="2" pinfunction="OUT/TAB_2" pintype="power_out"/>
+    </net>
+    <net code="12" name="/05 ACCESSORIES/GNSS_5V_LIMITED" class="Default">
+      <node ref="C13" pin="1" pintype="passive"/>
+      <node ref="C33" pin="1" pintype="passive"/>
+      <node ref="JP2" pin="3" pinfunction="B_3" pintype="passive"/>
+      <node ref="U14" pin="3" pinfunction="IN_3" pintype="power_in"/>
+      <node ref="U4" pin="6" pinfunction="OUT_6" pintype="power_out"/>
+    </net>
+    <net code="13" name="/05 ACCESSORIES/GNSS_ILIM" class="Default">
+      <node ref="R10" pin="1" pintype="passive"/>
+      <node ref="U4" pin="5" pinfunction="ILIM_5" pintype="passive"/>
+    </net>
+    <net code="14" name="/05 ACCESSORIES/JACK_5V_LIMITED" class="Default">
+      <node ref="C10" pin="1" pintype="passive"/>
+      <node ref="JP3" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
+      <node ref="JP4" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
+      <node ref="U2" pin="6" pinfunction="OUT_6" pintype="power_out"/>
+    </net>
+    <net code="15" name="/05 ACCESSORIES/JACK_ILIM" class="Default">
+      <node ref="R9" pin="1" pintype="passive"/>
+      <node ref="U2" pin="5" pinfunction="ILIM_5" pintype="passive"/>
+    </net>
+    <net code="16" name="/CLK_NANO" class="Default">
+      <node ref="A1" pin="5" pinfunction="D2_5" pintype="bidirectional"/>
+      <node ref="R2" pin="2" pintype="passive"/>
+      <node ref="TP2" pin="1" pinfunction="1_1" pintype="passive"/>
+    </net>
+    <net code="17" name="/ECS_BUF" class="Default">
+      <node ref="R2" pin="1" pintype="passive"/>
+      <node ref="U1" pin="4" pinfunction="Y_4" pintype="tri_state"/>
+    </net>
+    <net code="18" name="/ECS_RAW" class="Default">
+      <node ref="TP1" pin="1" pinfunction="1_1" pintype="passive"/>
+      <node ref="U1" pin="2" pinfunction="A_2" pintype="input"/>
+      <node ref="X1" pin="3" pinfunction="OUT_3" pintype="output"/>
+    </net>
+    <net code="19" name="3V3_NANO" class="Default">
+      <node ref="A1" pin="17" pinfunction="3V3_17" pintype="power_out"/>
+      <node ref="C15" pin="1" pintype="passive"/>
+      <node ref="JP8" pin="1" pinfunction="A_1" pintype="input"/>
+      <node ref="U5" pin="7" pinfunction="VCCB_7" pintype="power_in"/>
+    </net>
+    <net code="20" name="5V_CAPTURE" class="Default">
+      <node ref="A1" pin="27" pinfunction="+5V_27" pintype="power_out"/>
+      <node ref="C1" pin="1" pintype="passive"/>
+      <node ref="C11" pin="1" pintype="passive"/>
+      <node ref="C12" pin="1" pintype="passive"/>
+      <node ref="C14" pin="1" pintype="passive"/>
+      <node ref="C17" pin="1" pintype="passive"/>
+      <node ref="C18" pin="1" pintype="passive"/>
+      <node ref="C2" pin="1" pintype="passive"/>
+      <node ref="C5" pin="1" pintype="passive"/>
+      <node ref="C6" pin="1" pintype="passive"/>
+      <node ref="C9" pin="1" pintype="passive"/>
+      <node ref="J1" pin="3" pinfunction="WHITE_VCC_3" pintype="power_in"/>
+      <node ref="JP5" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
+      <node ref="JP6" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
+      <node ref="JP7" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
+      <node ref="R1" pin="1" pintype="passive"/>
+      <node ref="R11" pin="1" pintype="passive"/>
+      <node ref="R12" pin="1" pintype="passive"/>
+      <node ref="R14" pin="1" pintype="passive"/>
+      <node ref="R18" pin="1" pintype="passive"/>
+      <node ref="R3" pin="1" pintype="passive"/>
+      <node ref="TP8" pin="1" pinfunction="1_1" pintype="passive"/>
+      <node ref="U1" pin="5" pinfunction="VCC_5" pintype="power_in"/>
+      <node ref="U2" pin="1" pinfunction="IN_1" pintype="power_in"/>
+      <node ref="U2" pin="3" pinfunction="EN_3" pintype="input"/>
+      <node ref="U3" pin="5" pinfunction="VCC_5" pintype="power_in"/>
+      <node ref="U4" pin="1" pinfunction="IN_1" pintype="power_in"/>
+      <node ref="U4" pin="3" pinfunction="EN_3" pintype="input"/>
+      <node ref="U5" pin="3" pinfunction="VCCA_3" pintype="power_in"/>
+      <node ref="U6" pin="5" pinfunction="VCC_5" pintype="power_in"/>
+      <node ref="U8" pin="5" pinfunction="VCC_5" pintype="power_in"/>
+    </net>
+    <net code="21" name="EXT_PPS_PRESENT_N" class="Default">
+      <node ref="A1" pin="6" pinfunction="D3_6" pintype="bidirectional"/>
+      <node ref="R15" pin="2" pintype="passive"/>
+    </net>
+    <net code="22" name="GND" class="Default">
+      <node ref="A1" pin="29" pinfunction="GND_29" pintype="passive"/>
+      <node ref="A1" pin="4" pinfunction="GND_4" pintype="power_in"/>
+      <node ref="C1" pin="2" pintype="passive"/>
+      <node ref="C10" pin="2" pintype="passive"/>
+      <node ref="C11" pin="2" pintype="passive"/>
+      <node ref="C12" pin="2" pintype="passive"/>
+      <node ref="C13" pin="2" pintype="passive"/>
+      <node ref="C14" pin="2" pintype="passive"/>
+      <node ref="C15" pin="2" pintype="passive"/>
+      <node ref="C16" pin="2" pintype="passive"/>
+      <node ref="C17" pin="2" pintype="passive"/>
+      <node ref="C18" pin="2" pintype="passive"/>
+      <node ref="C2" pin="2" pintype="passive"/>
+      <node ref="C3" pin="2" pintype="passive"/>
+      <node ref="C33" pin="2" pintype="passive"/>
+      <node ref="C34" pin="2" pintype="passive"/>
+      <node ref="C4" pin="2" pintype="passive"/>
+      <node ref="C5" pin="2" pintype="passive"/>
+      <node ref="C6" pin="2" pintype="passive"/>
+      <node ref="C7" pin="2" pintype="passive"/>
+      <node ref="C8" pin="2" pintype="passive"/>
+      <node ref="C9" pin="2" pintype="passive"/>
+      <node ref="D1" pin="3" pintype="passive"/>
+      <node ref="J1" pin="2" pinfunction="BLACK_LED-_2" pintype="passive"/>
+      <node ref="J1" pin="5" pinfunction="GREEN_GND_5" pintype="power_in"/>
+      <node ref="J2" pin="1" pinfunction="GND_1" pintype="passive"/>
+      <node ref="J3" pin="S" pintype="passive"/>
+      <node ref="J4" pin="RN" pintype="passive"/>
+      <node ref="J4" pin="S" pintype="passive"/>
+      <node ref="J5" pin="2" pinfunction="GND_2" pintype="passive"/>
+      <node ref="JP11" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
+      <node ref="JP13" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
+      <node ref="JP8" pin="3" pinfunction="B_3" pintype="input"/>
+      <node ref="R10" pin="2" pintype="passive"/>
+      <node ref="R13" pin="2" pintype="passive"/>
+      <node ref="R9" pin="2" pintype="passive"/>
+      <node ref="TP10" pin="1" pinfunction="1_1" pintype="passive"/>
+      <node ref="U1" pin="1" pinfunction="~{OE}_1" pintype="input"/>
+      <node ref="U1" pin="3" pinfunction="GND_3" pintype="power_in"/>
+      <node ref="U14" pin="1" pinfunction="GND_1" pintype="power_in"/>
+      <node ref="U2" pin="2" pinfunction="GND_2" pintype="power_in"/>
+      <node ref="U3" pin="3" pinfunction="GND_3" pintype="power_in"/>
+      <node ref="U4" pin="2" pinfunction="GND_2" pintype="power_in"/>
+      <node ref="U5" pin="2" pinfunction="GND_2" pintype="power_in"/>
+      <node ref="U6" pin="3" pinfunction="GND_3" pintype="power_in"/>
+      <node ref="U7" pin="2" pinfunction="GND_2" pintype="power_in"/>
+      <node ref="U8" pin="1" pinfunction="~{OE}_1" pintype="input"/>
+      <node ref="U8" pin="3" pinfunction="GND_3" pintype="power_in"/>
+      <node ref="X1" pin="2" pinfunction="GND_2" pintype="power_in"/>
+    </net>
+    <net code="23" name="GNSS_VCC" class="Default">
+      <node ref="C7" pin="1" pintype="passive"/>
+      <node ref="C8" pin="1" pintype="passive"/>
+      <node ref="J5" pin="1" pinfunction="VCC_IN_1" pintype="passive"/>
+      <node ref="JP2" pin="2" pinfunction="C_2" pintype="passive"/>
+    </net>
+    <net code="24" name="GPS_RX" class="Default">
+      <node ref="J5" pin="5" pinfunction="RX_IN_3V3_5" pintype="input"/>
+      <node ref="U5" pin="8" pinfunction="B1Y_8" pintype="tri_state"/>
+    </net>
+    <net code="25" name="GPS_TX" class="Default">
+      <node ref="J2" pin="3" pinfunction="GNSS_TX_3" pintype="input"/>
+      <node ref="J5" pin="4" pinfunction="TX_OUT_3V3_4" pintype="output"/>
+      <node ref="U5" pin="1" pinfunction="B2_1" pintype="input"/>
+    </net>
+    <net code="26" name="NANO_RX5" class="Default">
+      <node ref="A1" pin="2" pinfunction="RX1_2" pintype="bidirectional"/>
+      <node ref="R12" pin="2" pintype="passive"/>
+      <node ref="U5" pin="4" pinfunction="A2Y_4" pintype="tri_state"/>
+    </net>
+    <net code="27" name="NANO_TX5" class="Default">
+      <node ref="A1" pin="1" pinfunction="TX1_1" pintype="bidirectional"/>
+      <node ref="R11" pin="2" pintype="passive"/>
+      <node ref="U5" pin="5" pinfunction="A1_5" pintype="input"/>
+    </net>
+    <net code="28" name="Net-(D1-Pad1)" class="Default">
+      <node ref="D1" pin="1" pintype="passive"/>
+      <node ref="J3" pin="R" pintype="passive"/>
+      <node ref="R6" pin="1" pintype="passive"/>
+    </net>
+    <net code="29" name="Net-(J1-RED_LED+)" class="Default">
+      <node ref="J1" pin="1" pinfunction="RED_LED+_1" pintype="passive"/>
+      <node ref="JP7" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
+      <node ref="R18" pin="2" pintype="passive"/>
+      <node ref="R3" pin="2" pintype="passive"/>
+    </net>
+    <net code="30" name="Net-(JP5-Pin_2)" class="Default">
+      <node ref="JP5" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
+      <node ref="R7" pin="1" pintype="passive"/>
+    </net>
+    <net code="31" name="Net-(JP6-Pin_2)" class="Default">
+      <node ref="JP6" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
+      <node ref="R16" pin="1" pintype="passive"/>
+    </net>
+    <net code="32" name="Net-(JP11-Pin_1)" class="Default">
+      <node ref="JP11" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
+      <node ref="R5" pin="2" pintype="passive"/>
+    </net>
+    <net code="33" name="Net-(U6-A)" class="Default">
+      <node ref="R16" pin="2" pintype="passive"/>
+      <node ref="R17" pin="2" pintype="passive"/>
+      <node ref="U6" pin="2" pinfunction="A_2" pintype="input"/>
+    </net>
+    <net code="34" name="Net-(U7-EN)" class="Default">
+      <node ref="C16" pin="1" pintype="passive"/>
+      <node ref="R1" pin="2" pintype="passive"/>
+      <node ref="U7" pin="1" pinfunction="IN_1" pintype="power_in"/>
+      <node ref="U7" pin="3" pinfunction="EN_3" pintype="input"/>
+    </net>
+    <net code="35" name="OPTO_5V" class="Default">
+      <node ref="J3" pin="T" pintype="passive"/>
+      <node ref="JP3" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
+    </net>
+    <net code="36" name="OPT_NANO" class="Default">
+      <node ref="A1" pin="12" pinfunction="D9_12" pintype="bidirectional"/>
+      <node ref="R4" pin="2" pintype="passive"/>
+      <node ref="TP4" pin="1" pinfunction="1_1" pintype="passive"/>
+    </net>
+    <net code="37" name="PPS_5V" class="Default">
+      <node ref="J4" pin="T" pintype="passive"/>
+      <node ref="JP4" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
+    </net>
+    <net code="38" name="PPS_EXT_RING" class="Default">
+      <node ref="D1" pin="2" pintype="passive"/>
+      <node ref="J4" pin="R" pintype="passive"/>
+      <node ref="R17" pin="1" pintype="passive"/>
+    </net>
+    <net code="39" name="PPS_NANO" class="Default">
+      <node ref="A1" pin="22" pinfunction="A3_22" pintype="bidirectional"/>
+      <node ref="TP6" pin="1" pinfunction="1_1" pintype="passive"/>
+      <node ref="TP7" pin="1" pinfunction="1_1" pintype="passive"/>
+      <node ref="U8" pin="4" pinfunction="Y_4" pintype="tri_state"/>
+    </net>
+    <net code="40" name="unconnected-(A1-A0-Pad19)" class="Default">
+      <node ref="A1" pin="19" pinfunction="A0_19" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="41" name="unconnected-(A1-A1-Pad20)" class="Default">
+      <node ref="A1" pin="20" pinfunction="A1_20" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="42" name="unconnected-(A1-A2-Pad21)" class="Default">
+      <node ref="A1" pin="21" pinfunction="A2_21" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="43" name="unconnected-(A1-A6-Pad25)" class="Default">
+      <node ref="A1" pin="25" pinfunction="A6_25" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="44" name="unconnected-(A1-A7-Pad26)" class="Default">
+      <node ref="A1" pin="26" pinfunction="A7_26" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="45" name="unconnected-(A1-AREF-Pad18)" class="Default">
+      <node ref="A1" pin="18" pinfunction="AREF_18" pintype="input+no_connect"/>
+    </net>
+    <net code="46" name="unconnected-(A1-D4-Pad7)" class="Default">
+      <node ref="A1" pin="7" pinfunction="D4_7" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="47" name="unconnected-(A1-D5-Pad8)" class="Default">
+      <node ref="A1" pin="8" pinfunction="D5_8" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="48" name="unconnected-(A1-D6-Pad9)" class="Default">
+      <node ref="A1" pin="9" pinfunction="D6_9" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="49" name="unconnected-(A1-D7-Pad10)" class="Default">
+      <node ref="A1" pin="10" pinfunction="D7_10" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="50" name="unconnected-(A1-D8-Pad11)" class="Default">
+      <node ref="A1" pin="11" pinfunction="D8_11" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="51" name="unconnected-(A1-D10-Pad13)" class="Default">
+      <node ref="A1" pin="13" pinfunction="D10_13" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="52" name="unconnected-(A1-MISO-Pad15)" class="Default">
+      <node ref="A1" pin="15" pinfunction="MISO_15" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="53" name="unconnected-(A1-MOSI-Pad14)" class="Default">
+      <node ref="A1" pin="14" pinfunction="MOSI_14" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="54" name="unconnected-(A1-SCK-Pad16)" class="Default">
+      <node ref="A1" pin="16" pinfunction="SCK_16" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="55" name="unconnected-(A1-SCL/A5-Pad24)" class="Default">
+      <node ref="A1" pin="24" pinfunction="SCL/A5_24" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="56" name="unconnected-(A1-SDA/A4-Pad23)" class="Default">
+      <node ref="A1" pin="23" pinfunction="SDA/A4_23" pintype="bidirectional+no_connect"/>
+    </net>
+    <net code="57" name="unconnected-(A1-VIN-Pad30)" class="Default">
+      <node ref="A1" pin="30" pinfunction="VIN_30" pintype="power_in+no_connect"/>
+    </net>
+    <net code="58" name="unconnected-(A1-~{RESET}-Pad3)" class="Default">
+      <node ref="A1" pin="3" pinfunction="~{RESET}_3" pintype="input+no_connect"/>
+    </net>
+    <net code="59" name="unconnected-(A1-~{RESET}-Pad28)" class="Default">
+      <node ref="A1" pin="28" pinfunction="~{RESET}_28" pintype="input+no_connect"/>
+    </net>
+    <net code="60" name="unconnected-(J3-PadTN)" class="Default">
+      <node ref="J3" pin="TN" pintype="passive+no_connect"/>
+    </net>
+    <net code="61" name="unconnected-(J4-PadTN)" class="Default">
+      <node ref="J4" pin="TN" pintype="passive+no_connect"/>
+    </net>
+    <net code="62" name="unconnected-(U2-~{FAULT}-Pad4)" class="Default">
+      <node ref="U2" pin="4" pinfunction="~{FAULT}_4" pintype="open_collector+no_connect"/>
+    </net>
+    <net code="63" name="unconnected-(U3-NC-Pad1)" class="Default">
+      <node ref="U3" pin="1" pinfunction="NC_1" pintype="no_connect"/>
+    </net>
+    <net code="64" name="unconnected-(U4-~{FAULT}-Pad4)" class="Default">
+      <node ref="U4" pin="4" pinfunction="~{FAULT}_4" pintype="open_collector+no_connect"/>
+    </net>
+    <net code="65" name="unconnected-(U6-NC-Pad1)" class="Default">
+      <node ref="U6" pin="1" pinfunction="NC_1" pintype="no_connect"/>
+    </net>
+    <net code="66" name="unconnected-(U7-NC-Pad4)" class="Default">
+      <node ref="U7" pin="4" pinfunction="NC_4" pintype="no_connect"/>
+    </net>
+    <net code="67" name="unconnected-(X1-OE-Pad1)" class="Default">
+      <node ref="X1" pin="1" pinfunction="OE_1" pintype="input+no_connect"/>
+    </net>
+  </nets>
+</export>

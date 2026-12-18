@@ -1,0 +1,6 @@
+#VRML V2.0 utf8
+# Mechanical envelope, dimensions from manufacturer drawing.
+Transform { translation 0.000000 -1.000000 0.492126 children [ Shape { appearance Appearance { material Material { diffuseColor 0.14 0.14 0.14 } } geometry Box { size 1.000000 3.000000 0.984252 } } ] }
+Transform { translation 0.000000 0.000000 1.102362 children [ Shape { appearance Appearance { material Material { diffuseColor 0.76 0.63 0.33 } } geometry Box { size 0.251969 0.251969 4.763780 } } ] }
+Transform { translation 0.000000 -1.000000 1.102362 children [ Shape { appearance Appearance { material Material { diffuseColor 0.76 0.63 0.33 } } geometry Box { size 0.251969 0.251969 4.763780 } } ] }
+Transform { translation 0.000000 -2.000000 1.102362 children [ Shape { appearance Appearance { material Material { diffuseColor 0.76 0.63 0.33 } } geometry Box { size 0.251969 0.251969 4.763780 } } ] }

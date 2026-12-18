@@ -1,0 +1,304 @@
+{
+  "board_sha256": "41b9e33de6c25468b7db32a4be72ca2946bcb0e629e8bdb655d758f2cbdc4431",
+  "netlist_sha256": "57cbf259c1d21dd14027a32a7b5703e867185b7517e1fc468758cd03ff80c4a3",
+  "matching_schematic_pins": 217,
+  "board_only_ground_probes": 9,
+  "NC_pads": 28,
+  "routed_nets": 39,
+  "through_vias_tented_both_sides": 194,
+  "min_via_to_exposed_pad_mm": 0.196227,
+  "closest_via": [
+    "C4",
+    "2",
+    [
+      69.5167,
+      90.2413
+    ]
+  ],
+  "pin_1_mark_positions_mm": {
+    "D1": [
+      108.95,
+      85.35
+    ],
+    "J1": [
+      94.0,
+      101.15
+    ],
+    "U1": [
+      69.21,
+      81.51
+    ],
+    "U2": [
+      100.59,
+      79.01
+    ],
+    "U3": [
+      91.94,
+      79.96
+    ],
+    "U4": [
+      91.64,
+      58.71
+    ],
+    "U5": [
+      54.58,
+      74.45
+    ],
+    "U6": [
+      96.29,
+      80.46
+    ],
+    "U7": [
+      66.31,
+      90.21
+    ],
+    "U8": [
+      68.19,
+      66.11
+    ],
+    "U14": [
+      95.8,
+      68.75
+    ],
+    "X1": [
+      66.25,
+      83.65
+    ]
+  },
+  "nets": {
+    "/02 OPTICAL/OPT_J1": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 30.8752,
+      "vias": 0
+    },
+    "/02 OPTICAL/OPT_SCHMITT": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 46.2093,
+      "vias": 2
+    },
+    "/02 OPTICAL/OPT_SELECTED": {
+      "connected_copper_components": 1,
+      "pads": 4,
+      "trace_length_mm": 79.9473,
+      "vias": 5
+    },
+    "/03 PPS/EXT_PPS_CLEAN": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 54.3919,
+      "vias": 4
+    },
+    "/03 PPS/J4_MODE_N": {
+      "connected_copper_components": 1,
+      "pads": 3,
+      "trace_length_mm": 6.9554,
+      "vias": 0
+    },
+    "/03 PPS/PPS_JACK": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 9.9359,
+      "vias": 0
+    },
+    "/03 PPS/PPS_RAW": {
+      "connected_copper_components": 1,
+      "pads": 5,
+      "trace_length_mm": 92.9336,
+      "vias": 1
+    },
+    "/03 PPS/PPS_SELECTED": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 4.7456,
+      "vias": 0
+    },
+    "/04 UART/UART_ENABLE": {
+      "connected_copper_components": 1,
+      "pads": 3,
+      "trace_length_mm": 12.5374,
+      "vias": 1
+    },
+    "/05 ACCESSORIES/GNSS_3V3": {
+      "connected_copper_components": 1,
+      "pads": 4,
+      "trace_length_mm": 26.366,
+      "vias": 4
+    },
+    "/05 ACCESSORIES/GNSS_5V_LIMITED": {
+      "connected_copper_components": 1,
+      "pads": 5,
+      "trace_length_mm": 36.7486,
+      "vias": 1
+    },
+    "/05 ACCESSORIES/GNSS_ILIM": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 2.4785,
+      "vias": 0
+    },
+    "/05 ACCESSORIES/JACK_5V_LIMITED": {
+      "connected_copper_components": 1,
+      "pads": 4,
+      "trace_length_mm": 47.8807,
+      "vias": 2
+    },
+    "/05 ACCESSORIES/JACK_ILIM": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 2.9613,
+      "vias": 0
+    },
+    "/3V3_TCXO": {
+      "connected_copper_components": 1,
+      "pads": 5,
+      "trace_length_mm": 18.1793,
+      "vias": 0
+    },
+    "/CLK_NANO": {
+      "connected_copper_components": 1,
+      "pads": 3,
+      "trace_length_mm": 24.693,
+      "vias": 0
+    },
+    "/ECS_BUF": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 1.7525,
+      "vias": 0
+    },
+    "/ECS_RAW": {
+      "connected_copper_components": 1,
+      "pads": 3,
+      "trace_length_mm": 12.3208,
+      "vias": 0
+    },
+    "3V3_NANO": {
+      "connected_copper_components": 1,
+      "pads": 4,
+      "trace_length_mm": 38.0405,
+      "vias": 0
+    },
+    "5V_CAPTURE": {
+      "connected_copper_components": 1,
+      "pads": 31,
+      "trace_length_mm": 217.7775,
+      "vias": 3
+    },
+    "EXT_PPS_PRESENT_N": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 40.6083,
+      "vias": 0
+    },
+    "GND": {
+      "connected_copper_components": 1,
+      "pads": 58,
+      "trace_length_mm": 40.6315,
+      "vias": 159
+    },
+    "GNSS_VCC": {
+      "connected_copper_components": 1,
+      "pads": 4,
+      "trace_length_mm": 15.2351,
+      "vias": 0
+    },
+    "GPS_RX": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 64.0961,
+      "vias": 1
+    },
+    "GPS_TX": {
+      "connected_copper_components": 1,
+      "pads": 3,
+      "trace_length_mm": 75.5135,
+      "vias": 2
+    },
+    "NANO_RX5": {
+      "connected_copper_components": 1,
+      "pads": 3,
+      "trace_length_mm": 50.745,
+      "vias": 1
+    },
+    "NANO_TX5": {
+      "connected_copper_components": 1,
+      "pads": 3,
+      "trace_length_mm": 48.5971,
+      "vias": 0
+    },
+    "Net-(D1-Pad1)": {
+      "connected_copper_components": 1,
+      "pads": 3,
+      "trace_length_mm": 32.4283,
+      "vias": 0
+    },
+    "Net-(J1-RED_LED+)": {
+      "connected_copper_components": 1,
+      "pads": 4,
+      "trace_length_mm": 40.4054,
+      "vias": 1
+    },
+    "Net-(JP11-Pin_1)": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 4.253,
+      "vias": 0
+    },
+    "Net-(JP5-Pin_2)": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 8.6594,
+      "vias": 1
+    },
+    "Net-(JP6-Pin_2)": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 20.1475,
+      "vias": 0
+    },
+    "Net-(U6-A)": {
+      "connected_copper_components": 1,
+      "pads": 3,
+      "trace_length_mm": 21.3116,
+      "vias": 0
+    },
+    "Net-(U7-EN)": {
+      "connected_copper_components": 1,
+      "pads": 4,
+      "trace_length_mm": 36.1391,
+      "vias": 4
+    },
+    "OPTO_5V": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 7.511,
+      "vias": 0
+    },
+    "OPT_NANO": {
+      "connected_copper_components": 1,
+      "pads": 3,
+      "trace_length_mm": 27.0492,
+      "vias": 0
+    },
+    "PPS_5V": {
+      "connected_copper_components": 1,
+      "pads": 2,
+      "trace_length_mm": 26.2246,
+      "vias": 0
+    },
+    "PPS_EXT_RING": {
+      "connected_copper_components": 1,
+      "pads": 3,
+      "trace_length_mm": 19.7691,
+      "vias": 0
+    },
+    "PPS_NANO": {
+      "connected_copper_components": 1,
+      "pads": 4,
+      "trace_length_mm": 24.4684,
+      "vias": 2
+    }
+  }
+}

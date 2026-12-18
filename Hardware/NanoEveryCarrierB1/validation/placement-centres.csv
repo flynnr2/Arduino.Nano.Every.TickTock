@@ -1,0 +1,67 @@
+Designator,Native ref,MPN,Footprint,Origin X,Origin Y down,Angle,Local centre X,Local centre Y down,CPL X,CPL Y,Landmark pin,Landmark X,Landmark Y,Centre basis,Physical row/package angle,Library correction,CPL Rotation,Rotation basis
+A1A,A1,PM254V-11-15-H85,Carrier:Nano_Every_Sockets,89.62,90.05,180,0.0,17.78,89.62,-72.27,1,89.62,-90.05,Midpoint of 15 socket contacts,180,270,90,Exact supplier ECAD numbered pads
+A1B,A1,PM254V-11-15-H85,Carrier:Nano_Every_Sockets,89.62,90.05,180,15.24,17.78,74.38,-72.27,16,74.38,-54.49,Midpoint of 15 socket contacts,0,270,270,Exact supplier ECAD numbered pads
+C1,C1,CC0603KRX7R9BB104,Carrier:C_0603_1608Metric,69.8,75,90,0.0,0.0,69.8,-75.0,1,69.8,-75.775,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+C2,C2,CL10A105KB8NNNC,Carrier:C_0603_1608Metric,61.5,81.75,90,0.0,0.0,61.5,-81.75,1,61.5,-82.525,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+C3,C3,CC0603KRX7R9BB104,Carrier:C_0603_1608Metric,70.6,88.4,90,0.0,0.0,70.6,-88.4,1,70.6,-89.175,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+C4,C4,CL21A475KAQNNNE,Carrier:C_0805_2012Metric,67.75,91.2,0,0.0,0.0,67.75,-91.2,1,66.8,-91.2,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C5,C5,CC0603KRX7R9BB104,Carrier:C_0603_1608Metric,93.75,88,0,0.0,0.0,93.75,-88.0,1,92.975,-88.0,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C6,C6,CL10A105KB8NNNC,Carrier:C_0603_1608Metric,98.5,85.5,90,0.0,0.0,98.5,-85.5,1,98.5,-86.275,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+C7,C7,CC0603KRX7R9BB104,Carrier:C_0603_1608Metric,107,60.05,0,0.0,0.0,107.0,-60.05,1,106.225,-60.05,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C8,C8,CL10A105KB8NNNC,Carrier:C_0603_1608Metric,103.5,60.6,0,0.0,0.0,103.5,-60.6,1,102.725,-60.6,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C9,C9,CL10A105KB8NNNC,Carrier:C_0603_1608Metric,101.3,77.65,0,0.0,0.0,101.3,-77.65,1,100.525,-77.65,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C10,C10,CL10A105KB8NNNC,Carrier:C_0603_1608Metric,102.25,83.15,0,0.0,0.0,102.25,-83.15,1,101.475,-83.15,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C11,C11,CC0603KRX7R9BB104,Carrier:C_0603_1608Metric,95,78.9,0,0.0,0.0,95.0,-78.9,1,94.225,-78.9,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C12,C12,CL10A105KB8NNNC,Carrier:C_0603_1608Metric,94.2,57.6,0,0.0,0.0,94.2,-57.6,1,93.425,-57.6,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C13,C13,CL10A105KB8NNNC,Carrier:C_0603_1608Metric,104,66.7,0,0.0,0.0,104.0,-66.7,1,103.225,-66.7,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C14,C14,CC0603KRX7R9BB104,Carrier:C_0603_1608Metric,55.4,73.25,0,0.0,0.0,55.4,-73.25,1,54.625,-73.25,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C15,C15,CC0603KRX7R9BB104,Carrier:C_0603_1608Metric,58.6,73.25,0,0.0,0.0,58.6,-73.25,1,57.825,-73.25,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C16,C16,CL21A106KAYNNNE,Carrier:C_0805_2012Metric,64.2,82.3,0,0.0,0.0,64.2,-82.3,1,63.25,-82.3,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C17,C17,CC0603KRX7R9BB104,Carrier:C_0603_1608Metric,98.5,79.4,0,0.0,0.0,98.5,-79.4,1,97.725,-79.4,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+C18,C18,CC0603KRX7R9BB104,Carrier:C_0603_1608Metric,71.05,64.5,180,0.0,0.0,71.05,-64.5,1,71.825,-64.5,Package centred on footprint datum,180,0,180,"Unpolarized chip, axis follows KiCad"
+C33,C33,CL10A105KB8NNNC,Carrier:C_0603_1608Metric,106.95,66.8,90,0.0,0.0,106.95,-66.8,1,106.95,-67.575,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+C34,C34,CL21A475KAQNNNE,Carrier:C_0805_2012Metric,107.9,71.65,0,0.0,0.0,107.9,-71.65,1,106.95,-71.65,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+D1,D1,TPD2E2U06DCKR,Carrier:SOT-323_SC-70,110.2,83.7,90,0.0,0.0,110.2,-83.7,1,109.55,-84.5875,Package centred on footprint datum,90,270,0,Exact supplier ECAD numbered pads
+J1,J1,KF128-2.54-5P,Carrier:TerminalBlock_KEFA_KF128-2.54-5P,96.65,101.15,0,5.08,0.15,101.73,-101.3,1,96.65,-101.15,KEFA rectangular housing centre,0,0,0,Exact supplier ECAD numbered pads
+J2,J2,PZ254V-11-03P,Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical,61.3,57,90,0.0,2.54,63.84,-57.0,1,61.3,-57.0,Midpoint of header row,90,270,0,Exact supplier ECAD numbered pads
+J3,J3,PJ-307C,Carrier:Jack_3.5mm_BOOMELE_PJ-307C,119.2,72.75,-90,0.0,2.0,117.2,-72.75,S,119.2,-72.75,"PJ-307C rectangular housing centre, excluding nose",270,0,270,Exact supplier ECAD numbered pads
+J4,J4,PJ-307C,Carrier:Jack_3.5mm_BOOMELE_PJ-307C,119.2,90.25,-90,0.0,2.0,117.2,-90.25,S,119.2,-90.25,"PJ-307C rectangular housing centre, excluding nose",270,0,270,Exact supplier ECAD numbered pads
+J5,J5,PZ254V-11-05P,Carrier:PinHeader_XFCN_PZ254V_1x05_P2.54mm_Vertical,98,57,90,0.0,5.08,103.08,-57.0,1,98.0,-57.0,Midpoint of header row,90,270,0,Exact supplier ECAD numbered pads
+JP2,JP2,PZ254V-11-03P,Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical,97,64,90,0.0,2.54,99.54,-64.0,1,97.0,-64.0,Midpoint of header row,90,270,0,Exact supplier ECAD numbered pads
+JP3,JP3,PZ254V-11-02P,Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical,107.75,62.75,90,0.0,1.27,109.02,-62.75,1,107.75,-62.75,Midpoint of header row,90,270,0,Exact supplier ECAD numbered pads
+JP4,JP4,PZ254V-11-02P,Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical,118.5,62.75,90,0.0,1.27,119.77,-62.75,1,118.5,-62.75,Midpoint of header row,90,270,0,Exact supplier ECAD numbered pads
+JP5,JP5,PZ254V-11-02P,Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical,61.5,85.25,90,0.0,1.27,62.77,-85.25,1,61.5,-85.25,Midpoint of header row,90,270,0,Exact supplier ECAD numbered pads
+JP6,JP6,PZ254V-11-02P,Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical,86,100.5,90,0.0,1.27,87.27,-100.5,1,86.0,-100.5,Midpoint of header row,90,270,0,Exact supplier ECAD numbered pads
+JP7,JP7,PZ254V-11-02P,Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical,75,100.5,90,0.0,1.27,76.27,-100.5,1,75.0,-100.5,Midpoint of header row,90,270,0,Exact supplier ECAD numbered pads
+JP8,JP8,PZ254V-11-03P,Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical,62,78,90,0.0,2.54,64.54,-78.0,1,62.0,-78.0,Midpoint of header row,90,270,0,Exact supplier ECAD numbered pads
+JP11,JP11,PZ254V-11-02P,Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical,61.5,92.5,90,0.0,1.27,62.77,-92.5,1,61.5,-92.5,Midpoint of header row,90,270,0,Exact supplier ECAD numbered pads
+JP12,JP12,PZ254V-11-03P,Carrier:PinHeader_XFCN_PZ254V_1x03_P2.54mm_Vertical,62,64,90,0.0,2.54,64.54,-64.0,1,62.0,-64.0,Midpoint of header row,90,270,0,Exact supplier ECAD numbered pads
+JP13,JP13,PZ254V-11-02P,Carrier:PinHeader_XFCN_PZ254V_1x02_P2.54mm_Vertical,62,71,90,0.0,1.27,63.27,-71.0,1,62.0,-71.0,Midpoint of header row,90,270,0,Exact supplier ECAD numbered pads
+R1,R1,0805W8F220JT5E,Carrier:R_0805_2012Metric,71.45,84.85,90,0.0,0.0,71.45,-84.85,1,71.45,-85.7625,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+R2,R2,0603WAF330JT5E,Carrier:R_0603_1608Metric,71.7,75.59,90,0.0,0.0,71.7,-75.59,1,71.7,-76.415,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+R3,R3,0805W8F3000T5E,Carrier:R_0805_2012Metric,93.65,85.4,90,0.0,0.0,93.65,-85.4,1,93.65,-86.3125,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+R4,R4,0603WAF0000T5E,Carrier:R_0603_1608Metric,65.25,60.6,90,0.0,0.0,65.25,-60.6,1,65.25,-61.425,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+R5,R5,0603WAF1002T5E,Carrier:R_0603_1608Metric,64,95.9,90,0.0,0.0,64.0,-95.9,1,64.0,-96.725,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+R6,R6,0805W8F1000T5E,Carrier:R_0805_2012Metric,93.75,70.05,90,0.0,0.0,93.75,-70.05,1,93.75,-70.9625,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+R7,R7,0603WAF1002T5E,Carrier:R_0603_1608Metric,57.5,85.25,0,0.0,0.0,57.5,-85.25,1,56.675,-85.25,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+R8,R8,0805W8F1000T5E,Carrier:R_0805_2012Metric,70.6,71.2,0,0.0,0.0,70.6,-71.2,1,69.6875,-71.2,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+R9,R9,0603WAF2203T5E,Carrier:R_0603_1608Metric,106.35,81.05,90,0.0,0.0,106.35,-81.05,1,106.35,-81.875,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+R10,R10,0603WAF9102T5E,Carrier:R_0603_1608Metric,97,60.55,90,0.0,0.0,97.0,-60.55,1,97.0,-61.375,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+R11,R11,0603WAF4702T5E,Carrier:R_0603_1608Metric,56.4,79.5,0,0.0,0.0,56.4,-79.5,1,55.575,-79.5,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+R12,R12,0603WAF4702T5E,Carrier:R_0603_1608Metric,56.4,81.6,0,0.0,0.0,56.4,-81.6,1,55.575,-81.6,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+R13,R13,0603WAF1003T5E,Carrier:R_0603_1608Metric,58.55,77.85,0,0.0,0.0,58.55,-77.85,1,57.725,-77.85,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+R14,R14,0603WAF1002T5E,Carrier:R_0603_1608Metric,64.8,74.4,90,0.0,0.0,64.8,-74.4,1,64.8,-75.225,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+R15,R15,0603WAF1001T5E,Carrier:R_0603_1608Metric,63,74.5,90,0.0,0.0,63.0,-74.5,1,63.0,-75.325,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+R16,R16,0603WAF1002T5E,Carrier:R_0603_1608Metric,107.4,95.4,0,0.0,0.0,107.4,-95.4,1,106.575,-95.4,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+R17,R17,0805W8F1000T5E,Carrier:R_0805_2012Metric,105.6,86.6,0,0.0,0.0,105.6,-86.6,1,104.6875,-86.6,Package centred on footprint datum,0,0,0,"Unpolarized chip, axis follows KiCad"
+R18,R18,0805W8F3000T5E,Carrier:R_0805_2012Metric,96.52,85.53,90,0.0,0.0,96.52,-85.53,1,96.52,-86.4425,Package centred on footprint datum,90,0,90,"Unpolarized chip, axis follows KiCad"
+U1,U1,SN74AHCT1G125DBVR,Carrier:SOT-23-5,70.75,79.3,90,0.0,0.0,70.75,-79.3,1,69.8,-80.4375,Package centred on footprint datum,90,180,270,Exact supplier ECAD numbered pads
+U2,U2,TPS2553DBVR,Carrier:SOT-23-6,102.8,80.55,0,0.0,0.0,102.8,-80.55,1,101.6625,-79.6,Package centred on footprint datum,0,180,180,Exact supplier ECAD numbered pads
+U3,U3,"TC7SET17F,LJ(CT",Carrier:SOT-23-5,94.15,81.5,0,0.0,0.0,94.15,-81.5,1,93.0125,-80.55,Package centred on footprint datum,0,,0,"Native angle, pin-1 overlay required"
+U4,U4,TPS2553DBVR,Carrier:SOT-23-6,93.85,60.25,0,0.0,0.0,93.85,-60.25,1,92.7125,-59.3,Package centred on footprint datum,0,180,180,Exact supplier ECAD numbered pads
+U5,U5,TXU0202DCUR,Carrier:TI_DCU0008A_VSSOP-8_2.3x2mm_P0.5mm,57,75.7,0,0.0,0.0,57.0,-75.7,1,55.45,-74.95,Package centred on footprint datum,0,180,180,Exact supplier ECAD numbered pads
+U6,U6,"TC7SET17F,LJ(CT",Carrier:SOT-23-5,98.5,82,0,0.0,0.0,98.5,-82.0,1,97.3625,-81.05,Package centred on footprint datum,0,,0,"Native angle, pin-1 overlay required"
+U7,U7,TPS7A2033PDBVR,Carrier:SOT-23-5,67.85,88,90,0.0,0.0,67.85,-88.0,1,66.9,-89.1375,Package centred on footprint datum,90,180,270,Exact supplier ECAD numbered pads
+U8,U8,SN74AHCT1G125DBVR,Carrier:SOT-23-5,70.4,67.65,0,0.0,0.0,70.4,-67.65,1,69.2625,-66.7,Package centred on footprint datum,0,180,180,Exact supplier ECAD numbered pads
+U14,U14,TLV1117LV33DCYR,Carrier:SOT-223-3_TabPin2,100.5,71.65,0,0.0,0.0,100.5,-71.65,1,97.35,-69.35,Package centred on footprint datum,0,,0,"Native angle, pin-1 overlay required"
+X1,X1,ASTX-H11-16.000MHZ-I25-T,Carrier:TCXO_Abracon_ASTX_H11_3225,68.15,83.4,0,0.0,0.0,68.15,-83.4,1,67.0,-84.35,Package centred on footprint datum,0,,0,"Native angle, pin-1 overlay required"

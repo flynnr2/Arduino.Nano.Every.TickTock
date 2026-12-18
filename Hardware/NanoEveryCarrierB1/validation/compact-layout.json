@@ -1,0 +1,199 @@
+{
+  "board_sha256": "41b9e33de6c25468b7db32a4be72ca2946bcb0e629e8bdb655d758f2cbdc4431",
+  "outline_mm": [
+    75,
+    55
+  ],
+  "four_hole_centres_spacing_mm": [
+    67,
+    47
+  ],
+  "mounting_drill_mm": 3.2,
+  "jack_pitch_mm": 17.5,
+  "placement_from_top_left": {
+    "H2": {
+      "xy_from_top_left_mm": [
+        71.0,
+        4.0
+      ],
+      "angle_kicad_deg": 0.0
+    },
+    "A1": {
+      "xy_from_top_left_mm": [
+        39.62,
+        40.05
+      ],
+      "angle_kicad_deg": 180.0
+    },
+    "H1": {
+      "xy_from_top_left_mm": [
+        4.0,
+        4.0
+      ],
+      "angle_kicad_deg": 0.0
+    },
+    "JP2": {
+      "xy_from_top_left_mm": [
+        47.0,
+        14.0
+      ],
+      "angle_kicad_deg": 90.0
+    },
+    "J4": {
+      "xy_from_top_left_mm": [
+        69.2,
+        40.25
+      ],
+      "angle_kicad_deg": 270.0
+    },
+    "JP11": {
+      "xy_from_top_left_mm": [
+        11.5,
+        42.5
+      ],
+      "angle_kicad_deg": 90.0
+    },
+    "J2": {
+      "xy_from_top_left_mm": [
+        11.3,
+        7.0
+      ],
+      "angle_kicad_deg": 90.0
+    },
+    "J1": {
+      "xy_from_top_left_mm": [
+        46.65,
+        51.15
+      ],
+      "angle_kicad_deg": 0.0
+    },
+    "JP4": {
+      "xy_from_top_left_mm": [
+        68.5,
+        12.75
+      ],
+      "angle_kicad_deg": 90.0
+    },
+    "JP5": {
+      "xy_from_top_left_mm": [
+        11.5,
+        35.25
+      ],
+      "angle_kicad_deg": 90.0
+    },
+    "JP8": {
+      "xy_from_top_left_mm": [
+        12.0,
+        28.0
+      ],
+      "angle_kicad_deg": 90.0
+    },
+    "H3": {
+      "xy_from_top_left_mm": [
+        4.0,
+        51.0
+      ],
+      "angle_kicad_deg": 0.0
+    },
+    "JP7": {
+      "xy_from_top_left_mm": [
+        25.0,
+        50.5
+      ],
+      "angle_kicad_deg": 90.0
+    },
+    "J3": {
+      "xy_from_top_left_mm": [
+        69.2,
+        22.75
+      ],
+      "angle_kicad_deg": 270.0
+    },
+    "H4": {
+      "xy_from_top_left_mm": [
+        71.0,
+        51.0
+      ],
+      "angle_kicad_deg": 0.0
+    },
+    "JP3": {
+      "xy_from_top_left_mm": [
+        57.75,
+        12.75
+      ],
+      "angle_kicad_deg": 90.0
+    },
+    "JP12": {
+      "xy_from_top_left_mm": [
+        12.0,
+        14.0
+      ],
+      "angle_kicad_deg": 90.0
+    },
+    "JP13": {
+      "xy_from_top_left_mm": [
+        12.0,
+        21.0
+      ],
+      "angle_kicad_deg": 90.0
+    },
+    "JP6": {
+      "xy_from_top_left_mm": [
+        36.0,
+        50.5
+      ],
+      "angle_kicad_deg": 90.0
+    },
+    "J5": {
+      "xy_from_top_left_mm": [
+        48.0,
+        7.0
+      ],
+      "angle_kicad_deg": 90.0
+    }
+  },
+  "top_probes_outside_nano_envelope": 19,
+  "gnss_output_zone_area_mm2": {
+    "F.Cu": 71.33,
+    "B.Cu": 98.9
+  },
+  "gnss_output_vias_absolute_mm": [
+    [
+      108.3,
+      75.1
+    ],
+    [
+      108.3,
+      68.2
+    ],
+    [
+      108.3,
+      73.65
+    ],
+    [
+      108.3,
+      69.65
+    ]
+  ],
+  "gnss_output_tab_or_lead_to_output_cap_pad_mm": 3.3,
+  "clock_traces": {
+    "/ECS_RAW": {
+      "total_track_length_mm": 12.321,
+      "via_count": 0,
+      "opposite_ground_zone_below_track_pct": 80.7,
+      "largest_uncovered_run_within_a_single_segment_mm": 0.7
+    },
+    "/ECS_BUF": {
+      "total_track_length_mm": 1.752,
+      "via_count": 0,
+      "opposite_ground_zone_below_track_pct": 100.0,
+      "largest_uncovered_run_within_a_single_segment_mm": 0
+    },
+    "/CLK_NANO": {
+      "total_track_length_mm": 24.693,
+      "via_count": 0,
+      "opposite_ground_zone_below_track_pct": 80.6,
+      "largest_uncovered_run_within_a_single_segment_mm": 2.96
+    }
+  }
+}

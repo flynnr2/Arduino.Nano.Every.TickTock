@@ -1,0 +1,43 @@
+PENDULUM OBSERVATORY • NANO EVERY CARRIER B.1
+Five-board prototype quotation • 12 December 2026
+
+Quote five fully soldered carriers on Economic PCBA using B1-Gerbers.zip,
+B1-BOM.csv and B1-CPL.csv. Each carrier has 49 top-side SMT placements
+and 17 through-hole parts including both female Nano sockets. Report
+PCB cost, materials with attrition/minimum buys, loading fees, through-hole
+assembly, freight to Great Britain and tax separately.
+
+Fabrication
+75 × 55 mm, two-layer FR-4, 1.60 mm, 1 oz copper on both sides, green
+solder mask, white silkscreen, lead-free HASL. Route on the Edge.Cuts
+centreline. Tent ordinary vias on both sides. Use the separate plated
+and non-plated metric drill files and the IPC-D-356 electrical test
+file. Keep factory markings clear of the underside QR and its border.
+
+Assembly
+Use exact manufacturer and JLCPCB part numbers. Request engineering
+approval for a substitution. All CPL coordinates use the Gerber origin,
+millimetres, top view, negative Y and counterclockwise rotation. Numbered
+pads from exact public supplier ECAD establish orientations where available.
+U3/U6, U14 and X1 use native angles. Confirm every package overlay with
+its actual feeder-library model. Check pad 1 on the Toshiba buffers, U14
+ground pin and output tab, and X1 pad 1/enable before releasing assembly.
+A1A and A1B are two separate 15-way strips in CAD footprint A1. Fit them
+parallel on 15.24 mm row centres and jig for actual Nano insertion.
+Looking down on the component side with the Nano USB at the top, J1
+wire entry faces the bottom and both TRS jacks face right. The jack axes
+are 17.5 mm apart. The four Ø3.2 mm M3 mounting holes are on 67 × 47 mm
+centres, each 4 mm from the adjacent edges. J1 holes are 1.35 mm nominal.
+Confirm 1.30–1.40 mm finished plated holes and 2.54 ±0.03 mm adjacent
+pitch with the KEFA terminal. Socket and header drills are 1.02 mm.
+Confirm XFCN headers seat in the finished holes. Fit both PJ-307C jacks
+flat with the bushings facing the edge. Check the 1.80 × 0.85 mm plated
+slots, 1.20 mm locating holes, plug clearance and switched-ring contacts
+on a sample before approving the production run. Identify any process limits on
+finished-hole or slot tolerances with the quote.
+
+Quote the soldered carrier only. The customer supplies 2.54 mm shunts,
+Nano Every modules, wiring, sensors, receivers and enclosures. Leave the
+headers unbridged for shipment. The assembly guide lists the operating
+shunt settings for customer commissioning. Quote and placement review
+precede manufacturing authorization.
