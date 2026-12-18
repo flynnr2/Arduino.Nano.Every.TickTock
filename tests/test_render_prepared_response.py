@@ -11,7 +11,7 @@ import subprocess
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('render_prepared_response', ROOT / 'scripts/render_prepared_response.py')
+spec = importlib.util.spec_from_file_location('render_prepared_response', ROOT / 'tools/render_prepared_response.py')
 viewer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(viewer)
 from pendulum_pi.prepared_response import MODEL, SCHEMA, _digest
@@ -126,4 +126,4 @@ assert.equal(canJoin({run:'a'}, {run:'a'}), true);
 assert.equal(canJoin({run:'a'}, {run:'b'}), false);
 assert.equal(canJoin(null, {run:'a'}), false);
 '''
-    subprocess.run([node, '-e', script, str(ROOT / 'scripts/prepared_response_viewer.js')], check=True)
+    subprocess.run([node, '-e', script, str(ROOT / 'tools/prepared_response_viewer.js')], check=True)

@@ -23,7 +23,7 @@ Pendulum response: prepare and view on your computer
 
 3. From the repository on your computer, render a new self-contained viewer:
 
-   python scripts/render_prepared_response.py WORK/response.json \
+   python tools/render_prepared_response.py WORK/response.json \
      --output WORK/response.html
 
    Open WORK/response.html in your browser. It needs no network or server. The

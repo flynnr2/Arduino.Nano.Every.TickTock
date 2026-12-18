@@ -56,3 +56,6 @@ local network.
 ## Further documentation
 
 [Documentation index](Docs/README.md) · [Carrier designs and assembly](Hardware/README.md) · [Development and tests](Docs/Development_and_Validation.md) · [Historical Uno R4 receiver](Uno.R4.Deprecated/README.md)
+
+Use `scripts/` for repository validation and CI, `tools/` for commands you
+run on the host, and `tests/` for regression suites and fixtures.

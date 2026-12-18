@@ -79,7 +79,7 @@ From the repository on the computer, render the prepared artifact to a new,
 self-contained HTML file:
 
 ```sh
-python scripts/render_prepared_response.py WORK/response.json --output WORK/response.html
+python tools/render_prepared_response.py WORK/response.json --output WORK/response.html
 ```
 
 Open `WORK/response.html` in a browser on that computer. It needs no network or
