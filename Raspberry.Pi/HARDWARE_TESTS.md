@@ -156,9 +156,10 @@ the GPS/PPS/chrony checks above; they do not revise the recorded working baselin
       `-n -b` options on the intended GPS UART, with no Nano USB auto-discovery.
       Confirm the GPS UART baud matches `reference status`: 9600/38400 or the
       actual u-blox fallback rate. PMTK profile 5 uses 38400 after discovery.
-- [ ] For every receiver model used, verify RMC/GGA/GSA at 1 Hz and GSV every
-      five seconds. Confirm gpsd streams complete SKY reports and fresh TPV,
-      satellite counts and HDOP within the unchanged Pi collector's windows.
+- [ ] For every receiver model used, verify RMC at 1 Hz with GGA disabled.
+      With GNSS diagnostics enabled, verify GSA at 1 Hz and GSV every five seconds,
+      plus complete SKY, satellite counts and HDOP on the Pi. With diagnostics
+      disabled, verify no GSA or GSV. Confirm fresh TPV in both modes.
       Repeat while Nano setup/restart produces UBX/PMTK replies; passive parsing
       must continue and Nano capture must remain continuous.
 - [ ] Verify receiver startup/recovery and gpsd restart do not introduce a
@@ -167,9 +168,11 @@ the GPS/PPS/chrony checks above; they do not revise the recorded working baselin
 - [ ] Insert/remove the Nano external PPS plug and confirm Pi GPIO17 continues
       receiving the unswitched GNSS PPS while Nano source selection changes.
 - [ ] Recheck chrony's UTC date and PPS second association against an
-      independent reference. Residuals against the oscillator disciplined by
-      this PPS are capture/discipline diagnostics, not independent absolute
-      accuracy evidence. Record the comparison path and any whole-second error.
+      independent reference. Recheck the NMEA offset after changing the sentence
+      schedule because the RMC sample can have a different serial latency. Residuals against
+      the oscillator disciplined by this PPS are capture/discipline diagnostics,
+      not independent absolute accuracy evidence. Record the comparison path
+      and any whole-second error.
 
 See [A8 timekeeping commissioning](TIMEKEEPING.md#a8-nano-owned-receiver-variant)
 and the [firmware stream contract](../Docs/Firmware_Updates.md#shared-receiver-stream-for-the-pi).

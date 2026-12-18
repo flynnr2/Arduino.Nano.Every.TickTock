@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator
 import numpy as np
 import pandas as pd
 
@@ -151,129 +152,78 @@ def _style(axes):
 
 
 def _frequency_figure(output, tables):
-    frame = _data(tables, "core_gnss_gates", "gate_seconds", "elapsed_midpoint_seconds",
-                  "direct_error_hz", "ir_minus_direct_hz")
-    if not frame.empty:
-        frame = frame.loc[frame["gate_seconds"] > 1]
-    if frame.empty:
-        return ""
-    available = sorted(frame["gate_seconds"].dropna().unique())
-    durations = [seconds for seconds in (60, 300, 1000) if seconds in available] or available
-    fig = Figure(figsize=(9.1, 5.8), constrained_layout=True)
-    axes = fig.subplots(2, 1, sharex=True)
-    for seconds in durations:
-        rows = frame.loc[frame["gate_seconds"] == seconds]
-        hours = rows["elapsed_midpoint_seconds"] / 3600
-        axes[0].scatter(hours, rows["direct_error_hz"], s=9, alpha=.65, label=f"{seconds:g} s")
-        axes[1].scatter(hours, rows["ir_minus_direct_hz"] * 1000, s=9, alpha=.65)
-    axes[0].set(ylabel="Direct error vs nominal (Hz)", title="GNSS gate frequencies")
-    axes[0].legend(ncol=min(4, len(durations)), fontsize=8)
-    axes[1].set(ylabel="Sensor − direct (mHz)", xlabel="Hours from first captured PPS")
-    _style(axes)
-    return _figure(output, "gnss-gates.png", fig,
-                   "Selected complete GNSS gates shown at their midpoint; all horizons remain in the table and exports. "
-                   "The bottom panel uses matched endpoints.")
+    from .frequency_visuals import write_frequency_figure
+    return write_frequency_figure(output, tables)
 
 
 def _stability_figure(output, tables):
     allan = _data(tables, "core_allan", "tau_seconds", "overlapping_allan_deviation_hz",
                   "adequate_support")
-    intervals = _data(tables, "core_pps_intervals", "qualified", "interval_error_hz")
     if not allan.empty:
         allan = allan.loc[allan["overlapping_allan_deviation_hz"] > 0].sort_values("tau_seconds")
-    counts = pd.Series(dtype="int64")
-    if not intervals.empty:
-        counts = intervals.loc[intervals["qualified"], "interval_error_hz"].value_counts().sort_index()
-    plot_count = int(not allan.empty) + int(not counts.empty)
-    if not plot_count:
+    if allan.empty:
         return ""
     fig = Figure(figsize=(9.1, 3.7), constrained_layout=True)
-    axes = tuple(fig.subplots(1, plot_count, squeeze=False)[0])
-    if not allan.empty:
-        ax = axes[0]
-        for supported, label, color in [(True, "Adequate support", _BLUE), (False, "Limited support", _ORANGE)]:
-            rows = allan.loc[allan["adequate_support"].eq(supported)]
-            if not rows.empty:
-                ax.loglog(rows["tau_seconds"], rows["overlapping_allan_deviation_hz"], "o",
-                          ms=4, color=color, label=label)
-        ax.legend(fontsize=8)
-        ax.set(xlabel="Averaging time τ (s)", ylabel="Allan deviation (Hz)", title="Overlapping Allan deviation")
-    if not counts.empty:
-        ax = axes[-1]
-        ax.bar(counts.index, counts.to_numpy(), color=_BLUE, width=.77)
-        ax.set(xlabel="Frequency error vs nominal (Hz)", ylabel="Qualified intervals",
-               title="One-second count distribution")
-    _style(axes)
+    ax = fig.subplots()
+    for supported, label, color in [(True, "Adequate support", _BLUE), (False, "Limited support", _ORANGE)]:
+        rows = allan.loc[allan["adequate_support"].eq(supported)]
+        if not rows.empty:
+            ax.loglog(rows["tau_seconds"], rows["overlapping_allan_deviation_hz"], "o",
+                      ms=4, color=color, label=label)
+    ax.legend(fontsize=8)
+    ax.set(xlabel="Averaging time τ (s)", ylabel="Allan deviation (Hz)", title="Overlapping Allan deviation")
+    _style([ax])
     return _figure(output, "stability.png", fig, "Qualified direct PPS intervals and Allan estimates. "
                    "The logarithmic plot shows positive deviations. The table also retains zero estimates.")
 
 
-def _raw_scatter(output, tables):
-    frame = _data(tables, "core_pps_intervals", "qualified", "elapsed_midpoint_seconds",
-                  "interval_error_hz")
-    if not frame.empty:
-        frame = frame.loc[frame["qualified"]]
-    if frame.empty:
-        return ""
-    fig = Figure(figsize=(9.1, 3.4), constrained_layout=True)
-    axis = fig.subplots()
-    axis.scatter(frame["elapsed_midpoint_seconds"] / 3600, frame["interval_error_hz"],
-                 s=5, alpha=.22, color=_BLUE)
-    axis.set(xlabel="Hours from first captured PPS", ylabel="Frequency error vs nominal (Hz)",
-             title="Individual one-second intervals")
-    _style([axis])
-    return _figure(output, "individual-pps-scatter.png", fig,
-                   "Each point shows the unaveraged count error of one qualified direct PPS interval.")
-
-
-def _width_figure(output, tables):
-    frame = _data(tables, "core_pulse_widths", "elapsed_seconds", "high_calibrated_ns",
-                  "low_calibrated_ns")
-    if frame.empty:
-        return ""
-    fig = Figure(figsize=(9.1, 5.1), constrained_layout=True)
-    axes = fig.subplots(2, 1, sharex=True)
-    for ax, level, color in zip(axes, ("high", "low"), (_BLUE, _TEAL)):
-        widths = frame[f"{level}_calibrated_ns"]
-        ax.scatter(frame["elapsed_seconds"] / 3600, widths - widths.median(),
-                   s=5, alpha=.24, color=color)
-        ax.set_ylabel(f"{level.upper()} − median (ns)")
-    axes[0].set_title("Local PPS-normalized sensor widths")
-    axes[1].set_xlabel("Hours from first captured PPS")
-    _style(axes)
-    return _figure(output, "pulse-widths.png", fig,
-                   "Each complete sensor cycle is plotted relative to the median of its measured level.")
+def _width_figure(output, tables, nominal_hz):
+    from .width_visuals import write_width_figures
+    return write_width_figures(output, tables, nominal_hz)
 
 
 def _path_figure(output, tables, nominal_hz):
     pairs = _data(tables, "core_pairs", "pps_seq", "delta_ticks")
     if pairs.empty or not nominal_hz:
         return ""
-    offset = pairs["delta_ticks"] * (1e9 / nominal_hz)
+    offset = pairs["delta_ticks"]
     counts = offset.value_counts().sort_index()
     sequence = pairs["pps_seq"].to_numpy(dtype=np.int64)
     elapsed_hours = np.r_[0, np.diff(sequence) % (1 << 32)].cumsum() / 3600
     fig = Figure(figsize=(9.1, 3.7), constrained_layout=True)
     axes = fig.subplots(1, 2)
     axes[0].scatter(elapsed_hours, offset, s=5, alpha=.22, color=_BLUE)
-    axes[0].set(xlabel="Hours from first matched rise", ylabel="Sensor − direct PPS (ns)",
+    axes[0].set(xlabel="Hours from first matched rise", ylabel="Sensor − direct PPS (capture ticks)",
                 title="Matched physical rises")
-    axes[1].bar(counts.index, counts.to_numpy() / len(offset) * 100, width=.75e9 / nominal_hz,
+    axes[0].yaxis.set_major_locator(MaxNLocator(integer=True))
+    ns_per_cycle = 1e9 / nominal_hz
+    axes[0].secondary_yaxis('right', functions=(lambda x:x*ns_per_cycle, lambda x:x/ns_per_cycle)).set_ylabel('Separation (ns)')
+    axes[1].bar(counts.index, counts.to_numpy() / len(offset) * 100, width=.75,
                 color=_TEAL)
-    axes[1].set(xlabel="Sensor − direct PPS (ns)", ylabel="Matched rises (%)", title="Capture separation")
+    axes[1].set(xlabel="Sensor − direct PPS (capture ticks)", ylabel="Matched rises (%)", title="Capture separation")
+    axes[1].xaxis.set_major_locator(MaxNLocator(integer=True))
+    axes[1].secondary_xaxis('top', functions=(lambda x:x*ns_per_cycle, lambda x:x/ns_per_cycle)).set_xlabel('Separation (ns)')
     _style(axes)
     return _figure(output, "path-comparison.png", fig,
-                   "Corrected, signed separation of the two hardware captures for each matched rising edge.")
+                   "Corrected, signed separation of the two hardware captures for every matched rising edge. "
+                   f"One capture tick is {_value(ns_per_cycle)} ns at the recorded nominal frequency. "
+                   "The canonical sensor capture compensation is already included.")
 
 
 def _latency_figure(output, tables):
     latency = _data(tables, "core_latency", "elapsed_seconds", "pps_latency_us", "ir_latency_us")
     if latency.empty:
         return ""
+    channels = [("pps_latency_us", "Direct PPS captures", _ORANGE),
+                ("pps_trace_latency_us", "Matched direct PPS traces", _TEAL),
+                ("ir_latency_us", "Matched sensor traces", _BLUE)]
+    channels = [(key, label, color) for key, label, color in channels
+                if key in latency and latency[key].notna().any()]
+    if not channels:
+        return ""
     fig = Figure(figsize=(9.1, 3.4), constrained_layout=True)
     ax = fig.subplots()
-    for key, label, color in (("pps_latency_us", "Direct PPS", _ORANGE),
-                              ("ir_latency_us", "Matched sensor traces", _BLUE)):
+    for key, label, color in channels:
         rows = latency.dropna(subset=[key])
         if not rows.empty:
             ax.scatter(rows["elapsed_seconds"] / 3600, rows[key], label=label, s=5, alpha=.24,
@@ -283,7 +233,7 @@ def _latency_figure(output, tables):
         ax.legend(fontsize=8)
     _style([ax])
     return _figure(output, "service-latency.png", fig,
-                   "Direct PPS service measurements and the available matched sensor service traces.")
+                   "Available PPS capture measurements and matched service traces.")
 
 
 _STAT_COLUMNS = (
@@ -303,7 +253,7 @@ def _stats(rows, title):
                     (("measurement", "Measurement"),) + _STAT_COLUMNS, title)
 
 
-def _residual_figure(output, tables):
+def _residual_figure(output, tables, nominal_hz=None):
     frame = _data(tables, "metrology_interval_residuals", "segment", "elapsed_seconds",
                   "direct_corrected_residual_ns", "ir_corrected_residual_ns")
     if frame.empty:
@@ -311,23 +261,52 @@ def _residual_figure(output, tables):
     fig = Figure(figsize=(9.1, 5.1), constrained_layout=True)
     axes = fig.subplots(2, 1, sharex=True)
     hours = frame["elapsed_seconds"] / 3600
+    cycle_scale = nominal_hz / 1e9 if nominal_hz and np.isfinite(nominal_hz) and nominal_hz > 0 else None
+    scale = cycle_scale if cycle_scale is not None else 1.
     for channel, color, label in (("direct", _BLUE, "Direct"), ("ir", _ORANGE, "Sensor")):
-        residuals = frame[f"{channel}_corrected_residual_ns"]
+        residuals = frame[f"{channel}_corrected_residual_ns"] * scale
         axes[0].scatter(hours, residuals, s=5, alpha=.22, label=label, color=color)
         for index, (_, segment) in enumerate(frame.groupby("segment", sort=False)):
-            residual = segment[f"{channel}_corrected_residual_ns"]
+            residual = segment[f"{channel}_corrected_residual_ns"] * scale
             end_hours = hours.loc[segment.index].to_numpy()
             axes[1].plot(np.r_[end_hours[0] - 1 / 3600, end_hours], np.r_[0, residual.cumsum()],
                          color=color, lw=.9,
                          label=label if index == 0 else None)
-    axes[0].set(ylabel="Duration residual (ns)", title="Production-corrected one-second durations")
-    axes[1].set(ylabel="Cumulative residual (ns)", xlabel="Hours from first captured PPS")
+    unit = 'equivalent cycles' if cycle_scale is not None else 'ns'
+    axes[0].set(ylabel=f"Duration residual\n({unit})", title="Production-corrected one-second durations")
+    axes[1].set(ylabel=f"Cumulative residual\n({unit})", xlabel="Hours from first captured PPS")
+    if cycle_scale is not None:
+        for axis in axes:
+            axis.secondary_yaxis('right', functions=(lambda x:x/cycle_scale, lambda x:x*cycle_scale)).set_ylabel('Residual (ns)')
     axes[0].legend(fontsize=8)
     axes[1].legend(fontsize=8)
     _style(axes)
     return _figure(output, "production-residuals.png", fig,
+                   "Every supported one-second residual is plotted. "
+                   + (f"One nominal cycle is {_value(1/cycle_scale)} ns. Equivalent cycles are derived from the corrected duration, not rounded hardware counts. " if cycle_scale is not None else "")
+                   + "The strong rails reflect the common integer interval-count totals; they occur in both capture paths. "
+                   "Averaging or model correction can produce fractional cycles without improving individual capture resolution. "
                    "The lower panel sums the duration residuals separately within each continuity segment. "
                    "These curves show phase relative to the shared GNSS reference over the retained support.")
+
+
+def _residual_count_table(tables, nominal_hz):
+    frame = tables.get('metrology_interval_residuals', pd.DataFrame())
+    if frame.empty or not nominal_hz:
+        return ''
+    rows = []
+    for channel, label in [('direct','Direct'), ('ir','Sensor')]:
+        count_key, residual_key = f'{channel}_interval_cycles', f'{channel}_corrected_residual_ns'
+        if not {count_key,residual_key} <= set(frame.columns):
+            continue
+        data = frame[[count_key,residual_key]].apply(pd.to_numeric, errors='coerce')
+        data = data.loc[np.isfinite(data).all(axis=1)]
+        for count, group in data.groupby(count_key):
+            rows.append((label, count, len(group), 100*len(group)/len(data),
+                         group[residual_key].median()*nominal_hz/1e9, group[residual_key].median()))
+    return ('<h3>Count totals behind the corrected bands</h3>' + _table(
+        ['Path','Raw interval counts','Intervals','Share (%)','Median residual (equivalent cycles)','Median residual (ns)'],
+        rows,'Count totals behind corrected duration bands')) if rows else ''
 
 
 def _production_figure(output, gate_rows):
@@ -357,7 +336,7 @@ def _production_figure(output, gate_rows):
                    "Direct PPS duration residuals over complete gates. SD describes spread and RMS includes bias.")
 
 
-def _production(output, metrology, tables):
+def _production(output, metrology, tables, nominal_hz=None):
     if not metrology:
         return ""
     gate_rows = _rows(tables, "metrology_gate_statistics", metrology.get("gate_statistics", []))
@@ -378,7 +357,8 @@ def _production(output, metrology, tables):
         "<p>The centered production fit shares GNSS observations with these in-sample residuals "
         "and uses future samples relative to each fit center. The residuals characterize this "
         "offline comparison and cannot establish independent timing accuracy or real-time performance.</p>"
-        f'{_residual_figure(output, tables)}'
+        f'{_residual_figure(output, tables, nominal_hz)}'
+        f'{_residual_count_table(tables, nominal_hz)}'
         f'{_production_figure(output, gate_rows)}'
     )
     if gate_rows:
@@ -461,6 +441,9 @@ def _frequency_features(output, features, tables):
     notes = features.get("limitations", [])
     return (
         "<h3>Frequency excursions and recurrence</h3>"
+        "<p>These flags describe averaged relative-rate variation, separately from capture gaps "
+        "or receiver qualification. Counter quantisation explains the rail spacing; it does not "
+        "establish that every change in averaged rate is an artefact.</p>"
         f'<p>{escape(features.get("method", ""))}</p>'
         + _records(features.get("selected_dips", []), (
             ("run", "Run"), ("elapsed_midpoint_seconds", "Gate midpoint (elapsed s)"),
@@ -481,6 +464,7 @@ def _frequency_features(output, features, tables):
 
 
 def _frequency(output, summary, core, metrology, tables):
+    from .stability_report import write_stability_section
     clock = core.get("clock", {})
     gates = clock.get("gates", [])
     allan = clock.get("allan", [])
@@ -495,6 +479,7 @@ def _frequency(output, summary, core, metrology, tables):
         ), "Frequency relative to GNSS PPS")
         + "<p>Frequency uses qualified Nano counter intervals and GNSS cadence.</p>"
         + _frequency_figure(output, tables)
+        + (write_stability_section(output, summary['stability'], tables) if summary.get('stability') else '')
         + "<h3>GNSS averaging</h3>"
         + _records(gates, (
             ("gate_seconds", "Gate (s)"), ("complete_disjoint_gates", "Complete gates"),
@@ -507,7 +492,6 @@ def _frequency(output, summary, core, metrology, tables):
         "Each gate duration can leave a different unused tail. Gate SD describes observed spread.</p>"
         + "<h3>Allan stability</h3>"
         + _stability_figure(output, tables)
-        + (_raw_scatter(output, tables) if (summary.get("provenance") or {}).get("raw_scatter") else "")
         + _records(allan, (
             ("tau_seconds", "τ (s)"), ("overlapping_allan_deviation_hz", "Allan deviation (Hz)"),
             ("fractional_allan_deviation", "Fractional Allan deviation"),
@@ -519,7 +503,7 @@ def _frequency(output, summary, core, metrology, tables):
         + "<p>Overlapping Allan deviation retains drift and includes GNSS reference noise, timer "
         "quantization and capture effects. The disjoint-window count indicates coverage. The cycle "
         "equivalent is τ × Allan deviation in Hz.</p>"
-        + _production(output, metrology, tables)
+        + _production(output, metrology, tables, core.get('nominal_hz'))
         + _baseline(core, metrology, summary.get("baseline"))
         + _frequency_features(output, summary.get("features"), tables)
     )
@@ -541,7 +525,7 @@ def _pulse_widths(output, core, metrology, tables):
         "The data describe digital capture thresholds. Displayed means can have finer digits than "
         "the resolution of a single capture.</p>"
         + _stats(rows, "Sensor pulse widths")
-        + _width_figure(output, tables)
+        + _width_figure(output, tables, core.get('nominal_hz'))
     )
     production_widths = metrology.get("pulse_widths", {})
     if production_widths:
@@ -584,10 +568,11 @@ def _paths(output, core, tables):
         + _path_figure(output, tables, core.get("nominal_hz"))
         + "<h3>ISR service timing</h3>"
         "<p>Hardware latches the edge before firmware services the interrupt. Direct PPS service "
-        "latency is logged at capture. Sensor trace statistics describe the traced population, "
+        "latency uses the capture witness where recorded. PPS and sensor trace statistics describe their traced populations, "
         "which can be threshold-selected. Interval summaries can include untraced measurements.</p>"
         + _stats([
             ("Direct PPS logged service (µs)", latency.get("pps_service_us")),
+            ("Direct PPS trace service (µs)", latency.get("pps_trace_service_us")),
             ("Sensor rising trace service (µs)", latency.get("ir_rising_trace_service_us")),
         ], "ISR service timing")
         + latency_evidence
@@ -610,6 +595,11 @@ def _exports(output, tables):
 
 
 def _health(output, summary, core, tables):
+    # Import only after this module is initialized: the UTC renderer shares
+    # its established table/figure helpers without a top-level import cycle.
+    from .utc_report import write_utc_section
+    from .disruption_report import write_disruption_section
+
     coverage = core.get("coverage", {})
     core_health = core.get("health", {})
     evidence = (
@@ -644,8 +634,14 @@ def _health(output, summary, core, tables):
         )
     else:
         pressure = ""
+    utc = summary.get("utc_receipts")
+    utc_section = write_utc_section(output, {
+        "summary": utc,
+        "tables": {name.removeprefix("utc_"): frame for name, frame in tables.items() if name.startswith("utc_")},
+    }, context=(summary.get("provenance") or {}).get("utc_receipt_context")) if utc else ""
     return (
-        "<h3>Measured population</h3>"
+        write_disruption_section(summary.get('disruptions'), tables)
+        + utc_section + "<h3>Measured population</h3>"
         + _table(["Measurement", "Value"], (
             (label, coverage[key]) for key, label in (
                 ("pps_rows", "Direct PCPS rows"), ("pcsw_rows", "Sensor PCSW rows"),
@@ -702,6 +698,9 @@ def write_report(output: Path, summary: dict, tables: dict[str, pd.DataFrame]) -
     operator_notes = (summary.get("provenance") or {}).get("operator_notes")
     if operator_notes:
         header += _details("Operator notes", operator_notes)
+    if summary.get('disruptions'):
+        from .disruption_report import write_disruption_section
+        header += write_disruption_section(summary['disruptions'], tables, compact=True)
     document = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'

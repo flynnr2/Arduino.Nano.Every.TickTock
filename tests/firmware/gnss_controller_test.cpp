@@ -80,10 +80,11 @@ static void configureLegacy(GnssController& controller, const GnssSettings& conf
 
   const V rate{0xe8, 3, 1, 0, 0, 0};
   exchangeLegacy(controller, 8, rate, {}, rate, 4);
-  const uint8_t ids[] = {4, 0, 2, 3}; // RMC, GGA, GSA, GSV
-  for (uint8_t index = 0; index < 4; ++index) {
+  const uint8_t ids[] = {4, 0, 2, 3, 1, 5}; // RMC, GGA, GSA, GSV, GLL, VTG
+  for (uint8_t index = 0; index < sizeof(ids); ++index) {
     const uint8_t message = ids[index];
-    const uint8_t cadence = index == 3 ? 5 : 1;
+    const uint8_t cadence = message == 4 ? 1 : message == 2 ? ENABLE_GNSS_DIAGNOSTICS :
+                            message == 3 ? 5 * ENABLE_GNSS_DIAGNOSTICS : 0;
     exchangeLegacy(controller, 1, {0xf0, message, cadence}, {0xf0, message},
                    {0xf0, message, 9, cadence, 7, 0, 0, 0}, 5 + index);
   }
@@ -101,12 +102,13 @@ static void configureModern(GnssController& controller, const GnssSettings& conf
   const Field fields[] = {
     {0x10740001, 1, 1}, {0x10740002, 1, 1}, // UART1 UBX and NMEA
     {0x30210001, 1000, 2}, {0x30210002, 1, 2}, // 1 Hz, once per solution
-    {0x209100ac, 1, 1}, {0x209100bb, 1, 1}, {0x209100c0, 1, 1}, {0x209100c5, 5, 1},
+    {0x209100ac, 1, 1}, {0x209100bb, 0, 1}, {0x209100c0, ENABLE_GNSS_DIAGNOSTICS, 1}, {0x209100c5, 5 * ENABLE_GNSS_DIAGNOSTICS, 1},
     {0x20050023, 0, 1}, {0x20050030, 1, 1},
     {0x40050002, 1000000, 4}, {0x40050003, 1000000, 4},
     {0x40050004, 100000, 4}, {0x40050005, 100000, 4},
     {0x10050007, 1, 1}, {0x10050008, 1, 1}, {0x10050009, 1, 1},
     {0x1005000a, 1, 1}, {0x1005000b, 1, 1}, {0x2005000c, 0, 1},
+    {0x209100ca, 0, 1}, {0x209100b1, 0, 1}, // GLL and VTG disabled
     {0x20030001, 0, 1}, {0x20030002, 0, 1}, // Disable time mode and select ECEF.
     {0x40030003, uint32_t(config.xCm), 4},
     {0x40030004, uint32_t(config.yCm), 4},
@@ -117,7 +119,7 @@ static void configureModern(GnssController& controller, const GnssSettings& conf
     {0x40030011, config.accuracyCm * 100U, 4},
     {0x20030001, config.timingMode, 1}, // Enable time mode after position readback.
   };
-  const size_t count = config.profile == 3 ? 20 : sizeof(fields) / sizeof(fields[0]);
+  const size_t count = config.profile == 3 ? 22 : sizeof(fields) / sizeof(fields[0]);
   assert(fault == ReadbackFault::None || badIndex < count);
 
   for (size_t index = 0; index < count; ++index) {
@@ -205,7 +207,7 @@ static void checkConfigurationVariants() {
   }
 
   for (int profile : {2, 3, 4}) {
-    for (size_t index = 0; index < (profile == 3 ? 20U : 32U); ++index) {
+    for (size_t index = 0; index < (profile == 3 ? 22U : 34U); ++index) {
       GnssController controller;
       const auto config = settings(profile);
       identify(controller, config);
@@ -234,6 +236,33 @@ static void svin(GnssController& c,int profile,uint32_t t,uint32_t tow,uint32_t 
  else {V p(28);put(p,0,60);put(p,16,acc);p[24]=good;feed(c,packet(13,4,p),t);}
 }
 int main() {
+#if GNSS_TARGET!=GNSS_TARGET_ALL
+ const int target=GNSS_TARGET;
+ GnssController c;
+ c.begin(settings(0),0);
+ assert(c.state()==GnssController::State::Disabled && c.error()==GnssController::Error::NoProfile && !c.hasTx());
+ for(int profile=1;profile<=5;++profile) {
+   if(profile==target) continue;
+   c.begin(settings(profile),0);
+   feed(c,packet(10,4,V(70)),1);
+   c.service(3600);
+   assert(c.state()==GnssController::State::Failed && !c.hasTx());
+ }
+ c.begin(settings(target),0);
+ assert(take(c)==packet(10,4));
+ const char* other=target==1?"ZED-F9T":"NEO-M8T";
+ V wrongModel(70);
+ std::memcpy(wrongModel.data()+40,other,std::strlen(other));
+ feed(c,packet(10,4,wrongModel),1);
+ assert(c.error()==GnssController::Error::Identity && !c.hasTx());
+ identify(c,target);
+ configure(c,settings(target));
+ pvt(c,90,19000);tp(c,90,1000);
+ pvt(c,100,20000);tp(c,100,2000);
+ assert(c.qualified(100));
+ return 0;
+#endif
+
  {GnssController c;
   assert(c.state()==GnssController::State::Disabled && c.error()==GnssController::Error::NoProfile);
   c.begin(settings(0),0);

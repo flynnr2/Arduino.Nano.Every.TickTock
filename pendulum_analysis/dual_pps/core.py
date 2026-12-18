@@ -16,6 +16,7 @@ import pandas as pd
 
 from ..diagnostic_evidence import SPIKE_CYCLES, _Wire, _build, _fields, _summary, _trace
 from ..measurement_csv import normalize_capture_frame
+from ..pps.witness import WITNESS_FIELDS, capture_witness_status
 
 
 COUNTER_MODULUS = 1 << 32
@@ -27,6 +28,7 @@ OPTIONAL_FILES = ("STS.CSV", "CFG.CSV", "HDR.CSV", "manifest.json", "snapshot.js
 EDGE_COLUMNS = tuple(f"edge{i}_tcb0" for i in range(5))
 PPS_FIELDS = {"seq": 32, "edge_tcb0": 32, "gps_status": 32, "holdover_age_ms": 32,
               "cap16": 16, "latency16": 16, "now32": 32, "drop_pps": 32}
+PPS_TIMING_FIELDS = {field: bits for field, bits in PPS_FIELDS.items() if field not in WITNESS_FIELDS}
 SWING_FIELDS = {name: 32 for name in ("seq", *EDGE_COLUMNS, "drop_ir", "drop_swing")}
 PAIR_COLUMNS = ("pps_index", "pps_seq", "ir_seq", "ir_edge_index", "pps_tick", "ir_tick", "ir_fall_tick",
                 "next_ir_tick", "high_ticks", "low_ticks", "delta_ticks")
@@ -139,6 +141,17 @@ def _measurement(raw, name, fields):
     return frame
 
 
+def _pps_measurement(raw):
+    frame = _measurement(raw, "PCPS.CSV", PPS_TIMING_FIELDS)
+    witness = capture_witness_status(frame)
+    invalid = witness.eq("invalid_fields")
+    if invalid.any():
+        line = int(np.flatnonzero(invalid.to_numpy())[0]) + 2
+        raise ValueError(f"PCPS.CSV line {line} has an invalid or partial capture witness.")
+    fields = frame.reindex(columns=WITNESS_FIELDS).apply(pd.to_numeric, errors="coerce")
+    return frame.assign(**fields, capture_witness_status=witness)
+
+
 def _nominal_frequency(override, manifest, blobs):
     timing = manifest.get("capture_timing") or {}
     if not isinstance(timing, dict) or timing.get("counter_bits", 32) != 32:
@@ -187,6 +200,9 @@ def _discontinuity(name, index, detail):
 
 def _utc_labels(pps):
     labels = pps.get("pps_utc", pd.Series("", index=pps.index)).fillna("").astype(str)
+    sources = pps.get("pps_utc_source", pd.Series("", index=pps.index)).fillna("").astype(str)
+    # Counting PPS from a previous label cannot witness the elapsed PPS cadence.
+    labels = labels.mask(sources.str.strip().eq("pps_count"), "")
     # Parse ISO values independently to preserve mixed fractional precision/offsets on all supported pandas versions.
     canonical = labels.str.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
     utc = pd.to_datetime(labels.where(canonical), utc=True, errors="coerce")
@@ -355,8 +371,8 @@ def _pps_intervals(pps, seq_steps, labels, utc, hz, warmup):
     elapsed = pps["_elapsed_s"].to_numpy()
     intervals = np.diff(tick)
     locked = pps.gps_status.eq(2).to_numpy() & pps.holdover_age_ms.eq(0).to_numpy()
-    consistent = (pps.now32 - pps.edge_tcb0).mod(COUNTER_MODULUS).eq(pps.latency16).to_numpy()
-    captures_agree = consistent[1:] & consistent[:-1]
+    witness_ok = pps.capture_witness_status.isin(["consistent", "unavailable"]).to_numpy()
+    captures_agree = witness_ok[1:] & witness_ok[:-1]
     drop_change = pps.drop_pps.diff().ne(0).to_numpy()[1:]
     cadence = np.abs(intervals - hz) <= .05 * hz
     labelled = bool(labels.ne("").any())
@@ -577,9 +593,12 @@ def _status_evidence(status, manifest, rising):
 def _latency(pps, pairs, traces, summaries, hz, trace_mode, warmup, after_index):
     trace_edge = "K" if pairs.ir_edge_index.isin((1, 3)).all() else "T"
     by_tick = defaultdict(list)
+    pps_traces = defaultdict(list)
     for trace in traces:
         if trace["e"] == trace_edge:
             by_tick[trace["x"]].append(trace)
+        elif trace["e"] == "P":
+            pps_traces[trace["s"], trace["x"]].append(trace["l"])
     us_per_cycle = 1e6 / hz
     receipt = _receipt(pps)
     joined = {}
@@ -606,18 +625,24 @@ def _latency(pps, pairs, traces, summaries, hz, trace_mode, warmup, after_index)
             else:
                 joined[row.pps_index] = trace
                 used[key] = row.pps_index
-    fields = ["seq", "_elapsed_s", "latency16", "gps_status"]
+    fields = ["seq", "_elapsed_s", "edge_tcb0", "latency16", "gps_status", "capture_witness_status"]
     if "pps_utc" in pps:
         fields.append("pps_utc")
     latency = pps.loc[after_index + 1:, fields].copy()
     latency = latency.rename(columns={"seq": "pps_seq", "_elapsed_s": "elapsed_seconds"})
+    latency["latency16"] = latency.latency16.where(latency.capture_witness_status.eq("consistent"))
     latency["pps_latency_us"] = latency.latency16 * us_per_cycle
+    trace_values = [pps_traces.get((seq, tick), []) for seq, tick in zip(latency.pps_seq, latency.edge_tcb0)]
+    latency["pps_trace_latency_us"] = [values[0] * us_per_cycle if len(values) == 1 else np.nan
+                                       for values in trace_values]
     latency["ir_latency_us"] = pd.Series({key: trace["l"] * us_per_cycle for key, trace in joined.items()}, dtype=float)
     latency["ir_firmware_uptime_ms"] = pd.Series({key: trace["m"] for key, trace in joined.items()}, dtype=float)
     latency["delta_ticks"] = pairs.set_index("pps_index").delta_ticks
-    latency["pps_above_default_threshold"] = latency.latency16.ge(SPIKE_CYCLES)
+    pps_observed = latency.pps_latency_us.fillna(latency.pps_trace_latency_us)
+    latency["pps_above_default_threshold"] = pps_observed.ge(SPIKE_CYCLES * us_per_cycle).where(pps_observed.notna())
     latency["ir_trace_matched"] = latency.ir_latency_us.notna()
-    both_observed = latency.pps_above_default_threshold & latency.ir_latency_us.ge(SPIKE_CYCLES * us_per_cycle)
+    paired_services = pps_observed.notna() & latency.ir_trace_matched
+    both_slow = pps_observed.ge(SPIKE_CYCLES * us_per_cycle) & latency.ir_latency_us.ge(SPIKE_CYCLES * us_per_cycle)
 
     # Each LTS record reports the interval ending at its uptime. A full
     # post-cut interval needs a previous end witness past the cutoff guard.
@@ -645,12 +670,14 @@ def _latency(pps, pairs, traces, summaries, hz, trace_mode, warmup, after_index)
 
     info = dict(trace_mode=trace_mode, trace_threshold_cycles_default=SPIKE_CYCLES,
                 pps_service_us=stats(latency.pps_latency_us),
+                pps_trace_service_us=stats(latency.pps_trace_latency_us),
                 pps_locked_service_us=stats(latency.loc[latency.gps_status.eq(2), "pps_latency_us"]),
                 ir_rising_trace_service_us=stats(latency.ir_latency_us),
                 ir_rising_steady_trace_service_us=stats(latency.loc[latency.elapsed_seconds.ge(warmup), "ir_latency_us"]),
                 joined_ir_rows=int(latency.ir_trace_matched.sum()), ambiguous_ir_rows=len(ambiguous),
                 rising_trace_records=sum(len(rows) for rows in by_tick.values()),
-                both_services_above_default_threshold=int(both_observed.sum()),
+                paired_service_records=int(paired_services.sum()),
+                both_services_above_default_threshold=int(both_slow.sum()) if paired_services.any() else None,
                 interval_summaries={key: channel_stats(chosen, key) for key in ("t1t", "t1k", "t2p")},
                 steady_interval_summaries={key: channel_stats(steady, key) for key in ("t1t", "t1k", "t2p")},
                 interval_summary_records=len(chosen), steady_interval_summary_records=len(steady),
@@ -684,13 +711,17 @@ def analyze_capture(source, *, nominal_hz=None, rising_indices=(1, 3), warmup_se
     gates, taus = _seconds_values(tuple(gates), "gates"), _seconds_values(tuple(taus), "taus")
     blobs, inventory, manifest = _load_inputs(source)
     hz, hz_basis = _nominal_frequency(nominal_hz, manifest, blobs)
-    pps = _measurement(blobs["PCPS.CSV"], "PCPS.CSV", PPS_FIELDS)
+    pps = _pps_measurement(blobs["PCPS.CSV"])
     swing = _measurement(blobs["PCSW.CSV"], "PCSW.CSV", SWING_FIELDS)
     status = _csv_frame(blobs["STS.CSV"], "STS.CSV") if blobs.get("STS.CSV") else pd.DataFrame()
     traces, lts, buffers, trace_mode, health = _status_evidence(status, manifest, rising)
     drops = {**_drops(pps, ("drop_pps",), "PCPS.CSV"),
              **_drops(swing, ("drop_ir", "drop_swing"), "PCSW.CSV")}
     labels, utc = _utc_labels(pps)
+    bad_witness = pps.capture_witness_status.eq("inconsistent")
+    labels, utc = labels.mask(bad_witness, ""), utc.mask(bad_witness)
+    if "pps_utc" in pps:
+        pps["pps_utc"] = labels
     pps["_tick"], pps_steps = _unwrap(pps, "edge_tcb0", hz, 1, "PCPS.CSV", utc)
     pps["_elapsed_s"] = np.r_[0, np.cumsum(pps_steps)]
     swing_start, swing_steps = _unwrap(swing, "edge0_tcb0", hz, 2, "PCSW.CSV")

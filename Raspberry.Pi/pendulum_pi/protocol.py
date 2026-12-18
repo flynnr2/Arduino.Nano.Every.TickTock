@@ -9,6 +9,12 @@ CSW_FIELDS = ['seq', 'edge0_tcb0', 'edge1_tcb0', 'edge2_tcb0', 'edge3_tcb0',
               'edge4_tcb0', 'drop_ir', 'drop_pps', 'drop_swing']
 CPS_FIELDS = ['seq', 'edge_tcb0', 'gps_status', 'holdover_age_ms', 'cap16',
               'latency16', 'now32', 'drop_pps']
+CPS_DIAGNOSTIC_FIELDS = ('cap16', 'latency16', 'now32')
+CPS_V2_FIELDS = [field for field in CPS_FIELDS if field not in CPS_DIAGNOSTIC_FIELDS]
+PPS_SCHEMAS = {
+    'canonical_pps_v1': CPS_FIELDS,
+    'canonical_pps_v2': CPS_V2_FIELDS,
+}
 SCHEMAS = {'CSW': ('canonical_swing_v2', CSW_FIELDS), 'CPS': ('canonical_pps_v1', CPS_FIELDS)}
 EXPECTED_CFG = {'pv': '3', 'cst': 'CSW', 'css': SCHEMAS['CSW'][0],
                 'cpt': 'CPS', 'cps': SCHEMAS['CPS'][0]}
@@ -33,7 +39,7 @@ class Record:
     values: dict = field(default_factory=dict)
 
 
-def decode(raw: bytes) -> Record:
+def decode(raw: bytes, *, pps_schema: str | None = None) -> Record:
     try:
         line = raw.decode('ascii').rstrip('\r\n')
         if '\x00' in line or '\n' in line or '\r' in line:
@@ -46,7 +52,15 @@ def decode(raw: bytes) -> Record:
     tag = fields[0]
     if tag in SCHEMAS:
         names = SCHEMAS[tag][1]
-        if len(fields) != len(names) + 1:
+        if tag == 'CPS':
+            # A live contract pins the wire shape. Standalone RAW readers can
+            # distinguish the two schemas by the number of fields.
+            if pps_schema is not None:
+                names = PPS_SCHEMAS.get(pps_schema, ())
+            else:
+                names = next((schema for schema in PPS_SCHEMAS.values()
+                              if len(schema) == len(fields) - 1), ())
+        if not names or len(fields) != len(names) + 1:
             raise ProtocolError(f'{tag} field count does not match protocol v3')
         values = {}
         for name, value in zip(names, fields[1:]):
@@ -64,7 +78,8 @@ def decode(raw: bytes) -> Record:
             if not key or key in values:
                 raise ProtocolError('empty or duplicate CFG key')
             values[key] = value
-        if any(values.get(key) != value for key, value in EXPECTED_CFG.items()):
+        if (values.get('cps') not in PPS_SCHEMAS or
+                any(values.get(key) != value for key, value in EXPECTED_CFG.items() if key != 'cps')):
             raise ProtocolError('unsupported CFG contract')
         nhz = values.get('nhz', '')
         if not re.fullmatch(r'[0-9]{1,10}', nhz) or not 1000 <= int(nhz) <= UINT32 or not values.get('fw'):
@@ -73,10 +88,14 @@ def decode(raw: bytes) -> Record:
     if tag == 'SCH':
         if len(fields) < 3 or fields[1] not in SCHEMAS:
             raise ProtocolError('unknown schema family')
-        ident, names = SCHEMAS[fields[1]]
-        if fields[2:] != [ident, *names]:
+        tag, ident = fields[1:3]
+        expected, names = SCHEMAS[tag]
+        if tag == 'CPS':
+            names = PPS_SCHEMAS.get(ident)
+            expected = ident
+        if names is None or fields[2:] != [expected, *names]:
             raise ProtocolError('unsupported schema declaration')
-        return Record(tag, fields, {'tag': fields[1], 'id': ident, 'fields': names})
+        return Record('SCH', fields, {'tag': tag, 'id': ident, 'fields': names})
     if tag == 'STS':
         if len(fields) < 2 or not fields[1]:
             raise ProtocolError('STS requires a status code')
@@ -100,12 +119,21 @@ class Contract:
     def nominal_hz(self) -> int:
         return int(self.cfg.get('nhz', 0))
 
+    @property
+    def pps_schema(self) -> str | None:
+        return self.cfg.get('cps') or self.schemas.get('CPS', {}).get('id')
+
     def observe(self, record: Record) -> None:
         if record.tag == 'CFG':
             if self.cfg and self.cfg != record.values:
                 raise ContractChanged('capture contract changed')
+            if self.pps_schema and self.pps_schema != record.values['cps']:
+                raise ProtocolError('CFG and SCH disagree on PPS schema')
             self.cfg = dict(record.values)
         elif record.tag == 'SCH':
+            if (record.values['tag'] == 'CPS' and self.pps_schema and
+                    self.pps_schema != record.values['id']):
+                raise ProtocolError('CFG and SCH disagree on PPS schema')
             self.schemas[record.values['tag']] = dict(record.values)
 
     def snapshot(self) -> dict:

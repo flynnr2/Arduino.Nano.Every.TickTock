@@ -74,6 +74,7 @@ def test_shared_producers_and_analysis_select_both_python_consumers(path, board)
     "new_component/worker.py", "pyproject.toml",
     "requirements-dev.txt", "uv.lock",
     "pytest.ini", ".github/workflows/validation.yml", "scripts/validation.py",
+    "scripts/components.py", "scripts/new_helper.py",
 ])
 def test_unknown_paths_and_shared_configuration_fall_back_to_full(path):
     plan = validation.select([path])
@@ -535,19 +536,43 @@ def test_narrow_groups_keep_named_oracles_without_unrelated_directories(path, re
     assert not plan["nano"]
 
 
-@pytest.mark.parametrize("path", ["tools/build_nano.py", "tools/nano_core_overlay.py", "tools/nano_buffer_diagnostics.py"])
+@pytest.mark.parametrize("path,targets,nano", [
+    ("scripts/doc_audit.py", ["tests/test_doc_audit.py", "tests/test_markdown_tables.py"], False),
+    ("scripts/markdown_tables.py", ["tests/test_doc_audit.py", "tests/test_markdown_tables.py"], False),
+    ("tests/test_doc_audit.py", ["tests/test_doc_audit.py", "tests/test_markdown_tables.py"], False),
+    ("scripts/render_prepared_response.py", ["tests/test_render_prepared_response.py"], False),
+    ("scripts/prepared_response_viewer.js", ["tests/test_render_prepared_response.py"], False),
+    ("scripts/nano_validation.py", ["tests/test_nano_validation.py"], True),
+    ("tools/derive_pps_utc.py", ["tests/test_derive_pps_utc.py", "tests/test_nano_capture.py"], False),
+    ("tools/swing_forecast_replay.py", ["tests/raspberry_pi/test_forecast.py"], False),
+    ("tools/install_nano_ide.py", ["tests/test_install_nano_ide.py"], False),
+    ("tools/nano_buffer_diagnostics.py", ["tests/test_buffer_diagnostics.py"], False),
+])
+def test_support_scripts_select_their_own_checks(path, targets, nano):
+    plan = validation.select([path])
+    assert validation.selected_python_targets(plan) == targets
+    assert not plan["dashboard"]
+    assert plan["nano"] is nano
+    assert not validation.macos_targets(plan)
+
+
+@pytest.mark.parametrize("path", ["tools/build_nano.py", "tools/nano_core_overlay.py", "tools/nano_build_options.py"])
 def test_board_tooling_keeps_host_consumers_and_linked_builds(path):
     plan = validation.select([path])
     assert plan["nano"] and "firmware" in plan["suites"]
     assert "tests/raspberry_pi/test_web.py" in validation.selected_python_targets(plan)
     assert "historical" not in plan["suites"] and "pi" not in plan["suites"]
+    if path == "tools/nano_build_options.py":
+        assert "tests/test_nano_validation.py" in validation.selected_python_targets(plan)
 
 
 def test_platform_job_only_follows_full_or_platform_changes():
     assert not validation.macos_targets(validation.make_plan(components=["pi"]))
-    platform = validation.select(["Raspberry.Pi/deploy/install-backup-schedule.py"])
-    assert validation.macos_targets(platform) == list(validation.MACOS_TESTS)
-    assert not platform["nano"] and not platform["dashboard"]
+    for path in ("Raspberry.Pi/deploy/install-backup-schedule.py",
+                 "Raspberry.Pi/deploy/macos-backup-run.py", *validation.MACOS_TESTS):
+        platform = validation.select([path])
+        assert validation.macos_targets(platform) == list(validation.MACOS_TESTS)
+        assert not platform["nano"] and not platform["dashboard"]
 
 
 def test_python_suite_partition_keeps_every_flat_test_discoverable():

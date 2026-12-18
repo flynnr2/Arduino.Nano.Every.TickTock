@@ -93,6 +93,9 @@ def analyze_cap16_phase_coverage(pcps: pd.DataFrame, config: AnalysisConfig) -> 
     cap = cap[np.isfinite(cap)].round().astype(int)
     cap = cap[(cap >= 0) & (cap <= 65535)]
     n = int(len(cap))
+    if not n:
+        return pd.DataFrame([{"n": 0, "uniformity_assessment": "INSUFFICIENT_DATA",
+                              "assessment_reason": "no valid timer-phase measurements"}], columns=columns), _empty_cap16_bins()
     bin_count = int(config.cap16_bins)
     hist, edges = np.histogram(cap.to_numpy(dtype=float), bins=bin_count, range=(0, 65536)) if n else (np.zeros(bin_count, dtype=int), np.linspace(0, 65536, bin_count + 1))
     expected = float(n / bin_count) if bin_count else np.nan

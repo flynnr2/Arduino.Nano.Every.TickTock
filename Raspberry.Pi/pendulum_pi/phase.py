@@ -69,11 +69,11 @@ def phase_statistics(period_data, pps_data, nominal_hz, *, frame_only=False):
         result = normalize_capture_frame(pd.DataFrame(rows, columns=names))
         if set(required) - set(result):
             raise ValueError('Required capture fields are missing')
-        result = result.apply(pd.to_numeric, errors='coerce')
         result.insert(0, 'source_row', range(2, len(result) + 2))
         return result
 
     periods, pps = frame(period_data, REQUIRED), frame(pps_data, PPS_REQUIRED)
+    periods = periods.apply(pd.to_numeric, errors='coerce')
     if periods.empty or len(pps) < 5:
         if frame_only:
             return pd.DataFrame(), {}

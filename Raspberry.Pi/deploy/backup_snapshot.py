@@ -102,6 +102,7 @@ def early_recording_files(data,archive,open_directories):
 
 
 
+APPLICATION_ROOT = pathlib.Path('/opt/pendulum')
 REUSE_REQUEST_LIMIT = 16 * 1024 * 1024
 REUSE_ENTRY_LIMIT = 100000
 
@@ -171,6 +172,36 @@ def read_reuse_request(stream, *, transport_timeout=None):
     return validate_reuse(request['reuse'])
 
 
+
+@contextmanager
+def application_snapshot_lock():
+    """Share the existing installer lock without creating or replacing its inode.
+
+    Preparation and all managed activation routes hold this inode exclusively.
+    Acquire it before the storage lock, keep app files in the late snapshot pass,
+    and fail rather than wait behind a release being prepared or activated.
+    """
+    if APPLICATION_ROOT.is_symlink():
+        raise RuntimeError('Application root must not be a symbolic link')
+    path = APPLICATION_ROOT / 'install.lock'
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise RuntimeError('Application installation lock must be a root-owned regular file without group/world writes')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError('Application installation in progress; retry backup') from error
+        def same_inode():
+            current = path.lstat()
+            if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
+                raise RuntimeError('Application installation lock changed during backup')
+        same_inode()
+        yield
+        same_inode()
+
+
 def validate_storage_roots(config_path,data,archive):
     config=json.loads(config_path.read_text())
     if pathlib.Path(config['data_dir'])!=data or pathlib.Path(config['archive_dir'])!=archive:
@@ -186,7 +217,8 @@ def stream_snapshot(data,archive,roots,output,tmp,baseline,open_recording_direct
     """
     P=pathlib.Path
     reuse=validate_reuse({} if reuse is None else reuse)
-    reused=[]
+    reused=[];reused_application=[];application_fingerprints={}
+    baseline['managed_application_root']=str(APPLICATION_ROOT)
     started=time.monotonic()
     phases={}
     entries=[];manifests={};db_copies={};db_checks={};special=[];frozen_state={}
@@ -208,6 +240,12 @@ def stream_snapshot(data,archive,roots,output,tmp,baseline,open_recording_direct
             tar.addfile(t,io.BytesIO(b));entries.append(entry)
         def add_path(path,*,early_copy=False):
             name=path.as_posix().lstrip('/')
+            if path==APPLICATION_ROOT/'install.lock':
+                # The installer opens/truncates this inode before attempting its
+                # exclusive flock. An unsuccessful attempt may change only these
+                # bookkeeping bytes while our shared lock still protects app files.
+                special.append({'path':str(path),'reason':'Transient application installation lock; shared inode lock protects the snapshot'})
+                return
             if path.name.endswith(('.sqlite3-wal','.sqlite3-shm')) or path.name=='.storage.lock':
                 special.append({'path':str(path),'reason':'SQLite online snapshot or transient lock replaces this file'});return
             s=frozen_state[path][1] if path in frozen_state else path.lstat()
@@ -222,16 +260,21 @@ def stream_snapshot(data,archive,roots,output,tmp,baseline,open_recording_direct
                 special.append({'path':str(path),'reason':'not a regular file'});return
             if path in manifests:
                 add_bytes(name,manifests[path],'recording-manifest',s);return
+            application_file=(path.is_relative_to(APPLICATION_ROOT)
+                              and not any(path.is_relative_to(root) for root in (data,archive))
+                              and path not in db_copies and path not in limits)
             source=frozen_state[path][0] if path in frozen_state else db_copies.get(path,path)
             with source.open('rb') as stream:
                 before=os.fstat(stream.fileno())
                 if early_copy and fingerprint(before)!=early[path]:
                     raise RuntimeError('Early immutable evidence changed before copy: '+str(path))
+                if application_file and path not in frozen_state and fingerprint(before)!=fingerprint(s):
+                    raise RuntimeError('Application file changed before copy: '+str(path))
                 size=limits.get(path,before.st_size)
                 if before.st_size<size: raise RuntimeError('Durable prefix exceeds source length: '+str(path))
                 reader=HashReader(stream);t=info_for(name,size,s.st_mode&0o777)
                 t.uid=s.st_uid;t.gid=s.st_gid;t.mtime=s.st_mtime
-                requested=reuse.get(name) if early_copy else None
+                requested=reuse.get(name) if early_copy or application_file else None
                 reuse_match=False
                 if requested is not None and requested['bytes']==size:
                     # A reuse hint cannot turn unexpected append activity into
@@ -240,12 +283,14 @@ def stream_snapshot(data,archive,roots,output,tmp,baseline,open_recording_direct
                     while reader.count<size:
                         if not reader.read(min(1024*1024,size-reader.count)): break
                     if reader.count!=size or fingerprint(before)!=fingerprint(os.fstat(stream.fileno())):
-                        raise RuntimeError('Closed evidence changed during reuse hashing: '+str(path))
+                        raise RuntimeError(('Application file' if application_file else 'Closed evidence')+' changed during reuse hashing: '+str(path))
                     reuse_match=reader.digest.hexdigest()==requested['sha256']
                     if not reuse_match:
                         stream.seek(0);reader=HashReader(stream)
                 if reuse_match:
-                    reused.append({'path':name,'bytes':size,'sha256':reader.digest.hexdigest()})
+                    item={'path':name,'bytes':size,'sha256':reader.digest.hexdigest()}
+                    reused.append(item)
+                    if application_file: reused_application.append(item)
                 else:
                     tar.addfile(t,reader)
                 after=os.fstat(stream.fileno())
@@ -253,8 +298,15 @@ def stream_snapshot(data,archive,roots,output,tmp,baseline,open_recording_direct
                 closed=path.parent/'manifest.json' in manifests and path not in limits
                 if (early_copy or closed) and fingerprint(before)!=fingerprint(after):
                     raise RuntimeError('Closed evidence changed during copy: '+str(path))
+                if application_file:
+                    if fingerprint(before)!=fingerprint(after):
+                        raise RuntimeError('Application file changed during copy: '+str(path))
+                    if path not in frozen_state:
+                        if fingerprint(path.lstat())!=fingerprint(before):
+                            raise RuntimeError('Application file changed during copy: '+str(path))
+                        application_fingerprints[path]=fingerprint(before)
                 entries.append({'path':name,'bytes':size,'sha256':reader.digest.hexdigest(),
-                    'kind':'early-immutable-recording' if early_copy else 'late-state-file' if path in frozen_state else 'sqlite-online-snapshot' if path in db_copies else 'durable-prefix' if path in limits else 'file',
+                    'kind':'early-immutable-recording' if early_copy else 'application-file' if application_file else 'late-state-file' if path in frozen_state else 'sqlite-online-snapshot' if path in db_copies else 'durable-prefix' if path in limits else 'file',
                     'source_bytes':before.st_size,'mode':s.st_mode&0o777,'uid':s.st_uid,'gid':s.st_gid,'mtime':s.st_mtime})
         limits={}
         progress=time.monotonic();early_bytes=0
@@ -346,14 +398,22 @@ def stream_snapshot(data,archive,roots,output,tmp,baseline,open_recording_direct
         baseline['recording_frontiers_selected_utc']=utc_now()
         baseline['snapshot_order']='immutable-closed-recordings-then-live-state'
         phases['late_selection']=time.monotonic()-phase_started
-        phase_started=time.monotonic()
+        phase_started=time.monotonic();late_progress=phase_started;late_members=late_bytes=0
         for path in paths:
             if path in early: continue
             if path.suffix=='.sqlite3' and path.is_relative_to(data) and path not in db_copies:
                 raise RuntimeError('Database created after snapshot boundary; retry backup')
             if path.parent.name.startswith('segment-') and path.is_relative_to(data) and path.parent/'manifest.json' not in manifests:
                 special.append({'path':str(path),'reason':'segment created after manifest boundary'});continue
+            previous_entries=len(entries)
             add_path(path)
+            if len(entries)>previous_entries:
+                late_members+=1;late_bytes+=entries[-1].get('bytes',0)
+            now=time.monotonic()
+            if now-late_progress>=10:
+                elapsed=now-phase_started
+                log('Late snapshot progress: '+str(late_members)+' files, '+str(late_bytes)+' bytes checked, '+str(len(reused_application))+' application files reused; '+format(elapsed,'.1f')+' seconds, '+format(late_bytes/max(elapsed,.001)/1048576,'.2f')+' MiB/s.')
+                late_progress=now
         # Fail closed if published immutable bytes changed during the late stream.
         for path,expected in early.items():
             if fingerprint(path.lstat())!=expected:
@@ -361,6 +421,14 @@ def stream_snapshot(data,archive,roots,output,tmp,baseline,open_recording_direct
         if configuration_path is not None:
             validate_storage_roots(frozen_state[configuration_path][0],data,archive)
             validate_storage_roots(configuration_path,data,archive)
+        for path,expected in application_fingerprints.items():
+            if fingerprint(path.lstat())!=expected:
+                raise RuntimeError('Application file changed after copy: '+str(path))
+        baseline['reused_application_files']=len(reused_application)
+        baseline['reused_application_bytes']=sum(item['bytes'] for item in reused_application)
+        baseline['reused_files']=len(reused)
+        baseline['reused_bytes']=sum(item['bytes'] for item in reused)
+        log('Application reuse: '+str(len(reused_application))+' files, '+str(baseline['reused_application_bytes'])+' bytes omitted after hashing late snapshot bytes.')
         phases['late_transfer']=time.monotonic()-phase_started
         phases['total']=time.monotonic()-started
         baseline['phase_seconds']=phases
@@ -387,7 +455,7 @@ def main():
     assert data.is_absolute() and archive.is_absolute()
     operator = pwd.getpwnam(os.environ['SUDO_USER']) if os.environ.get('SUDO_USER') else pwd.getpwuid(os.getuid())
     operator_home = P(operator.pw_dir)
-    roots=[P('/var/lib/pendulum'),data,archive,P('/opt/pendulum'),P('/etc'),P('/boot/firmware'),P('/usr/local/lib/pendulum-diagnostics'),P('/usr/local/bin'),P('/usr/local/sbin'),operator_home/'pps-logs',operator_home/'.local/bin',operator_home/'.config/systemd/user']
+    roots=[P('/var/lib/pendulum'),data,archive,APPLICATION_ROOT,P('/etc'),P('/boot/firmware'),P('/usr/local/lib/pendulum-diagnostics'),P('/usr/local/bin'),P('/usr/local/sbin'),operator_home/'pps-logs',operator_home/'.local/bin',operator_home/'.config/systemd/user']
     def log(msg): print(msg,file=sys.stderr,flush=True)
     def command(args):
         p=subprocess.run(args,capture_output=True,text=True,timeout=30)
@@ -402,7 +470,7 @@ def main():
          'packages':command(['dpkg-query','-W','-f=${binary:Package}\t${Version}\n']),
          'units':command(['systemctl','list-unit-files','--no-pager']),
          'chrony':command(['chronyc','tracking']),
-         'installed_revision':P('/opt/pendulum/source-revision.txt').read_text().strip(),
+         'installed_revision':(APPLICATION_ROOT/'source-revision.txt').read_text().strip(),
         }
     helper_revision = P(__file__).resolve().parent / 'source-revision.txt'
     if helper_revision.is_file():
@@ -420,11 +488,14 @@ def main():
                 directories.add(path.parent)
         return pid,directories
     with tempfile.TemporaryDirectory(prefix='pendulum-backup-',dir='/var/tmp') as tmp:
-        # Shared storage lock prevents compression/pruning without stopping capture.
-        with (data/'.storage.lock').open('rb') as lock:
-            fcntl.flock(lock,fcntl.LOCK_SH)
-            log('Storage retention locked; acquisition continues.')
-            stream_snapshot(data,archive,roots,sys.stdout.buffer,tmp,baseline,open_recording_directories,log,select_live_metadata,P('/var/lib/pendulum/config.json'),reuse=reuse)
+        # Lock order is application then storage. Acquisition keeps running;
+        # installers cannot mutate releases/rollback while the full capture runs.
+        with application_snapshot_lock():
+            log('Application installation locked for shared backup read.')
+            with (data/'.storage.lock').open('rb') as lock:
+                fcntl.flock(lock,fcntl.LOCK_SH)
+                log('Storage retention locked; acquisition continues.')
+                stream_snapshot(data,archive,roots,sys.stdout.buffer,tmp,baseline,open_recording_directories,log,select_live_metadata,P('/var/lib/pendulum/config.json'),reuse=reuse)
 
 
 if __name__ == '__main__':

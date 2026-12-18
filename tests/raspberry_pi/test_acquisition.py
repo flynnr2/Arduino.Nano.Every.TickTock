@@ -11,7 +11,7 @@ import pytest
 from pendulum_pi.commands import Commands
 from pendulum_pi.common import atomic_json
 from pendulum_pi.config import Settings, load_settings, save_settings, update_settings
-from pendulum_pi.protocol import Contract, Framer, ProtocolError, SCHEMAS, decode, sequence_step
+from pendulum_pi.protocol import CPS_V2_FIELDS, Contract, Framer, ProtocolError, SCHEMAS, decode, sequence_step
 from pendulum_pi.recording import CLOSURE_RESERVE, Recorder
 from pendulum_pi.service import Acquisition, environment_snapshot
 from pendulum_pi.transport import Input, Reader
@@ -88,6 +88,55 @@ def test_malformed_data_does_not_destroy_valid_contract(acquisition):
     acquisition.process(event(b'CSW,broken\n'))
     assert acquisition.contract.ready
     acquisition.process(event(b'CFG\n'))
+    assert not acquisition.contract.ready
+
+
+@pytest.mark.parametrize('compact', [False, True])
+def test_pps_contract_pins_wire_shape_and_preserves_raw_and_utc(acquisition, compact):
+    app = acquisition
+    compact_pps = b'CPS,1,16000000,2,0,0\n'
+    schema = 'canonical_pps_v2' if compact else 'canonical_pps_v1'
+    cfg = CFG.replace(b'canonical_pps_v1', schema.encode()).rstrip() + b',pps_utc=rmc_v1\n'
+    pps_meta = (','.join(['SCH', 'CPS', schema, *CPS_V2_FIELDS]) + '\n').encode() if compact else META[2]
+    # SCH may arrive ahead of CFG in the replay stream.
+    for metadata in (pps_meta, cfg, META[1]):
+        app.process(event(metadata))
+    assert app.contract.ready
+
+    invalid, valid = (PPS, compact_pps) if compact else (compact_pps, PPS)
+    app.process(event(invalid))
+    assert app.counters['malformed'] == 1
+    assert app.contract.ready and app.counters['accepted_CPS'] == 0
+    app.process(event(valid))
+    app.process(event(b'STS,PROGRESS_UPDATE,PPS_UTC,1,1,16000001,0\n'))
+    assert app.recorder.written['CPS'] == 0
+    app.process(event(b'STS,PROGRESS_UPDATE,PPS_UTC,1,1,16000000,0\n'))
+    app.recorder.close()
+
+    with (app.recorder.path / 'PCPS.CSV').open() as stream:
+        row, = csv.DictReader(stream)
+    assert (row['seq'], row['edge_tick'], row['pps_state_before'], row['holdover_age_ms'], row['drop_pps']) == (
+        '1', '16000000', '2', '0', '0')
+    assert (row['cap16'], row['latency16'], row['now32']) == (
+        ('', '', '') if compact else ('9216', '64', '16000064'))
+    assert (row['pps_utc'], row['pps_utc_source']) == ('2000-01-01T00:00:00Z', 'nmea_rmc')
+    manifest = json.loads((app.recorder.path / 'manifest.json').read_text())
+    assert manifest['contract']['cfg']['cps'] == manifest['contract']['schemas']['CPS']['id'] == schema
+    raw = [bytes.fromhex(json.loads(line)['raw_hex']) for line in
+           (app.recorder.path / 'RAW.jsonl').read_text().splitlines()]
+    assert invalid in raw and valid in raw
+    from pendulum_pi.rebuild import legacy_inputs
+    root = app.settings.data_dir
+    identity = app.recorder.path.relative_to(root).as_posix()
+    (replayed, _), = legacy_inputs([root], identity, manifest)
+    assert replayed['values'] == decode(valid).values
+
+
+def test_inconsistent_pps_schema_keeps_metadata_gate_closed(acquisition):
+    cfg = CFG.replace(b'canonical_pps_v1', b'canonical_pps_v2')
+    for raw in (cfg, META[1], META[2]):
+        acquisition.process(event(raw))
+    assert acquisition.counters['malformed'] == 1
     assert not acquisition.contract.ready
 
 
@@ -456,7 +505,7 @@ def test_live_serial_owner_requests_metadata_and_handles_web_command(settings,tm
     # This test owns only the simulated serial link. A host gpsd service with
     # no receiver can otherwise keep the unrelated health worker polling
     # through shutdown; the real gpsd contract has its own integration test.
-    app.gps_health=GPSHealthCollector(poller=lambda _timeout: {
+    app.gps_health=GPSHealthCollector(poller=lambda _timeout, **kw: {
         'class': 'POLL', 'active': 0, 'tpv': [], 'sky': []})
     errors=[]
     def run():
@@ -784,3 +833,19 @@ def test_adafruit_pps_utc_storage_limit_preserves_pending_rows(settings):
         ]
     finally:
         recorder.close()
+
+
+def test_build_profile_follows_nano_connection_and_boot(acquisition):
+    app = acquisition
+    prefix = b'STS,PROGRESS_UPDATE,build_id,git=test'
+    for suffix, expected in [(b',gnss_diag=0', False), (b',gnss_diag=1', True),
+                             (b'', None), (b',gnss_diag=2', None),
+                             (b',gnss_diag=0,gnss_diag=1', None)]:
+        app.process(event(prefix + suffix))
+        assert app.gps_health.snapshot()['gnss_diag'] is expected
+    app.process(event(prefix + b',gnss_diag=1'))
+    app.process(event(b'STS,PROGRESS_UPDATE,Begin setup() ...'))
+    assert app.gps_health.snapshot()['gnss_diag'] is None
+    app.process(event(prefix + b',gnss_diag=0'))
+    app.process(event(CFG, generation=2))
+    assert app.gps_health.snapshot()['gnss_diag'] is None

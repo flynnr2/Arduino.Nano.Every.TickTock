@@ -85,7 +85,7 @@ def analyze_features(gates, nominal_hz):
                               mean_departure_hz=float(y[take].mean()) if take.any() else None))
     return dict(summary=dict(available=bool(events or acf), selected_dips=events, minute_clusters=clusters,
         method='Five-minute dips use an eleven-gate centred median and at least thirty minutes between selections. One-minute residuals use a ±20-minute median excluding the central ±2 minutes; gaps split all operations.',
-        recurrence_method='Biased autocorrelation within continuous one-minute gate runs. Three lost counts per minute flags a descriptive cluster; this is not a significance threshold.',
+        recurrence_method='Biased autocorrelation within continuous one-minute gate runs. A downward departure of three counts per minute flags a descriptive cluster; it is not a missing-capture count or a significance threshold.',
         limitations=['The five-minute gate grid is imposed by averaging and is not evidence of physical recurrence.',
                      'Both paths share their GNSS signal and timer; this cannot identify TCXO versus GNSS phase changes.',
                      'No environmental cause or confidence interval is inferred. Correlated or sparse evidence needs later recordings.']),

@@ -1,7 +1,11 @@
 #pragma once
 #include "Config.h"
-#if ENABLE_GNSS_CONTROL
-void referenceNotePpsCapture(uint32_t seq, uint32_t tick, uint32_t now);
+#if GNSS_HAS_RECEIVER
+// The raw row has already been emitted. Return true only if this independently
+// accepted edge may resume a corroborated reference-reporting hold.
+bool referenceObservePps(uint32_t seq, uint32_t tick, uint32_t now, bool accepted, bool published);
+bool referenceTakeDisciplineLoss(uint32_t now);
+void referencePpsDiscontinuity();
 void referencePublishPpsUtc();
 #endif
 void referenceBegin();

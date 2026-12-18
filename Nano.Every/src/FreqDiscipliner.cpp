@@ -69,7 +69,7 @@ void FreqDiscipliner::reset(uint32_t f_cpu_nominal) {
   last_good_slow_ = f_cpu_nominal;
 }
 
-void FreqDiscipliner::observe(PpsValidator::SampleClass cls, bool pps_valid, uint32_t n_k, uint32_t now_ms, bool had_recent_anomaly) {
+void FreqDiscipliner::observe(PpsValidator::SampleClass cls, bool pps_valid, uint32_t n_k, uint32_t now_ms, bool had_recent_anomaly, bool resume_reference_hold) {
   if (state_ == DiscState::HOLDOVER) holdover_age_ms_ = now_ms - holdover_start_ms_;
   else holdover_age_ms_ = 0;
   transition_streak_ = 0;
@@ -88,9 +88,15 @@ void FreqDiscipliner::observe(PpsValidator::SampleClass cls, bool pps_valid, uin
     state_ = DiscState::FREE_RUN;
     unlock_streak_ = 0;
   } else if (pps_valid && state_ == DiscState::HOLDOVER) {
-    state_ = DiscState::ACQUIRE;
-    acq_start_ms_ = now_ms;
-    lock_streak_ = 0;
+    if (resume_reference_hold && cls == PpsValidator::SampleClass::OK && !had_recent_anomaly &&
+        holdover_age_ms_ <= Tunables::ppsHoldoverMsActive()) {
+      state_ = DiscState::DISCIPLINED;
+      holdover_age_ms_ = 0;
+    } else {
+      state_ = DiscState::ACQUIRE;
+      acq_start_ms_ = now_ms;
+      lock_streak_ = 0;
+    }
     unlock_streak_ = 0;
   }
 

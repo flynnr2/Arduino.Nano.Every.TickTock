@@ -28,6 +28,32 @@ def timing(raw):
     return decode_timing_status(decode(raw).fields)
 
 
+@pytest.mark.parametrize('record', [REF_EVT, REF_DIAG])
+@pytest.mark.parametrize('mask', [b'00', b'09'])
+def test_reference_rx_evidence_is_additive(record, mask):
+    original = timing(record)
+    with_rx = timing(record.rstrip(b'\r\n') + b',rx=' + mask + b'\n')
+    assert original['decode_status'] == with_rx['decode_status'] == 'decoded'
+    original_fields = original.get('extra_fields', {})
+    assert 'rx' not in original_fields
+    assert with_rx['extra_fields'] == {**original_fields, 'rx': mask.decode('ascii')}
+    assert with_rx['masks'] == original['masks']
+    assert with_rx['values'] == original['values']
+
+
+@pytest.mark.parametrize('record', [PPS_EVT, PPS_DIAG])
+@pytest.mark.parametrize('mask', [b'00', b'01', b'02', b'03'])
+def test_pps_rejection_evidence_is_additive(record, mask):
+    original = timing(record)
+    observed = timing(record.rstrip(b'\r\n') + b',rej=' + mask + b'\n')
+    assert observed['decode_status'] == original['decode_status'] == 'decoded'
+    assert 'rej' not in original.get('extra_fields', {})
+    assert observed['extra_fields'] == {**original.get('extra_fields', {}),
+                                       'rej': mask.decode('ascii')}
+    assert observed['masks'] == original['masks']
+    assert observed['values'] == original['values']
+
+
 def test_reason_masks_keep_all_known_reasons_and_unknown_bits():
     ref = timing(REF_EVT)
     assert ref['decode_status'] == 'decoded'
@@ -284,3 +310,87 @@ def test_full_event_completed_by_uart_fence_is_persisted_and_annotated_on_retry(
                    if row['category'] == 'nano.timing' and row['key'] == 'PPS_EVT']
     assert [event['values']['seq'] for event in decoded] == [2, 2, 2]
     assert [event['duplicate'] for event in decoded] == [False, True, False]
+
+
+@pytest.mark.parametrize('record', [REF_EVT, REF_DIAG])
+def test_reference_v2_hold_mask_does_not_reinterpret_legacy_records(record):
+    legacy = timing(record)
+    current = record.replace(b'v=1', b'v=2')
+    if record == REF_DIAG:
+        current = current.replace(b'ref_fail=0000', b'ref_fail=8000')
+        key = 'ref_fail'
+    else:
+        key = 'fail'
+    observed = timing(current)
+    assert observed['decode_status'] == 'decoded'
+    assert observed['version'] == 2
+    assert 'RMC reporting hold' in observed['masks'][key]['reasons']
+    assert observed['masks'][key]['unknown_bits'] == 0
+    assert 'RMC reporting hold' not in legacy['masks'][key]['reasons']
+    if record == REF_EVT:
+        assert legacy['masks'][key]['unknown_bits'] == 0x8000
+
+
+@pytest.mark.parametrize('outcome,label', [
+    (8, 'Exact repeated RMC timestamp'),
+    (10, 'Different fractional timestamp within the same UTC second'),
+    (11, 'Non-whole-second RMC observation'),
+])
+def test_reference_v2_fractional_classification_is_versioned(outcome, label):
+    record = REF_EVT.replace(b'v=1', b'v=2').replace(b'parse=9', f'parse={outcome}'.encode())
+    observed = timing(record.rstrip(b'\r\n') + b',rx=08\n')
+    assert observed['decode_status'] == 'decoded'
+    assert observed['labels']['parse'] == label
+    assert observed['extra_fields']['rx'] == '08'
+    legacy = timing(record.replace(b'v=2', b'v=1'))
+    assert legacy['labels']['parse'] == ('Duplicate RMC timestamp' if outcome == 8 else 'Unknown')
+
+
+@pytest.mark.parametrize('record', [PPS_EVT, PPS_DIAG])
+def test_pps_v1_can_explicitly_select_reference_v2(record):
+    observed = timing(record.rstrip(b'\r\n').replace(b'ref=0000', b'ref=8000') + b',rv=2\n')
+    assert observed['decode_status'] == 'decoded' and observed['version'] == 1
+    assert observed['values']['rv'] == 2
+    assert 'RMC reporting hold' in observed['masks']['ref']['reasons']
+    assert observed['masks']['ref']['unknown_bits'] == 0
+    legacy = timing(record)
+    assert 'RMC reporting hold' not in legacy['masks']['ref']['reasons']
+
+
+def test_unknown_reference_versions_are_preserved_without_guessing():
+    future = timing(REF_EVT.replace(b'v=1', b'v=3'))
+    assert future['decode_status'] == 'unsupported_version'
+    future = timing(PPS_EVT.rstrip(b'\n') + b',rv=3\n')
+    assert future['decode_status'] == 'unsupported_reference_version'
+    assert future['raw_fields']['rv'] == '3' and 'masks' not in future
+    malformed = timing(PPS_EVT.rstrip(b'\n') + b',rv=unknown\n')
+    assert malformed['decode_status'] == 'malformed'
+
+
+def test_v2_reference_and_versioned_pps_replay_do_not_change_capture_contract(acquisition):
+    app = acquisition
+    send(app, REF_DIAG.replace(b'v=1', b'v=2').replace(b'ref_fail=0000', b'ref_fail=8000'))
+    send(app, REF_EVT.replace(b'v=1', b'v=2').replace(b'parse=9', b'parse=10'))
+    send(app, PPS_DIAG.rstrip(b'\n') + b',rv=2\n')
+    snapshot = app.snapshot()['timing_diagnostics']
+    assert snapshot['current']['reference']['version'] == 2
+    assert snapshot['current']['reference']['masks']['ref_fail']['value'] == 0x8000
+    assert snapshot['current']['pps']['values']['rv'] == 2
+    assert snapshot['recent_transitions'][-1]['labels']['parse'].startswith('Different fractional')
+
+
+@pytest.mark.parametrize('version', [b'2', b'02'])
+def test_reference_version_numeric_spelling_does_not_change_meaning(version):
+    reference = timing(REF_EVT.replace(b'v=1', b'v=' + version))
+    assert reference['decode_status'] == 'decoded'
+    assert 'RMC reporting hold' in reference['masks']['fail']['reasons']
+    pps = timing(PPS_EVT.rstrip(b'\n') + b',rv=' + version + b'\n')
+    assert pps['decode_status'] == 'decoded'
+    assert 'RMC reporting hold' in pps['masks']['ref']['reasons']
+
+
+def test_reference_v2_forward_gap_is_not_a_claim_of_trusted_mapping():
+    current = timing(REF_EVT.replace(b'v=1', b'v=2').replace(b'parse=9', b'parse=7'))
+    assert current['labels']['parse'] == 'RMC timestamp advanced with a forward gap'
+    legacy = timing(REF_EVT.replace(b'parse=9', b'parse=7'))
+    assert legacy['labels']['parse'] == 'RMC timestamp accepted after forward gap'

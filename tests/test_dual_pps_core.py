@@ -58,6 +58,25 @@ def recording(path, *, actual=HZ-16, nominal=HZ, count=12, first_seq=100, first_
     return direct
 
 
+def test_count_estimate_is_neither_counter_witness_nor_utc_anchor(tmp_path):
+    recording(tmp_path)
+    pcps = tmp_path / "PCPS.CSV"
+    with pcps.open(newline="") as stream:
+        data = list(csv.reader(stream))
+    data[2][-1] = "2033-01-01T01:00:01Z"
+    sources = ["nmea_rmc"] * (len(data) - 1)
+    sources[1] = "pps_count"
+    write_csv(pcps, (*data[0], "pps_utc_source"),
+              [(*row, source) for row, source in zip(data[1:], sources)])
+    original = pcps.read_bytes()
+    result = analyze_capture(tmp_path, warmup_seconds=0, gates=(1,), taus=(1,))
+    intervals = result["tables"]["pps_intervals"]
+    assert intervals.exclusion.tolist()[:3] == ["utc_labels", "utc_labels", ""]
+    assert intervals.width_reference_valid.tolist()[:2] == [True, True]
+    assert result["tables"]["pairs"].pps_utc.iloc[1] == ""
+    assert pcps.read_bytes() == original
+
+
 def test_wrap_pairing_width_and_qualified_gates(tmp_path):
     path = tmp_path / "snapshot"
     recording(path)
@@ -88,6 +107,31 @@ def test_wrap_pairing_width_and_qualified_gates(tmp_path):
     assert summary["pulse_widths"]["high_calibrated_ns"]["n"] == 11
     assert summary["pulse_widths"]["duty_percent"]["mean"] == pytest.approx(10, abs=1e-5)
     json.dumps(summary, allow_nan=False)
+
+
+def test_compact_direct_pps_retains_clock_and_measured_spike_trace(tmp_path):
+    direct = recording(tmp_path)
+    pcps = tmp_path / 'PCPS.CSV'
+    with pcps.open(newline='') as stream:
+        header, *rows = csv.reader(stream)
+    for row in rows:
+        row[5:8] = ['', '', '']
+    write_csv(pcps, header, rows)
+    tick = direct[0] % COUNTER_MODULUS
+    trace = f'STS,PROGRESS_UPDATE,LT,m=1000,s=100,t=2,e=P,x={tick},l=160,c={tick},n={tick+160}'
+    write_csv(tmp_path / 'STS.CSV', STATUS_COLUMNS, [(1, 'PROGRESS_UPDATE', 'LT', '', trace)])
+
+    result = analyze_capture(tmp_path, warmup_seconds=0, gates=(1,), taus=(1,))
+    assert result['summary']['clock']['qualified_seconds'] == len(rows) - 1
+    assert result['summary']['clock']['frequency_hz'] == HZ - 16
+    latency = result['summary']['health']['latency']
+    assert latency['pps_service_us']['n'] == 0
+    assert latency['pps_trace_service_us']['n'] == 1
+    assert latency['pps_trace_service_us']['maximum'] == 10
+    rows[3][7] = '0'
+    write_csv(pcps, header, rows)
+    with pytest.raises(ValueError, match='partial capture witness'):
+        analyze_capture(tmp_path, warmup_seconds=0)
 
 
 def test_even_polarity_deduplicates_shared_edge(tmp_path):

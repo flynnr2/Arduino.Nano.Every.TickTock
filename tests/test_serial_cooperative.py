@@ -17,7 +17,6 @@ def test_serial_cooperative_transport_and_commands(tmp_path):
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
-#define LED_BUILTIN 13
 class __FlashStringHelper;
 #define F(s) reinterpret_cast<const __FlashStringHelper*>(s)
 uint32_t micros();
@@ -42,7 +41,7 @@ extern FakeSerial Serial;
     binary = tmp_path / "serial_cooperative_test"
     subprocess.run([
         compiler, "-std=c++11", "-O2", "-Wall", "-Wextra",
-        "-DF_CPU=16000000UL", "-DLED_ACTIVITY_ENABLE=0",
+        "-DF_CPU=16000000UL",
         "-I", str(tmp_path), "-I", str(ROOT / "Nano.Every/src"),
         str(ROOT / "tests/firmware/serial_cooperative_test.cpp"),
         "-o", str(binary),

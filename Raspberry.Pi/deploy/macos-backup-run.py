@@ -116,6 +116,8 @@ def run(args):
                        '--destination', str(args.destination), '--password-file', str(args.password_file)]
             if args.publish_receipt:
                 command.append('--publish-receipt')
+            if getattr(args, 'no_ssh_compression', False):
+                command.append('--no-ssh-compression')
             return subprocess.run(command, check=False).returncode
         finally:
             if owned is not None:
@@ -132,6 +134,7 @@ def main():
     parser.add_argument('--keychain-service', required=True)
     parser.add_argument('--host', required=True)
     parser.add_argument('--publish-receipt', action='store_true')
+    parser.add_argument('--no-ssh-compression', action='store_true')
     args = parser.parse_args()
     try:
         code = run(args)

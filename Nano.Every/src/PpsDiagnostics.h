@@ -14,6 +14,11 @@ enum PpsFailure : uint8_t {
   ReferenceIneligible = 0x40,
 };
 
+// Observed edge rejections, separate from blocking health failures.
+namespace PpsRejection {
+constexpr uint8_t Early = 0x01, Late = 0x02;
+}
+
 constexpr uint8_t PPS_DIAGNOSTIC_NO_SAMPLE = 255U;
 
 struct PpsDiagnosticRecord {
@@ -31,4 +36,5 @@ struct PpsDiagnosticRecord {
   bool has_processed;
   uint8_t previous_failure_mask;
   uint8_t previous_state;
+  uint8_t rejections;
 };

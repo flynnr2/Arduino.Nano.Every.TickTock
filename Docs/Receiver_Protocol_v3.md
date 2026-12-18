@@ -14,7 +14,9 @@ that receiver implementation is still pending.
 - Expect `canonical_swing_v2` with nine fields: sequence, five edge timestamps,
   and the three cumulative drop counters. The wire no longer carries the two
   adjustment diagnostics (`adj_diag`, `adj_comp_diag`).
-- Keep `canonical_pps_v1` and its existing eight-field layout.
+- Read `canonical_pps_v1` in its original eight-field layout. Updated Pi and
+  bench recorders also accept `canonical_pps_v2`, the five-field PPS record
+  used by spike-only and capture-only. The retained Uno uses the v1 layout.
 - Read CFG keys `pv`, `nhz`, `cst`, `css`, `cpt`, `cps`, and `fw`. The current
   configuration emits the PPS schema and firmware version. Do not require the
   obsolete CFG keys `st`, `ss`, `asv`, `hm`, and `em`.

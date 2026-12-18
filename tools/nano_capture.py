@@ -19,6 +19,8 @@ CANONICAL_SWING_SCHEMA_ID = "canonical_swing_v2"
 CANONICAL_PPS_SCHEMA_ID = "canonical_pps_v1"
 CSW_FIELDS = "seq,edge0_tcb0,edge1_tcb0,edge2_tcb0,edge3_tcb0,edge4_tcb0,drop_ir,drop_pps,drop_swing".split(",")
 CPS_FIELDS = "seq,edge_tcb0,gps_status,holdover_age_ms,cap16,latency16,now32,drop_pps".split(",")
+CPS_V2_FIELDS = "seq,edge_tcb0,gps_status,holdover_age_ms,drop_pps".split(",")
+PPS_SCHEMAS = {CANONICAL_PPS_SCHEMA_ID: CPS_FIELDS, "canonical_pps_v2": CPS_V2_FIELDS}
 # Recording headers match the Pi; wire schemas above describe Nano fields only.
 MEASUREMENT_SCHEMA = "pendulum-measurement-csv.v1"
 RECEIPT_FIELDS = ["receipt_utc", "receipt_mono_ms"]
@@ -65,7 +67,7 @@ class Capture:
         self.firmware_build = None
         self.reference_status = None
         self.configured = False
-        self.schemas = set()
+        self.schemas = {}
         self.counts = {tag: 0 for tag in ("CSW", "CPS", "STS", "CFG", "SCH")}
         self.malformed = self.before_ready = self.lines = 0
         self.pending = bytearray()
@@ -79,7 +81,11 @@ class Capture:
 
     @property
     def ready(self):
-        return self.configured and self.schemas == {"CSW", "CPS"}
+        return self.configured and self.schemas.keys() == SCHEMAS.keys()
+
+    @property
+    def pps_schema(self):
+        return (self.cfg or {}).get("cps") or self.schemas.get("CPS")
 
     def __enter__(self):
         check_destination(self.out_dir)
@@ -117,6 +123,7 @@ class Capture:
             "capture_timing": {
                 "counter_bits": 32,
                 "nominal_hz": int(self.cfg["nhz"]) if self.cfg else None,
+                "pps_schema": self.cfg["cps"] if self.cfg else None,
                 "firmware_build": self.firmware_build,
                 "last_reference_report": self.reference_status,
             },
@@ -252,11 +259,14 @@ class Capture:
             raise Malformed("Incomplete CFG")
         if not re.fullmatch(r"[0-9]+", cfg["nhz"]) or not 0 < int(cfg["nhz"]) < 2**32:
             raise Malformed("Invalid nominal frequency")
-        if any(cfg[k] != v for k, v in REQUIRED_CFG.items()):
+        if (cfg["cps"] not in PPS_SCHEMAS or
+                any(cfg[k] != v for k, v in REQUIRED_CFG.items() if k != "cps")):
             raise CaptureError(f"Unsupported CFG contract at line {self.lines}")
         if self.cfg is not None and any(cfg.get(k) != self.cfg.get(k) for k in (
                 *REQUIRED_CFG, "nhz", "fw", "pps_utc", "pps_utc_min_ms", "pps_utc_max_ms")):
             raise CaptureError(f"CFG contract changed at line {self.lines}; start a new recording")
+        if self.pps_schema and self.pps_schema != cfg["cps"]:
+            raise CaptureError(f"CFG and SCH disagree on PPS schema at line {self.lines}")
         self.cfg = cfg
         self._manifest()
         self.configured = True
@@ -267,14 +277,22 @@ class Capture:
         if len(values) < 3:
             raise Malformed("Incomplete SCH")
         tag, schema_id, fields = values[0], values[1], values[2:]
-        if tag not in SCHEMAS or (schema_id, fields) != SCHEMAS[tag]:
+        if tag == "CPS":
+            if fields != PPS_SCHEMAS.get(schema_id) or (self.pps_schema and self.pps_schema != schema_id):
+                raise CaptureError(f"Unsupported or changed SCH contract at line {self.lines}")
+        elif (schema_id, fields) != SCHEMAS.get(tag):
             raise CaptureError(f"Unsupported or changed SCH contract at line {self.lines}")
-        self.schemas.add(tag)
+        self.schemas[tag] = schema_id
         self.writers["HDR.CSV"].writerow([self.lines, tag, schema_id, ",".join(fields), raw])
 
     def _sample(self, tag, values, receipt):
         fields = SCHEMAS[tag][1]
-        if len(values) != len(fields):
+        if tag == "CPS":
+            if self.pps_schema:
+                fields = PPS_SCHEMAS[self.pps_schema]
+            else:
+                fields = next((schema for schema in PPS_SCHEMAS.values() if len(schema) == len(values)), ())
+        if not fields or len(values) != len(fields):
             raise Malformed("Incorrect field count")
         for field, value in zip(fields, values):
             limit = 4 if field == "gps_status" else 2**16 if field in {"cap16", "latency16"} else 2**32
@@ -284,8 +302,11 @@ class Capture:
             self.before_ready += 1
             return
         # Unavailable receiver measurements are empty cells, never invented zeros.
-        measured = [value for field, value in zip(fields, values)
-                    if tag != "CSW" or field != "drop_pps"]
+        if tag == "CPS":
+            wire = dict(zip(fields, values))
+            measured = [wire.get(field, "") for field in CPS_FIELDS]
+        else:
+            measured = [value for field, value in zip(fields, values) if field != "drop_pps"]
         row = receipt + measured + [""] * len(ENV_FIELDS)
         if tag == "CPS" and self.cfg.get("pps_utc") == "rmc_v1":
             seq = int(values[0])

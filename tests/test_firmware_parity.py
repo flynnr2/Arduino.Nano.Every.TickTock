@@ -22,7 +22,7 @@ def firmware(tmp_path_factory):
         pytest.skip("A host C++ compiler is required")
     directory = tmp_path_factory.mktemp("discipliner")
     source = ROOT / "Nano.Every/src"
-    (directory / "Arduino.h").write_text("#pragma once\n#include <stdint.h>\n#define LED_BUILTIN 13\n")
+    (directory / "Arduino.h").write_text("#pragma once\n#include <stdint.h>\n")
     binary = directory / "replay"
     subprocess.run([compiler, "-std=c++11", "-O2", "-DF_CPU=16000000UL", "-I", str(directory),
                     "-I", str(source), str(ROOT / "tests/firmware/freq_discipliner_replay.cpp"),

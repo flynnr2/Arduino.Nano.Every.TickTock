@@ -17,9 +17,6 @@ void setup() {
   configureMainClockIfConfigured();
   disableArduinoTimebaseTCB3IfConfigured();
   pendulumSetup();
-  digitalWrite(ledPin, HIGH);
-  platformDelayMs(5);
-  digitalWrite(ledPin, LOW);
 }
 
 void loop() {

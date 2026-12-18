@@ -4,6 +4,16 @@
 #include "Config.h"
 #include "PendulumProtocol.h"
 
+// Select the Nano's emitted layout without changing the shared v1 contract.
+#if CPS_HAS_CAPTURE_DIAGNOSTICS
+static constexpr auto& EMITTED_PPS_SCHEMA_ID = CANONICAL_PPS_SCHEMA_ID;
+static const auto& EMITTED_PPS_SCHEMA = CANONICAL_PPS_SCHEMA;
+#else
+static constexpr char EMITTED_PPS_SCHEMA_ID[] = "canonical_pps_v2";
+static const char EMITTED_PPS_SCHEMA[] PROGMEM =
+    "seq,edge_tcb0,gps_status,holdover_age_ms,drop_pps";
+#endif
+
 // STS/log sizing strategy:
 // - Keep CSV_LINE_MAX modest for RAM and serial throughput.
 // - Size STS message bodies against CSV_PAYLOAD_MAX so the current status and
@@ -23,8 +33,8 @@ static_assert(CSV_LINE_MAX >= sizeof(TAG_SCH) + sizeof(TAG_CSW) +
                   sizeof(CANONICAL_SWING_SCHEMA_ID) + sizeof(CANONICAL_SWING_SCHEMA) + 1U,
               "CSV_LINE_MAX must fit the period-record SCH declaration");
 static_assert(CSV_LINE_MAX >= sizeof(TAG_SCH) + sizeof(TAG_CPS) +
-                  sizeof(CANONICAL_PPS_SCHEMA_ID) + sizeof(CANONICAL_PPS_SCHEMA) + 1U,
-              "CSV_LINE_MAX must fit the full PPS SCH declaration");
+                  sizeof(EMITTED_PPS_SCHEMA_ID) + sizeof(EMITTED_PPS_SCHEMA) + 1U,
+              "CSV_LINE_MAX must fit the PPS SCH declaration");
 static_assert(CSV_STS_WRAP_MAX >= CSV_STS_WRAP_WORST_CASE,
               "CSV_STS_WRAP_MAX is too small for worst-case STS wrapper length");
 static_assert(CSV_PAYLOAD_MAX > 0, "CSV_PAYLOAD_MAX must leave room for STS wrapper");

@@ -57,7 +57,8 @@ def capture_overview(result: PpsResult):
     Use observed values, not the recording-specific 63/82/135-cycle guides.
     Keep rare large delays in the full histogram CSV and disclose plot limits.
     """
-    f = result.frame.loc[result.frame.row_valid, ["edge_tcb0", "latency16"]].copy()
+    measured = result.frame.get("reconstruction_consistent", result.frame.row_valid)
+    f = result.frame.loc[measured & result.frame.latency16.notna(), ["edge_tcb0", "latency16"]].copy()
     left = -min(150, result.config.wrap_window_cycles)
     right = min(180, result.config.wrap_window_cycles)
     f["phase"] = (f.edge_tcb0 + 32768) % 65536 - 32768
@@ -67,7 +68,7 @@ def capture_overview(result: PpsResult):
                  "TCB0 overflow shape and the background shoulder", fontsize=17)
     if f.empty:
         for ax in axes.flat:
-            _empty(ax, "No valid capture records")
+            _empty(ax, "No valid PPS capture witnesses")
         return fig
     baseline = int(f.latency16.mode().iloc[0])
     ceiling = max(250, baseline + 100)
@@ -129,12 +130,9 @@ def capture_overview(result: PpsResult):
     return fig
 
 
-def make_plots(result: PpsResult, directory: Path) -> list[tuple[str, str, str]]:
-    directory.mkdir(parents=True, exist_ok=True)
+def _capture_plots(result, directory):
     f, t, s, cfg = result.frame, result.tables, result.summary, result.config
     plots = []
-    plt.rcParams.update({"font.size": 10, "axes.titlesize": 12, "axes.labelsize": 10,
-                         "figure.facecolor": "white", "axes.facecolor": "white"})
     fig = capture_overview(result)
     filename = "01_capture_overview.png"
     _finish(fig, directory / filename)
@@ -157,11 +155,11 @@ def make_plots(result: PpsResult, directory: Path) -> list[tuple[str, str, str]]
     ax = axes[0, 1]
     ax.plot(daily.day, daily.shifted_per_million, ".-", color=RED, label="Changed projection")
     ax.plot(daily.day, daily.large_latency_per_million, ".-", color=BLUE, label="Large latency")
-    ax.set(xlabel="Observed elapsed time (days)", ylabel="Events per million recorded captures", title="Event rates with recorded exposure")
+    ax.set(xlabel="Observed elapsed time (days)", ylabel="Events per million captures with a witness", title="Event rates with recorded exposure")
     ax.legend(fontsize=8)
     ax = axes[1, 0]
     if "since_edge4_us" in f:
-        view = f[f.since_edge4_us.between(0, 2000) & f.row_valid]
+        view = f[f.since_edge4_us.between(0, 2000) & f.reconstruction_consistent]
         if len(view):
             ax.hexbin(view.since_edge4_us, view.latency16, gridsize=(100, 60), mincnt=1, norm=LogNorm(), cmap="Blues", linewidths=0)
         ax.scatter(large.since_edge4_us, large.latency16, s=12, color=RED, label="Every large spike")
@@ -180,15 +178,25 @@ def make_plots(result: PpsResult, directory: Path) -> list[tuple[str, str, str]]
         _empty(ax, "Period-phase exposure unavailable")
     filename = "02_latency_and_swings.png"
     _finish(fig, directory / filename)
-    plots.append((filename, "Latency and period completion", "The period-completion histogram divides spike counts by all associated captures in each bin. Unmatched records are reported separately."))
+    plots.append((filename, "Latency and period completion", "The period-completion histogram divides spike counts by associated captures with a valid latency witness in each bin. Unmatched records are reported separately."))
+    return plots
 
+
+def make_plots(result: PpsResult, directory: Path) -> list[tuple[str, str, str]]:
+    directory.mkdir(parents=True, exist_ok=True)
+    f, t, cfg = result.frame, result.tables, result.config
+    plt.rcParams.update({"font.size": 10, "axes.titlesize": 12, "axes.labelsize": 10,
+                         "figure.facecolor": "white", "axes.facecolor": "white"})
+    plots = _capture_plots(result, directory) if f.reconstruction_consistent.any() else []
+    e = t["events"]
     fig, axes = plt.subplots(2, 2, figsize=(13, 9), constrained_layout=True)
     fig.suptitle("Oscillator frequency, recording gaps and exceptional captures", fontsize=17)
     h = t["hourly_frequency"]
     ax = axes[0, 0]
     for segment, group in h.groupby("segment"):
         ax.plot(group.hour / 24, group.raw_mean_cycles / cfg.nominal_hz * 1e6, color=BLUE, lw=1, label="Raw" if segment == h.segment.iloc[0] else None)
-        ax.plot(group.hour / 24, group.adjusted_mean_cycles / cfg.nominal_hz * 1e6, color=RED, lw=.8, alpha=.7, label="Diagnostic normalized" if segment == h.segment.iloc[0] else None)
+        if group.adjusted_mean_cycles.notna().any():
+            ax.plot(group.hour / 24, group.adjusted_mean_cycles / cfg.nominal_hz * 1e6, color=RED, lw=.8, alpha=.7, label="Diagnostic normalized" if segment == h.segment.iloc[0] else None)
     ax.set(xlabel="Observed elapsed time (days)", ylabel="Hourly oscillator offset (ppm)", title="Oscillator cycles per GPS second")
     ax.legend(fontsize=8)
     ax = axes[0, 1]
@@ -225,7 +233,7 @@ def make_plots(result: PpsResult, directory: Path) -> list[tuple[str, str, str]]
     ax.set_yticks([0, 1, 2, 3], ["0: free run", "1: acquiring", "2: locked", "3: holdover"])
     filename = "03_frequency_and_integrity.png"
     _finish(fig, directory / filename)
-    plots.append((filename, "Frequency and integrity", "Frequency statistics require consecutive, locked endpoints with consistent reconstruction and no newly reported PPS drops. Gaps are not averaged into one-second intervals."))
+    plots.append((filename, "Frequency and integrity", "Frequency statistics require consecutive, locked endpoints, no newly reported PPS drops and a consistent reconstruction witness where provided."))
     return plots
 
 
@@ -243,13 +251,13 @@ def summary_sections(result):
     tolerance = result.config.normal_interval_tolerance*100
     return [
         ("pps_characteristics", "PPS timing characteristics",
-         f"These eight metrics use this report's eligible frequency intervals: consecutive, locked and reconstruction-consistent at both endpoints, no new cumulative PPS drop, and duration within {tolerance:g}% of one nominal second. The older canonical report used a broader filter (0.5–1.5 nominal seconds, current-row lock and zero drop counter); counts and extrema can therefore differ. Raw error is captured interval cycles minus nominal_hz. Nanoseconds = cycles / nominal_hz × 10⁹; ppm = cycles / nominal_hz × 10⁶. "
-         + result.summary["offline_residual_method"] + " Robust spread is 1.4826 × MAD. Zero spread does not mean all values are equal: exact counts are in pps_discrete_counts.csv. latency16 and cap16 here use the same eligible interval endpoints."),
+         f"These metrics use consecutive, locked endpoints, no new cumulative PPS drop, consistent capture witnesses where provided and duration within {tolerance:g}% of one nominal second. The older canonical report used a broader filter for interval duration, lock and drop count. Raw error is captured interval cycles minus nominal_hz. Nanoseconds = cycles / nominal_hz × 10⁹ and ppm = cycles / nominal_hz × 10⁶. "
+         + result.summary["offline_residual_method"] + " Robust spread is 1.4826 × MAD. Exact counts are in pps_discrete_counts.csv. Latency and local timer phase use eligible endpoints with a complete capture witness."),
         ("pps_data_quality", "PPS data quality", "Counts use all input records. Unknown time between timeline segments is excluded from observed duration."),
         ("pps_gps_states", "GPS status counts", "Record percentages use all input records, with missing or invalid states shown separately. They are not elapsed-time fractions."),
         ("pps_timebase_health", "GPS lock and holdover", "Lock transitions require adjacent valid consecutive captures in one segment. Missing holdover telemetry is unavailable."),
-        ("pps_latency_summary", "Capture/ISR latency summary", "All captures with valid required fields, including unlocked states. Latency is modulo 65,536 cycles and measures capture/ISR service. It is not pendulum jitter."),
-        ("pps_cap16_coverage", "cap16 phase coverage", "All captures with valid required fields. Coverage is a capture-system sanity check, not a precision score. Bin ratios compare 256 equal bins against uniform coverage; all counts are in pps_cap16_bins.csv."),
+        ("pps_latency_summary", "Capture/ISR latency summary", "Captures with a valid witness, including unlocked states. Latency is modulo 65,536 cycles and measures capture/ISR service."),
+        ("pps_cap16_coverage", "cap16 phase coverage", "Captures with a valid witness. Bin ratios compare 256 equal bins against uniform coverage. All counts are in pps_cap16_bins.csv."),
     ]
 
 
@@ -360,7 +368,7 @@ def write_detail_report(result: PpsResult, output: Path) -> None:
         "All statistics, histograms, anomaly classifications and phase-bin counts use the full input. The event CSV retains every classified record, with semicolon-separated reasons. Report tables are explicitly limited selections; event windows include every event and never cross segment boundaries.",
         "source_row is the CSV record ordinal with the header counted as 1. Inputs are read in file order, never sorted or edited. Invalid unsigned integer fields remain events and break interval continuity. Broken CSV syntax or missing required columns fail the command with a nonzero exit code.",
         "32-bit counter wraps are reconstructed in file order. A sequence gap can imply additional counter wraps only when its timestamp delta agrees with one PPS per sequence step to within 0.1 nominal second. Resets, duplicate/reversed sequences, malformed rows and ambiguous chronology split segments. Elapsed time joins observed spans; unobserved time between segments is unknown. It is not UTC.",
-        "Frequency intervals require adjacent valid captures, sequence step 1, gps_status=2 at both endpoints, no new drop_pps count, consistent now32−edge=latency modulo 2^32 at both endpoints, and duration within the configured normal tolerance. drop_pps is cumulative: an old nonzero count does not exclude every later row.",
+        "Frequency intervals require adjacent valid captures, sequence step 1, gps_status=2 at both endpoints, no new drop_pps count and duration within the configured normal tolerance. A supplied capture witness must be complete and satisfy now32−edge=latency modulo 2^32. A fully omitted witness leaves the captured PPS timing eligible.",
         "Projection offset = (cap16 − edge_tcb0) mod 65536. Edge shift = signed circular difference between the segment's modal offset and the observed offset. Diagnostic interval normalization subtracts the change in edge shift between endpoints. Only shifts within the configured maximum are normalized. No source timestamp is replaced, and no rule uses latency=152 as a correction trigger.",
         "A +6-cycle shifted edge lengthens the incoming interval by six cycles and shortens the following interval if that edge returns to baseline. The normalization tests a stable timer-phase model. It cannot distinguish all physical timer-phase changes from reconstruction changes.",
         "latency16 is modulo 65536. At 16 MHz it cannot distinguish a delay from that delay plus 4.096 ms. now32−edge consistency is an arithmetic check, not an independent proof of physical timestamp accuracy. Firmware execution bounds and a fresh recording are needed to validate a firmware fix.",
@@ -392,22 +400,30 @@ def write_detail_report(result: PpsResult, output: Path) -> None:
             report.figure(filename, caption, title=title)
 
     report.heading("Capture timing")
-    report.paragraph("All valid captures contribute, including unlocked states. "
-                     "Latency measures capture/ISR service, not pendulum jitter. "
-                     "latency16 is modulo 65,536 cycles; longer delays can alias. "
-                     "Raw TCB0 wrap phase and captured cap16 phase are different coordinates.")
+    measured = bool(s["capture_witness_records"])
+    if measured:
+        report.paragraph("Capture latency and timer-phase checks use valid capture witnesses, including unlocked captures. "
+                         "Raw TCB0 wrap phase and captured cap16 phase are separate coordinates.")
+    else:
+        report.paragraph("PPS capture witness unavailable. PPS timing and GPS health remain available where their eligibility checks pass. Capture latency, timer phase and projection checks are skipped.")
     chart("01_capture_overview.png")
     chart("02_latency_and_swings.png")
-    report.paragraph(findings[1] if s["projection_shifted_records"] else
-                     "No capture-to-timestamp projection shifts were detected.")
-    report.paragraph(findings[-1])
+    if measured:
+        report.paragraph(findings[1] if s["projection_shifted_records"] else
+                         "No capture-to-timestamp projection shifts were detected.")
+        report.paragraph(findings[-1])
     with report.details("Capture quality, projection states and exceptional events"):
-        for name in ("pps_data_quality", "pps_gps_states", "pps_timebase_health",
-                     "pps_latency_summary", "pps_cap16_coverage"):
+        for name in ("pps_data_quality", "pps_gps_states", "pps_timebase_health"):
             table(name)
-        report.heading("Projection states", level=3)
-        report.table(offset)
-        for title, rows in (("Recording anomalies", integrity), ("Largest latency events", largest)):
+        if measured:
+            for name in ("pps_latency_summary", "pps_cap16_coverage"):
+                table(name)
+            report.heading("Projection states", level=3)
+            report.table(offset)
+        event_tables = [("Recording anomalies", integrity)]
+        if measured:
+            event_tables.append(("Largest latency events", largest))
+        for title, rows in event_tables:
             report.heading(title, level=3)
             report.paragraph("Up to 12 largest latency events; all classified records remain in events.csv."
                              if title.startswith("Largest") else

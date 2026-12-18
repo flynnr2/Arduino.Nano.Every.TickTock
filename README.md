@@ -56,18 +56,18 @@ records build prerequisites, the tested board core and separate host/board check
 With Arduino megaAVR core 1.8.8 installed, compile from the repository root:
 
 ```bash
-python3 tools/build_nano.py --build-path build/nano-every
+python3 tools/build_nano.py --gnss-target adafruit --build-path build/nano-every
 ```
 
 The wrapper explicitly disables ATMEGA328 register emulation and selects
-16 MHz. In the IDE, select **Registers emulation → None (ATMEGA4809)**.
-Use the setup guide before pressing IDE Verify/Upload: the normal production
-build needs the wrapper's diagnostic core overlay.
+16 MHz. To build in the IDE, install the **Pendulum Nano Every** board
+definition and use **Tools → GNSS receiver**. See the [IDE setup](Docs/Nano_Every_Setup.md#build-in-arduino-ide-with-the-receiver-menu).
 
-The default production build emits latency summaries and spike-only LT traces.
-Use `--profile capture-only` for a baseline without latency diagnostics or
-`--profile latency-trace` for every retained capture trace. All three retain
-compact startup identity and all receiver profiles; see the
+The default production build emits five-second latency summaries and an LT
+trace for every retained optical or PPS capture event. `--profile capture-only`
+omits latency diagnostics for baseline testing. `--profile latency-trace` is a
+compatibility alias for `production`. All profiles include compact startup
+identity. Select one GNSS model or PPS only at build time. See the
 [diagnostic inventory](Docs/Config_Defines_Guide.md#diagnostic-inventory-by-build-profile).
 
 ## How Do I Run It?

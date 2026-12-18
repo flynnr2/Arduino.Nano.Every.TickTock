@@ -1,7 +1,7 @@
 #include <cassert>
 #include <cstdio>
 #include <iostream>
-#include "PendulumCapture.h"
+#include "PendulumTelemetry.h"
 
 // These checks execute extracted production functions on a host, not an MCU emulator.
 #define ATOMIC_RESTORESTATE 0
@@ -40,6 +40,9 @@ int main() {
   tcbLatencyTracePushIsr(1, TCB_LATENCY_EDGE_TICK, 11, 100001, 1000, 1020, 20);
   tcbLatencyTracePushIsr(1, TCB_LATENCY_EDGE_TOCK, 22, 200002, 2000, 2200, 200);
   tcbLatencyTracePushIsr(2, TCB_LATENCY_EDGE_PPS, 33, 300003, 3000, 3040, 40);
+  tcbLatencyTracePushIsr(1, TCB_LATENCY_EDGE_TICK, 44, 100004, 1000, 1161, 161);
+  tcbLatencyTracePushIsr(1, TCB_LATENCY_EDGE_TOCK, 55, 200005, 2000, 2159, 159);
+  tcbLatencyTracePushIsr(2, TCB_LATENCY_EDGE_PPS, 66, 300006, 3000, 3160, 160);
   processTcbLatencyDiagnostics(100);
   assert(!captureTryPopTcbLatencyTrace(&out));
   processTcbLatencyDiagnostics(4999);
@@ -70,4 +73,12 @@ int main() {
   processTcbLatencyDiagnostics(20000);
   assert(!captureTryPopTcbLatencyTrace(&out));
   processTcbLatencyDiagnostics(25000);
+
+  TcbLatencyStats maxStats[TCB_LATENCY_CHANNELS];
+  for (auto& bucket : maxStats) {
+    bucket.count=UINT32_MAX;
+    bucket.last=bucket.min=bucket.max=UINT16_MAX;
+    bucket.spikes=UINT32_MAX;
+  }
+  emit_tcb_latency_summary(UINT32_MAX,UINT32_MAX,maxStats);
 }

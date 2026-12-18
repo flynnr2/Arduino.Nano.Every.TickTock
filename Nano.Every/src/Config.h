@@ -135,7 +135,7 @@ static_assert(static_cast<uint32_t>(MAIN_CLOCK_HZ) == static_cast<uint32_t>(F_CP
 #endif
 
 #ifndef ENABLE_TCB_LATENCY_DIAG
-#define ENABLE_TCB_LATENCY_DIAG 1 // production summaries and spike-only traces
+#define ENABLE_TCB_LATENCY_DIAG 1 // capture-latency summaries and traces
 #endif
 
 #ifndef ENABLE_STACK_CANARY_STS
@@ -155,8 +155,11 @@ static_assert(static_cast<uint32_t>(MAIN_CLOCK_HZ) == static_cast<uint32_t>(F_CP
 #endif
 
 #ifndef ENABLE_TCB_LATENCY_TRACE_ALL
-#define ENABLE_TCB_LATENCY_TRACE_ALL 0
+#define ENABLE_TCB_LATENCY_TRACE_ALL 1
 #endif
+
+// Only every-event tracing carries raw capture diagnostics in the CPS row.
+#define CPS_HAS_CAPTURE_DIAGNOSTICS (ENABLE_TCB_LATENCY_DIAG && ENABLE_TCB_LATENCY_TRACE_ALL)
 
 #ifndef TCB_LATENCY_SPIKE_THRESHOLD_CYCLES
 #define TCB_LATENCY_SPIKE_THRESHOLD_CYCLES 160U
@@ -209,14 +212,6 @@ static_assert(static_cast<uint32_t>(MAIN_CLOCK_HZ) == static_cast<uint32_t>(F_CP
 #define CLI_ALLOW_MUTATIONS 1 // 1=allow set/reset CLI commands, 0=read-only command surface
 #endif
 
-#ifndef LED_ACTIVITY_ENABLE
-#define LED_ACTIVITY_ENABLE 1 // toggle the onboard LED after successful serial writes
-#endif
-
-#ifndef LED_ACTIVITY_DIV
-#define LED_ACTIVITY_DIV 1 // power-of-two divider for LED_ACTIVITY_ENABLE write counts
-#endif
-
 #ifndef STARTUP_SERIAL_SETTLE_MS
 #define STARTUP_SERIAL_SETTLE_MS 1200UL // delay after setup init to let serial consumers attach before startup emission
 #endif
@@ -250,9 +245,6 @@ static_assert(static_cast<uint32_t>(MAIN_CLOCK_HZ) == static_cast<uint32_t>(F_CP
 #define GIT_SHA "unknown"
 #endif
 
-// Pin IDs on Nano Every stay in [0, 255]; keep this 8-bit unless board mapping changes.
-const uint8_t ledPin = static_cast<uint8_t>(LED_BUILTIN);
-
 // Ring-depth defaults (all must remain power-of-two for mask arithmetic).
 constexpr uint8_t  RING_SIZE_PERIOD_RECORDS         = 8;       // completed period record ring depth (slower-rate queue than edge capture)
 constexpr uint8_t  RING_SIZE_IR_SENSOR              = 32;      // IR edge ring depth (4x period-record depth to absorb ISR bursts)
@@ -283,14 +275,8 @@ constexpr uint32_t PPS_METROLOGY_GRACE_MS_DEFAULT   = 120000UL; // metrology exp
 // - edge queue: sizeof(EdgeEvent) * RING_SIZE_IR_SENSOR    (asserted in PendulumCapture.cpp)
 // - PPS queue:  sizeof(PpsCapture) * RING_SIZE_PPS         (asserted in PendulumCapture.cpp)
 
-// Enable bidirectional receiver UART and source admission. Historical-board
-// and reconstruction builds can leave Serial1 free for host traffic.
-#ifndef ENABLE_GNSS_CONTROL
-#define ENABLE_GNSS_CONTROL 1
-#endif
-#if ENABLE_GNSS_CONTROL != 0 && ENABLE_GNSS_CONTROL != 1
-#error "ENABLE_GNSS_CONTROL must be 0 or 1"
-#endif
+// Select the receiver protocol and model compiled into the image.
+#include "GnssTarget.h"
 
 // Provisional RMC start lag measured with the 38400-baud PMTK profile.
 // Independent validation of absolute UTC association remains open.
@@ -303,6 +289,13 @@ constexpr uint32_t PPS_METROLOGY_GRACE_MS_DEFAULT   = 120000UL; // metrology exp
 static_assert(PPS_UTC_MIN_MS >= 30 && PPS_UTC_MIN_MS < PPS_UTC_MAX_MS &&
                   PPS_UTC_MAX_MS <= 900,
               "PPS UTC window must satisfy 30 <= MIN < MAX <= 900 ms");
+
+// Admission tolerance for one fractional RMC during established PPS discipline.
+#ifndef RMC_RECOVERY_TOLERANCE_MS
+#define RMC_RECOVERY_TOLERANCE_MS 1
+#endif
+static_assert(RMC_RECOVERY_TOLERANCE_MS >= 0 && RMC_RECOVERY_TOLERANCE_MS < 500,
+              "RMC recovery tolerance must be in [0, 500) ms");
 
 namespace Tunables {
   extern uint8_t opticalBlockedHigh;

@@ -10,6 +10,9 @@ from .core import analyze_capture
 from .features import analyze_features
 from .metrology import analyze_metrology
 from .report import write_report
+from .utc import analyze_utc_receipts
+from .stability import analyze_stability
+from .disruptions import analyze_disruptions
 
 INPUT_FILES = ('PCPS.CSV', 'PCSW.CSV', 'STS.CSV', 'CFG.CSV', 'HDR.CSV', 'manifest.json', 'wire_raw.log')
 
@@ -84,10 +87,47 @@ def _metrology(core, warmup, window, gates, windows, after_seq=None):
         comparison_windows=windows, after_seq=after_seq)
 
 
+def _utc_context(path):
+    """Read explicit operator evidence without inferring a clock service."""
+    if path is None:
+        return {}, None
+    raw = Path(path).read_bytes()
+    context = json.loads(raw)
+    if not isinstance(context, dict) or set(context) - {'clock_boundaries', 'receipt_context', 'analysis_start_utc'}:
+        raise ValueError('UTC context must be an object with analysis_start_utc, clock_boundaries and/or receipt_context')
+    if 'analysis_start_utc' in context:
+        if not isinstance(context['analysis_start_utc'], str):
+            raise ValueError('UTC analysis_start_utc must be a timezone-aware timestamp string')
+        stamp = pd.Timestamp(context['analysis_start_utc'])
+        if pd.isna(stamp) or stamp.tzinfo is None:
+            raise ValueError('UTC analysis_start_utc must include a valid timezone-aware timestamp')
+    boundaries = context.get('clock_boundaries', [])
+    if not isinstance(boundaries, list):
+        raise ValueError('UTC clock_boundaries must be a list')
+    for boundary in boundaries:
+        if not isinstance(boundary, dict) or set(boundary) != {'utc', 'label'}:
+            raise ValueError('Each UTC clock boundary requires utc and label')
+        if not isinstance(boundary['utc'], str) or not isinstance(boundary['label'], str) or not boundary['label'].strip():
+            raise ValueError('UTC clock boundary utc and label must be nonempty strings')
+        stamp = pd.Timestamp(boundary['utc'])
+        if pd.isna(stamp) or stamp.tzinfo is None:
+            raise ValueError('UTC clock boundary must include a valid timezone-aware timestamp')
+    if not isinstance(context.get('receipt_context', {}), dict):
+        raise ValueError('UTC receipt_context must be an object of declared logger evidence')
+    return context, raw
+
+
+def _utc(core, context, after_seq=None):
+    return analyze_utc_receipts(core['source']/'PCPS.CSV', after_seq=after_seq,
+        clock_boundaries=context.get('clock_boundaries', ()),
+        analysis_start_utc=context.get('analysis_start_utc'),
+        byte_limit=core['summary']['inputs']['PCPS.CSV']['manifest_committed_bytes'])
+
+
 def run_analysis(source, output, *, baseline=None, nominal_hz=None, rising_indices=(1,3),
                  warmup_seconds=90., pps_window_seconds=61.,
                  gates=(1,2,10,60,100,300,600,1000,3600), comparison_windows=(),
-                 operator_notes=None, raw_scatter=False):
+                 operator_notes=None, raw_scatter=False, utc_context=None):
     """Create a self-contained private report without changing acquisition.
 
     Baselines must retain their capture bytes. Their metrics are replayed with
@@ -102,6 +142,13 @@ def run_analysis(source, output, *, baseline=None, nominal_hz=None, rising_indic
     if not np.isfinite(warmup_seconds) or warmup_seconds < 0:
         raise ValueError('warmup_seconds must be finite and nonnegative')
     previous = _recording(baseline) if baseline is not None else None
+    # A verified baseline carries the operator's selection into later updates.
+    # An explicit context file always takes precedence, including an empty one.
+    if utc_context is None and previous is not None and previous.name == 'snapshot':
+        inherited = previous.parent/'utc-context.json'
+        if inherited.is_file():
+            utc_context = inherited
+    context, context_bytes = _utc_context(utc_context)
     output.mkdir(parents=True, exist_ok=True)
     inventory = _freeze(source, output/'snapshot')
     core_options = dict(nominal_hz=nominal_hz, rising_indices=rising_indices,
@@ -114,6 +161,7 @@ def run_analysis(source, output, *, baseline=None, nominal_hz=None, rising_indic
     tables = {**{'core_'+k:v for k,v in core['tables'].items()},
               **{'metrology_'+k:v for k,v in metrology['tables'].items()},
               **{'feature_'+k:v for k,v in features['tables'].items()}}
+    cutoff = None
     if previous is not None:
         _freeze(previous, output/'baseline'/'snapshot')
         checked = _prefixes(output/'snapshot', output/'baseline'/'snapshot')
@@ -130,12 +178,36 @@ def run_analysis(source, output, *, baseline=None, nominal_hz=None, rising_indic
             new=dict(core=new_core['summary'], metrology=new_metrology['summary']))
         for prefix,result in [('baseline_core',prior_core),('baseline_metrology',prior_metrology),('new_core',new_core),('new_metrology',new_metrology)]:
             tables.update({prefix+'_'+k:v for k,v in result['tables'].items()})
+        summary['baseline']['previous']['utc_receipts'] = _utc(prior_core, context)['summary']
+    utc = _utc(core, context, cutoff)
+    summary['utc_receipts'] = utc['summary']
+    tables.update({'utc_'+k:v for k,v in utc['tables'].items()})
+    stability = analyze_stability(core['tables']['pps_intervals'], core['tables']['gnss_gates'],
+                                  features['summary'], core['summary']['nominal_hz'], after_seq=cutoff)
+    summary['stability'] = stability['summary']
+    tables.update({'stability_'+k:v for k,v in stability['tables'].items()})
+    disruptions = analyze_disruptions(core, after_seq=cutoff)
+    summary['disruptions'] = disruptions['summary']
+    tables.update({'disruption_'+k:v for k,v in disruptions['tables'].items()})
+    if summary['baseline'] is not None:
+        summary['baseline']['new']['utc_receipts'] = utc['summary']['new']
+        summary['baseline']['new']['disruptions'] = disruptions['summary']['new']
         _json(output/'baseline-summary.json', summary['baseline'])
     provenance = dict(created_utc=datetime.now(timezone.utc).isoformat(), source=str(source), input_inventory=inventory,
-        frozen_inputs='snapshot', raw_scatter=bool(raw_scatter), settings=dict(nominal_hz=core['summary']['nominal_hz'],
+        frozen_inputs='snapshot', raw_scatter=True, raw_scatter_compatibility_flag=bool(raw_scatter),
+        visualisation=dict(raw_frequency_points='Every qualified finite one-second interval',
+            raw_frequency_default=True, distribution='Exact counts and shares; no display jitter or downsampling',
+            units='Raw capture counts; derived equivalent cycles with nominal-frequency nanosecond scales'),
+        settings=dict(nominal_hz=core['summary']['nominal_hz'],
             rising_indices=list(rising_indices), warmup_seconds=warmup_seconds, pps_window_seconds=pps_window_seconds,
             gates=list(gates), comparison_windows=list(comparison_windows)),
         acquisition_action='Read files only; no serial, receiver, firmware, service or clock changes')
+    if context_bytes is not None:
+        (output/'utc-context.json').write_bytes(context_bytes)
+        provenance['utc_context_sha256'] = hashlib.sha256(context_bytes).hexdigest()
+        provenance['utc_clock_boundaries'] = context.get('clock_boundaries', [])
+        provenance['utc_receipt_context'] = context.get('receipt_context', {})
+        provenance['utc_analysis_start_utc'] = context.get('analysis_start_utc')
     provenance['implementation_sha256'] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
         for p in sorted(Path(__file__).parent.glob('*.py'))}
     if operator_notes is not None:

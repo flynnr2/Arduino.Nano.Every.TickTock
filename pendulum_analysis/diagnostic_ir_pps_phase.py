@@ -32,8 +32,8 @@ def _style_axes(axis):
     axis.xaxis.label.set_color(INK)
 
 
-def _plot_timeline(axis, eligible):
-    receipt = eligible.receipt_epoch.to_numpy(dtype=float, na_value=np.nan)
+def _plot_timeline(axis, eligible, timeline_basis="Host receipt UTC"):
+    receipt = eligible.get("timeline_epoch", eligible.get("receipt_epoch")).to_numpy(dtype=float, na_value=np.nan)
     utc = pd.to_datetime(receipt, unit="s", errors="coerce", utc=True)
     phase_ms = eligible.preceding_pps_elapsed_us.to_numpy(dtype=float) / 1_000
     timeline = eligible[["channel", "clock_run", "analysis_spike"]].assign(utc=utc, phase_ms=phase_ms)
@@ -45,7 +45,7 @@ def _plot_timeline(axis, eligible):
     timeline = timeline.loc[timeline.utc.notna()]
     if timeline.empty:
         axis.set(xticks=[], yticks=[])
-        _empty(axis, "UTC receipt times unavailable for these captures")
+        _empty(axis, f"{timeline_basis} is unavailable for these captures")
         return 0, "", ""
 
     # Keep extended waits visible without letting them set a within-second scale.
@@ -196,7 +196,7 @@ def _plot_rate_and_counts(rate, counts, bins):
     counts.tick_params(axis="y", length=0, pad=7)
 
 
-def plot_ir_pps_phase(eligible, bins, root, *, embedded):
+def plot_ir_pps_phase(eligible, bins, root, *, embedded, timeline_basis="Host receipt UTC"):
     """Save the UTC timeline and exposure-adjusted phase rates as one figure."""
     root = Path(root)
     (root / "plots").mkdir(parents=True, exist_ok=True)
@@ -212,7 +212,7 @@ def plot_ir_pps_phase(eligible, bins, root, *, embedded):
         flags = int(eligible.analysis_spike.sum())
         fig.text(.12, .906, f"{len(eligible):,} bracketed IR captures away from TCB0 wrap  ·  {flags:,} flags",
                  size=10.5, color=MUTED)
-        fig.text(.12, .853, "IR arrival phase over time (UTC)", size=13, weight="bold", color=INK)
+        fig.text(.12, .853, f"IR arrival phase over time · {timeline_basis}", size=13, weight="bold", color=INK)
         fig.text(.12, .820, "Faint lines show one-minute medians. Outlined markers show latency flags.",
                  size=9.5, color=MUTED)
         fig.text(.12, .463, "Flag rate by PPS phase", size=13, weight="bold", color=INK)
@@ -220,17 +220,17 @@ def plot_ir_pps_phase(eligible, bins, root, *, embedded):
                  size=9.5, color=MUTED)
         fig.text(.12, .156, "Captures per bin  ·  — no exposure", size=9.5, color=MUTED)
 
-        dated, scale, scale_note = _plot_timeline(timeline, eligible)
+        dated, scale, scale_note = _plot_timeline(timeline, eligible, timeline_basis)
         if scale:
             fig.text(.12, .786, scale, size=9.5, color=MUTED)
         _plot_rate_and_counts(rate, counts, bins)
         caption = (
-            "Time from the preceding PPS to each eligible IR capture. The timeline uses UTC receipt times. "
+            f"Time from the preceding PPS to each eligible IR capture. The timeline uses {timeline_basis}. "
             "The lower panel shows flags per 1,000 captures and the capture count in each phase bin. "
             "The exact pair CSV retains every capture at its original value."
         )
         if scale_note:
             caption += " " + scale_note
         if dated < len(eligible):
-            caption += f" UTC receipt times are available for {dated:,} of {len(eligible):,} eligible captures."
+            caption += f" Timeline timestamps are available for {dated:,} of {len(eligible):,} eligible captures."
         return _save_figure(fig, root, "ir_pps_phase", caption, embedded)

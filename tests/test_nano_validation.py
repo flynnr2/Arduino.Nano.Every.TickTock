@@ -20,9 +20,17 @@ def test_profiles_share_core_and_host_checks_and_keep_separate_linked_outputs(tm
     uart = [kw for c, kw in calls if "-m" in c]
     assert len(uart) == 1 and uart[0]["env"]["PENDULUM_REQUIRE_AVR_CORE"] == "true"
     assert uart[0]["env"]["PENDULUM_AVR_CORE"] == "/synthetic/pinned-core"
-    assert [c[c.index("--profile") + 1] for c in commands if "--profile" in c] == list(nano.PROFILES)
-    assert sum("--linked-only" in c for c in commands) == len(nano.PROFILES)
-    assert sorted(p.stem for p in (tmp_path / "build/validation").glob("*.txt")) == sorted(nano.PROFILES)
+    expected = {(target, "production") for target in (
+        "adafruit", "pps-only", "neo-m8t", "neo-f10t", "max-m10s", "zed-f9t"
+    )} | {("adafruit", profile) for profile in ("capture-only", "latency-trace", "spike-only")}
+    actual = [(c[c.index("--gnss-target") + 1], c[c.index("--profile") + 1])
+              for c in commands if "--profile" in c]
+    assert len(actual) == len(expected)
+    assert set(actual) == expected
+    assert sum("--linked-only" in c for c in commands) == len(expected)
+    assert {p.stem for p in (tmp_path / "build/validation").glob("*.txt")} == {
+        f"{target}-{profile}" for target, profile in expected
+    }
 
 
 def test_failed_profile_is_reported_and_other_profiles_are_still_checked(tmp_path, monkeypatch):
@@ -31,9 +39,12 @@ def test_failed_profile_is_reported_and_other_profiles_are_still_checked(tmp_pat
     calls = []
     def run(command, **kwargs):
         calls.append(command)
-        failed = "--profile" in command and command[command.index("--profile") + 1] == "production"
+        failed = ("--profile" in command and
+                  command[command.index("--gnss-target") + 1] == "neo-f10t")
         return subprocess.CompletedProcess(command, int(failed), stdout="synthetic output\n")
     monkeypatch.setattr(nano.subprocess, "run", run)
     assert nano.main() == 1
     linked = [c[-1] for c in calls if "--linked-only" in c]
-    assert len(linked) == 2 and all(not c.endswith("/production") for c in linked)
+    assert len(linked) == len(nano.BUILDS) - 1
+    assert all(not c.endswith("/neo-f10t-production") for c in linked)
+    assert any(c.endswith("/adafruit-spike-only") for c in linked)

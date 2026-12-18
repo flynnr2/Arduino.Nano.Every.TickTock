@@ -510,6 +510,7 @@ def prepare_pcps_frame(pcps: pd.DataFrame, config: AnalysisConfig) -> pd.DataFra
         CANONICAL_PPS.latency16,
         CANONICAL_PPS.now32,
         CANONICAL_PPS.drop_pps,
+        "capture_witness_status",
         CANONICAL_PPS.temperature_C,
         INPUT.humidity_pct,
         INPUT.pressure_hPa,
@@ -532,6 +533,11 @@ def prepare_pcps_frame(pcps: pd.DataFrame, config: AnalysisConfig) -> pd.DataFra
         return pd.DataFrame(columns=columns)
 
     result = pcps.copy()
+    if "capture_witness_status" in result:
+        measured = result.capture_witness_status.eq("consistent")
+        for field in (CANONICAL_PPS.cap16, CANONICAL_PPS.latency16, CANONICAL_PPS.now32):
+            if field in result:
+                result[field] = pd.to_numeric(result[field], errors="coerce").where(measured)
     result["consecutive_seq"] = result["seq_delta"] == 1
     result["pps_raw_error_cycles"] = result.get("raw_pps_error_cycles")
     result["pps_raw_error_ns"] = result.get("raw_pps_error_ns")

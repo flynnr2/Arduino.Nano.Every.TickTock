@@ -44,6 +44,7 @@ INTENTIONAL_DUPLICATE_FILES = {
         Path("Hardware/NanoEveryCarrierA11/LICENSE-KiCad-libraries.txt"),
         Path("Hardware/NanoEveryCarrierA11/Reviewed/LICENSE-KiCad-libraries.txt"),
         Path("Hardware/NanoEveryCarrierA9/LICENSE-KiCad-libraries.txt"),
+        Path("Hardware/NanoEveryCarrierB1/LICENSE-KiCad-libraries.txt"),
     }),
     frozenset({
         Path("Hardware/NanoEveryCarrierA9/WiredReadable/validation/original-wired/equivalence.txt"),

@@ -205,8 +205,9 @@ def test_scoped_pipeline_restores_once_and_authenticates_exact_readback(tmp_path
     assert ssh[0][0][-1] == '/usr/local/sbin/pendulum-component-backup-stream'
     assert json.loads(ssh[0][1]['input']) == {'scopes':['logbook']}
     assert ssh[1][0][-1] == '/usr/local/sbin/pendulum-component-backup-receipt'
-    assert ssh[0][0][:-1] == ssh[1][0][:-1]
+    assert ssh[0][0][-4:-1] == ssh[1][0][-4:-1]
     assert_ssh_policy(ssh[0][0])
+    assert_ssh_policy(ssh[1][0])
     receipt = json.loads(ssh[1][1]['input'])
     assert receipt['scopes'] == ['logbook'] and receipt['state'] == 'verified'
     assert len(component_client_engine) == 1
@@ -267,20 +268,25 @@ def test_default_pipeline_retains_full_snapshot_and_receipt_helpers(tmp_path, mo
     assert ssh[0][0][-1] == '/usr/local/sbin/pendulum-backup-stream'
     assert ssh[0][1]['input'] == b''
     assert ssh[1][0][-1] == '/usr/local/sbin/pendulum-backup-receipt'
-    assert ssh[0][0][:-1] == ssh[1][0][:-1]
+    assert ssh[0][0][-4:-1] == ssh[1][0][-4:-1]
     assert_ssh_policy(ssh[0][0])
+    assert_ssh_policy(ssh[1][0])
     assert json.loads((dest/'last-verification.json').read_text())['state'] == 'verified'
     command = next(cmd for cmd, _ in calls if 'backup' in cmd)
     assert 'pendulum-golden' in command
     assert command[command.index('--stdin-filename')+1] == 'snapshot.tar'
 
 
-def assert_ssh_policy(command):
+def assert_ssh_policy(command, compression=None):
     assert command[:2] == ['ssh', '-T']
     options = [command[i+1] for i, value in enumerate(command) if value == '-o']
+    if compression is None:
+        compression = command[-1] == '/usr/local/sbin/pendulum-backup-stream'
     assert set(options) == {'BatchMode=yes', 'ConnectTimeout=10', 'ConnectionAttempts=1',
                             'ServerAliveInterval=15', 'ServerAliveCountMax=3',
-                            'TCPKeepAlive=yes', 'Compression=no'}
+                            'TCPKeepAlive=yes', 'ClearAllForwardings=yes',
+                            'ControlMaster=no', 'ControlPath=none',
+                            'Compression=yes' if compression else 'Compression=no'}
 
 
 @pytest.mark.parametrize('scopes', [None, ['logbook']])
@@ -517,3 +523,89 @@ def test_readback_stream_counts_bytes_and_rejects_process_failure():
     assert counter == [1200000]
     with pytest.raises(subprocess.CalledProcessError):
         backup.readback_digest([sys.executable, '-c', 'import sys; sys.stdout.write("partial"); sys.exit(3)'], [0])
+
+
+@pytest.mark.parametrize('compression', [False, True])
+def test_full_transport_compression_is_explicit_and_connection_is_not_shared(compression):
+    cmd = backup.ssh_command('synthetic-pi', '/usr/local/sbin/pendulum-backup-stream', compression=compression)
+    assert_ssh_policy(cmd, compression=compression)
+    assert cmd[-4:] == ['synthetic-pi', 'sudo', '-n', '/usr/local/sbin/pendulum-backup-stream']
+
+
+def test_capture_wire_metrics_use_only_the_successful_attempt(tmp_path):
+    log = tmp_path/'capture.log'
+    log.write_text('Capture attempt 1/3\nTransferred: sent 80, received 900 bytes, in 1.0 seconds\n'
+                   'SSH transport failed (255)\nCapture attempt 2/3\n'
+                   'Transferred: sent 50, received 700 bytes, in 2.0 seconds\n')
+    assert backup.capture_metrics(log) == dict(capture_attempts=2, ssh_wire_sent_bytes=50,
+                                              ssh_wire_received_bytes=700,
+                                              ssh_wire_metric_scope='successful_capture_connection')
+    log.write_text('Capture attempt 1/3\nNo native accounting available\n')
+    assert backup.capture_metrics(log) == {'capture_attempts':1}
+
+
+def test_full_compression_opt_out_preserves_verification(tmp_path, monkeypatch, component_client_engine):
+    _, archive = full_archive(tmp_path)
+    calls, dest, argv = mocked_pipeline(tmp_path, monkeypatch, archive.read_bytes())
+    monkeypatch.setattr(backup.sys, 'argv', argv + ['--no-ssh-compression'])
+    backup.main()
+    cmd = next(cmd for cmd, _ in calls if cmd[0]=='ssh' and cmd[-1].endswith('-stream'))
+    assert_ssh_policy(cmd, compression=False)
+    receipt = json.loads((dest/'last-verification.json').read_text())
+    assert receipt['state']=='verified' and receipt['ssh_compression'] is False
+    assert receipt['repository_readback']=='sha256-exact-archive-match'
+
+
+@pytest.mark.parametrize('fallback', [False, True])
+def test_cached_files_materialize_without_changing_cache_permissions_and_remain_hashed(tmp_path, monkeypatch, fallback):
+    import errno
+    source=tmp_path/'object';source.write_bytes(b'original bytes');source.chmod(0o600)
+    target=tmp_path/'restored'
+    expected={'bytes':source.stat().st_size,'sha256':backup.digest(source)}
+    if fallback:
+        def no_links(*args, **kwargs): raise OSError(errno.EXDEV, 'Synthetic filesystem boundary')
+        monkeypatch.setattr(backup.os, 'link', no_links)
+    stats={};backup.link_or_copy_cached(source,target,expected,stats)
+    assert target.read_bytes()==source.read_bytes()
+    assert source.stat().st_mode & 0o777 == 0o600
+    assert (source.stat().st_ino == target.stat().st_ino) is (not fallback)
+    assert stats == {'copied_files' if fallback else 'hardlinked_files':1}
+
+
+def test_cached_inode_corruption_after_link_cannot_pass_semantic_verification(tmp_path):
+    tree=tmp_path/'restore';tree.mkdir();segment=fixture(tree)
+    target=segment/'PCSW.CSV';source=tmp_path/'cache-object';target.rename(source)
+    expected={'bytes':source.stat().st_size,'sha256':backup.digest(source)}
+    backup.link_or_copy_cached(source,target,expected)
+    source.write_bytes(b'x'*expected['bytes'])
+    with pytest.raises(ValueError,match='Restored bytes differ'):
+        backup.verify(tree)
+
+
+def test_legacy_application_files_seed_cache_but_data_and_links_remain_separate(tmp_path):
+    tree=tmp_path/'restore';tree.mkdir();fixture(tree)
+    app=tree/'opt/pendulum/rollback-old/config.json';app.parent.mkdir(parents=True);app.write_text('{"saved":true}')
+    (tree/'opt/pendulum/current').symlink_to('/opt/pendulum/releases/old')
+    # seal records regular files only; keep the link out of this synthetic manifest.
+    (tree/'opt/pendulum/current').unlink()
+    seal(tree)
+    backup.verify(tree)
+    dest=tmp_path/'backup';dest.mkdir();cache=backup.ClosedCache(dest,'synthetic-pi')
+    cache.update(tree)
+    index=cache.available()
+    assert index == {app.relative_to(tree).as_posix():dict(bytes=app.stat().st_size,sha256=backup.digest(app))}
+    assert cache.has_application_inventory()
+    (tree/'opt/pendulum/current').symlink_to('/opt/pendulum/releases/old')
+    baseline=json.loads((tree/'BACKUP-BASELINE.json').read_text())
+    assert not backup.application_entry(dict(path='opt/pendulum/current',kind='symlink'),baseline)
+    assert not backup.application_entry(dict(path='var/lib/pendulum/data/observatory-history.sqlite3',kind='file'),baseline)
+    baseline['data_root']='/opt/pendulum/private-data'
+    assert not backup.application_entry(dict(path='opt/pendulum/private-data/history.sqlite3',kind='file'),baseline)
+
+
+def test_capture_metrics_report_negotiated_receive_compression(tmp_path):
+    log=tmp_path/'capture.log'
+    log.write_text('Capture attempt 1/3\ndebug1: kex: server->client cipher: aes128-gcm MAC: <implicit> compression: zlib@openssh.com\nTransferred: sent 50, received 700 bytes, in 2.0 seconds\n')
+    assert backup.capture_metrics(log)['ssh_receive_compression'] == 'zlib@openssh.com'
+    log.write_text('Capture attempt 1/3\ndebug1: kex: server->client cipher: aes128-gcm MAC: <implicit> compression: none\n')
+    assert backup.capture_metrics(log)['ssh_receive_compression'] == 'none'

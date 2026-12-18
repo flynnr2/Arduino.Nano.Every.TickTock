@@ -12,7 +12,6 @@ def test_timing_reference(tmp_path):
 #define LOW 0
 #define HIGH 1
 #define INPUT 0
-#define LED_BUILTIN 13
 #define SERIAL_TX_BUFFER_SIZE 64
 #define USART_TXCIF_bm 0x40
 struct UartRegisters { uint8_t STATUS; };
@@ -36,9 +35,13 @@ int digitalRead(uint8_t);
            str(root / "Nano.Every/src/TimingReference.cpp"),
            str(root / "Nano.Every/src/GnssController.cpp"),
            str(root / "Nano.Every/src/AdafruitGps.cpp"),
+           str(root / "Nano.Every/src/RmcReceiver.cpp"),
            str(root / "tests/firmware/timing_reference_test.cpp"), "-o", str(executable)]
-    for flags in ([], ["-DPPS_UTC_MIN_MS=50", "-DPPS_UTC_MAX_MS=800"],
-                  ["-DENABLE_GNSS_CONTROL=0"], ["-DDATA_SERIAL=Serial1", "-DTEST_CONFLICT"],
-                  ["-DCMD_SERIAL=Serial1", "-DTEST_CONFLICT"]):
+    for flags in (["-DGNSS_TARGET=-1"],
+                  ["-DGNSS_TARGET=-1", "-DPPS_UTC_MIN_MS=50", "-DPPS_UTC_MAX_MS=800"],
+                  ["-DGNSS_TARGET=-1", "-DENABLE_BUFFER_DIAGNOSTICS=0"],
+                  ["-DENABLE_GNSS_CONTROL=0"], ["-DGNSS_TARGET=0"],
+                  ["-DGNSS_TARGET=-1", "-DDATA_SERIAL=Serial1", "-DTEST_CONFLICT"],
+                  ["-DGNSS_TARGET=-1", "-DCMD_SERIAL=Serial1", "-DTEST_CONFLICT"]):
         subprocess.run(cmd[:5] + flags + cmd[5:], check=True)
         subprocess.run([str(executable)], check=True)

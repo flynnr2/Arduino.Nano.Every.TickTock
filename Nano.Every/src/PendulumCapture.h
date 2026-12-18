@@ -12,9 +12,13 @@ struct EdgeEvent {
 struct PpsCapture {
   uint32_t seq;
   uint32_t edge32;
+#if CPS_HAS_CAPTURE_DIAGNOSTICS || ENABLE_RESTART_BREADCRUMBS
   uint32_t now32;
+#endif
+#if CPS_HAS_CAPTURE_DIAGNOSTICS
   uint16_t cap16;
   uint16_t latency16;
+#endif
 };
 
 #if ENABLE_TCB_LATENCY_DIAG

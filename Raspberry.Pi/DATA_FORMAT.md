@@ -92,7 +92,9 @@ selection and host diagnostics. Capture durations use the original tick values.
 same unsigned 32-bit Nano counter, including its wraps. `pps_state_before`
 records the Nano PPS state before this capture is processed
 (0 free run, 1 acquiring, 2 disciplined, 3 holdover).
-`cap16`, `latency16` and `now32` retain the Nano capture diagnostics.
+`cap16`, `latency16` and `now32` retain the Nano capture diagnostics when the
+wire schema is `canonical_pps_v1`. Compact `canonical_pps_v2` records leave all
+three cells blank. The receiver keeps the same CSV header in either case.
 `drop_pps` is recorded in PCPS and used to check calibration coverage. PCSW
 retains its cumulative `drop_ir` and `drop_swing` counts. Both sequence series
 retain their original unsigned values. The Pi logs duplicates and sequence gaps
@@ -304,8 +306,8 @@ Period eligibility is intentionally limited:
 
 Eligible ticks are multiplied by `1000000/nhz`. This is nominal-counter timing,
 not a PPS-calibrated pendulum period or an oscillator fit. These summaries do not
-check `now32-edge_tcb0 == latency16` for PPS reconstruction coherence; offline
-PPS analysis additionally checks reconstructed rows/pairs and uses its configured
+check `now32-edge_tcb0 == latency16` for PPS reconstruction coherence. Offline
+PPS analysis checks that identity when the cross-check is present and uses its configured
 cadence and calibration policies. Summary eligibility and counts must not be
 substituted for offline analysis eligibility or Pi display estimator health.
 

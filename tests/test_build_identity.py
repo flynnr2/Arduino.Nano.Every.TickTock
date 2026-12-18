@@ -16,18 +16,24 @@ SRC = ROOT / "Nano.Every/src"
 # Git and dirty state are formatted independently of the three feature fields.
 # Exercise all stamps with production flags and each feature profile with a clean stamp.
 IDENTITY_WIRE_CASES = [
-    pytest.param({}, "0068", 0, id="clean-production"),
-    pytest.param({}, "0068", 1, id="dirty-production"),
-    pytest.param({}, "0068", None, id="unstamped-production"),
-    pytest.param({"ENABLE_STACK_CANARY_STS": 0}, "0068", 0, id="clean-canary-off"),
-    pytest.param({"ENABLE_GNSS_CONTROL": 0}, "0048", 0, id="clean-gnss-off"),
+    pytest.param({}, "0078", 0, id="clean-production"),
+    pytest.param({}, "0078", 1, id="dirty-production"),
+    pytest.param({}, "0078", None, id="unstamped-production"),
+    pytest.param({"ENABLE_STACK_CANARY_STS": 0}, "0078", 0, id="clean-canary-off"),
+    pytest.param({"ENABLE_GNSS_CONTROL": 0}, "0058", 0, id="clean-gnss-off"),
+    pytest.param({"GNSS_TARGET": 0}, "0058", 0, id="pps-only"),
+    pytest.param({"ENABLE_GNSS_DIAGNOSTICS": 0}, "0078", 0, id="gnss-diags-off"),
+    pytest.param({"GNSS_TARGET": 1}, "0078", 0, id="neo-m8t"),
+    pytest.param({"GNSS_TARGET": 2}, "0078", 0, id="neo-f10t"),
+    pytest.param({"GNSS_TARGET": 3}, "0078", 0, id="max-m10s"),
+    pytest.param({"GNSS_TARGET": 4}, "0078", 0, id="zed-f9t"),
+    pytest.param({"GNSS_TARGET": 5}, "0078", 0, id="adafruit-target"),
     pytest.param({"ENABLE_TCB_LATENCY_DIAG": 0}, "0060", 0, id="clean-capture-only"),
-    pytest.param({"ENABLE_TCB_LATENCY_DIAG": 1,
-                  "ENABLE_TCB_LATENCY_TRACE_ALL": 1}, "0078", 0, id="clean-latency-trace"),
-    pytest.param({"ENABLE_RESTART_BREADCRUMBS": 1}, "0468", 0, id="clean-restart-forensics"),
+    pytest.param({"ENABLE_TCB_LATENCY_TRACE_ALL": 0}, "0068", 0, id="clean-spike-only"),
+    pytest.param({"ENABLE_RESTART_BREADCRUMBS": 1}, "0478", 0, id="clean-restart-forensics"),
     pytest.param({"ENABLE_CLOCK_DIAG_STS": 1, "ENABLE_EXTCLK_HANDOFF_DIAG_STS": 1},
-                 "0868", 0, id="clean-clock-forensics"),
-    pytest.param({"ENABLE_PERIODIC_SERIAL_DIAG_STS": 1}, "1068", 0, id="clean-serial-forensics"),
+                 "0878", 0, id="clean-clock-forensics"),
+    pytest.param({"ENABLE_PERIODIC_SERIAL_DIAG_STS": 1}, "1078", 0, id="clean-serial-forensics"),
     pytest.param({"ENABLE_RESTART_BREADCRUMBS": 1, "ENABLE_CLOCK_DIAG_STS": 1,
                   "ENABLE_PERIODIC_SERIAL_DIAG_STS": 1, "USE_ARDUINO_TIMEBASE": 1,
                   "ENABLE_TCB_LATENCY_TRACE_ALL": 1}, "5c78", 0, id="clean-retained-flags"),
@@ -50,7 +56,7 @@ def test_identity_flag_bit_assignment(tmp_path, bit, name):
     if not compiler:
         pytest.skip("A host C++ compiler is required")
     (tmp_path / "Arduino.h").write_text(
-        "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n#define LED_BUILTIN 13\n")
+        "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n")
     defines = {macro: 0 for macro in FLAG_MACROS.values()}
     defines[name] = 1
     expected = 1 << bit
@@ -72,7 +78,7 @@ def test_identity_reserved_bits_stay_zero(tmp_path):
     if not compiler:
         pytest.skip("A host C++ compiler is required")
     (tmp_path / "Arduino.h").write_text(
-        "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n#define LED_BUILTIN 13\n")
+        "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n")
     source = tmp_path / "reserved.cpp"
     source.write_text('#include "StsHeader.h"\n'
                       'static_assert((StsHeader::identityFlags() & ((1u << 0) | (1u << 1) | (1u << 2) | (1u << 7) | (1u << 8) | (1u << 9) | (1u << 13) | (1u << 15))) == 0, "reserved bits");\n'
@@ -118,7 +124,7 @@ def test_retired_selector_define_is_rejected(tmp_path, macro, value):
     if not compiler:
         pytest.skip("A host C++ compiler is required")
     (tmp_path / "Arduino.h").write_text(
-        "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n#define LED_BUILTIN 13\n")
+        "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n")
     source = tmp_path / "retired.cpp"
     source.write_text('#include "Config.h"\n')
     result = subprocess.run([compiler, "-std=c++11", "-fsyntax-only", "-DF_CPU=16000000UL",
@@ -138,7 +144,7 @@ def test_retired_or_disabled_pairing_window_is_rejected(tmp_path, defines, messa
     if not compiler:
         pytest.skip("A host C++ compiler is required")
     (tmp_path / "Arduino.h").write_text(
-        "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n#define LED_BUILTIN 13\n")
+        "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n")
     source = tmp_path / "window.cpp"
     source.write_text('#include "Config.h"\n')
     result = subprocess.run([compiler, "-std=c++11", "-fsyntax-only", "-DF_CPU=16000000UL",
@@ -154,7 +160,7 @@ def test_identity_wire_and_replay(tmp_path, defines, flags, dirty):
     if not compiler:
         pytest.skip("A host C++ compiler is required")
     (tmp_path / "Arduino.h").write_text(
-        "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n#define LED_BUILTIN 13\n")
+        "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n")
     status = (SRC / "StatusTelemetry.cpp").read_text()
     serial = (SRC / "SerialParser.cpp").read_text()
     core = (SRC / "PendulumCore.cpp").read_text()
@@ -179,10 +185,13 @@ def test_identity_wire_and_replay(tmp_path, defines, flags, dirty):
                     "-o", str(binary)], check=True, capture_output=True, text=True)
     wire = subprocess.run([str(binary)], check=True, capture_output=True, text=True).stdout
     git, state = ("unknown", "unknown") if dirty is None else ("0123456789ab", str(dirty))
-    utc = defines.get("ENABLE_GNSS_CONTROL", 1)
+    target = defines.get("GNSS_TARGET", 5 if defines.get("ENABLE_GNSS_CONTROL", 1) else 0)
+    target_names = ("pps-only", "neo-m8t", "neo-f10t", "max-m10s", "zed-f9t", "adafruit")
+    utc = int(bool(target))
     canary = defines.get("ENABLE_STACK_CANARY_STS", 1)
     identity = (f"STS,PROGRESS_UPDATE,build_id,git={git},dirty={state},flags={flags},"
-                f"pps_utc={utc},stack_canary={canary}\n")
+                f"pps_utc={utc},stack_canary={canary},gnss_target={target_names[target]},"
+                f"gnss_diag={utc * defines.get('ENABLE_GNSS_DIAGNOSTICS', 1)}\n")
     assert wire == identity * 3  # boot, explicit protocol replay, requested startup
     assert len(identity) < 128
     spec = importlib.util.spec_from_file_location("identity_capture", ROOT / "tools/nano_capture.py")

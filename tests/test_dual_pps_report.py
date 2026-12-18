@@ -68,6 +68,10 @@ def test_report_charts_and_residual_populations(tmp_path):
             "qualified": [True, True], "elapsed_midpoint_seconds": [.5, 1.5],
             "interval_error_hz": [-2, -4],
         }),
+        "core_allan": pd.DataFrame({
+            "tau_seconds": [1,100], "overlapping_allan_deviation_hz": [.3,.01],
+            "adequate_support": [True,False],
+        }),
         "core_pulse_widths": pd.DataFrame({
             "elapsed_seconds": [0, 1], "high_calibrated_ns": [1e8, 1e8 + 12],
             "low_calibrated_ns": [9e8, 9e8 - 12],
@@ -105,8 +109,42 @@ def test_report_charts_and_residual_populations(tmp_path):
         assert (tmp_path / "plots" / f"{name}.png").stat().st_size > 1_000
     scatter = tmp_path / "plots/individual-pps-scatter.png"
     assert not scatter.exists()
+    assert 'every' in html.lower() and 'equivalent cycles' in html.lower()
 
     write_report(tmp_path, {"provenance": {"raw_scatter": True}}, {
         "core_pps_intervals": tables["core_pps_intervals"],
     })
-    assert scatter.stat().st_size > 1_000
+    assert not scatter.exists()
+    assert (tmp_path / "plots/gnss-gates.png").stat().st_size > 1_000
+
+
+def test_corrected_residual_cycles_and_phase_segments_preserve_measured_values(tmp_path, monkeypatch):
+    import numpy as np
+    import pendulum_analysis.dual_pps.report as report_module
+    captured = []
+    monkeypatch.setattr(report_module, '_figure', lambda output,name,fig,caption: captured.append((fig,caption)) or caption)
+    frame = pd.DataFrame({
+        'segment':[0,0,1], 'elapsed_seconds':[1,2,4],
+        'direct_corrected_residual_ns':[62.5,-125,31.25],
+        'ir_corrected_residual_ns':[0,62.5,-62.5],
+    })
+    original = frame.copy(deep=True)
+    report_module._residual_figure(tmp_path, {'metrology_interval_residuals':frame}, 16_000_000)
+    fig,caption = captured[0]
+    np.testing.assert_array_equal(fig.axes[0].collections[0].get_offsets()[:,1], [1,-2,.5])
+    np.testing.assert_array_equal(fig.axes[1].lines[0].get_ydata(), [0,1,-1])
+    np.testing.assert_array_equal(fig.axes[1].lines[1].get_ydata(), [0,.5])
+    assert '62.5 ns' in caption and 'derived' in caption
+    pd.testing.assert_frame_equal(frame, original)
+
+
+def test_path_primary_axis_retains_ticks_with_nominal_time_scale(tmp_path, monkeypatch):
+    import numpy as np
+    import pendulum_analysis.dual_pps.report as report_module
+    captured = []
+    monkeypatch.setattr(report_module, '_figure', lambda output,name,fig,caption: captured.append((fig,caption)) or caption)
+    pairs = pd.DataFrame({'pps_seq':[1,2,3], 'delta_ticks':[-2,-1,-1]})
+    report_module._path_figure(tmp_path, {'core_pairs':pairs}, 10_000_000)
+    fig,caption = captured[0]
+    np.testing.assert_array_equal(fig.axes[0].collections[0].get_offsets()[:,1],[-2,-1,-1])
+    assert 'capture ticks' in fig.axes[0].get_ylabel() and '100 ns' in caption

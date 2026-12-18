@@ -17,14 +17,31 @@ import struct
 import tempfile
 
 from .exports import secure_open
-from .measurement_csv import format_receipt, recorded_wire_columns
-from .protocol import CPS_FIELDS, CSW_FIELDS, decode, ProtocolError
+from .measurement_csv import format_receipt, recorded_wire_columns, recorded_wire_values
+from .protocol import CPS_FIELDS, CPS_V2_FIELDS, CSW_FIELDS, decode, ProtocolError
 from .rebuild import committed_lines
 from .storage import storage_lock
 
 FIELDS = {'CPS': CPS_FIELDS, 'CSW': CSW_FIELDS}
 FILES = {'CPS': 'PCPS.CSV', 'CSW': 'PCSW.CSV'}
-VERSION = 5
+VERSION = 6
+COMPACT_PPS_FORMAT = '<' + 'I' * len(CPS_V2_FIELDS)
+
+
+def pack_values(tag, values):
+    if tag == 'CPS' and None in values:
+        full = dict(zip(CPS_FIELDS, values))
+        if {key for key, value in full.items() if value is not None} != set(CPS_V2_FIELDS):
+            raise ValueError('Partial PPS witness')
+        return struct.pack(COMPACT_PPS_FORMAT, *(full[key] for key in CPS_V2_FIELDS))
+    return struct.pack('<' + 'I' * len(values), *values)
+
+
+def unpack_values(tag, data):
+    if tag == 'CPS' and len(data) == struct.calcsize(COMPACT_PPS_FORMAT):
+        compact = dict(zip(CPS_V2_FIELDS, struct.unpack(COMPACT_PPS_FORMAT, data)))
+        return tuple(compact.get(key) for key in CPS_FIELDS)
+    return struct.unpack('<' + 'I' * len(FIELDS[tag]), data)
 
 
 def digest(value):
@@ -135,7 +152,7 @@ def snapshot(identity, spec):
         yield spool, checksum.hexdigest()
 
 
-def read_source(identity, specs):
+def read_source(identity, specs, *, pps_schema=None):
     rows, keys, hashes, columns = {}, {}, {}, {}
     for tag, logical in FILES.items():
         with snapshot(identity, specs[logical]) as (stream, checksum):
@@ -144,8 +161,8 @@ def read_source(identity, specs):
             rows[tag] = []
             columns[tag] = recorded_wire_columns(tag, reader.fieldnames or [])
             for line, row in enumerate(reader, 2):
-                values = tuple(int(row[name]) for name in columns[tag].values())
-                if any(not 0 <= v < 2**32 for v in values):
+                values = recorded_wire_values(row, columns[tag])
+                if any(value is not None and not 0 <= value < 2**32 for value in values):
                     raise ValueError('Non-canonical capture integer')
                 key = (tag, values)
                 embedded = (row['receipt_utc'], int(row['receipt_mono_ms'])) if 'receipt_utc' in row else None
@@ -164,17 +181,17 @@ def read_source(identity, specs):
             if receipt.get('fragment'):
                 continue
             try:
-                record = decode(bytes.fromhex(receipt['raw_hex']))
+                record = decode(bytes.fromhex(receipt['raw_hex']), pps_schema=pps_schema)
             except (ProtocolError, ValueError):
                 continue
             if record.tag not in FIELDS:
                 continue
-            key = (record.tag, tuple(record.values[k] for k in columns[record.tag]))
+            key = (record.tag, tuple(record.values.get(k) for k in columns[record.tag]))
             if key in keys:
                 epoch, mono = float(receipt['epoch']), float(receipt['ts_ms'])/1000
                 if not (epoch > 0 and math.isfinite(epoch) and math.isfinite(mono)):
                     raise ValueError('Invalid RAW receipt time')
-                wire = tuple(record.values[k] for k in FIELDS[record.tag])
+                wire = tuple(record.values.get(k) for k in FIELDS[record.tag])
                 matches.setdefault(key, []).append((epoch, mono, offset, wire))
         hashes['RAW.jsonl'] = checksum
     for key, canonical in keys.items():
@@ -285,7 +302,8 @@ class CaptureIndex:
                 if stored and stored[0] == signature:
                     meta = json.loads(stored[1])
                 else:
-                    rows, hashes = read_source(identity, specs)
+                    cfg = (info.get('contract') or {}).get('cfg') or {}
+                    rows, hashes = read_source(identity, specs, pps_schema=cfg.get('cps'))
                     if stored:
                         # Existing accepted rows must remain byte-identical as an
                         # active prefix grows; never rewrite established evidence.
@@ -293,7 +311,8 @@ class CaptureIndex:
                         source_id = self.db.execute('SELECT rowid FROM sources WHERE identity=?',(identity,)).fetchone()[0]
                         for old in self.db.execute('SELECT tag,row,raw_epoch,mono,offset,values_blob FROM captures WHERE source=?', (source_id,)):
                             new = new_rows.get((old[0],old[1]))
-                            if new is None or (new['raw_epoch'],new['mono'],new['offset'],struct.pack('<'+'I'*len(new['values']),*new['values'])) != old[2:]:
+                            if new is None or (new['raw_epoch'], new['mono'], new['offset'],
+                                               pack_values(old[0], new['values'])) != old[2:]:
                                 raise ValueError('Previously indexed capture prefix changed: '+identity)
                     same = previous and previous['session'] == info['session']
                     repair = repair_boot_labels(rows, latest_epoch) if not same or not lasts else None
@@ -319,7 +338,7 @@ class CaptureIndex:
                             lasts = {}; slots = {}
                         slots[tag] = slots.get(tag,0)+1
                         row['panel'] = panel; row['slot'] = slots[tag]
-                        inserts.append((source_id,tag,row['row'],panel,row['slot'],row['epoch'],row['raw_epoch'],row['mono'],row['offset'],int(row['inferred']),struct.pack('<'+'I'*len(row['values']),*row['values'])))
+                        inserts.append((source_id,tag,row['row'],panel,row['slot'],row['epoch'],row['raw_epoch'],row['mono'],row['offset'],int(row['inferred']),pack_values(tag, row['values'])))
                         lasts[tag] = row
                     latest_epoch = rows[-1]['epoch'] if rows else latest_epoch
                     meta = dict(identity=identity, info=info, hashes=hashes, boundary=boundary,
@@ -344,4 +363,4 @@ class CaptureIndex:
                 sql += f' AND {column}{op}?'; args.append(value)
         for r in self.db.execute(sql+' ORDER BY slot',args):
             yield dict(source=r[0],row=r[1],slot=r[2],epoch=r[3],raw_epoch=r[4],mono=r[5],offset=r[6],inferred=bool(r[7]),
-                       values=struct.unpack('<'+'I'*len(FIELDS[tag]),r[8]))
+                       values=unpack_values(tag, r[8]))

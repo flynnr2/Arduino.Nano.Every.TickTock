@@ -1,4 +1,5 @@
 #include "GnssController.h"
+#if GNSS_HAS_UBLOX
 #include <string.h>
 
 namespace {
@@ -18,15 +19,15 @@ bool newer(uint32_t next, uint32_t previous) {
 }
 }
 const char* GnssController::model() const {
-  switch(settings_.profile) { case 1:return "NEO-M8T"; case 2:return "NEO-F10T";
+  switch(targetProfile()) { case 1:return "NEO-M8T"; case 2:return "NEO-F10T";
     case 3:return "MAX-M10S"; case 4:return "ZED-F9T"; default:return "unconfigured"; }
 }
 uint32_t GnssController::baud() const {
   // First try the selected receiver's default; then bounded recovery for a
   // receiver previously configured at another common rate. Never alter its baud.
   switch(baudIndex_) {
-    case 0:return settings_.profile==2 || settings_.profile==4 ? 38400UL : 9600UL;
-    case 1:return settings_.profile==2 || settings_.profile==4 ? 9600UL : 38400UL;
+    case 0:return targetProfile()==2 || targetProfile()==4 ? 38400UL : 9600UL;
+    case 1:return targetProfile()==2 || targetProfile()==4 ? 9600UL : 38400UL;
     case 2:return 115200UL; case 3:return 57600UL; default:return 19200UL;
   }
 }
@@ -36,7 +37,7 @@ void GnssController::begin(const GnssSettings& settings,uint32_t now) {
   pvtAdvanced_=tpAdvanced_=portPrepared_=false;
   badFrames_=0; error_=Error::None; state_=State::Identify;
   if (!settings.profile) { state_=State::Disabled; error_=Error::NoProfile; return; }
-  if (settings.profile>4 || settings.timingMode>2 || (settings.profile==3 && settings.timingMode) ||
+  if (settings.profile>4 || settings.profile!=targetProfile() || settings.timingMode>2 || (settings.profile==3 && settings.timingMode) ||
       !settings.surveySeconds || !settings.accuracyCm || settings.accuracyCm>1000000UL ||
       (settings.timingMode==2 && !settings.xCm && !settings.yCm && !settings.zCm)) {
     state_=State::Failed; error_=Error::InvalidSettings; return;
@@ -70,9 +71,9 @@ bool GnssController::key(uint8_t i,uint32_t& k,uint32_t& v,uint8_t& size) const 
     {0x30210001, 1000},    // 1000 ms measurement period.
     {0x30210002, 1},       // One measurement per navigation solution.
     {0x209100ac, 1},       // RMC
-    {0x209100bb, 1},       // GGA
-    {0x209100c0, 1},       // GSA
-    {0x209100c5, 5},       // GSV
+    {0x209100bb, 0},       // Disable GGA; RMC provides dated UTC.
+    {0x209100c0, ENABLE_GNSS_DIAGNOSTICS},       // GSA
+    {0x209100c5, 5 * ENABLE_GNSS_DIAGNOSTICS},       // GSV
     {0x20050023, 0},       // Timepulse period, in place of frequency.
     {0x20050030, 1},       // Pulse length, in place of duty cycle.
     {0x40050002, 1000000}, // Period
@@ -85,6 +86,8 @@ bool GnssController::key(uint8_t i,uint32_t& k,uint32_t& v,uint8_t& size) const 
     {0x1005000a, 1},       // Align to top of second.
     {0x1005000b, 1},       // Rising edge.
     {0x2005000c, 0},       // UTC time grid.
+    {0x209100ca, 0},       // GLL
+    {0x209100b1, 0},       // VTG
     {0x20030001, 0},       // Disable timing mode while position is configured.
     {0x20030002, 0},       // ECEF
     {0x40030003, 0},       // X
@@ -98,9 +101,9 @@ bool GnssController::key(uint8_t i,uint32_t& k,uint32_t& v,uint8_t& size) const 
     {0x40030011, 0},       // Survey-in accuracy (0.1 mm)
     {0x20030001, 0},       // Enable selected timing mode after readback.
   };
-  constexpr uint8_t firstTimingModeField = 20;
+  constexpr uint8_t firstTimingModeField = 22;
   if (i >= sizeof(fields) / sizeof(fields[0]) ||
-      (i >= firstTimingModeField && settings_.profile == 3)) return false;
+      (i >= firstTimingModeField && targetProfile() == 3)) return false;
 
   k = fields[i].key;
   v = fields[i].value;
@@ -108,20 +111,20 @@ bool GnssController::key(uint8_t i,uint32_t& k,uint32_t& v,uint8_t& size) const 
   // both use one byte. Codes 3 and 4 use two and four bytes respectively.
   const uint8_t sizeCode = k >> 28;
   size = sizeCode <= 2 ? 1 : (sizeCode == 3 ? 2 : 4);
-  switch (i) {
-    case 22: v = uint32_t(settings_.xCm); break;
-    case 23: v = uint32_t(settings_.yCm); break;
-    case 24: v = uint32_t(settings_.zCm); break;
-    case 28:
-    case 30: v = settings_.accuracyCm * 100UL; break;
-    case 29: v = settings_.surveySeconds; break;
-    case 31: v = settings_.timingMode; break;
+  switch (i - firstTimingModeField) {
+    case 2: v = uint32_t(settings_.xCm); break;
+    case 3: v = uint32_t(settings_.yCm); break;
+    case 4: v = uint32_t(settings_.zCm); break;
+    case 8:
+    case 10: v = settings_.accuracyCm * 100UL; break;
+    case 9: v = settings_.surveySeconds; break;
+    case 11: v = settings_.timingMode; break;
   }
   return true;
 }
 bool GnssController::config(uint8_t& id,uint8_t* p,uint8_t& len) const {
   memset(p,0,40);
-  if(settings_.profile==1) {
+  if(targetProfile()==1) {
     if(step_==0) { id=0x31;len=32;p[1]=1;
       put32(p+8,1000000);put32(p+12,1000000);put32(p+16,100000);put32(p+20,100000);
       put32(p+28,0x77); // active, GPS lock, locked-other, length, align, positive, UTC
@@ -130,8 +133,10 @@ bool GnssController::config(uint8_t& id,uint8_t* p,uint8_t& len) const {
       put32(p+16,settings_.accuracyCm*10);put32(p+20,settings_.surveySeconds);put32(p+24,settings_.accuracyCm*10);
     } else if(step_==2) { id=0;len=20;memcpy(p,port_,20); }
     else if(step_==3) { id=8;len=6;p[0]=0xe8;p[1]=3;p[2]=1; } // 1000 ms, one measurement per solution, UTC
-    else if(step_<=7) { id=1;len=3;p[0]=0xf0;
-      const uint8_t ids[]={4,0,2,3};p[1]=ids[step_-4];p[2]=step_==7?5:1;
+    else if(step_<=9) { id=1;len=3;p[0]=0xf0;
+      const uint8_t ids[]={4,0,2,3,1,5}; // RMC, GGA, GSA, GSV, GLL, VTG
+      const uint8_t rates[]={1,0,ENABLE_GNSS_DIAGNOSTICS,5 * ENABLE_GNSS_DIAGNOSTICS,0,0};
+      p[1]=ids[step_-4];p[2]=rates[step_-4];
     } else return false;
   } else {
     uint32_t k,v;uint8_t size;
@@ -148,7 +153,7 @@ void GnssController::request(uint32_t now) {
     if(!config(id,p,len)) { state_=State::Ready;nextMonitor_=now;return; }
     frame(6,id,p,len);
   } else if(state_==State::Readback) {
-    if(settings_.profile==1) {
+    if(targetProfile()==1) {
       if(step_==2) { p[0]=1;frame(6,0,p,1); }
       else if(step_>=4) { config(id,p,len);frame(6,1,p,2); }
       else frame(6,step_==0?0x31:step_==1?0x3d:8,nullptr,0);
@@ -159,15 +164,15 @@ void GnssController::request(uint32_t now) {
   deadline_=now+1200;
 }
 void GnssController::advance(uint32_t now) {
-  ++step_;retries_=0;state_=(settings_.profile==1 && step_==2)?State::Readback:State::Set;request(now);
+  ++step_;retries_=0;state_=(targetProfile()==1 && step_==2)?State::Readback:State::Set;request(now);
 }
 void GnssController::service(uint32_t now) {
-  if(rxState_ && uint32_t(now-lastByte_)>250)rxState_=0;
+  if(rxState_ && uint32_t(now-lastByte_)>250) { rxState_=0; ++badFrames_; }
   if(state_==State::Ready) {
     if(!hasTx() && due(now,nextMonitor_)) {
       if(monitor_==0)frame(1,7,nullptr,0); // poll NAV-PVT
       else if(monitor_==1)frame(0x0d,1,nullptr,0); // poll TIM-TP
-      else frame(settings_.profile==1 || settings_.profile==2?0x0d:1,settings_.profile==1 || settings_.profile==2?4:0x3b,nullptr,0);
+      else frame(targetProfile()==1 || targetProfile()==2?0x0d:1,targetProfile()==1 || targetProfile()==2?4:0x3b,nullptr,0);
       const uint8_t pollCount = settings_.timingMode == 1 ? 3 : 2;
       if (++monitor_ == pollCount) monitor_ = 0;
       nextMonitor_=now+300;
@@ -208,22 +213,22 @@ void GnssController::received(uint32_t now) {
   }
   if((state_==State::Set || state_==State::Readback) && cls_==5 && rxLen_==2 && rx_[0]==6) {
     uint8_t id,p[40],len;config(id,p,len);
-    if(rx_[1]!=(state_==State::Readback && settings_.profile!=1?0x8b:id))return;
+    if(rx_[1]!=(state_==State::Readback && targetProfile()!=1?0x8b:id))return;
     if(id_==0) { state_=State::Failed;error_=Error::Nak;return; }
     if(state_==State::Set && id_==1) { state_=State::Readback;retries_=0;request(now); }
     return;
   }
   if(state_==State::Readback && cls_==6) {
     uint8_t id,p[40],len;config(id,p,len);bool matches=false;
-    if(settings_.profile==1 && step_==2 && id_==0 && !portPrepared_) {
+    if(targetProfile()==1 && step_==2 && id_==0 && !portPrepared_) {
       if(rxLen_!=20 || rx_[0]!=1 || u32(rx_+8)!=baud()) {state_=State::Failed;error_=Error::Readback;return;}
       memcpy(port_,rx_,20);port_[14]|=3;portPrepared_=true;
       state_=State::Set;retries_=0;request(now);return;
     }
-    if(settings_.profile==1 && id_==id) {
+    if(targetProfile()==1 && id_==id) {
       if(step_>=4)matches=rxLen_==8 && rx_[0]==p[0] && rx_[1]==p[1] && rx_[3]==p[2];
       else matches=rxLen_==len && !memcmp(rx_,p,len);
-    } else if(settings_.profile!=1 && id_==0x8b) {
+    } else if(targetProfile()!=1 && id_==0x8b) {
       uint32_t k,v;uint8_t size;key(step_,k,v,size);
       matches=rxLen_==uint16_t(8+size) && rx_[0]==1 && rx_[1]==0 && rx_[2]==0 && rx_[3]==0 && u32(rx_+4)==k && !memcmp(rx_+8,p+8,size);
     } else return;
@@ -248,14 +253,14 @@ void GnssController::received(uint32_t now) {
       tpMs_=now;tpTow_=tow;tpSeen_=true;tpValid_=valid;
     }
   } else if(settings_.timingMode==1) {
-    if((settings_.profile==1 || settings_.profile==2) && cls_==0x0d && id_==4 && rxLen_==28) {
+    if((targetProfile()==1 || targetProfile()==2) && cls_==0x0d && id_==4 && rxLen_==28) {
       // TIM-SVIN meanV is variance in mm², whereas the setting is cm.
       // Saturate the squared bound to avoid overflow on small MCUs.
       const uint32_t mm=settings_.accuracyCm*10;
       const uint32_t limit=mm>65535UL ? 0xffffffffUL : mm*mm;
       svinSeen_=true;svinMs_=now;
       svinValid_=rx_[24]==1 && rx_[25]==0 && u32(rx_)>=settings_.surveySeconds && u32(rx_+16)<=limit;
-    } else if(settings_.profile==4 && cls_==1 && id_==0x3b && rxLen_==40) {
+    } else if(targetProfile()==4 && cls_==1 && id_==0x3b && rxLen_==40) {
       const uint32_t tow=u32(rx_+4);
       const bool valid=rx_[36]==1 && rx_[37]==0 && u32(rx_+8)>=settings_.surveySeconds && u32(rx_+28)<=settings_.accuracyCm*100;
       if(!valid) svinValid_=false;
@@ -293,3 +298,5 @@ uint16_t GnssController::failureMask(uint32_t now) const {
 void GnssController::readObservations(uint32_t now,ReferenceObservations& out) const {
   if(pvtSeen_) {out.flags|=ReferenceObservations::NavKnown;out.navAge=now-pvtMs_;}
 }
+
+#endif

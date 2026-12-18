@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from .protocol import CPS_FIELDS, CSW_FIELDS, PPS_UTC_FIELDS
+from .protocol import CPS_DIAGNOSTIC_FIELDS, CPS_FIELDS, CSW_FIELDS, PPS_UTC_FIELDS
 
 SCHEMA = 'pendulum-measurement-csv.v1'
 ENV_FIELDS = ['temperature_C', 'humidity_pct', 'pressure_hPa']
@@ -35,3 +35,9 @@ def recorded_wire_columns(tag, header_fields):
             raise ValueError(f'Unexpected {tag} measurement CSV header')
         return {key: CSV_NAMES.get(key, key) for key in MEASURED_FIELDS[tag]}
     return {field: field for field in WIRE_FIELDS[tag]}
+
+
+def recorded_wire_values(row, columns):
+    """Read matching evidence, with absent PPS diagnostics distinct from zeros."""
+    return tuple(None if key in CPS_DIAGNOSTIC_FIELDS and row[name] == '' else int(row[name])
+                 for key, name in columns.items())

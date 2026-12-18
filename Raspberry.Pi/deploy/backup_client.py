@@ -10,6 +10,7 @@ import argparse
 from contextlib import contextmanager
 import csv
 from datetime import datetime, timezone
+import errno
 import fcntl
 import gzip
 import hashlib
@@ -31,19 +32,20 @@ import threading
 import time
 
 
-def ssh_command(host, helper):
+def ssh_command(host, helper, *, compression=False, verbose=False):
     """Use the same bounded, non-interactive transport for every fixed helper."""
-    return ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10',
+    return ['ssh', '-T', *(['-v'] if verbose else []), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10',
             '-o', 'ConnectionAttempts=1', '-o', 'ServerAliveInterval=15',
             '-o', 'ServerAliveCountMax=3', '-o', 'TCPKeepAlive=yes',
-            '-o', 'Compression=no', host, 'sudo', '-n', helper]
+            '-o', 'ClearAllForwardings=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
+            '-o', 'Compression=yes' if compression else 'Compression=no', host, 'sudo', '-n', helper]
 
 
-def capture(host, scopes, incoming, log, *, attempts=3, reuse=None):
+def capture(host, scopes, incoming, log, *, attempts=3, reuse=None, ssh_compression=True):
     """Retry disconnected SSH streams from scratch, never appending tar bytes."""
     helper = ('/usr/local/sbin/pendulum-component-backup-stream' if scopes else
               '/usr/local/sbin/pendulum-backup-stream')
-    command = ssh_command(host, helper)
+    command = ssh_command(host, helper, compression=ssh_compression and not scopes, verbose=True)
     for attempt in range(1, attempts + 1):
         partial = incoming.with_name(incoming.name + f'.attempt-{attempt}.partial')
         try:
@@ -165,7 +167,7 @@ def private_directory(path):
 
 
 class ClosedCache:
-    """Disposable, hash-checked recording cache; stored snapshots never depend on it."""
+    """Disposable, hash-checked evidence cache; stored snapshots never depend on it."""
     def __init__(self, destination, host):
         self.root = destination / 'closed-recording-cache'
         private_directory(self.root)
@@ -174,6 +176,16 @@ class ClosedCache:
         self.objects = self.root / 'objects'
         private_directory(self.objects)
         self.index = self.root / 'index.json'
+        self.capabilities = self.root / 'capabilities.json'
+
+    def has_application_inventory(self):
+        try:
+            if (self.capabilities.is_symlink() or not stat.S_ISREG(self.capabilities.stat().st_mode)
+                    or self.capabilities.stat().st_size > 1024):
+                return False
+            return json.loads(self.capabilities.read_text()) == {'application_files': 1}
+        except (OSError, ValueError):
+            return False
 
     def object(self, sha256):
         if not isinstance(sha256, str) or not re.fullmatch('[a-f0-9]{64}', sha256):
@@ -195,7 +207,7 @@ class ClosedCache:
         available = {}
         for name, item in index.items():
             # Every path is checked even though objects are addressed only by hash.
-            member(self.root, name)
+            validate_relative_name(name)
             if (not isinstance(item, dict) or type(item.get('bytes')) is not int or item['bytes'] < 0):
                 raise ValueError('Invalid cached recording size')
             path = self.object(item.get('sha256'))
@@ -205,8 +217,9 @@ class ClosedCache:
 
     def update(self, tree):
         manifest = json.loads((tree / 'BACKUP-MANIFEST.json').read_text())
+        baseline = json.loads(member(tree, 'BACKUP-BASELINE.json').read_text())
         candidates = {entry['path']: dict(bytes=entry['bytes'], sha256=entry['sha256'])
-                      for entry in manifest['entries'] if entry['kind'] == 'early-immutable-recording'}
+                      for entry in manifest['entries'] if reusable_entry(entry, baseline)}
         index = bounded_cache_index(candidates)
         for entry in manifest['entries']:
             if entry['path'] not in index:
@@ -227,6 +240,7 @@ class ClosedCache:
                     finally:
                         temporary.unlink(missing_ok=True)
         atomic_json(self.index, index)
+        atomic_json(self.capabilities, {'application_files': 1})
         # This directory contains disposable derived copies only. Every saved
         # restic snapshot is already standalone and never references the cache.
         keep = {item['sha256'] for item in index.values()}
@@ -246,7 +260,58 @@ def bounded_cache_index(entries):
     return result
 
 
-def materialize_reuse(tree, cache, requested):
+def validate_relative_name(name):
+    if (not isinstance(name, str) or not name or '\0' in name or len(name) > 4096
+            or Path(name).is_absolute() or '..' in Path(name).parts or Path(name).as_posix() != name
+            or name == '.'):
+        raise ValueError('Unsafe backup-relative path')
+
+
+def application_entry(entry, baseline):
+    """Only fixed managed application bytes; data roots and links remain separate."""
+    if entry['kind'] == 'symlink':
+        return False
+    validate_relative_name(entry['path'])
+    path = Path('/') / entry['path']
+    root = Path(baseline.get('managed_application_root', '/opt/pendulum'))
+    if not root.is_absolute() or '..' in root.parts or root == Path('/'):
+        raise ValueError('Invalid managed application root')
+    excluded = [Path(baseline[key]) for key in ('data_root', 'archive_root')]
+    return (path != root / 'install.lock' and path.is_relative_to(root)
+            and not any(path.is_relative_to(folder) for folder in excluded))
+
+
+def reusable_entry(entry, baseline):
+    # Old verified archives predate the application-file kind. The Pi always
+    # re-hashes its current approved source before accepting any candidate hint.
+    return entry['kind'] == 'early-immutable-recording' or application_entry(entry, baseline)
+
+
+def link_or_copy_cached(source, target, expected, stats=None):
+    """Create an isolated name for immutable cache bytes; semantic hashing follows."""
+    try:
+        os.link(source, target, follow_symlinks=False)
+    except (NotImplementedError, OSError) as error:
+        if isinstance(error, OSError) and error.errno not in {
+                errno.EXDEV, errno.EPERM, errno.EACCES, errno.EMLINK,
+                errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP}:
+            raise
+        with source.open('rb') as src, target.open('xb') as dst:
+            reader = HashReader(src)
+            shutil.copyfileobj(reader, dst, 1024 * 1024)
+        if reader.count != expected['bytes'] or reader.sha256.hexdigest() != expected['sha256']:
+            raise ValueError('Cached evidence differs from captured source')
+        operation = 'copied_files'
+    else:
+        info = target.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size != expected['bytes']:
+            raise ValueError('Cached evidence is not the captured regular file')
+        operation = 'hardlinked_files'
+    if stats is not None:
+        stats[operation] = stats.get(operation, 0) + 1
+
+
+def materialize_reuse(tree, cache, requested, stats=None):
     """Expand a transport delta into a full v1 restore before semantic verification."""
     marker = tree / 'COMPONENT-BACKUP.json'
     if marker.exists() or marker.is_symlink():
@@ -260,6 +325,7 @@ def materialize_reuse(tree, cache, requested):
     if (reuse.get('version') != 1 or not isinstance(reuse.get('entries'), list) or not reuse['entries']):
         raise ValueError('Invalid recording reuse inventory')
     entries = {entry['path']: entry for entry in manifest['entries']}
+    baseline = json.loads(member(tree, 'BACKUP-BASELINE.json').read_text())
     if len(entries) != len(manifest['entries']) or 'BACKUP-REUSE.json' not in entries:
         raise ValueError('Invalid incremental backup manifest')
     seen = set()
@@ -268,7 +334,8 @@ def materialize_reuse(tree, cache, requested):
         expected = dict(bytes=item['bytes'], sha256=item['sha256'])
         entry = entries.get(name, {})
         if (name in seen or requested.get(name) != expected or
-                entry.get('kind') != 'early-immutable-recording' or
+                not (entry.get('kind') == 'early-immutable-recording' or
+                     (entry.get('kind') == 'application-file' and application_entry(entry, baseline))) or
                 any(entry.get(key) != value for key, value in expected.items())):
             raise ValueError('Reused recording differs from requested or captured inventory')
         seen.add(name)
@@ -277,11 +344,7 @@ def materialize_reuse(tree, cache, requested):
             raise ValueError('Reused recording already has a transport payload')
         source = cache.object(item['sha256'])
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with source.open('rb') as src, target.open('xb') as dst:
-            reader = HashReader(src)
-            shutil.copyfileobj(reader, dst, 1024 * 1024)
-        if reader.count != item['bytes'] or reader.sha256.hexdigest() != item['sha256']:
-            raise ValueError('Cached recording differs from captured source')
+        link_or_copy_cached(source, target, item, stats)
     manifest['version'] = 1
     manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
     return True
@@ -308,6 +371,22 @@ def seed_cache(cache, restic, receipt_path, work):
         if result['manifest_sha256'] != receipt.get('manifest_sha256'):
             raise ValueError('Cache seed manifest differs from verified receipt')
         cache.update(tree)
+
+
+def capture_metrics(log):
+    """OpenSSH wire accounting for the successful connection, including framing."""
+    text = log.read_text(errors='replace')
+    final_attempt = text.rsplit('Capture attempt ', 1)[-1]
+    counts = re.findall(r'Transferred: sent (\d+), received (\d+) bytes', final_attempt)
+    result = dict(capture_attempts=len(re.findall(r'^Capture attempt \d+/\d+', text, re.MULTILINE)))
+    negotiated = re.findall(r'kex: server->client .*compression: (\S+)', final_attempt)
+    if negotiated:
+        result['ssh_receive_compression'] = negotiated[-1]
+    if counts:
+        sent, received = counts[-1]
+        result.update(ssh_wire_sent_bytes=int(sent), ssh_wire_received_bytes=int(received),
+                      ssh_wire_metric_scope='successful_capture_connection')
+    return result
 
 
 def pack_full(tree, output, headers=None, expected_manifest_sha256=None):
@@ -426,6 +505,32 @@ def component_engine():
     return sys.modules[name]
 
 
+def verify_journal_cursor(path, offset):
+    """Check a durable line ending and read compressed journals through their trailer."""
+    if type(offset) is not int or offset < 0:
+        raise ValueError('Invalid analysis replay cursor')
+    boundary = b''
+    if path.suffix == '.gz':
+        length = 0
+        with gzip.open(path, 'rb') as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                end = length + len(block)
+                if length < offset <= end:
+                    position = offset - length - 1
+                    boundary = block[position:position + 1]
+                length = end
+    else:
+        length = path.stat().st_size
+        if 0 < offset <= length:
+            with path.open('rb') as stream:
+                stream.seek(offset - 1)
+                boundary = stream.read(1)
+    if offset > length:
+        raise ValueError('Replay cursor exceeds protected journal prefix')
+    if offset and boundary != b'\n':
+        raise ValueError('Replay cursor is not a complete journal line boundary')
+
+
 def verify(target, expected_scopes=None):
     """Verify either explicit format; [] means the caller requires a full backup."""
     marker = target / 'COMPONENT-BACKUP.json'
@@ -504,19 +609,7 @@ def verify(target, expected_scopes=None):
                                       if p.relative_to(target).as_posix() in listed),None)
                     if available is None:
                         raise ValueError('Replay cursor has no preserved journal: ' + rel)
-                    if available.suffix == '.gz':
-                        with gzip.open(available, 'rb') as source:
-                            length = sum(len(block) for block in iter(lambda: source.read(1024*1024), b''))
-                    else:
-                        length = available.stat().st_size
-                    if offset > length:
-                        raise ValueError('Replay cursor exceeds protected journal prefix')
-                    opening=gzip.open if available.suffix=='.gz' else open
-                    if offset:
-                        with opening(available,'rb') as stream:
-                            stream.seek(offset-1)
-                            if stream.read(1)!=b'\n':
-                                raise ValueError('Replay cursor is not a complete journal line boundary')
+                    verify_journal_cursor(available, offset)
                     for recording in recordings:
                         committed=recording.get('committed_bytes',{}).get(family)
                         declared=recording.get('files',{}).get(family,{}).get('bytes')
@@ -563,6 +656,9 @@ def verify(target, expected_scopes=None):
                 recovery_check='hashes+sqlite+enriched-records+analysis-offsets')
     result['pi_phase_seconds'] = baseline.get('phase_seconds', {})
     result['reused_closed_bytes'] = baseline.get('reused_closed_bytes', 0)
+    result['reused_closed_files'] = baseline.get('reused_closed_files', 0)
+    for field in ('reused_application_files', 'reused_application_bytes', 'reused_files', 'reused_bytes'):
+        result[field] = baseline.get(field, 0)
     coverage = component_engine().coverage_from_full(target, manifest, baseline)
     if coverage:
         result['component_coverage'] = coverage
@@ -577,6 +673,7 @@ def main():
     parser.add_argument('--scopes', help='Opt in to comma-separated registered component scopes')
     parser.add_argument('--archive', type=Path, help='Adopt and verify an already captured snapshot tar')
     parser.add_argument('--no-reuse', action='store_true', help='Capture all bytes; rebuild the disposable closed-recording cache')
+    parser.add_argument('--no-ssh-compression', action='store_true', help='Disable full-capture SSH compression for comparison or CPU-limited links')
     parser.add_argument('--verify-restored', type=Path, help='Only verify an isolated restored tree')
     parser.add_argument('--publish-receipt', action='store_true', help='Record verified result on the Pi through the fixed installed helper')
     args = parser.parse_args()
@@ -626,7 +723,7 @@ def main():
                     progress.record(phase='cache_inventory', state='fallback_full', reason=type(error).__name__)
             reuse = {}
             if cache is not None and not args.no_reuse:
-                if not cache.index.exists() and (dest/'last-verification.json').exists():
+                if (not cache.index.exists() or not cache.has_application_inventory()) and (dest/'last-verification.json').exists():
                     try:
                         with progress.phase('cache_seed'):
                             seed_cache(cache, restic, dest/'last-verification.json', work)
@@ -639,21 +736,26 @@ def main():
                         # A derived cache is optional. Corruption forces a full transfer.
                         progress.record(phase='cache_inventory', state='fallback_full', reason=type(error).__name__)
             incoming = args.archive.resolve() if args.archive else work/archive_name
+            metrics = {}
             if not args.archive:
-                with (reports/(report_stamp+'.capture.log')).open('x') as err:
+                capture_log = reports/(report_stamp+'.capture.log')
+                with capture_log.open('x') as err:
                     def received_bytes():
                         try:
                             return sum(path.stat().st_size for path in work.glob(archive_name + '.attempt-*.partial'))
                         except FileNotFoundError:
                             return 0
                     with progress.phase('capture', received_bytes):
-                        capture(args.host, scopes, incoming, err, reuse=reuse)
+                        capture(args.host, scopes, incoming, err, reuse=reuse,
+                                ssh_compression=not args.no_ssh_compression)
+                metrics = capture_metrics(capture_log)
             transport_bytes = incoming.stat().st_size
             tree = work / 'first-restore'
+            materialization = {}
             with progress.phase('restore_and_materialize'):
                 headers = {}
                 captured_digest = extract(incoming, tree, headers=headers)
-                expanded = materialize_reuse(tree, cache, reuse) if cache else False
+                expanded = materialize_reuse(tree, cache, reuse, stats=materialization) if cache else False
             with progress.phase('semantic_verification'):
                 result=verify(tree, expected_scopes=expected_scopes)
             if expanded:
@@ -689,12 +791,19 @@ def main():
                           repository_readback='sha256-exact-archive-match',
                           archive_sha256=captured_digest, archive_bytes=incoming.stat().st_size,
                           transport_bytes=transport_bytes,
-                          reused_closed_files=len(json.loads((tree/'BACKUP-REUSE.json').read_text())['entries']) if expanded else 0,
+                          transport_tar_bytes=transport_bytes,
+                          ssh_compression_requested=not args.no_ssh_compression and not bool(scopes) and not bool(args.archive),
+                          ssh_compression=metrics.get('ssh_receive_compression') not in (None, 'none'),
+                          cache_materialization=materialization, **metrics,
                           phase_seconds=dict(progress.durations))
             if result.get('snapshot_boundary_utc'):
                 boundary = datetime.fromisoformat(result['snapshot_boundary_utc'].replace('Z', '+00:00'))
                 verified = datetime.fromisoformat(result['verified_utc'])
-                result['boundary_to_verified_seconds'] = round((verified - boundary).total_seconds(), 3)
+                boundary_age = (verified - boundary).total_seconds()
+                result['boundary_to_verified_seconds'] = round(boundary_age, 3)
+                result['recovery_gate_margin_at_verification_seconds'] = round(
+                    3600 - boundary_age, 3)
+                result['recovery_gate_ready_at_verification'] = 0 <= boundary_age <= 3600
             atomic_json(reports/(report_stamp+'.json'), result)
             last_name = 'last-' + label + '-verification' if scopes else 'last-verification'
             atomic_json(dest/(last_name+'.json'), result)

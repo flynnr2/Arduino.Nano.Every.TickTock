@@ -7,7 +7,7 @@ FIRMWARE_TESTS = {
     "test_adafruit_gps.py", "test_buffer_diagnostics.py", "test_build_identity.py",
     "test_capture_protocol.py", "test_capture_startup.py", "test_csv_formatter.py",
     "test_firmware_parity.py", "test_forensic_replay.py", "test_gnss_controller.py",
-    "test_latency_diagnostics.py", "test_nano_build.py", "test_optical_polarity.py",
+    "test_latency_diagnostics.py", "test_install_nano_ide.py", "test_nano_build.py", "test_optical_polarity.py",
     "test_platform_time.py", "test_pps_firmware.py", "test_serial_cooperative.py",
     "test_stack_canary.py", "test_timing_reference.py", "test_uart_diagnostics.py",
 }
@@ -65,7 +65,30 @@ COMPONENTS = {
         paths=("publish-snapshot.sh",), prefixes=("publication/",),
         requires=(), python=(), dashboard=(), suites=("publication",),
     ),
-    "docs": dict(paths=(), requires=(), python=(), dashboard=()),
+    "docs": dict(
+        paths=(), requires=(), dashboard=(),
+        python=("tests/test_doc_audit.py", "tests/test_markdown_tables.py"),
+    ),
+    "nano-validation": dict(
+        paths=(), requires=(), dashboard=(), nano=True,
+        python=("tests/test_nano_validation.py",),
+    ),
+    "derive-pps-utc": dict(
+        paths=(), requires=(), dashboard=(),
+        python=("tests/test_derive_pps_utc.py", "tests/test_nano_capture.py"),
+    ),
+    "swing-forecast-replay": dict(
+        paths=(), requires=(), dashboard=(),
+        python=("tests/raspberry_pi/test_forecast.py",),
+    ),
+    "nano-ide-installer": dict(
+        paths=(), requires=(), dashboard=(),
+        python=("tests/test_install_nano_ide.py",),
+    ),
+    "nano-buffer-decoder": dict(
+        paths=(), requires=(), dashboard=(),
+        python=("tests/test_buffer_diagnostics.py",),
+    ),
     "web-assets": dict(
         paths=(), requires=(),
         python=("tests/raspberry_pi/test_web.py",),
@@ -165,9 +188,22 @@ VALIDATION_PATHS = {
     **{"tests/" + name: ("historical-analysis",) for name in HISTORICAL_TESTS},
     **{"pendulum_analysis/" + name + ".py": ("analysis", "historical-analysis")
        for name in HISTORICAL_SOURCES},
-    **{name: ("firmware",) for name in
-       ("tools/build_nano.py", "tools/nano_core_overlay.py", "tools/nano_buffer_diagnostics.py")},
+    "tools/build_nano.py": ("firmware",),
+    "tools/nano_core_overlay.py": ("firmware",),
+    "tools/nano_build_options.py": ("firmware", "nano-validation"),
+    "tools/install_nano_ide.py": ("nano-ide-installer",),
+    "tests/test_install_nano_ide.py": ("nano-ide-installer",),
+    "tools/nano_buffer_diagnostics.py": ("nano-buffer-decoder",),
+    "tests/test_buffer_diagnostics.py": ("nano-buffer-decoder",),
     **{name: ("offline-report",) for name in REVIEW_BROWSER_TESTS},
+    "scripts/doc_audit.py": ("docs",),
+    "scripts/markdown_tables.py": ("docs",),
+    **{test: ("docs",) for test in COMPONENTS["docs"]["python"]},
+    **{name: ("pi-consumers",) for name in
+       ("scripts/render_prepared_response.py", "scripts/prepared_response_viewer.js")},
+    "scripts/nano_validation.py": ("nano-validation",),
+    "tools/derive_pps_utc.py": ("derive-pps-utc",),
+    "tools/swing_forecast_replay.py": ("swing-forecast-replay",),
     "tests/firmware_helpers.py": ("firmware-host",),
     "pendulum_analysis/pps/firmware_parity.py": ("analysis", "firmware-host", "historical-analysis"),
     "pendulum_analysis/defaults.yaml": ("analysis", "historical-analysis"),
@@ -176,7 +212,8 @@ VALIDATION_PATHS = {
     "Raspberry.Pi/pendulum_pi/static/motion.js": ("pi-motion-ui",),
     "tests/raspberry_pi/cycle_fixture.cjs": ("pi-cycle-ui",),
     **{name: ("pi-platform",) for name in
-       ("Raspberry.Pi/deploy/install-backup-schedule.py", "Raspberry.Pi/deploy/macos-backup-run.py")},
+       ("Raspberry.Pi/deploy/install-backup-schedule.py", "Raspberry.Pi/deploy/macos-backup-run.py",
+        "tests/raspberry_pi/test_backup_schedule.py")},
 }
 VALIDATION_PREFIXES = {
     "pendulum_analysis/pps/": ("analysis", "historical-analysis"),

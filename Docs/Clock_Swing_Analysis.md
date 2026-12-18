@@ -375,8 +375,10 @@ daily run. Three primary tabs cover the timing evidence.
 
 The IR phase view measures elapsed time from the actual preceding PPS edge in
 the verified bracket to each matched IR target. It uses tick and tock targets
-classified as away from TCB0 wrap. The timeline positions captures by recorded
-receipt UTC. The vertical scale uses the 0.5th and 99.5th percentiles when at
+classified as away from TCB0 wrap. The timeline uses PPS-derived capture UTC
+when consecutive, explicitly labelled PPS captures bracket the IR edge and
+the trace can be aligned to the canonical capture. Otherwise the timeline
+uses recorded host receipt UTC when available. The vertical scale uses the 0.5th and 99.5th percentiles when at
 least 200 dated sub-second captures are available. Smaller samples use the full
 sub-second range. Edge triangles mark captures outside the scale, with purple
 triangles for waits of at least one second. If every wait reaches one second,
@@ -385,8 +387,17 @@ measured elapsed times. Separate tick and tock flag rates use the 90-cycle
 threshold and divide by matched targets in each 50 ms bin. Capture counts show that support,
 including an explicit overflow bucket for elapsed times at or above 1,000 ms.
 The **IR flag rates and capture counts by PPS phase CSV** carries the complete
-bin results. The offline acquisition PDF includes the phase view when the
-verified run contains it.
+bin results.
+
+The same section includes three views across the selected trace window when
+supported. **Unwrapped IR phase** shows cumulative lead against the configured
+nominal period and the residual from a linear fit. It uses the aligned swing
+capture and leaves gaps in PPS and swing support open. **IR arrival phase
+density** counts bracketed captures by time and by phase within a PPS second.
+**Closest arrivals** shows signed separation for IR captures within ±100 µs
+of the nearest PPS, with outlines at the firmware's 160-cycle threshold.
+The axis identifies the time basis for each plot. The offline acquisition PDF
+includes the views available in the verified report.
 
 Both source tabs place local capture-counter phase charts, coverage tables and
 CSV links in the same collapsed section. Capture plot populations use the same
@@ -493,8 +504,9 @@ boundary must remain disclosed.
 
 ## Inputs and validity
 
-PCPS.CSV supplies the required PPS sequence, timestamp, capture diagnostics,
-PPS state, holdover age and PPS drop counter. Optional PCSW.CSV supplies one
+PCPS.CSV supplies the PPS sequence, timestamp, state, holdover age and drop
+counter. The three capture diagnostics are optional. Compact PPS records
+leave `cap16`, `latency16` and `now32` blank. Optional PCSW.CSV supplies one
 period record per sequence number, with five edge timestamps and the optical
 and period-record drop counters. In measurement CSV v1 these timestamps are
 `edge_tick` and `edge0_tick` through `edge4_tick`; older recordings and
@@ -522,8 +534,10 @@ counter wrap retains chronology even if its mechanical duration is abnormal.
 Observed elapsed time joins known spans; unknown time between epochs is not UTC.
 
 Clock frequency requires consecutive sequence numbers, locked status at both
-endpoints, consistent `(now32-edge) mod 2^32 = latency16` at both endpoints, no
-new cumulative PPS drop and a duration within 5% of one nominal second.
+endpoints, no new cumulative PPS drop and a duration within 5% of one nominal
+second. When a PPS record supplies the capture diagnostics, all three fields
+must be valid and `(now32-edge) mod 2^32 = latency16` must hold. Compact records
+qualify on the timing and continuity checks, with the raw cross-check unavailable.
 Existing historical drop counts do not disqualify every later observation.
 The arithmetic identity does not prove physically accurate capture timestamps.
 

@@ -15,10 +15,11 @@ import numpy as np
 import pandas as pd
 
 from ..measurement_csv import CAPTURE_NAMES, nominal_from_manifest, normalize_capture_frame
+from .witness import WITNESS_FIELDS, capture_witness_status
 
 U32 = 2**32
 U16 = 2**16
-REQUIRED = ("seq", "edge_tcb0", "cap16", "latency16", "now32")
+REQUIRED = ("seq", "edge_tcb0")
 
 
 @dataclass(frozen=True)
@@ -156,20 +157,28 @@ def analyze_frame(data: pd.DataFrame, config: Optional[PpsConfig] = None) -> Pps
     cfg = config or PpsConfig()
     data = normalize_capture_frame(data)
     missing = set(REQUIRED) - set(data)
+    if not set(WITNESS_FIELDS).intersection(data):
+        missing.update({"gps_status", "holdover_age_ms", "drop_pps"} - set(data))
     if missing:
         raise ValueError("PCPS missing required columns: " + ", ".join(sorted(missing)))
     if data.empty:
         raise ValueError("PCPS contains no data records")
     f = data.copy().reset_index(drop=True)
+    witness = capture_witness_status(f)
     f.insert(0, "source_row", np.arange(2, len(f) + 2))
     warnings = []
     for c in f.columns:
         if c not in ("pps_utc", "pps_utc_source"):
             f[c] = pd.to_numeric(f[c], errors="coerce")
+    for c in WITNESS_FIELDS:
+        if c not in f:
+            f[c] = np.nan
     valid = np.ones(len(f), dtype=bool)
     for c in REQUIRED:
-        valid &= _uint_valid(f[c], U16 if c in ("cap16", "latency16") else U32)
+        valid &= _uint_valid(f[c], U32)
+    valid &= witness.ne("invalid_fields").to_numpy()
     f["row_valid"] = valid
+    f["capture_witness_status"] = witness
     elapsed, dt, step, segment, ambiguous = reconstruct_timeline(
         f.seq, f.edge_tcb0, cfg.nominal_hz, valid)
     f["elapsed_cycles"] = elapsed
@@ -178,13 +187,13 @@ def analyze_frame(data: pd.DataFrame, config: Optional[PpsConfig] = None) -> Pps
     valid_pair = valid & np.r_[False, valid[:-1]]
     f["interval_cycles"] = dt
     f["frequency_offset_cycles"] = dt - cfg.nominal_hz
-    projection = (f.cap16 - f.edge_tcb0) % U16
-    projection = projection.where(valid)
+    coherent = witness.eq("consistent") & valid
+    witness_ok = witness.eq("unavailable") | coherent
+    projection = ((f.cap16 - f.edge_tcb0) % U16).where(coherent)
     f["projection_offset_cycles"] = projection
     baseline = projection.groupby(segment).transform(lambda x: x.mode().iloc[0] if x.notna().any() else np.nan)
     shift = signed_mod(baseline - projection)
     f["projection_shift_cycles"] = shift
-    coherent = ((f.now32 - f.edge_tcb0) % U32 == f.latency16) & valid
     f["reconstruction_consistent"] = coherent
     normal = np.isfinite(dt) & (step == 1) & (np.abs(dt - cfg.nominal_hz) <= cfg.nominal_hz * cfg.normal_interval_tolerance)
     state = f.get("gps_status", pd.Series(np.nan, index=f.index))
@@ -199,14 +208,14 @@ def analyze_frame(data: pd.DataFrame, config: Optional[PpsConfig] = None) -> Pps
     locked_pair = (state == 2) & (state.shift() == 2)
     valid_drop = _uint_valid(drop, U32)
     drop_ok = (drop_delta == 0) & valid_drop & np.r_[False, valid_drop[:-1]]
-    frequency_valid = normal & locked_pair & drop_ok & coherent & coherent.shift(fill_value=False)
+    frequency_valid = normal & valid_pair & locked_pair & drop_ok & witness_ok & witness_ok.shift(fill_value=False)
     f["frequency_valid"] = frequency_valid
     adjusted = f.frequency_offset_cycles - shift.diff()
     adjusted_valid = frequency_valid & (np.abs(shift) <= cfg.max_projection_adjustment_cycles) & (np.abs(shift.shift()) <= cfg.max_projection_adjustment_cycles)
     f["diagnostic_adjusted_offset_cycles"] = adjusted.where(adjusted_valid)
-    large = valid & (f.latency16 > cfg.large_latency_cycles)
-    shifted = valid & (shift != 0)
-    rail = valid & (f.latency16 == cfg.rail_latency_cycles)
+    large = coherent & (f.latency16 > cfg.large_latency_cycles)
+    shifted = coherent & (shift != 0)
+    rail = coherent & (f.latency16 == cfg.rail_latency_cycles)
     phase = signed_mod(f.edge_tcb0)
     f["wrap_phase_cycles"] = phase
     state_transition = (state != state.shift()) & ~(state.isna() & state.shift().isna())
@@ -230,7 +239,7 @@ def analyze_frame(data: pd.DataFrame, config: Optional[PpsConfig] = None) -> Pps
         "possible_extra_capture": split,
         "gps_state_change": state_transition,
         "pps_drop_change": (drop_delta > 0) & ~segment_start,
-        "reconstruction_mismatch": valid & ~coherent,
+        "reconstruction_mismatch": valid & witness.eq("inconsistent"),
         "projection_shift": shifted,
         "large_latency": large,
     }
@@ -269,16 +278,18 @@ def analyze_frame(data: pd.DataFrame, config: Optional[PpsConfig] = None) -> Pps
                             intercept_cycles_per_second=float(intercept), correlation=float(usable_hours.temperature_C.corr(usable_hours.temperature_frequency_mean_cycles)))
     daily_input = pd.DataFrame({"day": (elapsed / cfg.nominal_hz / 86400).astype(int), "segment": segment,
                                "records": 1, "shifted": shifted, "large_latency": large, "rail": rail,
-                               "latency_max": f.latency16.where(valid), "frequency_valid": frequency_valid})
+                               "witness_records": coherent, "latency_max": f.latency16.where(coherent), "frequency_valid": frequency_valid})
     daily = daily_input.groupby(["segment", "day"], sort=False).agg(records=("records", "sum"), shifted=("shifted", "sum"),
-              large_latency=("large_latency", "sum"), rail=("rail", "sum"), latency_max=("latency_max", "max"), frequency_valid=("frequency_valid", "sum")).reset_index()
-    daily["shifted_per_million"] = daily.shifted / daily.records * 1e6
-    daily["large_latency_per_million"] = daily.large_latency / daily.records * 1e6
+              large_latency=("large_latency", "sum"), rail=("rail", "sum"), latency_max=("latency_max", "max"),
+              witness_records=("witness_records", "sum"), frequency_valid=("frequency_valid", "sum")).reset_index()
+    exposure = daily.witness_records.where(daily.witness_records.gt(0))
+    daily["shifted_per_million"] = daily.shifted / exposure * 1e6
+    daily["large_latency_per_million"] = daily.large_latency / exposure * 1e6
     offsets = pd.DataFrame({"segment": segment, "projection_offset_cycles": projection, "shift_cycles": shift})
     offsets = offsets.groupby(["segment", "projection_offset_cycles", "shift_cycles"]).size().rename("records").reset_index()
-    hist = f.loc[valid, "latency16"].value_counts().sort_index().rename_axis("latency_cycles").reset_index(name="records")
+    hist = f.loc[coherent, "latency16"].value_counts().sort_index().rename_axis("latency_cycles").reset_index(name="records")
     phase_data = pd.DataFrame({"phase_cycles": phase, "latency_cycles": f.latency16, "shift_cycles": shift})
-    phase_data = phase_data[valid & (np.abs(phase) <= cfg.wrap_window_cycles)]
+    phase_data = phase_data[coherent & (np.abs(phase) <= cfg.wrap_window_cycles)]
     phase_bins = phase_data.groupby(["phase_cycles", "latency_cycles", "shift_cycles"]).size().rename("records").reset_index()
     windows = event_windows(f, event_indices, cfg.event_window_records)
     summary = {
@@ -287,7 +298,9 @@ def analyze_frame(data: pd.DataFrame, config: Optional[PpsConfig] = None) -> Pps
         "frequency_valid_intervals": int(frequency_valid.sum()),
         "event_counts": {k: int(np.sum(v)) for k, v in conditions.items()},
         "missing_sequence_records": int(np.sum(np.where(valid_pair & np.isfinite(step) & (step > 1), step - 1, 0))),
-        "latency_cycles": describe(f.loc[valid, "latency16"]),
+        "capture_witness_records": int(coherent.sum()),
+        "capture_witness_unavailable_records": int((valid & witness.eq("unavailable")).sum()),
+        "latency_cycles": describe(f.loc[coherent, "latency16"]),
         "large_latency_threshold_cycles": cfg.large_latency_cycles,
         "large_latency_max_us": float(f.loc[large, "latency16"].max() / cfg.nominal_hz * 1e6) if large.any() else None,
         "rail_records": int(rail.sum()), "rail_shifted_records": int((rail & shifted).sum()),
@@ -302,6 +315,8 @@ def analyze_frame(data: pd.DataFrame, config: Optional[PpsConfig] = None) -> Pps
     }
     if not valid.all():
         warnings.append("Malformed numeric records are retained in the event catalogue; intervals touching them are excluded.")
+    if summary["capture_witness_unavailable_records"]:
+        warnings.append("PPS latency and timer-phase diagnostics use captures with a complete reconstruction witness. Compact PPS captures still contribute to timing.")
     if segment.max():
         warnings.append("Multiple timeline segments: elapsed time concatenates observed spans; time between segments is unknown.")
     if not frequency_valid.any():
@@ -345,6 +360,9 @@ def add_swing_association(result: PpsResult, path: Optional[Path]) -> None:
     result.tables["swing_latency_bins"] = pd.DataFrame(columns=["since_edge4_us_start", "since_edge4_us_end", "records", "large_latency_records", "large_per_million"])
     if path is None:
         result.warnings.append("PCSW.CSV is absent; period-record association is unavailable.")
+        return
+    if not result.summary["capture_witness_records"]:
+        summary["reason"] = "No valid PPS capture witness for the latency analysis"
         return
     columns = ["seq"] + [f"edge{i}_tcb0" for i in range(5)]
     try:
@@ -408,16 +426,17 @@ def add_swing_association(result: PpsResult, path: Optional[Path]) -> None:
         d[(ix < 0) | (query[event_idx] > edge[-1]) | next_sequence_gap[np.clip(ix, 0, len(edge) - 1)] |
           (d > cfg.swing_period_s * cfg.nominal_hz * 1.5)] = np.nan
         events[f"since_edge{i}_us"] = d / cfg.nominal_hz * 1e6
-    # Include all PPS captures as the exposure denominator, not just the spikes.
+    # Spike incidence uses all associated captures with a measured latency.
     edges = np.r_[np.arange(0, 2050, 50), 5000, 10000, 100000, 500000, 1000000, cfg.swing_period_s * 1.5e6]
     edges = np.unique(np.sort(edges))
-    large = f.row_valid & (f.latency16 > cfg.large_latency_cycles)
-    counts, _ = np.histogram(f.since_edge4_us, edges)
+    measured = f.reconstruction_consistent
+    large = measured & (f.latency16 > cfg.large_latency_cycles)
+    counts, _ = np.histogram(f.loc[measured, "since_edge4_us"], edges)
     spikes, _ = np.histogram(f.loc[large, "since_edge4_us"], edges)
     result.tables["swing_latency_bins"] = pd.DataFrame({"since_edge4_us_start": edges[:-1], "since_edge4_us_end": edges[1:],
         "records": counts, "large_latency_records": spikes,
         "large_per_million": np.divide(spikes * 1e6, counts, out=np.full(len(counts), np.nan), where=counts > 0)})
-    summary.update(available=True, reason=None, swing_records=len(sw), associated_pps_records=int(np.isfinite(delta).sum()),
+    summary.update(available=True, reason=None, swing_records=len(sw), associated_pps_records=int(np.isfinite(delta[measured]).sum()),
                    large_latency_records=int(large.sum()), associated_large_latency_records=int(np.isfinite(delta[large]).sum()),
                    large_latency_since_edge4_us=describe(f.loc[large, "since_edge4_us"]),
                    alignment="Shared counter; first file timestamps assumed within half a 32-bit wrap; gaps masked. No UTC inferred.")
@@ -435,7 +454,7 @@ def analyze_files(input_path: Path, config: Optional[PpsConfig] = None,
     if config_overrides:
         cfg = replace(cfg, **config_overrides)
     # pandas errors on broken CSV syntax; numeric failures are retained by analyze_frame.
-    source = pd.read_csv(inputs["pcps"])
+    source = pd.read_csv(inputs["pcps"], keep_default_na=False, na_values=[""])
     if not isinstance(source.index, pd.RangeIndex):
         raise ValueError("PCPS records contain more fields than the header (implicit CSV index)")
     result = analyze_frame(source, cfg)

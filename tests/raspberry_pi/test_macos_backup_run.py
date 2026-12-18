@@ -169,3 +169,11 @@ def test_validates_existing_spotlight_exclusion_marker(setup, marker_type):
         with pytest.raises((OSError, ValueError)):
             runner.run(args)
         assert not any(cmd[0] == runner.sys.executable for cmd, _ in calls)
+
+
+def test_native_runner_passes_transport_compression_opt_out(setup):
+    args, state, calls = setup
+    args.no_ssh_compression = True
+    assert runner.run(args) == 0
+    command = next(cmd for cmd, _ in calls if cmd[0] == runner.sys.executable)
+    assert command[-1] == '--no-ssh-compression'

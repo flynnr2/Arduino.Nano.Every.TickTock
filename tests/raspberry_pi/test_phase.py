@@ -78,6 +78,18 @@ def test_no_nominal_fallback_and_empty_bins_are_null():
     json.dumps(data, allow_nan=False)
 
 
+def test_phase_keeps_compact_pps_and_rejects_malformed_witnesses():
+    swing, pps = captures()
+    verbose = phase_statistics(packed(swing), packed(pps), 16_000_000)
+    compact = pps.assign(cap16='', latency16='', now32='')
+    compact_result = phase_statistics(packed(swing), packed(compact), 16_000_000)
+    assert compact_result['eligible'] == verbose['eligible'] > 0
+    assert compact_result['charts'] == verbose['charts']
+
+    malformed = pps.assign(cap16='NaN', latency16='NaN', now32='NaN')
+    assert phase_statistics(packed(swing), packed(malformed), 16_000_000)['eligible'] == 0
+
+
 def test_phase_tail_stays_unambiguous_after_timer_wraps():
     swing, pps = captures(2000)
     # The older 4000-PPS tail spans an additional counter wrap and ties two

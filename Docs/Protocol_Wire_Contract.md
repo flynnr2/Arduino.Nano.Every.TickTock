@@ -69,10 +69,16 @@ period record and increments `drop_swing` by one. Serial loss must also be check
 
 ## PPS records
 
-`SCH,CPS,canonical_pps_v1,...` declares this exact field order:
+The every-event profile declares `SCH,CPS,canonical_pps_v1,...` with eight fields:
 
 ```text
 seq,edge_tcb0,gps_status,holdover_age_ms,cap16,latency16,now32,drop_pps
+```
+
+Spike-only and capture-only declare `SCH,CPS,canonical_pps_v2,...` with five fields:
+
+```text
+seq,edge_tcb0,gps_status,holdover_age_ms,drop_pps
 ```
 
 `edge_tcb0` is the reconstructed shared-counter capture timestamp. `cap16` is
@@ -85,6 +91,11 @@ PPS input has no filter delay. `gps_status` is `0=NO_PPS`, `1=ACQUIRING`,
 32-bit integers (`0..4294967295`). The wire contains decimal ASCII values, not
 the in-memory struct order or binary widths. Capture values are nonnegative
 integer tokens without signs, decimal points or scientific notation.
+
+Both schemas carry the same edge timestamp, sequence and PPS health. Eligible
+captures can receive a PPS UTC label in either schema. In spike-only, the PPS
+`LT` record carries the raw latency evidence for an event that meets the
+threshold. Capture-only emits neither `LT` nor `LTS`.
 
 Each queued raw capture is emitted before classification. GPS state and holdover
 age therefore describe the preceding processing state; a row does not prove
@@ -103,9 +114,9 @@ sources and the current limit on associating captures with UTC.
 
 Firmware builds with GNSS UART support advertise `pps_utc=rmc_v1` in CFG, with
 the pairing window in `pps_utc_min_ms` and `pps_utc_max_ms`. This advertises
-the compiled capability. The Adafruit PMTK profile supplies the currently
-implemented association, with provisional 40–850 ms bounds for the
-38400-baud setup. Independent absolute UTC validation remains open. The
+the compiled capability on every GNSS target. The provisional 40–850 ms
+bounds come from the 38400-baud Adafruit setup. Verify the window for the
+selected receiver and mode. Independent absolute UTC validation remains open. The
 firmware sends ordinary CPS at capture time and can subsequently send an
 additive record.
 
@@ -122,13 +133,28 @@ has no follow-up record. The record does not assert the quality of the Pi's
 system clock or the absolute phase accuracy of the GNSS receiver. See
 [commissioning](../Raspberry.Pi/TIMEKEEPING.md#adafruit-pps-utc-in-pcps).
 
+## Estimated PPS UTC
+
+After the experimental five-match recovery restores discipline, the Nano emits
+an additive annotation for the single affected pulse. It carries its original
+sequence and edge tick, and the whole UTC second inferred from the verified
+pulse count.
+
+```text
+STS,PROGRESS_UPDATE,PPS_UTC_EST,1,3,32000000,847108806
+```
+
+Retain this annotation with the status stream. Recorder rows may already have
+been written when it arrives. Derived views use `pps_utc_source=pps_count`;
+independent UTC checks use directly matched anchors.
+
 ## Compact build identity
 
 Every build emits an additive STS family at startup and when `emit startup` is
 requested. Synthetic example:
 
 ```text
-STS,PROGRESS_UPDATE,build_id,git=0123456789ab,dirty=0,flags=0068,pps_utc=1,stack_canary=1
+STS,PROGRESS_UPDATE,build_id,git=0123456789ab,dirty=0,flags=0078,pps_utc=1,stack_canary=1,gnss_target=adafruit,gnss_diag=1
 ```
 
 `git` is the wrapper-injected 12-character Git revision; `dirty` is `0`, `1`, or
@@ -138,7 +164,9 @@ builds explicitly report `git=unknown` and/or `dirty=unknown`. Reserved mask
 bits 0, 1, 2, 7, 8, 9, 13 and 15 are zero in current builds. The active bits retain
 their positions. A dirty revision identifies the base commit of local changes.
 The separate `pps_utc=0|1` and `stack_canary=0|1` fields report these effective
-capabilities. Retain the build manifest
+capabilities. `gnss_target` gives the compiled receiver target. `gnss_diag=0|1`
+reports whether the firmware requests GSA and GSV. Receiver setup and readback
+status are reported separately. Older records may omit these fields. Retain the build manifest
 and binary hash. This is source/configuration identity, not a firmware checksum
 or confirmation of which device was programmed.
 
@@ -202,8 +230,9 @@ The app block has the following field order.
   this peak before formatting itself, so its own contribution can appear one
   report later. `ubx_rx` counts stored UBX payload bytes.
 - Two uint8 values `ubx_tx,pmtk_rx`. `ubx_tx` counts bytes of the constructed
-  UBX frame. `pmtk_rx` counts stored PMTK/NMEA characters, including checksum
-  text and excluding the leading `$` and line endings. Both RX frame peaks
+  UBX frame. The existing `pmtk_rx` field counts stored NMEA characters on
+  every GNSS target, including checksum text and excluding the leading `$`
+  and line endings. Both RX frame peaks
   include bytes stored for frames later rejected.
 
 These are boot-lifetime counters and occupancy peaks, including startup.
@@ -214,9 +243,11 @@ producers contribute zero. The `--no-buffer-diagnostics` build omits the
 ## Capture-latency diagnostics
 
 Production emits `STS,PROGRESS_UPDATE,LTS,...` every five seconds and
-`STS,PROGRESS_UPDATE,LT,...` for retained events at or above the configured spike
-threshold. `capture-only` omits both; `latency-trace` emits all retained events.
-These optional diagnostics do not change the canonical schemas.
+`STS,PROGRESS_UPDATE,LT,...` for every retained optical or PPS capture event.
+`spike-only` keeps the summaries and emits LT for retained events at or above
+the configured spike threshold. The same mode applies to optical tick, optical
+tock and PPS. `capture-only` omits LT and LTS. `latency-trace` is a compatibility
+alias for production. Both reduced-output profiles use the compact PPS schema.
 
 LT payloads use `m` (foreground milliseconds), `s` (source-local edge/sequence
 index), `t` (TCB number), `e` (`T`/`K` optical tick/tock or `P` PPS), `x`
@@ -236,12 +267,12 @@ in historical recordings.
 
 ## Version constants
 
-| Constant                       | Value                |
-| ------------------------------ | -------------------- |
-| `PROTOCOL_VERSION`             | `3`                  |
-| `STS_SCHEMA_VERSION`           | `5`                  |
-| `CANONICAL_SWING_SCHEMA_ID`    | `canonical_swing_v2` |
-| `CANONICAL_PPS_SCHEMA_ID`      | `canonical_pps_v1`   |
+| Constant                    | Value                                    |
+| --------------------------- | ---------------------------------------- |
+| `PROTOCOL_VERSION`          | `3`                                      |
+| `STS_SCHEMA_VERSION`        | `5`                                      |
+| `CANONICAL_SWING_SCHEMA_ID` | `canonical_swing_v2`                     |
+| `EMITTED_PPS_SCHEMA_ID`     | `canonical_pps_v1` or `canonical_pps_v2` |
 
 Increment the protocol version for breaking record or metadata changes, the
 status version for incompatible status payload changes, and a record's schema
@@ -251,18 +282,18 @@ ID whenever its field order or meaning changes incompatibly.
 
 All builds emit these compact keys in `CFG` and its mirrored `STS cfg` record.
 
-| Key   | Meaning                                     |
-| ----- | ------------------------------------------- |
-| `pv`  | Protocol version (`3`)                      |
-| `nhz` | Nominal timer frequency in ticks per second |
-| `cst` | Period tag (`CSW`)                          |
-| `css` | Period schema ID (`canonical_swing_v2`)     |
-| `cpt` | PPS tag (`CPS`)                             |
-| `cps` | PPS schema ID (`canonical_pps_v1`)          |
-| `fw`  | Firmware version string                     |
+| Key   | Meaning                                                  |
+| ----- | -------------------------------------------------------- |
+| `pv`  | Protocol version (`3`)                                   |
+| `nhz` | Nominal timer frequency in ticks per second              |
+| `cst` | Period tag (`CSW`)                                       |
+| `css` | Period schema ID (`canonical_swing_v2`)                  |
+| `cpt` | PPS tag (`CPS`)                                          |
+| `cps` | PPS schema ID (`canonical_pps_v1` or `canonical_pps_v2`) |
+| `fw`  | Firmware version string                                  |
 
-At nominal 16 MHz, the configuration record has this form (`<version>` is the
-build's `FW_VERSION`):
+At nominal 16 MHz, the every-event configuration record has this form
+(`<version>` is the build's `FW_VERSION`):
 
 ```text
 CFG,pv=3,nhz=16000000,cst=CSW,css=canonical_swing_v2,cpt=CPS,cps=canonical_pps_v1,fw=<version>
@@ -271,6 +302,7 @@ CFG,pv=3,nhz=16000000,cst=CSW,css=canonical_swing_v2,cpt=CPS,cps=canonical_pps_v
 `STS,PROGRESS_UPDATE,cfg,...` mirrors the same key/value payload.
 `STS,PROGRESS_UPDATE,schema,sts=5,eeprom=<version>,css=canonical_swing_v2,cps=canonical_pps_v1`
 reports the status, EEPROM and capture schema versions.
+Spike-only and capture-only advertise `cps=canonical_pps_v2` in each record.
 
 Hosts must validate `CFG` and both `SCH` declarations before accepting data.
 Replay of identical metadata is idempotent. A changed contract requires a new
@@ -284,7 +316,15 @@ receiver's CSV file to have identical columns. The laptop and Pi use the separat
 `pendulum-measurement-csv.v1` headers. Both add host receipt timestamps and
 environmental columns, and give shared-counter timestamps `*_tick` names.
 PCPS carries the PPS drop count and PCSW carries the dropped optical-edge and period-record
-counts. PCPS also provides two optional PPS UTC association columns. The receiver
-retains the original wire bytes for diagnostics.
+counts. PCPS also provides two optional PPS UTC association columns and retains
+the three latency cross-check columns. The cross-check columns are blank for
+`canonical_pps_v2`. The receiver retains the original wire bytes for diagnostics.
 File schemas and missing-value semantics are in the
 [laptop tool guide](../tools/README.md) and [Pi recording format](../Raspberry.Pi/DATA_FORMAT.md).
+
+
+### Experimental versioned RMC recovery status
+
+The bounded RMC reporting-recovery policy retains the canonical measurement schemas and the four existing PPS status values. Reference status (`REF_EVT`, `ref`) uses `v=2`. Its `8000` mask bit means a reporting hold; version 1 reserved that bit. The PPS diagnostic record itself remains `v=1` and adds `rv=2` to select the version 2 meaning of its embedded reference mask. Capture state `3` identifies a held estimate and remains excluded from strict qualified calibration.
+
+See [timing diagnostic versions](Timing_Diagnostics.md#experimental-rmc-recovery-diagnostics-reference-version-2) for the fractional-time parse outcomes and legacy mask interpretation, and [the recovery contract](RMC_PPS_Recovery.md) for admission, proof deadlines and next-edge recovery. These status additions do not change `PPS_UTC,1` or imply that a recorded interval has been backfilled or reclassified.

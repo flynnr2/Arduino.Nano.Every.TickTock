@@ -202,7 +202,7 @@ or reserved flags (see [Config_Defines_Guide.md](Config_Defines_Guide.md)):
 - semantic main clock configuration (`MAIN_CLOCK_HZ`, `USE_EXTCLK_MAIN`)
 - timebase selection (`USE_ARDUINO_TIMEBASE`, `DISABLE_ARDUINO_TCB3_TIMEBASE`)
 - forensic diagnostics (`ENABLE_RESTART_BREADCRUMBS`, `ENABLE_CLOCK_DIAG_STS`, `ENABLE_EXTCLK_HANDOFF_DIAG_STS`)
-- serial diagnostics and activity (`ENABLE_PERIODIC_SERIAL_DIAG_STS`, `SERIAL_DIAG_PERIOD_MS`, `LED_ACTIVITY_ENABLE`, `LED_ACTIVITY_DIV`)
+- serial diagnostics (`ENABLE_PERIODIC_SERIAL_DIAG_STS`, `SERIAL_DIAG_PERIOD_MS`)
 - command mutability (`CLI_ALLOW_MUTATIONS`, where `0` locks `set`/`reset defaults`/`repair eeprom`)
 - build metadata (`GIT_SHA`, `BUILD_DIRTY`)
 

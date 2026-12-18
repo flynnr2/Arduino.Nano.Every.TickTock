@@ -10,7 +10,8 @@ using State = AdafruitGps::State;
 using Error = AdafruitGps::Error;
 constexpr uint32_t targetBaud = 38400;
 constexpr char identity[] = "PMTK705,AXN_2.10_3339_2012072601,5223,PA6H,1.0";
-constexpr char schedule[] = ",0,1,0,1,1,5,0,0,0,0,0,0,0,0,0,0,0,0,0";
+constexpr const char* schedule = ENABLE_GNSS_DIAGNOSTICS ? ",0,1,0,0,1,5,0,0,0,0,0,0,0,0,0,0,0,0,0" :
+                                                           ",0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0";
 
 std::string nmea(const std::string& body) {
   uint8_t checksum = 0;
@@ -130,10 +131,14 @@ struct SerialFixture {
 
   void qualify() {
     assert(!gps.qualified(now));
+    AdafruitGps::RmcFrame observation{};
     rmc("120000.00");
-    assert(!gps.qualified(now));
+    assert(!gps.qualified(now) && gps.takeRmcFrame(observation) && observation.wholeActive());
+    gps.acceptRmc(observation.second,now,false);
     for (unsigned ms = 0; ms < 1000; ++ms) step();
     rmc("120001.00");
+    assert(!gps.qualified(now) && gps.takeRmcFrame(observation) && observation.wholeActive());
+    gps.acceptRmc(observation.second,now,true);
     assert(gps.qualified(now));
   }
 

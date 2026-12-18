@@ -3,7 +3,6 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
-#define LED_BUILTIN 13
 #define PROGMEM
 struct __FlashStringHelper;
 #define F(s) reinterpret_cast<const __FlashStringHelper*>(s)

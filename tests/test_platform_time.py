@@ -18,7 +18,6 @@ def test_platform_micros(tmp_path, clock_hz, arduino_timebase):
     (tmp_path / "Arduino.h").write_text('''#pragma once
 #include <stdint.h>
 #include <stddef.h>
-#define LED_BUILTIN 13
 uint32_t micros();
 uint32_t millis();
 void delay(uint32_t);

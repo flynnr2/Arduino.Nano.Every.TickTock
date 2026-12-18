@@ -97,29 +97,51 @@ copies contain credentials, so use an encrypted local volume with restricted
 access. The encrypted restic repository deduplicates successive snapshots. No
 forget/prune policy is enabled: no backup generation is deleted automatically.
 
-### Reuse closed recordings
+### Reuse previously verified files
 
 Full backups automatically keep a disposable, owner-only
 `DESTINATION/closed-recording-cache` on the same encrypted volume as verification
-work. Its index contains only closed recording evidence from a successfully
-verified snapshot. Before reuse, the client checks cached hashes and the Pi
-independently hashes the current source bytes. Active recordings, databases,
-configuration, mutable metadata, interrupted segments and legacy segments without
-declared file inventories are always captured afresh.
+work. Its index contains closed recording evidence and regular files from the
+fixed `/opt/pendulum` application tree in a successfully verified snapshot. This
+includes release code, virtual environments, rollback baselines and saved local
+checkpoints. Before reuse, the client checks cached hashes and the Pi independently
+hashes the actual selected source bytes. Changed or new files are transferred.
+Application metadata and symlinks are selected afresh; a matching frozen JSON
+payload may reuse its bytes while keeping the newly selected ownership and times.
+Live data databases always use fresh pinned online copies. Active recordings,
+configuration, other mutable state, interrupted segments and legacy segments
+without declared file inventories remain in the ordinary snapshot path.
+
+The full helper takes a shared lock on the existing, validated root-owned
+`/opt/pendulum/install.lock` before taking the shared storage lock. Managed
+installation and activation use that inode exclusively. Prepare a release before
+starting its backup, then activate after verification; installation attempts while
+a backup is protected cannot acquire the exclusive lock. The helper neither
+creates the lock inode nor archives its transient contents. Regular application
+files stay in the late snapshot phase, with source fingerprints checked during
+copy or reuse and again before completion. Data/archive roots configured inside
+the application tree remain outside application reuse.
 
 The first run can seed a missing cache from `last-verification.json` and its
 existing encrypted restic snapshot. It restores that snapshot locally, verifies
 its complete contents and matches the manifest against the receipt before
-caching any evidence. If no usable seed exists, the run captures all source
-bytes. This does not refresh the old receipt or its live-state boundary.
+caching any evidence. An existing recording-only cache is upgraded once from the
+same verified full snapshot; older regular application entries do not require a
+new archive format. The cache records its application-inventory capability only
+after a verified index is written. If no usable seed exists, the run captures all
+source bytes. This does not refresh the old receipt or its live-state boundary.
 
-The wire format uses a version 2 manifest only when it omits matching closed
-payloads, with explicit `BACKUP-REUSE.json` inventory. The client supplies those
+The wire format uses a version 2 manifest only when it omits matching recording
+or application payloads, with explicit `BACKUP-REUSE.json` inventory. The client supplies those
 bytes from its hash-checked cache, verifies the complete restored tree, and
 repackages it as a complete version 1 archive before encrypted storage. Each
 saved snapshot restores independently with the ordinary commands below; neither
 the cache nor an older snapshot is required. The archived reuse inventory is an
-audit record, not an external dependency.
+audit record, not an external dependency. Cache objects can be hard-linked into
+the isolated restore tree on the same encrypted filesystem. Neither semantic
+verification nor packing writes or chmods these links; both still hash their
+contents. Unsupported hard links fall back to a checked copy. The archive retains
+the captured source metadata independently of the cache objects' private modes.
 
 Missing or damaged cached objects are omitted from the request, so the Pi sends
 their bytes normally. Invalid cache metadata or unavailable cache storage falls
@@ -132,7 +154,8 @@ source evidence and encrypted backup generations are never pruned.
 
 The fixed stream helper accepts optional bounded JSON on standard input, never
 arbitrary file paths or command arguments. Only its own closed-evidence inventory
-can be omitted. Requests are limited to 16 MiB and 100,000 entries, with a bounded
+and fixed application-tree regular files can be omitted. Requests are limited to
+16 MiB and 100,000 entries, with a bounded
 transport deadline. Install the new helper through Git before using reuse; an old
 helper can still send a complete archive and the new client accepts it. Old
 clients continue to receive complete archives from the new helper.
@@ -147,6 +170,8 @@ match. Reused captures are repacked with hashes checked while writing, preservin
 source file and symlink ownership, permissions and timestamps. The exact archive
 match ties the semantic checks to the recovered repository bytes, avoiding a
 second plaintext archive, extraction and repeated database/journal checks.
+Compressed replay journals are read once through EOF, checking the exact cursor
+line ending during that same pass and retaining gzip trailer/CRC validation.
 
 The `progress.json` file in the chosen backup destination shows the current
 phase and status; per-run
@@ -154,19 +179,29 @@ phase and status; per-run
 during long phases. Capture and encrypted readback include byte counts and average
 rates. Pi-side capture logs identify source reading, reuse, SQLite snapshotting
 and late transfer, with periodic progress. Reports include client and Pi
-`phase_seconds`, `transport_bytes`, complete `archive_bytes`, reused file/byte
-counts and `boundary_to_verified_seconds`. A failed phase preserves the previous
+`phase_seconds`, complete `archive_bytes`, separate closed-recording and
+application reuse counts, total reuse, cache hard-link/copy counts and
+`boundary_to_verified_seconds`. The compatible `transport_bytes` field and explicit
+`transport_tar_bytes` count the decoded tar, not compressed SSH traffic.
+`ssh_wire_received_bytes` and `ssh_wire_sent_bytes`, when OpenSSH supplies them,
+count protocol traffic for the successful capture connection only; unsuccessful
+attempts remain visible in the capture log and total elapsed time. Compression
+requested and negotiated receive algorithms are reported separately. A failed
+phase preserves the previous
 verified receipt. A verified report does not imply that it is still within the
-one-hour deployment gate; the deployment planner checks that separately.
+one-hour deployment gate; the deployment planner checks that separately. The
+report's gate-readiness and margin fields are advisories computed from the exact
+time interval; the original Pi snapshot and verification freshness checks remain
+unchanged, with no waiver or timestamp renewal.
 
 Reuse saves Pi-to-backup-computer transfer, while the Pi still reads and hashes
-closed source files. Materializing and repacking also take local I/O. Measure
+eligible source files. Materializing and repacking also take local I/O. Measure
 complete runs and their time after the live-state boundary on the installed
 hardware before relying on a particular speed improvement. Acquisition retains
 priority throughout.
 
-All capture and receipt SSH connections disable terminal allocation and
-compression, use the existing host authentication policy, and send an SSH
+All capture and receipt SSH connections disable terminal allocation, forwarding
+and connection multiplexing, use the existing host authentication policy, and send an SSH
 keepalive every 15 seconds with at most three unanswered probes. A dead network
 connection therefore fails instead of holding the backup lock indefinitely once
 the Mac is awake and running. Connection setup has one attempt with a 10-second
@@ -177,6 +212,16 @@ Helper failures, corrupt archives, and verification failures are not retried.
 The destination lock covers all attempts and verification, and a failed capture
 does not replace or publish the previous verified receipt. Attempt diagnostics
 are retained in `DESTINATION/reports/*.capture.log`.
+
+Full captures request native SSH compression by default to reduce the remaining
+SQLite, JSON and text transfer. The received archive is still the same ordinary
+tar, and every source, restore and repository hash check remains required. Scoped
+captures and receipt connections keep compression off. Use
+`--no-ssh-compression` on the client or native encrypted-volume runner for a
+controlled comparison or a CPU-limited link. Check the negotiated algorithm and
+wire counts as well as elapsed time; a requested option alone does not prove
+compression was enabled by the server. Backup connections carry only the fixed
+trusted backup command, with no forwarded traffic or shared SSH session.
 
 Only a completed semantic verification and exact encrypted readback allow the
 root-owned receipt to be published for the dashboard and activation gate. This is

@@ -2,12 +2,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "ReferenceDiagnostics.h"
+#include "GnssTarget.h"
 #include "BufferDiagnosticsConfig.h"
 
 // Hardware-independent UBX driver. No allocation, sleeps, flash writes or UART
 // ownership inside the protocol engine; the foreground adapter supplies bytes.
 struct GnssSettings {
-  uint8_t profile; // 0 none, 1 M8T, 2 F10T, 3 M10S, 4 F9T
+  uint8_t profile; // 0 none, 1 M8T, 2 F10T, 3 M10S, 4 F9T, 5 Adafruit
   uint8_t timingMode; // 0 navigation, 1 survey-in, 2 fixed ECEF
   uint32_t surveySeconds, accuracyCm;
   int32_t xCm, yCm, zCm;
@@ -19,6 +20,8 @@ class GnssController {
   void begin(const GnssSettings& settings, uint32_t now);
   void service(uint32_t now);
   void ingest(uint8_t byte, uint32_t now);
+  // Includes an initial sync byte and every payload/checksum byte.
+  bool receivingUbx() const { return rxState_!=0; }
   bool takeTxByte(uint8_t& byte);
   bool hasTx() const { return txPos_ < txLen_; }
   bool qualified(uint32_t now) const;
@@ -44,6 +47,14 @@ class GnssController {
 #endif
   }
  private:
+  // A dedicated model builds only the matching UBX commissioning path.
+  uint8_t targetProfile() const {
+#if GNSS_TARGET == GNSS_TARGET_ALL
+    return settings_.profile;
+#else
+    return GNSS_TARGET;
+#endif
+  }
   GnssSettings settings_{};
   State state_=State::Disabled;
   // Keep the static receiver entirely zero-initialized; otherwise AVR stores

@@ -403,7 +403,7 @@ def pps_tables():
         ("clock_timing_summary", "PPS timing characteristics",
          "Raw and diagnostic-normalized offsets use eligible one-second intervals; normalization additionally requires an available projection correction. Positive offset means more oscillator cycles per GPS second than nominal. Reported PPS jitter uses valid records with a finite optional pps_jitter_ticks value. Missing measurements are unavailable. Robust spread is 1.4826 × MAD; the CSV also includes standard deviation, MAD, IQR, p01 and population notes.", compact, 24),
         ("clock_latency_summary", "PPS capture latency",
-         "All valid required-field records, including unlocked captures. Latency describes capture/ISR service, not pendulum jitter. latency16 is modulo 65,536 cycles, so longer delays can alias. Microseconds use the configured nominal frequency.", compact, 24),
+         "Records with a valid capture witness, including unlocked captures. Latency measures capture/ISR service in modulo 65,536 cycles. Microseconds use the configured nominal frequency.", compact, 24),
         ("clock_latency_diagnostics", "PPS latency diagnostics",
          "The historical threshold matches the existing event classifier. Isolated spikes alone do not establish a PPS timing error.", None, 24),
         ("clock_largest_latency_events", "Largest PPS latency events",
@@ -503,15 +503,16 @@ def _write_pps_report(out, clock, cfg, tables, plots, export_paths):
         report.paragraph(caption)
         report.table(tables[name])
     report.heading('Capture timing')
-    report.paragraph('All valid required-field records contribute, including unlocked captures. '
-                     'Latency measures capture/ISR service, not pendulum jitter. latency16 is modulo '
-                     '65,536 cycles, so longer delays can alias. Timer-phase coverage is a sanity check, '
-                     'not a precision score. GPS-state percentages count captures, not elapsed time.')
+    witness_available = s.get('capture_witness_records', True)
+    report.paragraph('GPS-state percentages count captures. Capture latency and timer phase use records with a valid capture witness.'
+                     if witness_available else 'PPS capture witness unavailable. Capture latency, timer phase and projection checks are skipped. PPS timing and GPS health retain eligible records.')
     with report.details('Capture populations, latency and GPS health'):
-        for name in ('clock_data_quality', 'clock_interval_filters', 'clock_gps_states',
-                     'clock_timebase_health', 'clock_latency_summary', 'clock_latency_diagnostics',
-                     'clock_largest_latency_events', 'clock_cap16_coverage'):
+        for name in ('clock_data_quality', 'clock_interval_filters', 'clock_gps_states', 'clock_timebase_health'):
             table(name)
+        if witness_available:
+            for name in ('clock_latency_summary', 'clock_latency_diagnostics',
+                         'clock_largest_latency_events', 'clock_cap16_coverage'):
+                table(name)
     report.heading('Frequency and stability')
     report.paragraph('Raw frequency is primary; projection normalization is a diagnostic. '
                      'Every Allan window stays within an uninterrupted eligible run and epoch. '
@@ -706,6 +707,7 @@ def write_report(out,clock,swing,cfg,summary,*,render_detail=True):
             if item[0] not in used:chart(item,opened=False)
         for name,title,caption,columns,limit in pps_tables():
             if not cfg.diagnostics and name not in ('clock_data_quality','clock_gps_states','clock_timebase_health','clock_timing_summary'):continue
+            if not s.get('capture_witness_records', True) and name in ('clock_latency_summary', 'clock_latency_diagnostics', 'clock_largest_latency_events', 'clock_cap16_coverage'):continue
             frame=tables[name]
             if not cfg.diagnostics and name=='clock_timing_summary':
                 frame=frame[frame.metric.eq('Raw frequency offset')&frame.unit.eq('ppm')];columns=['metric','unit','n','mean','std']
@@ -726,6 +728,8 @@ def write_report(out,clock,swing,cfg,summary,*,render_detail=True):
         clocktext=(f"Mean capture-clock frequency offset {s['offset_ppm']:.6f} ppm against PPS, equivalent to {s['uncorrected_ms_per_day']:.3f} ms/day at nominal frequency. " if s['eligible_intervals'] else 'No eligible reference intervals. ')
         meta=s.get('timescale',{})
         clocktext+=f"Offline PPS calibration: {meta.get('method','unavailable')}; {meta.get('window_seconds','unavailable')}-second window. {meta.get('boundary_policy','')} The dedicated PPS report provides capture-system diagnostics."
+        if not s.get('capture_witness_records', True):
+            clocktext+=' PPS capture witness unavailable. Capture latency, timer phase and projection checks are skipped.'
         section('Clock result','<p>'+escape(clocktext)+'</p>',clocktext,opened=False)
     exports='<ul>';md_exports=[]
     for name in tables:

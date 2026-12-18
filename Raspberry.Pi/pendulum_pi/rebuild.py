@@ -103,7 +103,7 @@ def legacy_inputs(roots, identity, info):
         pass
     changes = deque(sorted(changes, key=lambda change: change[0]))
     with ExitStack() as stack:
-        from .measurement_csv import recorded_wire_columns
+        from .measurement_csv import recorded_wire_columns, recorded_wire_values
         captures, expected, columns = {}, {}, {}
         for tag, name in (('CSW', 'PCSW.CSV'), ('CPS', 'PCPS.CSV')):
             raw = stack.enter_context(member(roots, identity, name))
@@ -121,7 +121,7 @@ def legacy_inputs(roots, identity, info):
             if receipt.get('fragment'):
                 continue
             try:
-                record = decode(bytes.fromhex(receipt['raw_hex']))
+                record = decode(bytes.fromhex(receipt['raw_hex']), pps_schema=cfg['cps'])
             except ProtocolError:
                 continue
             if record.tag not in captures:
@@ -129,8 +129,8 @@ def legacy_inputs(roots, identity, info):
             row = expected[record.tag]
             # RAW includes rejected/duplicate records. Only replay captures
             # which match the independently recorded accepted CSV row.
-            if row is None or any(int(row[name]) != record.values[key]
-                                  for key, name in columns[record.tag].items()):
+            fields = columns[record.tag]
+            if row is None or recorded_wire_values(row, fields) != tuple(record.values.get(key) for key in fields):
                 continue
             expected[record.tag] = next(captures[record.tag], None)
             env = {}

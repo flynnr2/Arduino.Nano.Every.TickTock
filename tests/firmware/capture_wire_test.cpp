@@ -76,6 +76,11 @@ int main() {
   pps.now32 = UINT32_MAX;
   pps.drop_pps = UINT32_MAX;
   assert(sendCanonicalPpsSample(pps));
+#if ENABLE_TCB_LATENCY_DIAG && ENABLE_TCB_LATENCY_TRACE_ALL
+  assert(lines.back() == "CPS,4294967295,4294967195,3,4294967295,65535,65535,4294967295,4294967295\n");
+#else
+  assert(lines.back() == "CPS,4294967295,4294967195,3,4294967295,4294967295\n");
+#endif
   assert(sharedFormatBufOwner == 0);
   for (const auto& line : lines) std::cout << line;
 }

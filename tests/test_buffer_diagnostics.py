@@ -23,10 +23,10 @@ def test_firmware_buffer_reporter(tmp_path, enabled):
     executable = tmp_path / "buffer_diagnostics"
     flags = [] if enabled else ["-DENABLE_BUFFER_DIAGNOSTICS=0"]
     subprocess.run([
-        "c++", "-std=c++11", "-O2", "-Wall", "-Wextra", "-Werror=format", "-DF_CPU=16000000UL",
+        "c++", "-std=c++11", "-DGNSS_TARGET=-1", "-O2", "-Wall", "-Wextra", "-Werror=format", "-DF_CPU=16000000UL",
         *flags, "-I", str(FIXTURES / "config_stubs"), "-I", str(SOURCE),
         str(SOURCE / "BufferDiagnostics.cpp"), str(SOURCE / "GnssController.cpp"),
-        str(SOURCE / "AdafruitGps.cpp"), str(FIXTURES / "buffer_diagnostics_test.cpp"),
+        str(SOURCE / "AdafruitGps.cpp"), str(SOURCE / "RmcReceiver.cpp"), str(FIXTURES / "buffer_diagnostics_test.cpp"),
         "-o", str(executable),
     ], check=True)
     reports = subprocess.check_output([str(executable)]).splitlines()

@@ -94,6 +94,7 @@ class Acquisition:
     @staged('recover')
     def recover(self, reason, new_session=True):
         self.reader.ready.clear()
+        self.gps_health.set_profile(None, reset=True)
         self.contract = Contract()
         self.latest.clear()
         self.previous_seq.clear()
@@ -131,7 +132,7 @@ class Acquisition:
             self.recorder.event('serial', 'fragment', len(event.raw), 'Partial or oversized line retained in RAW.jsonl')
             return
         try:
-            record = decode(event.raw)
+            record = decode(event.raw, pps_schema=self.contract.pps_schema)
             try:
                 self.contract.observe(record)
             except ContractChanged:
@@ -146,6 +147,10 @@ class Acquisition:
             return
         if record.tag == 'STS':
             self.recorder.status_line(event.raw, event.mono)
+            if record.fields[:3] == ['STS', 'PROGRESS_UPDATE', 'build_id']:
+                flags = [field for field in record.fields[3:] if field.startswith('gnss_diag=')]
+                enabled = {'gnss_diag=0': False, 'gnss_diag=1': True}.get(flags[0]) if len(flags) == 1 else None
+                self.gps_health.set_profile(enabled)
             try:
                 pps_utc = decode_pps_utc(record.fields)
             except ProtocolError as error:
@@ -158,9 +163,12 @@ class Acquisition:
                     self.recorder.label_pps_utc(*pps_utc, event.mono)
                 return
             self.commands.observe(record, event)
+            previous_scope = self.timing_diagnostics.scope
             diagnostic = self.timing_diagnostics.observe(
                 record.fields, generation=event.generation, session=self.recorder.session,
                 received_mono=event.mono, epoch=event.epoch, line_number=self.counters['lines'])
+            if self.timing_diagnostics.scope != previous_scope:
+                self.gps_health.set_profile(None, reset=True)
             if diagnostic is not None and (diagnostic['kind'] in TRANSITIONS or
                                            diagnostic['decode_status'] in {'malformed', 'unsupported_version'}):
                 self.recorder.event('nano.timing', diagnostic['kind'], diagnostic['decode_status'],

@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 from pendulum_pi.common import atomic_json
 from pendulum_pi.config import Settings
-from pendulum_pi.protocol import CPS_FIELDS, CSW_FIELDS
+from pendulum_pi.protocol import CPS_FIELDS, CPS_V2_FIELDS, CSW_FIELDS
 from pendulum_pi.response_sources import CaptureIndex, repair_boot_labels, snapshot
 from pendulum_pi.response_history import Envelope, calculate, request_response
 from test_phase import captures
@@ -16,11 +16,15 @@ from test_phase import captures
 BASE=1800000000.
 
 
-def write_segment(root,identity,sw,pp,*,closed='rotation',previous=None,clock_shift=0):
+def write_segment(root,identity,sw,pp,*,closed='rotation',previous=None,clock_shift=0,compact_pps=False):
     path=root/identity;path.mkdir(parents=True,exist_ok=True)
     records=[]
+    if compact_pps:
+        pp = pp.assign(cap16=None, latency16=None, now32=None)
     for tag,frame,fields,name in [('CPS',pp,CPS_FIELDS,'PCPS.CSV'),('CSW',sw,CSW_FIELDS,'PCSW.CSV')]:
         frame.to_csv(path/name,index=False)
+        if tag == 'CPS' and compact_pps:
+            fields = CPS_V2_FIELDS
         for row in frame.to_dict('records'):
             # In this synthetic fixture SW receipt occurs just after edge4.
             mono=float(row['seq']*(2 if tag=='CSW' else 1)+(3 if tag=='CSW' else 0))
@@ -31,18 +35,20 @@ def write_segment(root,identity,sw,pp,*,closed='rotation',previous=None,clock_sh
     info=dict(session=identity.split('/')[0],segment=int(identity[-6:]),closed_reason=closed,
         contract=dict(cfg=dict(nhz=16000000)),previous_session=previous,
         started_utc='2027-01-15T08:00:00+00:00',files={},committed_bytes={})
+    if compact_pps:
+        info['contract']['cfg']['cps'] = 'canonical_pps_v2'
     for name in ['PCSW.CSV','PCPS.CSV','RAW.jsonl']:
         size=(path/name).stat().st_size;info['files'][name]=dict(bytes=size);info['committed_bytes'][name]=size
     atomic_json(path/'manifest.json',info)
     return info
 
 
-def setup(tmp_path,n=4000,split=1733):
+def setup(tmp_path,n=4000,split=1733,*,compact_pps=False):
     settings=Settings(data_dir=tmp_path/'data',runtime_dir=tmp_path/'runtime',archive_dir=None,target_period_s=2.)
     sw,pp=captures(n)
     cut=split*2+3
-    write_segment(settings.data_dir,'one/segment-000001',sw.iloc[:split],pp[pp.seq<cut])
-    write_segment(settings.data_dir,'one/segment-000002',sw.iloc[split:],pp[pp.seq>=cut])
+    write_segment(settings.data_dir,'one/segment-000001',sw.iloc[:split],pp[pp.seq<cut],compact_pps=compact_pps)
+    write_segment(settings.data_dir,'one/segment-000002',sw.iloc[split:],pp[pp.seq>=cut],compact_pps=compact_pps)
     return settings,sw,pp
 
 
@@ -68,6 +74,23 @@ def test_historical_range_crosses_verified_file_rotation_and_chunk(tmp_path):
     assert all(c['start_receipt']>=cut['start'] and c['end_receipt']<=cut['end'] for c in selected['cycles'])
     assert all(cut['start']<=p['time']<=cut['end'] for p in selected['swings'])
     assert selected['references'][0]['offsets_s']==result['references'][0]['offsets_s']
+
+
+def test_historical_compact_pps_preserves_calibration_and_cached_rotation(tmp_path):
+    settings, _, pps = setup(tmp_path, n=420, split=210, compact_pps=True)
+    result = calculate(settings, dict(start=BASE, end=BASE+900, max_points=1000))
+    assert result['source_audit'][1]['boundary'] == 'verified_rotation'
+    assert result['counts']['swings'] > 400
+    index = CaptureIndex(settings)
+    try:
+        audit = index.refresh()
+        panel = result['panels'][0]['panel']
+        first = dict(zip(CPS_FIELDS, next(index.rows(panel, 'CPS'))['values']))
+        assert first['edge_tcb0'] == pps.iloc[0]['edge_tcb0']
+        assert all(first[name] is None for name in ('cap16', 'latency16', 'now32'))
+        assert audit[1]['boundary'] == 'verified_rotation'
+    finally:
+        index.close()
 
 
 @pytest.mark.parametrize('kind',['segment_missing','contract','shutdown','sequence','edge','drop','clock'])

@@ -11,18 +11,17 @@ import sys
 import shutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nano_build_options import (
+    COMPILE_FLAGS, DEFAULT_GNSS_TARGET, DEFAULT_PPS_UTC_WINDOW, F_CPU, GNSS_TARGETS,
+    LATENCY_PROFILE_FLAGS, LINK_FLAGS, PROFILES, build_defines,
+)
 from nano_core_overlay import CORE_VERSION, prepare_core
 
 
 ROOT = Path(__file__).resolve().parents[1]
 # Pin IDE-equivalent board options: native ATmega4809 registers and 16 MHz.
 FQBN = "arduino:megaavr:nona4809:mode=off"
-# Outlining single-caller functions avoids oversized AVR caller frames under LTO.
-# Keep this in both language flags; verify linked capture reads after changes.
-COMPILE_FLAGS = "-Os -ffunction-sections -fdata-sections -flto -mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once"
-PROFILES = ("production", "capture-only", "latency-trace")
 MANIFEST = "nano-build-manifest.json"
-DEFAULT_PPS_UTC_WINDOW = (40, 850)
 
 
 def git(root: Path, *args: str) -> str:
@@ -51,10 +50,19 @@ def validate_build_path(root: Path, build_path: Path) -> None:
 
 def build_plan(root: Path, build_path: Path, profile: str,
                pps_utc_window=DEFAULT_PPS_UTC_WINDOW, stack_canary=True,
-               buffer_diagnostics=True) -> dict:
+               buffer_diagnostics=True, gnss_target=DEFAULT_GNSS_TARGET, gps_diags=None) -> dict:
     root, build_path = root.resolve(), build_path.resolve()
+    if gnss_target not in GNSS_TARGETS:
+        raise ValueError(f"Unknown GNSS target: {gnss_target}")
     if profile not in PROFILES:
         raise ValueError(f"Unknown build profile: {profile}")
+    target_id, _ = GNSS_TARGETS[gnss_target]
+    latency_diagnostics, every_event_traces = LATENCY_PROFILE_FLAGS[profile]
+    if gps_diags is None:
+        gps_diags = every_event_traces
+    gps_diags = bool(gps_diags and target_id)
+    profile_flags = build_defines(profile, pps_utc_window, stack_canary, buffer_diagnostics, gps_diags)
+    profile_flags += f" -DGNSS_TARGET={target_id}"
     validate_build_path(root, build_path)
     overlay_path = build_path.with_name(build_path.name + "-core")
     if buffer_diagnostics:
@@ -63,35 +71,25 @@ def build_plan(root: Path, build_path: Path, profile: str,
     if not re.fullmatch(r"[0-9a-f]{40,64}", revision):
         raise ValueError("Git did not return a full hexadecimal revision")
     dirty = bool(git(root, "status", "--porcelain=v1", "--untracked-files=all"))
-    latency = int(profile != "capture-only")
-    trace_all = int(profile == "latency-trace")
-    minimum, maximum = pps_utc_window
-    if not 30 <= minimum < maximum <= 900:
-        raise ValueError("PPS UTC window must satisfy 30 <= MIN < MAX <= 900 ms")
-    profile_flags = " ".join((
-        f"-DENABLE_TCB_LATENCY_DIAG={latency}",
-        f"-DENABLE_TCB_LATENCY_TRACE_ALL={trace_all}",
-        f"-DENABLE_STACK_CANARY_STS={int(stack_canary)}",
-        f"-DENABLE_BUFFER_DIAGNOSTICS={int(buffer_diagnostics)}",
-        f"-DPPS_UTC_MIN_MS={minimum}",
-        f"-DPPS_UTC_MAX_MS={maximum}",
-    ))
     # The property reaches Arduino's compiler argv without shell processing.
     # Supply the C string quotes themselves, without shell escape backslashes.
     identity_flags = f'-DGIT_SHA="{revision[:12]}" -DBUILD_DIRTY={int(dirty)}'
     command = [
         "arduino-cli", "compile", "--clean", "--fqbn", FQBN,
-        "--build-property", "build.f_cpu=16000000L",
+        "--build-property", f"build.f_cpu={F_CPU}",
         "--build-property", f"compiler.cpp.extra_flags={COMPILE_FLAGS} {profile_flags} {identity_flags}",
         "--build-property", f"compiler.c.extra_flags={COMPILE_FLAGS} {profile_flags}",
-        "--build-property", "compiler.c.elf.extra_flags=-Wl,--gc-sections -Wl,--relax -flto",
+        "--build-property", f"compiler.c.elf.extra_flags={LINK_FLAGS}",
         "--build-path", str(build_path), str(root / "Nano.Every"),
     ]
     if buffer_diagnostics:
         command[3:3] = ["--build-property", f"build.core.path={overlay_path}"]
     return {"revision": revision, "git_sha": revision[:12], "dirty": dirty,
-            "profile": profile, "fqbn": FQBN, "build_path": str(build_path),
-            "pps_utc_window_ms": pps_utc_window,
+            "profile": profile, "gnss_target": gnss_target, "gnss_target_id": target_id,
+            "fqbn": FQBN, "build_path": str(build_path),
+            "gnss_diagnostics": gps_diags,
+            "pps_utc": gnss_target != "pps-only", "pps_utc_window_ms": pps_utc_window,
+            "latency_diagnostics": latency_diagnostics, "every_event_traces": every_event_traces,
             "stack_canary": bool(stack_canary), "buffer_diagnostics": bool(buffer_diagnostics),
             "core_overlay_path": str(overlay_path) if buffer_diagnostics else None,
             "core_version": CORE_VERSION if buffer_diagnostics else None, "command": command}
@@ -123,6 +121,10 @@ def prepare_build_core(root: Path, plan: dict) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=PROFILES, default="production")
+    parser.add_argument("--gps-diags", action=argparse.BooleanOptionalAction, default=None,
+                        help="Override the profile default for GSA/GSV receiver output")
+    parser.add_argument("--gnss-target", choices=GNSS_TARGETS, default=DEFAULT_GNSS_TARGET,
+                        help=f"Receiver driver to compile (default: {DEFAULT_GNSS_TARGET})")
     parser.add_argument("--build-path", type=Path, default=ROOT / "build/nano-every")
     parser.add_argument("--pps-utc-window-ms", type=int, nargs=2, metavar=("MIN", "MAX"),
                         default=DEFAULT_PPS_UTC_WINDOW,
@@ -135,7 +137,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         plan = build_plan(ROOT, args.build_path, args.profile,
-                          args.pps_utc_window_ms, args.stack_canary, args.buffer_diagnostics)
+                          args.pps_utc_window_ms, args.stack_canary, args.buffer_diagnostics,
+                          gnss_target=args.gnss_target, gps_diags=args.gps_diags)
         if args.dry_run:
             print(json.dumps(plan, indent=2))
             return 0

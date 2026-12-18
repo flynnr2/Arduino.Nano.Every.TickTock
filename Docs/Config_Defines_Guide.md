@@ -51,32 +51,34 @@ Constraints enforced by `Config.h`:
 ### Diagnostic inventory by build profile
 
 These are compile-time settings, not evidence of the binary installed on a Nano.
-The `production` profile enables five-second latency summaries and spike-only
-traces. `capture-only` removes latency diagnostics for a capture baseline;
-`latency-trace` emits every retained trace event. The two latency selectors are
-the only settings that vary by profile. All three enable GNSS control with
-all five receiver profiles, PPS UTC association,
-and stack watermark reporting by default. Build with the
+The `production` profile and its `latency-trace` alias enable five-second
+latency summaries and LT for every retained event. `spike-only` applies the
+same threshold to optical tick, optical tock and PPS, with five-second summaries
+retained. `capture-only` disables LT and LTS. All profiles include stack
+watermark reporting and compile the selected GNSS target. Real GNSS targets
+include RMC recovery and PPS UTC association. The ordinary PPS record retains
+its capture-latency cross-check in the every-event profile. Spike-only and
+capture-only use compact PPS records. Spike-only supplies the raw PPS witness
+through actual spike traces. Build with the
 [identity-stamping wrapper](Development_and_Validation.md#nano-board-build).
 
-| Output / control                                       | What it helps diagnose                                              | Production              | Capture-only            | Latency-trace              |
-| ------------------------------------------------------ | ------------------------------------------------------------------- | ----------------------- | ----------------------- | -------------------------- |
-| `CSW`, `CPS`                                           | Corrected captures, continuity and capture drops                    | On                      | On                      | On                         |
-| `CFG`, `SCH`, schema/config STS                        | Host parsing, compatibility and recovery                            | On                      | On                      | On                         |
-| `build_id`                                             | Git revision, dirty source and compiled feature mask                | Boot / `emit startup`   | Boot / `emit startup`   | Boot / `emit startup`      |
-| `rstfr`, boot sequence, conditional `setup_entry_none` | Reset causes and unexpected restarts                                | On                      | On                      | On                         |
-| `eep`                                                  | Saved slots, schema, sequence, migration and protection             | Boot/replay/repair      | Boot/replay/repair      | Boot/replay/repair         |
-| Command replies, errors and basic help                 | Inspect/change settings and confirm results                         | On, compact             | On, compact             | On, compact                |
-| `ref` / `reference status`                             | Selected source, GNSS setup, eligibility, PPS state and health      | Changes / 5 s / request | Changes / 5 s / request | Changes / 5 s / request    |
-| `PPS_UTC`                                              | Qualified Adafruit RMC-to-PPS labels; provisional 40–850 ms window  | On when eligible        | On when eligible        | On when eligible           |
-| `stack_canary`                                         | Painted SRAM, minimum untouched bytes and heap movement             | Every 10 s              | Every 10 s              | Every 10 s                 |
-| `BUF`                                                  | UART receive errors and peak buffer occupancy                       | Every 10 s              | Every 10 s              | Every 10 s                 |
-| `LT`                                                   | Individual optical/PPS capture-service latency                      | Spikes only             | Off                     | Every retained trace event |
-| `LTS`                                                  | Optical tick/tock and PPS latency statistics and shared trace drops | Every 5 s               | Off                     | Every 5 s                  |
-| Restart breadcrumbs, `PREV_BOOT`, VLM tracking         | Retained pre-reset and supply-warning context                       | Off                     | Off                     | Off                        |
-| Clock/register and EXTCLK handoff diagnostics          | Clock source, calibration and switch investigation                  | Off                     | Off                     | Off                        |
-| `serial_diag` periodic reports                         | Queue, write, formatting and output-drop counters                   | No report               | No report               | No report                  |
-| Serial activity LED                                    | Successful serial writes                                            | On                      | On                      | On                         |
+| Output / control                                       | What it helps diagnose                                              | Production              | Capture-only            | Spike-only              |
+| ------------------------------------------------------ | ------------------------------------------------------------------- | ----------------------- | ----------------------- | ----------------------- |
+| `CSW`, `CPS`                                           | Corrected captures, continuity and capture drops                    | On                      | On                      | On                      |
+| `CFG`, `SCH`, schema/config STS                        | Host parsing, compatibility and recovery                            | On                      | On                      | On                      |
+| `build_id`                                             | Git revision, dirty source and compiled feature mask                | Boot / `emit startup`   | Boot / `emit startup`   | Boot / `emit startup`   |
+| `rstfr`, boot sequence, conditional `setup_entry_none` | Reset causes and unexpected restarts                                | On                      | On                      | On                      |
+| `eep`                                                  | Saved slots, schema, sequence, migration and protection             | Boot/replay/repair      | Boot/replay/repair      | Boot/replay/repair      |
+| Command replies, errors and basic help                 | Inspect/change settings and confirm results                         | On, compact             | On, compact             | On, compact             |
+| `ref` / `reference status`                             | Selected source, GNSS setup, eligibility, PPS state and health      | Changes / 5 s / request | Changes / 5 s / request | Changes / 5 s / request |
+| `PPS_UTC`                                              | Qualified RMC-to-PPS labels on GNSS targets; provisional 40–850 ms  | On when eligible        | On when eligible        | On when eligible        |
+| `stack_canary`                                         | Painted SRAM, minimum untouched bytes and heap movement             | Every 10 s              | Every 10 s              | Every 10 s              |
+| `BUF`                                                  | UART receive errors and peak buffer occupancy                       | Every 10 s              | Every 10 s              | Every 10 s              |
+| `LT`                                                   | Individual optical/PPS capture-service latency                      | Every retained event    | Off                     | At or above threshold   |
+| `LTS`                                                  | Optical tick/tock and PPS latency statistics and shared trace drops | Every 5 s               | Off                     | Every 5 s               |
+| Restart breadcrumbs, `PREV_BOOT`, VLM tracking         | Retained pre-reset and supply-warning context                       | Off                     | Off                     | Off                     |
+| Clock/register and EXTCLK handoff diagnostics          | Clock source, calibration and switch investigation                  | Off                     | Off                     | Off                     |
+| `serial_diag` periodic reports                         | Queue, write, formatting and output-drop counters                   | No report               | No report               | No report               |
 
 Restart breadcrumbs and clock diagnostics are individually selectable for
 forensics. The default profiles leave them off. Serial transport-loss counters
@@ -121,8 +123,8 @@ still contain the original diagnostic records.
 ### Required production defaults
 
 Every GNSS UART build includes PPS UTC association. Production also enables
-stack watermark reporting, buffer diagnostics and latency diagnostics. All
-five receiver profiles are available. The wrapper records effective selectors
+stack watermark reporting, buffer diagnostics and every-event latency traces.
+The wrapper records the compiled target and effective selectors
 and pairing bounds in its manifest. Source defaults also apply to direct
 compiles. Buffer diagnostics requires the checked core overlay described below.
 
@@ -154,18 +156,26 @@ The default requires the wrapper's checked Arduino megaAVR core overlay.
 [Build instructions](Development_and_Validation.md#nano-board-build),
 [BUF record](Protocol_Wire_Contract.md#buffer-diagnostics).
 
+### `ENABLE_GNSS_DIAGNOSTICS` (source default: `1`)
+
+Enables GSA at 1 Hz and GSV every five seconds alongside the 1 Hz RMC
+stream. `capture-only` and `spike-only` set it to `0` by default. The build
+wrapper accepts `--gps-diags` and `--no-gps-diags` for any GNSS profile.
+Receiver availability and verified configuration are reported separately
+from the `gnss_diag` build setting.
+
 ### `ENABLE_TCB_LATENCY_DIAG` (default: `1`)
-Enables foreground capture-latency summaries and spike-only traces by default.
-Set to `0` for a capture-only baseline. Every-event tracing is a separate opt-in.
+Enables foreground capture-latency summaries and traces for every retained
+event by default. Set to `0` for a capture-only baseline.
 
 Related controls:
 
-| Define                               | Default  | Behavior                                                                                       |
-| ------------------------------------ | -------- | ---------------------------------------------------------------------------------------------- |
-| `ENABLE_TCB_LATENCY_TRACE_ALL`       | `0`      | Trace every capture when latency diagnostics are enabled; otherwise trace threshold crossings. |
-| `TCB_LATENCY_SPIKE_THRESHOLD_CYCLES` | `160U`   | Latencies at or above this value are spikes; allowed range `1..65535`.                         |
-| `TCB_LATENCY_SUMMARY_PERIOD_MS`      | `5000UL` | Foreground latency-summary cadence.                                                            |
-| `TCB_LATENCY_TRACE_RING_SIZE`        | `16U`    | Trace ring depth; must be a nonzero power of two.                                              |
+| Define                               | Default  | Behavior                                                                                        |
+| ------------------------------------ | -------- | ----------------------------------------------------------------------------------------------- |
+| `ENABLE_TCB_LATENCY_TRACE_ALL`       | `1`      | `1` emits every retained event. `0` restricts output to events at or above the spike threshold. |
+| `TCB_LATENCY_SPIKE_THRESHOLD_CYCLES` | `160U`   | Latencies at or above this value are spikes; allowed range `1..65535`.                          |
+| `TCB_LATENCY_SUMMARY_PERIOD_MS`      | `5000UL` | Foreground latency-summary cadence.                                                             |
+| `TCB_LATENCY_TRACE_RING_SIZE`        | `16U`    | Trace ring depth; must be a nonzero power of two.                                               |
 
 ### `ENABLE_CLOCK_DIAG_STS` (default: `0`)
 Enables `clkdiag_core`, `clkdiag_err` and `clkdiag_id` at boot and on
@@ -195,8 +205,8 @@ Set this to `0` for historical-board or reconstruction builds requiring the
 previous UART arrangement. Those builds capture legacy PPS with no receiver
 communication or UTC labels. A configured receiver profile is required for
 GNSS configuration and qualification. The default profile is `0` (none).
-The current PPS UTC implementation uses profile 5 (Adafruit-compatible PMTK).
-It needs verified receiver configuration and eligible RMC observations.
+PPS UTC needs verified receiver configuration and eligible RMC observations
+on every GNSS target. `--gnss-target pps-only` selects the pulse-only path.
 PPS capture continues when UART communication or an eligible label is absent.
 Receiver setup uses bounded foreground work and RAM-only settings, with no
 receiver flash saves. See the [implementation and board acceptance checklist](Firmware_Updates.md).
@@ -212,12 +222,6 @@ write and output-loss counters.
 
 ### `SERIAL_DIAG_PERIOD_MS` (default: `5000UL`)
 Periodic cadence for serial diagnostics when `ENABLE_PERIODIC_SERIAL_DIAG_STS=1`.
-
-### `LED_ACTIVITY_ENABLE` (default: `1`)
-Enables onboard LED activity indication after successful serial writes.
-
-### `LED_ACTIVITY_DIV` (default: `1`)
-Power-of-two divider for LED activity toggling frequency.
 
 ### `STARTUP_SERIAL_SETTLE_MS` (default: `1200UL`)
 Startup delay (ms) after setup to let serial consumers attach before startup emission.
@@ -293,8 +297,10 @@ always zero in current builds.
 | 14  | Arduino timebase selected                                                   |
 | 15  | Reserved. Historical builds used this bit for sample detail.                |
 
-Normal masks are `0068` for production, `0060` for capture-only, and `0078` for
-latency-trace. These identify the listed selectors,
+On GNSS targets the normal masks are `0078` for `production` and
+`latency-trace`, `0068` for `spike-only`, and `0060` for `capture-only`. The
+PPS-only target clears bit 5, giving `0058`, `0048`, and `0040` respectively.
+These identify the listed selectors,
 not every possible custom compiler option or proof that a report was delivered.
 Keep the manifest for the complete build configuration. UTC and stack-canary
 capability are reported separately as `pps_utc=0|1` and `stack_canary=0|1`

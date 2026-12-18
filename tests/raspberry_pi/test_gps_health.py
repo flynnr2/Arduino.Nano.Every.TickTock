@@ -59,7 +59,7 @@ def test_optional_sky_time_and_device_keep_counts_with_fresh_receiver_report():
     assert health['sky_age_seconds'] is None
 
     clock = [10.0]
-    collector = GPSHealthCollector(poller=lambda _: no_sky_metadata,
+    collector = GPSHealthCollector(poller=lambda _, **kw: no_sky_metadata,
                                    clock=lambda: clock[0], wall_clock=lambda: EPOCH)
     collector._collect()
     clock[0] = 39
@@ -85,7 +85,7 @@ def test_partial_sky_does_not_turn_missing_view_into_zero():
 
 def test_collector_caches_then_expires_without_affecting_other_time_health():
     clock = [10.0]
-    collector = GPSHealthCollector(poller=lambda _: report(), clock=lambda: clock[0],
+    collector = GPSHealthCollector(poller=lambda _, **kw: report(), clock=lambda: clock[0],
                                    wall_clock=lambda: EPOCH)
     assert collector.snapshot()['status'] == 'unavailable'
     collector._collect()
@@ -101,7 +101,7 @@ def test_collector_caches_then_expires_without_affecting_other_time_health():
 
 def test_gpsd_failure_clears_previous_receiver_state():
     failing = [False]
-    def poller(_):
+    def poller(_, **kw):
         if failing[0]:
             raise ConnectionRefusedError()
         return report()
@@ -150,3 +150,39 @@ def test_socket_poll_waits_for_full_sky_after_partial_poll(monkeypatch):
     monkeypatch.setattr(socket, 'create_connection', lambda address, timeout: Connection())
     health = parse_gpsd_poll(poll_gpsd(), EPOCH)
     assert (health['satellites_used'], health['satellites_visible']) == (12, 21)
+
+
+def test_baseline_poll_returns_tpv_immediately_and_discards_cached_sky(monkeypatch):
+    chunks = [(json.dumps(report()) + '\n').encode()]
+
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def sendall(self, value): pass
+        def settimeout(self, value): pass
+        def recv(self, size): return chunks.pop(0)
+
+    monkeypatch.setattr(socket, 'create_connection', lambda address, timeout: Connection())
+    health = parse_gpsd_poll(poll_gpsd(wait_for_sky=False), EPOCH)
+    assert health['fix_mode'] == 3
+    assert all(health[key] is None for key in
+               ('satellites_visible', 'satellites_used', 'hdop', 'sky_age_seconds'))
+
+
+def test_old_poll_cannot_restore_sky_after_profile_change():
+    change_profile = [False]
+    def poller(timeout, *, wait_for_sky):
+        if change_profile[0]:
+            collector.set_profile(False)
+        return report() if wait_for_sky else report(sky=[])
+
+    collector = GPSHealthCollector(poller=poller, wall_clock=lambda: EPOCH)
+    collector._collect()
+    assert collector.snapshot()['satellites_visible'] == 8
+    change_profile[0] = True
+    collector._collect()
+    assert collector.snapshot()['gnss_diag'] is False
+    assert collector.snapshot()['satellites_visible'] is None
+    collector._collect()
+    assert collector.snapshot()['fix_mode'] == 3
+    assert collector.snapshot()['satellites_visible'] is None

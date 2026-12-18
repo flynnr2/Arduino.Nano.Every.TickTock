@@ -7,11 +7,13 @@ static void feed(AdafruitGps& a,const S& s,uint32_t now) {for(char c:s)a.ingest(
 static S take(AdafruitGps& a) {S s;uint8_t b;while(a.takeTxByte(b))s+=char(b);return s;}
 static GnssSettings cfg() {return {5,0,60,100,0,0,0};}
 static void begin(AdafruitGps& a,uint32_t now=0) {a.begin(cfg(),now);assert(take(a)==line("PMTK605"));}
-static const S readback19="PMTK514,0,1,0,1,1,5,0,0,0,0,0,0,0,0,0,0,0,0,0";
+static const S schedule = ENABLE_GNSS_DIAGNOSTICS ? ",0,1,0,0,1,5,0,0,0,0,0,0,0,0,0,0,0,0,0" :
+                                                ",0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0";
+static const S readback19="PMTK514"+schedule;
 static const S readback22=readback19+",0,0,0";
 static void enterOutputSet(AdafruitGps& a) {
  begin(a);feed(a,line("PMTK705,AXN_2.10_3339_2012072601,5223,PA6H,1.0"),1);
- assert(take(a)==line("PMTK314,0,1,0,1,1,5,0,0,0,0,0,0,0,0,0,0,0,0,0"));
+ assert(take(a)==line("PMTK314"+schedule));
 }
 static void enterReadback(AdafruitGps& a) {
  enterOutputSet(a);feed(a,line("PMTK001,314,3"),2);assert(take(a)==line("PMTK414"));
@@ -31,8 +33,63 @@ static void rejectAck(const S& command,const S& tail,const S& response=readback1
  assert(a.state()==AdafruitGps::State::Failed && a.error()==AdafruitGps::Error::Nak);
  assert(take(a).empty() && !a.qualified(4) && a.badFrames()==0);
 }
-static void rmc(AdafruitGps& a,uint32_t now,const S& time,const S& date,char status='A') {
+static AdafruitGps::RmcFrame rmc(AdafruitGps& a,uint32_t now,const S& time,const S& date,
+                                    char status='A',bool matched=true) {
  feed(a,line("GPRMC,"+time+","+status+",5100.000,N,00000.000,E,0.0,0.0,"+date+",,,A"),now);
+ AdafruitGps::RmcFrame observation{};
+ assert(a.takeRmcFrame(observation));
+ ReferenceObservations progress;
+ a.readObservations(now,progress);
+ if (matched && observation.wholeActive() && !(progress.flags&ReferenceObservations::StepNegative) &&
+     (!(progress.flags&ReferenceObservations::StepKnown) || progress.stepMagnitude))
+   a.acceptRmc(observation.second,now,progress.stepMagnitude==1);
+ return observation;
+}
+
+static void checkRxEvidence() {
+ using namespace RmcRxEvidence;
+ // A gap alone differs from a received duplicate followed by the same gap.
+ for (bool duplicate : {false, true}) {
+  AdafruitGps a;setup(a);
+  rmc(a,100,"120018","111226");rmc(a,1100,"120019","111226");
+  assert(a.rxEvidence()==0 && a.qualified(1100));
+  if(duplicate) {
+   rmc(a,2100,"120019","111226");
+   assert(a.rxEvidence()==Duplicate && a.qualified(2100));
+  }
+  rmc(a,3100,"120021","111226");
+  assert(a.rxEvidence()==(AcceptedTimeGap | (duplicate?Duplicate:0)));
+  assert(!a.qualified(3100) && a.badFrames()==0 && a.invalidRmc()==0);
+  rmc(a,4100,"120022","111226");
+  assert(a.qualified(4100) && (a.rxEvidence() & AcceptedTimeGap));
+  a.clearRxEvidence();assert(a.rxEvidence()==0);
+ }
+ {
+  AdafruitGps a;setup(a);rmc(a,100,"120019","111226");
+  rmc(a,1100,"120018","111226");assert(a.rxEvidence()==Backward);
+  a.clearRxEvidence();rmc(a,2100,"120020","111226",'V');
+  assert(a.rxEvidence()==RejectedRmc && a.invalidRmc()==1);
+  a.clearRxEvidence();feed(a,line("GPRMC,"),2200);
+  assert(a.rxEvidence()==RejectedRmc && a.invalidRmc()==2);
+  a.clearRxEvidence();feed(a,"$GPRMC,120020*00\r\n",2300);
+  assert(a.rxEvidence()==RejectedFrame && a.badFrames()==1);
+ }
+ for (bool timeout : {false,true}) {
+  AdafruitGps a;setup(a);rmc(a,100,"120019","111226");
+  feed(a,"$GPRMC,120020",1100);
+  if(timeout)a.service(1351,true);
+  rmc(a,2100,"120021","111226");
+  assert(a.rxEvidence()==(IncompleteFrame|AcceptedTimeGap));
+  assert(a.badFrames()==0 && a.invalidRmc()==0);
+ }
+ {
+  AdafruitGps a;setup(a);rmc(a,100,"120019","111226");
+  S unframed=line("GPRMC,120020,A,5100,N,00000,E,0,0,111226,,,A");
+  feed(a,unframed.substr(1),1100);rmc(a,2100,"120021","111226");
+  assert(a.rxEvidence()==(UnframedBytes|AcceptedTimeGap));
+  assert(a.badFrames()==0 && a.invalidRmc()==0);
+  begin(a);assert(a.rxEvidence()==0);
+ }
 }
 
 static void checkCalendarBounds() {
@@ -49,7 +106,7 @@ static void checkCalendarBounds() {
  uint32_t now = 100;
  uint32_t previous = 0;
  for (const auto& sample : calendar) {
-  rmc(a, now, sample.time, sample.date);
+  const auto frame=rmc(a, now, sample.time, sample.date);
   ReferenceObservations out;
   a.readObservations(now, out);
   if (now == 100) {
@@ -58,9 +115,7 @@ static void checkCalendarBounds() {
    assert(out.stepMagnitude == sample.seconds - previous);
    assert(a.qualified(now) == (out.stepMagnitude == 1));
   }
-  uint32_t utc = 0;
-  assert(a.takeUtcEvent(utc) == AdafruitGps::UtcEvent::WholeSecond);
-  assert(utc == sample.seconds);
+  assert(frame.wholeActive() && frame.second==sample.seconds);
   previous = sample.seconds;
   now += 1000;
  }
@@ -72,32 +127,44 @@ static void checkCalendarBounds() {
   {"000000", "011300"},
  };
  for (const auto& sample : invalid) {
-  rmc(a, now, sample.time, sample.date);
+  const auto frame=rmc(a, now, sample.time, sample.date);
   ReferenceObservations out;
   a.readObservations(now, out);
   assert(out.rmcParse == RmcParseOutcome::InvalidEpoch && !a.qualified(now));
-  uint32_t utc = 0;
-  assert(a.takeUtcEvent(utc) == AdafruitGps::UtcEvent::Invalid);
+  assert(!frame.timestampKnown() && !frame.wholeActive());
   now += 1000;
  }
  assert(a.invalidRmc() == sizeof(invalid) / sizeof(invalid[0]) && a.badFrames() == 0);
 
  setup(a);
- rmc(a, 100, "000000.00", "010100");
- rmc(a, 1100, "000001.01", "010100");
- assert(a.qualified(1100) && a.invalidRmc() == 0);
- uint32_t utc = 0;
- assert(a.takeUtcEvent(utc) == AdafruitGps::UtcEvent::Invalid);
- rmc(a, 2100, "000002.000000", "010100");
- assert(a.qualified(2100));
- assert(a.takeUtcEvent(utc) == AdafruitGps::UtcEvent::WholeSecond && utc == 2);
+ using Parse=RmcParseOutcome;
+ const auto first=rmc(a,100,"000000.00","010100",'A',false);
+ assert(first.wholeActive() && first.second==0);
+ assert(a.failureMask(100)==ReferenceFailure::NavUnseen);
+ a.acceptRmc(first.second,100,false);
+ assert(rmc(a,200,"000000.00000000","010100").parse==Parse::Duplicate);
+ assert(rmc(a,300,"000000.100","010100").parse==Parse::SameSecondDifferentFraction);
+ const auto exact=rmc(a,400,"000000.1","010100");
+ assert(exact.parse==Parse::Duplicate && exact.fraction==100000 && !exact.wholeActive());
+ const auto different=rmc(a,500,"000000.900","010100");
+ assert(different.parse==Parse::SameSecondDifferentFraction && different.fraction==900000);
+ assert(rmc(a,600,"000000.00000001","010100").parse==Parse::InvalidEpoch);
+ assert(rmc(a,700,"000001.01","010100").parse==Parse::FractionalTimestamp);
+ assert(!a.qualified(700));
+ const auto future=rmc(a,800,"235959","311299",'A',false);
+ assert(future.parse==Parse::ForwardGap);
+ const auto next=rmc(a,1100,"000001.000000","010100");
+ assert(next.wholeActive() && next.second==1 && a.qualified(1100));
 }
 
 int main() {
+ checkRxEvidence();
  checkCalendarBounds();
  {AdafruitGps a;
   assert(a.state()==AdafruitGps::State::Disabled && a.error()==AdafruitGps::Error::NoProfile);
-  auto invalid=cfg();invalid.profile=0;a.begin(invalid,0);
+  auto disabled=cfg();disabled.profile=0;a.begin(disabled,0);
+  assert(a.state()==AdafruitGps::State::Disabled && a.error()==AdafruitGps::Error::NoProfile);
+  auto invalid=cfg();invalid.profile=GNSS_TARGET_NEO_M8T;a.begin(invalid,0);
   assert(a.state()==AdafruitGps::State::Failed && a.error()==AdafruitGps::Error::InvalidSettings);
   setup(a);assert(a.error()==AdafruitGps::Error::None);
   a.begin(invalid,100);assert(a.error()==AdafruitGps::Error::InvalidSettings);
@@ -129,7 +196,7 @@ int main() {
   check(3900,NavInvalid|NavProgression,RmcParseOutcome::InvalidEpoch,'A',nav,200,0);
   feed(a,line("GPRMC,000004,A"),4000);
   check(4000,NavInvalid|NavProgression,RmcParseOutcome::MalformedFields,'A',nav,300,0);
-  rmc(a,4100,"000004","010127");check(4100,0,RmcParseOutcome::Consecutive,'A',nav|step,0,1);
+  rmc(a,4100,"000004","010127");check(4100,0,RmcParseOutcome::Duplicate,'A',nav|step,0,1);
   S corrupt=line("GPRMC,000005,A,5100.000,N,00000.000,E,0,0,010127,,,A");
   corrupt[corrupt.size()-4]='Z';feed(a,corrupt,4200);
   check(4200,0,RmcParseOutcome::MalformedFrame,0,nav,100,0);

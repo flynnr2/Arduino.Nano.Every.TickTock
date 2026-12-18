@@ -12,7 +12,7 @@ const nodes = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)]
   .map(match => [match[1], {textContent: '', value: 'day'}]));
 const context = vm.createContext({window:{},
   byId(id) {assert(nodes[id], `Missing HTML element: ${id}`); return nodes[id];},
-  configuredTarget: null, showDefinitions() {}, flatten: value => value,
+  configuredTarget: null, showDefinitions(node, values) {node.definitions=values;}, flatten: value => value,
 });
 // Use the real live renderer without starting the polling entrypoint.
 vm.runInContext(
@@ -25,6 +25,14 @@ const horizon = {learning:true,period_us:2000000,beats_per_minute:60,gain_second
  open_imbalance_pct:10,block_imbalance_pct:20};
 const state={display:{available:true,timebase:'PPS',target_period_s:2,window:horizon}};
 context.renderLive(state);
+const gps={fresh:true,status:'available',fix_mode:2};
+context.renderLive({...state,gps_health:{...gps,gnss_diag:false}});
+assert.equal(nodes['gps-summary'].textContent,'2D fix');
+assert.equal(nodes['gps-health'].definitions['Satellite diagnostics'],'Disabled in firmware');
+assert(!Object.hasOwn(nodes['gps-health'].definitions,'Satellites in view'));
+context.renderLive({...state,gps_health:{...gps,satellites_visible:7}});
+assert.equal(nodes['gps-health'].definitions['Satellite diagnostics'],'Firmware setting unknown');
+assert.equal(nodes['gps-health'].definitions['Satellites in view'],7);
 assert.equal(nodes['window-period'].textContent,'2.000000 s');
 assert.equal(nodes['window-bpm'].textContent,'60.000000 BPM');
 // Deliberately inconsistent fixture proves the client displays the canonical

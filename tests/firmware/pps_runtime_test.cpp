@@ -14,6 +14,7 @@
 #include "FreqDiscipliner.h"
 #include "PpsFreshness.h"
 #include "SerialParser.h"
+#include "TimingReference.h"
 
 static uint32_t test_ms, seen;
 static bool test_reference_allowed = true;
@@ -23,10 +24,13 @@ bool referencePpsAllowed() { return test_reference_allowed; }
 uint16_t referenceFailureMask() { return test_reference_failures; }
 static std::deque<PpsCapture> queue;
 static std::vector<CanonicalPpsSample> raw;
-#if ENABLE_GNSS_CONTROL
-void referenceNotePpsCapture(uint32_t seq, uint32_t tick, uint32_t now) {
-  assert(!raw.empty() && raw.back().seq == seq && raw.back().edge_tcb0 == tick && now == test_ms);
+#if GNSS_HAS_RECEIVER
+bool referenceObservePps(uint32_t seq,uint32_t tick,uint32_t now,bool,bool published) {
+  assert(published && !raw.empty() && raw.back().seq==seq && raw.back().edge_tcb0==tick && now==test_ms);
+  return false;
 }
+bool referenceTakeDisciplineLoss(uint32_t) { return false; }
+void referencePpsDiscontinuity() {}
 #endif
 static std::vector<std::string> diagnostics;
 static bool diagnostic_buffer_available, diagnostic_tx_available, diagnostic_buffer_owned;
@@ -93,9 +97,13 @@ static void feed(uint64_t tick) {
   PpsCapture cap{};
   cap.seq = ++seen;
   cap.edge32 = (uint32_t)tick;
+#if CPS_HAS_CAPTURE_DIAGNOSTICS || ENABLE_RESTART_BREADCRUMBS
   cap.now32 = cap.edge32 + 151;
+#endif
+#if CPS_HAS_CAPTURE_DIAGNOSTICS
   cap.cap16 = (uint16_t)tick;
   cap.latency16 = 151;
+#endif
   test_ms = (uint32_t)(tick * 1000 / Hz);
   queue.push_back(cap);
   process_pps(8);
@@ -104,9 +112,11 @@ static void feed(uint64_t tick) {
   assert(raw.size() == seen);
   assert(raw.back().seq == cap.seq);
   assert(raw.back().edge_tcb0 == cap.edge32);
+#if CPS_HAS_CAPTURE_DIAGNOSTICS
   assert(raw.back().now32 == cap.now32);
   assert(raw.back().cap16 == cap.cap16);
   assert(raw.back().latency16 == cap.latency16);
+#endif
 }
 static uint64_t warm(uint64_t start = 0) {
   reset();
@@ -132,7 +142,13 @@ static void extra_capture(uint32_t offset, uint64_t start = 0) {
 
 static void expectDiagnostic(const std::string& expected_fragment) {
   assert(!diagnostics.empty());
-  assert(diagnostics.back().find(expected_fragment) != std::string::npos);
+  auto comparable=diagnostics.back();
+#if GNSS_HAS_RECEIVER
+  const auto maskVersion=comparable.find(",rv=2");
+  assert(maskVersion!=std::string::npos);
+  comparable.erase(maskVersion,5);
+#endif
+  assert(comparable.find(expected_fragment) != std::string::npos);
 }
 
 static void testFreshnessDiagnostics() {
@@ -144,7 +160,7 @@ static void testFreshnessDiagnostics() {
   process_pps(0);
   servicePpsDiagnostics(test_ms);
   expectDiagnostic(",fail=21,lost=0,to=0");
-  expectDiagnostic(",isr_age=2201,proc_age=-1,dt=0,cls=255,streak=0,hg=0,prev=20,from=0");
+  expectDiagnostic(",isr_age=2201,proc_age=-1,dt=0,cls=255,streak=0,hg=0,rej=00,prev=20,from=0");
 
   // Let both timers cross their limit on the first poll after lock. The
   // snapshot keeps the streak that was erased by the validator reset.
@@ -153,7 +169,7 @@ static void testFreshnessDiagnostics() {
   process_pps(8);
   servicePpsDiagnostics(test_ms);
   expectDiagnostic(",fail=23,lost=0,to=3");
-  expectDiagnostic(",isr_age=2201,proc_age=2201,dt=0,cls=255,streak=70,hg=0,prev=00,from=2");
+  expectDiagnostic(",isr_age=2201,proc_age=2201,dt=0,cls=255,streak=70,hg=0,rej=00,prev=00,from=2");
   assert(gPpsValidator.okStreak() == 0);
   const uint32_t event_seq = pps_diagnostic_current.seq;
   ++test_ms;
@@ -162,7 +178,7 @@ static void testFreshnessDiagnostics() {
   assert(pps_diagnostic_current.seq == event_seq);
   feed(t + 3 * Hz);
   expectDiagnostic(",fail=20,lost=0,to=3");
-  expectDiagnostic(",isr_age=0,proc_age=0,dt=0,cls=255,streak=0,hg=0,prev=23,from=3");
+  expectDiagnostic(",isr_age=0,proc_age=0,dt=0,cls=255,streak=0,hg=0,rej=00,prev=23,from=3");
 
   // ISR freshness and foreground processing can fail independently.
   t = warm();
@@ -195,17 +211,17 @@ static void testFreshnessDiagnostics() {
   expectDiagnostic(",ms=1200,fail=23,");
   expectDiagnostic(",isr_age=2201,proc_age=2201,");
 
-#if ENABLE_GNSS_CONTROL
+#if GNSS_HAS_RECEIVER
   // A late poll can pass through HOLDOVER and expire it in one foreground pass.
   warm();
   test_ms += 300000U;
   process_pps(8);
   servicePpsDiagnostics(test_ms);
   expectDiagnostic(",ms=370000,fail=23,lost=0,to=3");
-  expectDiagnostic(",streak=70,hg=0,prev=00,from=2");
+  expectDiagnostic(",streak=70,hg=0,rej=00,prev=00,from=2");
   servicePpsDiagnostics(test_ms);
   expectDiagnostic(",ms=370000,fail=23,lost=0,to=0");
-  expectDiagnostic(",streak=70,hg=0,prev=23,from=3");
+  expectDiagnostic(",streak=70,hg=0,rej=00,prev=23,from=3");
 #endif
 }
 
@@ -213,7 +229,7 @@ static void testIntervalDiagnostics() {
   uint64_t t = warm();
   feed(t + 2 * Hz);
   expectDiagnostic(",fail=24,lost=0,to=3");
-  expectDiagnostic(",dt=32000000,cls=1,streak=0,hg=0,prev=00,from=2");
+  expectDiagnostic(",dt=32000000,cls=1,streak=0,hg=0,rej=02,prev=00,from=2");
   for (unsigned i = 3; i < 7; ++i) feed(t + i * Hz);
   assert(ppsDiagnosticFailureMask() == (PpsFailure::FilteredIntervalGap | PpsFailure::AwaitingValidStreak));
   feed(t + 7 * Hz);
@@ -227,7 +243,7 @@ static void testIntervalDiagnostics() {
   assert(gPpsValidator.isValid() && pps_diagnostic_current.seq == event_seq);
   feed(t + 2 * hard);
   expectDiagnostic(",fail=28,lost=0,to=3");
-  expectDiagnostic(",dt=16020001,cls=3,streak=0,hg=2,prev=00,from=2");
+  expectDiagnostic(",dt=16020001,cls=3,streak=0,hg=2,rej=02,prev=00,from=2");
   for (unsigned i = 1; i <= PpsValidator::kValid(); ++i) feed(t + 2 * hard + i * Hz);
   expectDiagnostic(",fail=08,lost=0,to=3");
   expectDiagnostic(",prev=28,from=3");
@@ -277,13 +293,13 @@ static void testDiagnosticDelivery() {
 
   const PpsDiagnosticRecord maximum{UINT32_MAX, UINT32_MAX, 0, 0, UINT32_MAX,
       UINT16_MAX, UINT16_MAX, PpsValidator::W_RATE, PPS_DIAGNOSTIC_NO_SAMPLE,
-      0x7F, 3, true, 0x7F, 3};
+      0x7F, 3, true, 0x7F, 3, 0x03};
   assert(emitPpsDiagnostic(maximum, true));
   expectDiagnostic("PPS_EVT,v=1,seq=4294967295,ms=4294967295,fail=7F");
   expectDiagnostic(",ref=FFFF,isr_age=4294967295,proc_age=4294967295,dt=4294967295");
-  expectDiagnostic(",cls=255,streak=65535,hg=60,prev=7F,from=3");
+  expectDiagnostic(",cls=255,streak=65535,hg=60,rej=03,prev=7F,from=3");
 
-#if ENABLE_GNSS_CONTROL
+#if GNSS_HAS_RECEIVER
   warm();
   const uint32_t base_seq = pps_diagnostic_current.seq;
   const unsigned base_tx_attempts = diagnostic_tx_attempts;
@@ -320,10 +336,77 @@ static void testDiagnosticDelivery() {
 #endif
 }
 
+static void testRejectionDiagnostics() {
+  const uint64_t t = warm();
+  const uint32_t event_seq = pps_diagnostic_current.seq;
+  const uint16_t streak = gPpsValidator.okStreak();
+  feed(t + Hz - PpsValidator::kHardTicks() - 1U);
+  assert(gPpsValidator.okStreak() == streak && ppsDiagnosticFailureMask() == 0);
+  for (unsigned i = 1; i <= 5; ++i) feed(t + i * Hz);
+  expectDiagnostic("PPS_DIAG,v=1,seq=" + std::to_string(event_seq));
+  expectDiagnostic(",hg=0,rej=01");
+
+  const uint64_t late = t + 6 * Hz + PpsValidator::kHardTicks() + 1U;
+  feed(late);
+  assert(gPpsValidator.isValid() && gPpsValidator.hardGlitches() == 1);
+  assert(gFreqDiscipliner.state() == FreqDiscipliner::DiscState::DISCIPLINED);
+  assert(pps_diagnostic_current.seq == event_seq && ppsDiagnosticFailureMask() == 0);
+  for (unsigned i = 1; i <= 9; ++i) feed(late + i * Hz);
+  expectDiagnostic("PPS_DIAG,v=1,seq=" + std::to_string(event_seq));
+  expectDiagnostic(",hg=1,rej=03");
+  assert(diagnostics.back().find(",prev=") == std::string::npos);
+  assert(pps_diagnostic_events.lost() == 0);
+
+  reset();
+  servicePpsDiagnostics(5000);
+  expectDiagnostic(",hg=0,rej=00");
+}
+
+#if GNSS_HAS_RECEIVER
+static void testQueuedRejectionEvidence() {
+  const uint64_t t = warm();
+  const uint32_t event_seq = pps_diagnostic_current.seq;
+  diagnostic_tx_available = false;
+  const auto reference_allowed = [](bool allowed) {
+    test_reference_allowed = allowed;
+    process_pps(0);
+    servicePpsDiagnostics(test_ms);
+  };
+
+  feed(t + Hz / 2);
+  reference_allowed(false);  // Slots 1–3 hold distinct snapshots.
+  reference_allowed(true);
+  reference_allowed(false);
+  feed(t + Hz + PpsValidator::kHardTicks() + 1U);  // HOLDOVER event cannot queue.
+  assert(pps_diagnostic_current.seq == event_seq + 4 && pps_diagnostic_events.lost() == 1);
+
+  const unsigned blocked_attempts = diagnostic_tx_attempts;
+  diagnostic_tx_available = true;
+  servicePpsDiagnostics(test_ms + 99);
+  assert(diagnostic_tx_attempts == blocked_attempts);
+  test_ms += 100;
+  servicePpsDiagnostics(test_ms);
+  expectDiagnostic(",rej=01,prev=00,from=2");
+  servicePpsDiagnostics(test_ms);
+  expectDiagnostic(",rej=00,prev=40,from=2");
+  servicePpsDiagnostics(test_ms);
+  expectDiagnostic(",rej=00,prev=00,from=2");
+  assert(!pps_diagnostic_events.front());
+  reference_allowed(true);  // The dropped event's evidence still gets recorded.
+  expectDiagnostic(",rej=02,prev=40,from=3");
+  assert(pps_diagnostic_current.seq == event_seq + 5 && pps_diagnostic_events.lost() == 1);
+  assert(pps_diagnostic_current.rejections == 0);
+}
+#endif
+
 int main() {
   testFreshnessDiagnostics();
   testIntervalDiagnostics();
   testDiagnosticDelivery();
+  testRejectionDiagnostics();
+#if GNSS_HAS_RECEIVER
+  testQueuedRejectionEvidence();
+#endif
 
   // Every raw capture is emitted, including rejected extras and counter wraps.
   for (uint32_t offset : {0U, 1U, 16000U, 3200000U, 6400000U, 9600000U,
@@ -379,6 +462,7 @@ int main() {
     t = warm();
     feed(t + Hz + offset);
     assert(gPpsValidator.okStreak() > 1);
+    assert(pps_diagnostic_current.rejections == 0);
   }
 
   // Freshness clears health across an outage longer than a complete wrap.
@@ -387,7 +471,7 @@ int main() {
   process_pps(8);
   assert(!pps_primed);
   assert(gpsStatus == GpsStatus::NO_PPS); // 300s already exceeds holdover.
-#if ENABLE_GNSS_CONTROL
+#if GNSS_HAS_RECEIVER
   assert(gFreqDiscipliner.state()==FreqDiscipliner::DiscState::FREE_RUN);
 #endif
   feed(t + 300 * Hz);
@@ -404,7 +488,7 @@ int main() {
   assert(gPpsValidator.okStreak() == 1);
   for (unsigned i = 2; i <= 8; ++i) feed(resumed + i * Hz);
   assert(gPpsValidator.referenceTicks() == Hz && gPpsValidator.isValid());
-#if ENABLE_GNSS_CONTROL
+#if GNSS_HAS_RECEIVER
   // A stable unqualified source can establish pulse continuity from cold boot,
   // but must never drive the frequency discipliner into acquisition.
   reset();test_reference_allowed=false;
@@ -455,7 +539,7 @@ int main() {
   assert(seen==previous_seen && test_ms==previous_time && pps_seen_prev==seen);
   assert(!pps_primed && gpsStatus==GpsStatus::NO_PPS);
   expectDiagnostic(",fail=20,lost=0,to=0");
-  expectDiagnostic(",proc_age=0,dt=0,cls=255,streak=70,hg=0,prev=00,from=2");
+  expectDiagnostic(",proc_age=0,dt=0,cls=255,streak=70,hg=0,rej=00,prev=00,from=2");
 
   // Continued foreground servicing during a long outage must expire holdover.
   t=warm();for(unsigned i=1;i<=3000;++i){test_ms+=100;process_pps(8);}

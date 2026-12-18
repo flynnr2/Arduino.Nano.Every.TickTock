@@ -138,6 +138,39 @@ def test_ir_timeline_uses_subsecond_scale_and_marks_extended_waits():
         plt.close(figure)
 
 
+def test_full_history_uses_exact_pps_utc_and_canonical_swing_edges(tmp_path):
+    hz = 16_000_000
+    ticks = np.arange(10) * hz + 30_000
+    frame = _frame([(PPS, int(tick), 63) for tick in ticks] + [
+        (TICK, int(ticks[1] + 12), 160), (TOCK, int(ticks[1] + hz // 2), 63),
+        (TICK, int(ticks[3] - 100), 63), (TOCK, int(ticks[4] + hz // 3), 63),
+    ])
+    utc = pd.date_range("2026-12-14T00:00:00Z", periods=len(ticks), freq="s")
+    pps = pd.DataFrame(dict(seq=np.arange(1, len(ticks) + 1), edge_tcb0=ticks,
+                            gps_status=2, cap16=ticks % U16, latency16=63, now32=ticks + 63,
+                            drop_pps=0, pps_utc=utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            pps_utc_source="nmea_rmc"))
+    pps.loc[3, "pps_utc"] = ""
+    swing = pd.DataFrame({f"edge{i}_tcb0": ticks[[1, 3, 5]] + hz // 3 + i * hz // 2 for i in range(5)})
+    swing["seq"] = [1, 2, 3]
+    pps_path, swing_path = tmp_path / "PCPS.CSV", tmp_path / "PCSW.CSV"
+    pps.to_csv(pps_path, index=False)
+    swing.to_csv(swing_path, index=False)
+    result = make_contention_plots(
+        frame, tmp_path, embedded=False,
+        capture_inputs=dict(pcps=(pps_path, ""), pcsw=(swing_path, ""), swing_period_s=2.0),
+    )
+    history = result["metadata"]["history"]
+    assert history["time_basis"] == "PPS-derived capture UTC"
+    assert history["capture_utc_rows"] == 3
+    assert history["close_rows"] == 1
+    assert history["unwrapped_exits"] == 4
+    assert "PPS-derived capture UTC" in result["phase_plot"]["figures"][0]
+    assert set(result["history_plot"]["figure_names"]) == {
+        "ir_pps_phase_density", "ir_pps_close_arrivals", "ir_pps_unwrapped_phase",
+    }
+
+
 def test_analysis_thresholds_are_inclusive_and_use_target_wrap_independently():
     frame = _frame([
         (PPS, 40000, 63), (TICK, 41000, 89), (TOCK, 42000, 90),

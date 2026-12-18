@@ -20,6 +20,7 @@ def characteristic(metric, values):
 def add_summary_tables(result):
     f, cfg, s = result.frame, result.config, result.summary
     valid = f.frequency_valid
+    measured = f.reconstruction_consistent
     raw = f.frequency_offset_cycles.where(valid)
     # A causal previous-window median. Exclusions restart the warm-up, so
     # dropped rows or unlocked periods never become adjacent reference samples.
@@ -35,8 +36,8 @@ def add_summary_tables(result):
                          ("offline_pps_adjusted_residual", f.offline_pps_adjusted_residual_cycles)):
         for unit, factor in (("cycles", 1), ("ns", 1e9/cfg.nominal_hz), ("ppm", 1e6/cfg.nominal_hz)):
             series[f"PCPS_{name}_{unit}"] = values*factor
-    series["PCPS_latency16_valid"] = f.loc[valid, "latency16"]
-    series["PCPS_cap16_valid"] = f.loc[valid, "cap16"]
+    series["PCPS_latency16_valid"] = f.loc[valid & measured, "latency16"]
+    series["PCPS_cap16_valid"] = f.loc[valid & measured, "cap16"]
     result.tables["pps_characteristics"] = pd.DataFrame([characteristic(k, v) for k,v in series.items()])
     discrete = []
     for name in ("PCPS_pps_raw_error_cycles", "PCPS_offline_pps_adjusted_residual_cycles", "PCPS_latency16_valid"):
@@ -53,6 +54,8 @@ def add_summary_tables(result):
         ("Recorded captures", len(f), "records"),
         ("Valid required fields", int(f.row_valid.sum()), "records"),
         ("Malformed records", s["malformed_records"], "records"),
+        ("Valid capture witnesses", s["capture_witness_records"], "records"),
+        ("Timing records with capture witness unavailable", s["capture_witness_unavailable_records"], "records"),
         ("Candidate intervals after first row", len(f)-1, "intervals"),
         ("Eligible one-second frequency intervals", int(valid.sum()), "intervals"),
         ("Excluded candidate intervals", len(f)-1-int(valid.sum()), "intervals"),
@@ -81,14 +84,16 @@ def add_summary_tables(result):
         ("Maximum holdover age", age[age_valid].max() if age_valid.any() else None, "ms"),
     ])
     result.tables["pps_latency_summary"] = pd.DataFrame([
-        characteristic("latency16_all_valid_captures_cycles", f.loc[f.row_valid, "latency16"]),
-        characteristic("latency16_all_valid_captures_us", f.loc[f.row_valid, "latency16"]*1e6/cfg.nominal_hz)])
-    phase = f.loc[f.row_valid, "cap16"].to_numpy(dtype=int)
+        characteristic("latency16_all_valid_captures_cycles", f.loc[measured, "latency16"]),
+        characteristic("latency16_all_valid_captures_us", f.loc[measured, "latency16"]*1e6/cfg.nominal_hz)])
+    phase = f.loc[measured, "cap16"].to_numpy(dtype=int)
     unique = np.unique(phase)
     counts = np.bincount(phase//256, minlength=256)
     expected = len(phase)/256
     result.tables["pps_cap16_bins"] = pd.DataFrame(dict(cap16_start=np.arange(256)*256,
         cap16_end=np.arange(256)*256+255, records=counts))
+    if not len(phase):
+        result.tables["pps_cap16_bins"] = result.tables["pps_cap16_bins"].iloc[:0]
     result.tables["pps_cap16_coverage"] = metrics([
         ("Valid captures", len(phase), "records"),
         ("Unique cap16 values", len(unique), "values"),

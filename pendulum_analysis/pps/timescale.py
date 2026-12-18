@@ -8,6 +8,8 @@ from dataclasses import dataclass, asdict
 import numpy as np
 import pandas as pd
 
+from .witness import capture_witness_status
+
 U32 = 2**32
 
 
@@ -87,7 +89,7 @@ def _phase_fit(ticks, config):
     return frequency, residual
 
 
-def build_timescale(raw_pcps, config=None):
+def build_timescale(raw_pcps, config=None, *, fit_frequency=True):
     config = config or TimescaleConfig()
     d = raw_pcps.reset_index(drop=True)
     if d.empty:
@@ -95,20 +97,20 @@ def build_timescale(raw_pcps, config=None):
     seq, edge = _number(d, "seq"), _number(d, "edge_tcb0")
     ticks, segment, delta, step = _unwrap(seq, edge, config.nominal_hz)
     valid = _uint(seq) & _uint(edge)
-    for key, modulus in (("cap16", 65536), ("latency16", 65536), ("now32", U32), ("drop_pps", U32)):
-        valid &= _uint(_number(d, key), modulus)
-    valid &= (_number(d, "now32")-edge) % U32 == _number(d, "latency16")
+    witness = capture_witness_status(d)
+    valid &= _uint(_number(d, "drop_pps")) & witness.isin(["unavailable", "consistent"]).to_numpy()
     locked = _number(d, "gps_status") == 2
     drop = _number(d, "drop_pps")
     normal = np.isfinite(delta) & (abs(delta-config.nominal_hz) <= config.nominal_hz*.05) & (step == 1)
     eligible = normal & valid & np.r_[False, valid[:-1]] & locked & np.r_[False, locked[:-1]] & (np.r_[np.nan, np.diff(drop)] == 0)
     f = pd.DataFrame(dict(ticks=ticks, counter_segment=segment, interval_cycles=delta,
                           seq_step=step, cadence_valid=normal, row_valid=valid, locked=locked,
-                          calibration_interval_valid=eligible))
+                          calibration_interval_valid=eligible,
+                          capture_witness_status=witness))
     # UTC association is independent of the clock-frequency fit and lock state.
     # Only explicitly labelled, adjacent physical PPS captures are anchors.
-    labels = d.get("pps_utc", pd.Series("", index=d.index)).fillna("").astype(str)
-    source = d.get("pps_utc_source", pd.Series("", index=d.index)).fillna("").astype(str)
+    labels = d.get("pps_utc", pd.Series("", index=d.index)).astype("string").fillna("")
+    source = d.get("pps_utc_source", pd.Series("", index=d.index)).astype("string").fillna("")
     # Match the recorder's 2000--2099 wire range before converting to ns.
     # Some pandas versions normalise seconds 60/61 and parse remote years at
     # lower resolution instead of rejecting them; neither is an anchor here.
@@ -127,6 +129,8 @@ def build_timescale(raw_pcps, config=None):
     f["frequency_hz"] = np.nan
     f["phase_residual_cycles"] = np.nan
     runs = []
+    if not fit_frequency:
+        return PpsTimescale(f, runs, config)
     starts = np.flatnonzero(eligible & ~np.r_[False, eligible[:-1]])
     ends = np.flatnonzero(eligible & ~np.r_[eligible[1:], False])+1
     for start, end in zip(starts, ends):
@@ -158,31 +162,45 @@ class PpsTimescale:
                          "utc_labelled_captures": int(observations.utc_label_valid.sum()),
                          "utc_valid_intervals": int(observations.utc_interval_valid.sum())}
 
-    def _edge_utc(self, ticks, segment):
-        """Map already aligned ticks; missing/invalid labels stay unavailable."""
-        anchors = self.observations.loc[self.observations.counter_segment.eq(segment)]
-        result = np.full(ticks.shape, np.iinfo(np.int64).min, dtype=np.int64)
-        if len(anchors) < 2:
-            return result
+    @staticmethod
+    def _interval_fractions(ticks, anchors, interval_field):
         knots = anchors.ticks.to_numpy(float)
-        # Each interval is marked on its final PPS capture, including missing
-        # label, source, cadence and drop checks. Never interpolate over a hole.
         ix = np.clip(np.searchsorted(knots, ticks, side="right") - 1, 0, len(knots)-2)
-        interval_ok = anchors.utc_interval_valid.to_numpy(bool)
+        interval_ok = anchors[interval_field].to_numpy(bool)
         # An exact anchor may use its preceding good interval when the next
         # interval is unsupported (e.g. the first missing receiver sentence).
         preceding = np.maximum(ix-1, 0)
         use_previous = ((ticks == knots[ix]) & ~interval_ok[ix+1] & (ix > 0) & interval_ok[ix])
         ix = np.where(use_previous, preceding, ix)
         good = interval_ok[ix+1] & (ticks >= knots[ix]) & (ticks <= knots[ix+1])
-        utc_ns = anchors.pps_utc.array.asi8
         fraction = (ticks[good]-knots[ix[good]])/(knots[ix[good]+1]-knots[ix[good]])
+        return ix[good], good, fraction
+
+    def _edge_utc(self, ticks, segment):
+        """Map already aligned ticks; missing/invalid labels stay unavailable."""
+        anchors = self.observations.loc[self.observations.counter_segment.eq(segment)]
+        result = np.full(ticks.shape, np.iinfo(np.int64).min, dtype=np.int64)
+        if len(anchors) < 2:
+            return result
+        left, good, fraction = self._interval_fractions(ticks, anchors, "utc_interval_valid")
+        utc_ns = anchors.pps_utc.array.asi8
         # Add the small offset in integer nanoseconds; avoid adding a fractional
         # second to a day-sized Unix timestamp in floating point.
-        result[good] = utc_ns[ix[good]] + np.rint(fraction*1_000_000_000).astype(np.int64)
+        result[good] = utc_ns[left] + np.rint(fraction*1_000_000_000).astype(np.int64)
         return result
 
-    def calibrate_ticks(self, raw_edges, seq=None, period_hint_s=2.):
+    def _edge_pps_elapsed(self, ticks, segment):
+        """Interpolate in physical PPS seconds without requiring a UTC label."""
+        anchors = self.observations.loc[self.observations.counter_segment.eq(segment)]
+        result = np.full(ticks.shape, np.nan)
+        if len(anchors) >= 2:
+            left, good, fraction = self._interval_fractions(ticks, anchors, "calibration_interval_valid")
+            steps = anchors.seq_step.to_numpy(float)
+            elapsed = np.cumsum(np.r_[0., steps[1:]])
+            result[good] = elapsed[left] + fraction
+        return result
+
+    def calibrate_ticks(self, raw_edges, seq=None, period_hint_s=2., *, include_pps_elapsed=False):
         """Return relative calibrated seconds and independently anchored edge UTC.
 
         Missing UTC labels never change frequency or period calibration.
@@ -197,6 +215,9 @@ class PpsTimescale:
         unwrapped = completion[:, None]-offsets
         valid = _uint(edges).all(axis=1) & (np.diff(unwrapped, axis=1) > 0).all(axis=1) & (offsets[:, 0] < U32/2)
         out = pd.DataFrame({f"edge{j}_s": np.full(n, np.nan) for j in range(k)})
+        if include_pps_elapsed:
+            for j in range(k):
+                out[f"edge{j}_pps_elapsed_s"] = np.nan
         out["calibration_valid"] = False
         out["frequency_hz"] = np.nan
         out["counter_segment"] = -1
@@ -248,6 +269,10 @@ class PpsTimescale:
             out.loc[ids, "counter_segment"] = seg
             out.loc[ids, "alignment_reason"] = "outside_calibration_support"
             utc_ns = self._edge_utc(x, seg)
+            if include_pps_elapsed:
+                elapsed = self._edge_pps_elapsed(x, seg)
+                for j in range(k):
+                    out.loc[ids, f"edge{j}_pps_elapsed_s"] = elapsed[:, j]
             utc_valid = utc_ns != np.iinfo(np.int64).min
             for j in range(k):
                 out.loc[ids, f"edge{j}_utc"] = pd.to_datetime(utc_ns[:, j], utc=True)

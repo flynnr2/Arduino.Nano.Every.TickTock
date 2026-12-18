@@ -7,9 +7,10 @@ from pendulum_analysis.air_density import density_array
 
 from .common import ENV, U32, uint_valid, timeline, stats, environmental_validity
 from ..pps.timescale import TimescaleConfig, build_timescale
+from ..pps.witness import WITNESS_FIELDS, capture_witness_status
 from .pps_summary import pps_summary_tables
 
-REQUIRED = ("seq", "edge_tcb0", "cap16", "latency16", "now32", "gps_status", "holdover_age_ms", "drop_pps")
+REQUIRED = ("seq", "edge_tcb0", "gps_status", "holdover_age_ms", "drop_pps")
 
 
 @dataclass
@@ -178,21 +179,26 @@ def environment_models(hourly, cfg):
 
 
 def analyze_clock(d,cfg):
+    witness = capture_witness_status(d)
     row_valid=np.ones(len(d),bool)
     for c in REQUIRED:
-        row_valid &= uint_valid(d[c],16 if c in ("cap16","latency16") else 32)
+        row_valid &= uint_valid(d[c])
     row_valid &= d.gps_status.isin([0,1,2,3]).to_numpy()
+    row_valid &= witness.ne("invalid_fields").to_numpy()
     tl=timeline(d.seq,d.edge_tcb0,row_valid,cfg.nominal_hz,max_consecutive_cycles=U32/2)
-    f=pd.concat([d,tl],axis=1)
+    diagnostic_fields = d.reindex(columns=WITNESS_FIELDS).apply(pd.to_numeric, errors="coerce")
+    f=pd.concat([d.assign(**diagnostic_fields),tl],axis=1)
     f["row_valid"]=row_valid
-    coherent=((f.now32-f.edge_tcb0)%U32==f.latency16).to_numpy()&row_valid
+    f["capture_witness_status"] = witness
+    measured = row_valid & witness.eq("consistent").to_numpy()
+    witness_ok = measured | witness.eq("unavailable").to_numpy()
     delta_drop=f.drop_pps.diff().to_numpy()%U32
     gates = [
         ("Candidate intervals after first record", np.arange(len(f)) > 0),
         ("Both records have valid required fields", row_valid & np.r_[False,row_valid[:-1]]),
         ("Consecutive sequence within one epoch", (f.seq_step==1)&(~f.boundary)),
         ("Both endpoints GPS locked", (f.gps_status==2)&(f.gps_status.shift()==2)),
-        ("Both timestamp reconstructions consistent", coherent & np.r_[False,coherent[:-1]]),
+        ("Capture witnesses consistent when provided", witness_ok & np.r_[False,witness_ok[:-1]]),
         ("No new cumulative PPS drop", delta_drop==0),
         ("Duration within 5% of one nominal second", np.abs(f.delta_cycles-cfg.nominal_hz)<=cfg.nominal_hz*.05),
     ]
@@ -205,7 +211,7 @@ def analyze_clock(d,cfg):
                                 removed_at_stage=previous-int(eligible.sum())))
     f["frequency_valid"] = eligible
     f["offset_cycles"]=f.delta_cycles-cfg.nominal_hz
-    projection=((f.cap16-f.edge_tcb0)%65536).where(row_valid)
+    projection=((f.cap16-f.edge_tcb0)%65536).where(measured)
     baseline=projection.groupby(f.epoch).transform(lambda x:x.mode().iloc[0] if x.notna().any() else np.nan)
     shift=(baseline-projection+32768)%65536-32768
     f["projection_shift_cycles"]=shift
@@ -219,13 +225,13 @@ def analyze_clock(d,cfg):
     f["phase_constant_s"]=pd.Series(np.where(valid,(f.offset_cycles-mean)/(cfg.nominal_hz+mean),0.)).groupby(phase_run).cumsum().where(valid)
     env,stale,coverage=environmental_validity(f,tl,cfg)
     conditions={"invalid_record":~row_valid,"timeline_boundary":f.boundary.to_numpy()& (np.arange(len(f))>0),
-        "sequence_gap":f.seq_step.to_numpy()>1,"inconsistent_reconstruction":row_valid&~coherent,
+        "sequence_gap":f.seq_step.to_numpy()>1,"inconsistent_reconstruction":row_valid&witness.eq("inconsistent").to_numpy(),
         "exceptional_interval":(f.seq_step.to_numpy()==1)&(np.abs(f.offset_cycles.to_numpy())>cfg.nominal_hz*.05),
         "status_change":np.r_[False,f.gps_status.to_numpy()[1:]!=f.gps_status.to_numpy()[:-1]],
-        "new_pps_drop":delta_drop>0,"historical_projection_shift":row_valid&(shift.to_numpy()!=0),
-        "large_latency":row_valid&(f.latency16.to_numpy()>485)}
+        "new_pps_drop":delta_drop>0,"historical_projection_shift":measured&(shift.to_numpy()!=0),
+        "large_latency":measured&(f.latency16.to_numpy()>485)}
     ids=np.flatnonzero(np.logical_or.reduce(list(conditions.values())))
-    events=f.iloc[ids][["source_row","seq","epoch","elapsed_cycles","seq_step","delta_cycles","gps_status","latency16","projection_shift_cycles"]].copy()
+    events=f.iloc[ids][["source_row","seq","epoch","elapsed_cycles","seq_step","delta_cycles","gps_status","latency16","projection_shift_cycles","capture_witness_status"]].copy()
     events["reasons"]=[";".join(k for k,v in conditions.items() if v[i]) for i in ids]
     tables={"clock_events":events,"environment_stale_runs":stale,"environment_coverage":coverage,
             "clock_invalid_fields":pd.DataFrame(d.attrs.get("invalid_fields",[]),columns=["source_row","column","raw_value","reason"])}
@@ -242,6 +248,8 @@ def analyze_clock(d,cfg):
     tables["clock_daily_changes"]=daily
     summary=dict(records=len(f),epochs=int(f.epoch.nunique()),observed_days=float(f.elapsed_cycles.iloc[-1]/cfg.nominal_hz/86400),
         eligible_intervals=int(valid.sum()),offset_cycles=stats(f.loc[valid,"offset_cycles"]),
+        capture_witness_records=int(measured.sum()),
+        capture_witness_unavailable_records=int((row_valid & witness.eq("unavailable").to_numpy()).sum()),
         offset_ppm=mean/cfg.nominal_hz*1e6,uncorrected_ms_per_day=mean/cfg.nominal_hz*86400*1000,
         event_counts={k:int(np.sum(v)) for k,v in conditions.items()},
         missing_sequence_records=int(np.maximum(0,f.seq_step.fillna(1)-1).sum()),

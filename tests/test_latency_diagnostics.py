@@ -19,13 +19,16 @@ def summary(now, drops, tick, tock, pps):
     return ",".join(fields)
 
 
-@pytest.mark.parametrize("trace_all", [0, 1], ids=["spike-only", "all-events"])
-def test_shared_latency_queue_processing_and_wire(tmp_path, trace_all):
+@pytest.mark.parametrize("trace_all,trace_flags", [
+    pytest.param(False, ["-DENABLE_TCB_LATENCY_TRACE_ALL=0"], id="spike-only"),
+    pytest.param(True, [], id="default-all-events"),
+])
+def test_shared_latency_queue_processing_and_wire(tmp_path, trace_all, trace_flags):
     compiler = shutil.which("c++")
     if not compiler:
         pytest.skip("A host C++ compiler is required")
     (tmp_path / "Arduino.h").write_text(
-        "#pragma once\n#include <stdint.h>\n#define LED_BUILTIN 13\n")
+        "#pragma once\n#include <stdint.h>\n")
     capture = (SRC / "PendulumCapture.cpp").read_text()
     telemetry = (SRC / "PendulumTelemetry.cpp").read_text()
     core = (SRC / "PendulumCore.cpp").read_text()
@@ -40,7 +43,7 @@ def test_shared_latency_queue_processing_and_wire(tmp_path, trace_all):
     (tmp_path / "latency_under_test.inc").write_text("\n".join(functions))
     binary = tmp_path / "latency"
     subprocess.run([compiler, "-std=c++11", "-O2", "-Wall", "-Werror=format",
-                    "-DF_CPU=16000000UL", f"-DENABLE_TCB_LATENCY_TRACE_ALL={trace_all}",
+                    "-DF_CPU=16000000UL", *trace_flags,
                     "-I", str(tmp_path), "-I", str(SRC),
                     str(ROOT / "tests/firmware/latency_diagnostics_test.cpp"),
                     "-o", str(binary)], check=True, capture_output=True, text=True)
@@ -51,9 +54,13 @@ def test_shared_latency_queue_processing_and_wire(tmp_path, trace_all):
     expected.append("LT,m=100,s=22,t=1,e=K,x=200002,l=200,c=2000,n=2200")
     if trace_all:
         expected.append("LT,m=100,s=33,t=2,e=P,x=300003,l=40,c=3000,n=3040")
+    expected.append("LT,m=100,s=44,t=1,e=T,x=100004,l=161,c=1000,n=1161")
+    if trace_all:
+        expected.append("LT,m=100,s=55,t=1,e=K,x=200005,l=159,c=2000,n=2159")
+    expected.append("LT,m=100,s=66,t=2,e=P,x=300006,l=160,c=3000,n=3160")
     zero = (0, 0, 0, 0, 0)
-    expected += [summary(5000, 0, (1, 20, 20, 20, 0), (1, 200, 200, 200, 1),
-                         (1, 40, 40, 40, 0)), summary(10000, 0, zero, zero, zero),
+    expected += [summary(5000, 0, (2, 161, 20, 161, 1), (2, 159, 159, 200, 1),
+                         (2, 160, 40, 160, 1)), summary(10000, 0, zero, zero, zero),
                  summary(15000, 3, zero, zero, zero)]
     if trace_all:
         for index in list(range(5, 8)) + list(range(8, 16)):
@@ -62,4 +69,7 @@ def test_shared_latency_queue_processing_and_wire(tmp_path, trace_all):
                             f"l={latency},c={4000 + index},n={4000 + index + latency}")
     expected += [summary(20000, 3, (11, 107, 55, 107, 0), zero, zero),
                  summary(25000, 3, zero, zero, zero)]
+    max_u32, max_u16 = (1 << 32) - 1, (1 << 16) - 1
+    max_bucket = (max_u32, max_u16, max_u16, max_u16, max_u32)
+    expected.append(summary(max_u32, max_u32, max_bucket, max_bucket, max_bucket))
     assert lines == expected

@@ -32,7 +32,7 @@ def test_boot_diagnostic_rows(tmp_path, enabled, families):
     if not compiler:
         pytest.skip("A host C++ compiler is required")
     (tmp_path / "Arduino.h").write_text(
-        "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n#define LED_BUILTIN 13\n")
+        "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n")
     status = (SRC / "StatusTelemetry.cpp").read_text()
     serial = (SRC / "SerialParser.cpp").read_text()
     clock_start = status.index("#if ENABLE_CLOCK_DIAG_STS\nvoid emitStatusClockDiagnostics()")

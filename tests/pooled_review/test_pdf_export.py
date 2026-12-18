@@ -104,6 +104,37 @@ def test_pdf_command_requires_a_verified_run(tmp_path, capsys):
     assert "completed, verified run with both reports" in capsys.readouterr().err
 
 
+def test_acquisition_pdf_adds_only_available_full_trace_figures(verified_run):
+    base = verified_run / "pps_analysis"
+    diagnostics = base / "diagnostics"
+    diagnostics.mkdir()
+    (diagnostics / "evidence.json").write_text("{}")
+    presentation_path = base / "presentation.json"
+    presentation = json.loads(presentation_path.read_text())
+    presentation["coverage"] = {"status": "available", "trace_records": 1}
+    names = ["ir_pps_unwrapped_phase", "ir_pps_phase_density", "ir_pps_close_arrivals"]
+
+    def figure_path(name):
+        return diagnostics / "plots" / f"{name}.png"
+
+    def pages_with_figures():
+        presentation_path.write_text(json.dumps(presentation))
+        return [name for name in names if any(
+            f"/plots/{name}.png" in page.body for page in acquisition.build(verified_run).pages
+        )]
+
+    assert pages_with_figures() == []
+    figure_path(names[0]).parent.mkdir()
+    for name in names[1:]:
+        figure_path(name).write_bytes(b"synthetic chart input")
+    for name in names[:2]:
+        presentation["assets_sha256"][f"plots/{name}.png"] = "synthetic hash"
+    assert pages_with_figures() == [names[1]]
+    figure_path(names[0]).write_bytes(b"synthetic chart input")
+    presentation["assets_sha256"][f"plots/{names[2]}.png"] = "synthetic hash"
+    assert pages_with_figures() == names
+
+
 def test_swing_pdf_uses_the_selected_thermal_residual_scope(verified_run):
     source = verified_run / "analysis_report"
     audit = verified_run / "selection-audit.json"

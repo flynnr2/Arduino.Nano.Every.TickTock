@@ -3,7 +3,7 @@
 These additive `STS,PROGRESS_UPDATE` records explain the existing reference
 eligibility and PPS processing decisions. They do not change admission criteria,
 freshness thresholds, acquisition dwell, holdover duration, or the canonical
-`CPS`/`CSW` schemas. Version 1 uses hexadecimal failure masks, decimal values for
+`CPS`/`CSW` schemas. Version 1 and the experimental version 2 reference records use hexadecimal masks, decimal values for
 other numeric fields, and unsigned 32-bit Nano monotonic milliseconds (`ms`).
 Nano timestamps wrap; host receipt UTC is a separate observation, not the exact
 UTC of a queued transition.
@@ -36,9 +36,10 @@ checks relevant to the selected source, receiver and timing mode apply.
 | `4000` | Survey report stale             |
 | `8000` | Reserved                        |
 
-For the Adafruit receiver, navigation progress requires consecutive one-second
-RMC epochs. For u-blox, NAV-PVT and TIM-TP must each have progressed independently;
-their epochs are not compared to each other. Freshness remains `age > 2500 ms`.
+In version 2, every GNSS target checks advancing RMC epochs against matched
+PPS. u-blox also requires NAV-PVT and TIM-TP to progress independently.
+Their epochs use different time grids and are checked separately. See the
+[version 2 details](#experimental-rmc-recovery-diagnostics-reference-version-2) below. Freshness remains `age > 2500 ms`.
 Survey bits apply only in survey mode. Before a required report is seen, its
 unseen bit replaces validity/progression/staleness claims about absent data.
 Receiver-not-ready similarly suppresses downstream report checks. A selected
@@ -52,8 +53,8 @@ RMC status as an ASCII code (`rmc`, zero if unavailable), RMC parsing outcome
 means unseen/unavailable. A step may exceed the signed 32-bit range across the
 supported receiver dates. `step_known=0` means unknown regardless of the numeric
 placeholder. TP and survey staleness have distinct mask bits; their numerical
-ages are omitted to keep the firmware compact. Periodic `ref` retains its existing
-fields and adds only version, mask, sequence, loss, timestamp and `rmc_invalid`.
+ages are omitted to keep the firmware compact. Periodic `ref` includes the
+version, mask, sequence, loss, timestamp, `rmc_invalid` and `rx`.
 `rmc_invalid` counts checksum-valid RMC reports that cleared the
 existing validity gate, including transient failures followed by recovery within
 one receiver drain. It does not prove an evaluated eligibility transition.
@@ -71,10 +72,45 @@ one receiver drain. It does not prove an evaluated eligibility transition.
 | `8`   | Duplicate timestamp                       |
 | `9`   | Backward timestamp                        |
 
-Parsing outcomes and `bad` are evidence, not additional admission rules. A bad
-checksum, duplicate or backward report does not immediately invalidate an
-otherwise fresh reference. A later report can replace the latest parsing
-outcome. This is bounded diagnostic evidence, not a complete NMEA recording.
+The table gives the historical version 1 meanings. Version 2 uses these
+observations in the bounded recovery policy described below. A later report
+can replace the latest parsing outcome. The fields contain bounded diagnostic
+evidence; use raw receiver data to reconstruct individual sentence timing.
+
+### Receiver input evidence
+
+`REF_EVT` and `ref` can include `rx`, a two-digit hexadecimal mask from the
+NMEA parser. Version 1 recorded this on Adafruit. Version 2 records it on
+all GNSS targets. Multiple bits can be set. Older records can omit
+the field. An absent field means the record provides no `rx` evidence. A present
+`00` means none of the listed conditions were recorded in the accumulation window.
+
+| Mask | Evidence                                                         |
+| ---- | ---------------------------------------------------------------- |
+| `01` | Accepted RMC timestamp advanced by more than a second            |
+| `02` | Rejected NMEA frame, such as a bad checksum or invalid framing   |
+| `04` | Rejected RMC fields, status, or time, including an empty payload |
+| `08` | Duplicate RMC timestamp                                          |
+| `10` | Backward RMC timestamp                                           |
+| `20` | Incomplete NMEA frame replaced by `$` or cleared after timeout   |
+| `40` | Bytes outside a frame, excluding CR and LF                       |
+| `80` | Reserved                                                         |
+
+The mask accumulates since receiver initialization or the last successfully queued
+`REF_EVT`. An event snapshots the mask and clears the pending bits only after it
+gets a queue slot. If the queue is full, the transition sequence and loss count
+advance as usual and the pending bits remain available. A writer retry uses the
+original snapshot. Periodic and requested `ref` report the pending mask without
+clearing it, so the same bits may appear in several records. Receiver initialization
+clears the pending mask. The bits do not trigger additional reference events or
+change PPS capture, UTC association or discipline.
+
+The mask records conditions that occurred at least once. It does not count or time
+individual sentences or identify which sentence caused a transition. Frame-level
+bits can come from NMEA sentences other than RMC. An accepted timestamp gap can
+show that no usable intermediate RMC timestamp was applied. It cannot establish
+whether a physical PPS edge or a transmitted serial sentence was missing. Use `rx`
+with `step`, `parse`, the UART diagnostics and the raw PPS records.
 
 ## PPS mask and snapshots
 
@@ -119,6 +155,45 @@ Discipliner states are `0=FREE_RUN`, `1=ACQUIRE`, `2=DISCIPLINED`, `3=HOLDOVER`.
 These describe the Nano state. The Pi may continue displaying its retained
 calibration as holdover while the Nano reacquires.
 
+### PPS rejection evidence
+
+`PPS_EVT` and `PPS_DIAG` can include a separate two-digit hexadecimal `rej`
+mask. These are observations, not additional blocking conditions in `fail`.
+
+| Mask | Evidence                                                   |
+| ---- | ---------------------------------------------------------- |
+| `01` | PPS interval was too early and excluded by the edge filter |
+| `02` | PPS interval was too late and rejected by the validator    |
+
+`03` means both were observed; `00` means neither was observed in the
+accumulation window. An absent field in older firmware means unknown.
+Before a period is learned, the nominal 0.7–1.3 second startup window applies.
+After learning, an interval below the learned period minus 20,000 ticks is
+early; above the learned period plus 20,000 ticks is late. At 16 MHz this is
+±1.25 ms, with both endpoints accepted. These are intervals between candidate
+edges, not NMEA arrival times or absolute UTC phase errors.
+A first capture used only to prime the filter has no interval to classify,
+so it sets neither bit. Missing edges have the existing freshness diagnostics.
+
+Early evidence is recorded before the existing early-edge bypass. It does
+not change the accepted anchor, validator history, lock streak or frequency
+estimate. Late evidence includes both isolated hard glitches and gaps, even
+if there is no failure-mask or state transition. Late recovery anchoring is
+unchanged. The raw `CPS` publication still precedes both checks.
+
+The mask accumulates until a `PPS_EVT` gets a queue slot. The event snapshots
+the bits and clears the pending mask; a full queue leaves them pending.
+Queued snapshots stay unchanged during reporting retries. Periodic
+`PPS_DIAG` reads the pending mask without clearing it, so repeated bits are
+not counts or separate pulses. Full runtime initialization clears pending
+bits. The flags do not create extra events; without another transition they
+appear through the existing periodic reporting path. They provide bounded
+evidence, not a timestamp or count for each rejected edge. Interpret them
+with the raw `PCPS.CSV` intervals, sequences and drop counters. The separate
+receiver `rx` mask does not describe PPS rejection.
+An event's bits can predate its transition and do not establish which pulse
+caused a state change.
+
 ## Delivery and Pi interpretation
 
 Each event family has its own event sequence (`seq`) and fixed three-snapshot
@@ -150,3 +225,27 @@ Receipt times, serial connection generation, recording session, local scope and
 Nano boot sequence when available accompany decoded records. Acquisition
 recovery clears the current in-memory diagnostic scope; persisted evidence is
 retained. Diagnostic decoding never drives capture recovery or calibration.
+
+
+## Experimental RMC recovery diagnostics (reference version 2)
+
+The bounded GNSS reporting-recovery policy is specified in [RMC progression and bounded PPS recovery](RMC_PPS_Recovery.md). Its `REF_EVT` and periodic `ref` records use `v=2`; their existing field layout is retained. Canonical CSW/CPS and `PPS_UTC,1` are unchanged. Existing captures remain interpreted under their original versions. For v2 GNSS
+records, `nav_age` measures age from the last trusted RMC association. The
+`bad` counter includes rejected NMEA frames and, on u-blox, rejected UBX frames.
+
+For reference version 2, mask `8000` means an RMC reporting hold is active, including the wait for the next accepted edge after confirming proof. It blocks qualified reference admission while the previous trusted frequency estimate is held. The public capture state is HOLDOVER (`3`), not LOCKED (`2`). Version 1 reserved this bit; a decoder must not reinterpret an old unknown bit as evidence of this policy.
+
+The main `PPS_EVT`/`PPS_DIAG` format remains `v=1` and adds `rv=2` to identify version 2 meanings for its four-digit `ref` mask. Without `rv`, reference mask meanings remain version 1. Old receivers can preserve the additive field and raw records; the updated decoder recognises both versions and preserves unsupported future versions without guessing.
+
+Reference parse outcomes are versioned:
+
+| Code | Version 2 meaning                                                        |
+| ---- | ------------------------------------------------------------------------ |
+| 7    | Observed forward timestamp gap; not proof of a trusted PPS mapping       |
+| 8    | Exact normalized full timestamp repeat                                   |
+| 10   | Different fractional timestamp within the same integer UTC second        |
+| 11   | Valid active timestamp with a nonzero fraction on another integer second |
+
+Fractions are represented exactly to six decimal places. Additional trailing zeros are equivalent spellings; additional nonzero precision is unsupported and rejected, never rounded. For all configured 1 Hz GNSS targets, nonzero fractions do not advance trusted whole-second reference time or UTC association. The legacy `rx=08` evidence still records repeated integer-second fields, so it is not sufficient to distinguish parse outcomes 8 and 10. `rx=01` in version 2 records an observed forward step before association policy, and must not be read as proof the candidate was trusted.
+
+The receiver's aggregate masks do not authorise fast recovery. That decision uses per-frame PPS identity/timing and independent accepted-edge, publication, freshness and integrity evidence. Missing labels are never backfilled, and held intervals remain unqualified for strict offline calibration.

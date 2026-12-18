@@ -17,8 +17,10 @@ Uno has its own parser in `Uno.R4.Deprecated/src/NanoComm.cpp`.
 
 Data acceptance requires supported `CFG` and valid `SCH` declarations for both
 capture families. Both consumers can cache schemas before CFG. Neither
-backfills pre-readiness captures into structured files. Valid rows have the
-expected field count and decimal unsigned values within the
+backfills pre-readiness captures into structured files. The `cps` key in CFG
+must agree with the CPS declaration. The declaration selects the eight-field
+PPS record (`canonical_pps_v1`) or the five-field record (`canonical_pps_v2`).
+Valid rows have the declared field count and decimal unsigned values within the
 [wire field ranges](Protocol_Wire_Contract.md#pps-records). Both Python parsers
 limit each capture value to ten digits.
 
@@ -38,7 +40,7 @@ the wire schema.
 | Input or event                                   | Laptop capture tool                               | Pi acquisition service                                                               |
 | ------------------------------------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Identical CFG and SCH replay                     | Preserve readiness and files                      | Preserve readiness, session and sequence tracking                                    |
-| Supported CFG changes `nhz` or `fw`              | End run with an error                             | Open a new session, cache new CFG, await both schemas                                |
+| Supported CFG changes `nhz`, `fw` or `cps`       | End run with an error                             | Open a new session, cache new CFG, await both schemas                                |
 | Added or changed extra CFG keys                  | Preserve metadata; continue in same files         | Any dictionary change opens a new session and requires schemas again                 |
 | Unsupported protocol or complete SCH declaration | End run with an error                             | Reject and clear readiness; start a new session if previously ready                  |
 | Malformed CFG or SCH                             | Clear readiness; await valid CFG and both schemas | Clear readiness; start a new session if previously ready                             |

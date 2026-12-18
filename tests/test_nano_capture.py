@@ -32,6 +32,29 @@ def rows(path):
         return list(csv.DictReader(stream))
 
 
+def test_delayed_pps_estimate_keeps_original_capture_and_receipt(tmp_path):
+    from tools.derive_pps_utc import derive
+
+    clock = [0.0]
+    output = tmp_path / "PCPS.derived.csv"
+    with nano.Capture(tmp_path, clock=lambda: clock[0]) as capture:
+        capture.feed(CFG.rstrip(b"\n") + b",pps_utc=rmc_v1\n" + SW_SCHEMA + PS_SCHEMA + PPS)
+        clock[0] = 2.1
+        capture.flush()
+        original = (tmp_path / "PCPS.CSV").read_bytes()
+        clock[0] = 6.2
+        capture.feed(b"STS,PROGRESS_UPDATE,PPS_UTC_EST,1,1,16000001,11\n")
+        capture.feed(b"STS,PROGRESS_UPDATE,PPS_UTC_EST,1,1,16000000,10\n")
+    assert (tmp_path / "PCPS.CSV").read_bytes() == original
+    assert rows(tmp_path / "STS.CSV")[-1]["family"] == "PPS_UTC_EST"
+    assert derive(tmp_path, output) == 1
+    assert rows(output) == [dict(rows(tmp_path / "PCPS.CSV")[0],
+                                 pps_utc="2000-01-01T00:00:10Z", pps_utc_source="pps_count")]
+    with pytest.raises(FileExistsError):
+        derive(tmp_path, tmp_path / "PCPS.CSV")
+    assert (tmp_path / "PCPS.CSV").read_bytes() == original
+
+
 def test_capture_files_load_in_analysis_suite(tmp_path):
     from pendulum_analysis.suite.common import discover, read_numeric
     from pendulum_analysis.suite.clock import REQUIRED as PPS_REQUIRED
@@ -201,6 +224,7 @@ def test_invalid_cfg_token_syntax_does_not_establish_readiness(tmp_path, cfg):
     CFG.replace(b"pv=3", b"pv=4"),
     CFG.replace(b"nhz=16000000", b"nhz=8000000"),
     CFG.replace(b"fw=test", b"fw=different"),
+    CFG.replace(b"canonical_pps_v1", b"canonical_pps_v2"),
     SW_SCHEMA.replace(b"canonical_swing_v2", b"canonical_swing_v3"),
     PS_SCHEMA.replace(b"seq,edge_tcb0", b"edge_tcb0,seq"),
 ])
@@ -484,3 +508,26 @@ def test_adafruit_pps_utc_label_uses_the_exact_pending_capture(tmp_path):
             for row in rows(tmp_path / "PCPS.CSV")] == [
         ("1", "2000-01-01T00:00:00Z", "nmea_rmc"), ("2", "", ""), ("3", "", ""),
     ]
+
+
+def test_compact_pps_is_recorded_with_blank_diagnostics_and_exact_utc(tmp_path):
+    cfg = CFG.replace(b"canonical_pps_v1", b"canonical_pps_v2").rstrip() + b",pps_utc=rmc_v1\n"
+    schema = b"SCH,CPS,canonical_pps_v2,seq,edge_tcb0,gps_status,holdover_age_ms,drop_pps\n"
+    compact = b"CPS,1,16000000,2,0,2\n"
+    wrong_utc = b"STS,PROGRESS_UPDATE,PPS_UTC,1,1,16000001,0\n"
+    label = b"STS,PROGRESS_UPDATE,PPS_UTC,1,1,16000000,0\n"
+    wire = compact + schema + cfg + SW_SCHEMA + PPS + compact + wrong_utc + label
+    with nano.Capture(tmp_path) as capture:
+        capture.feed(wire.removesuffix(label))
+        assert capture.ready and capture.before_ready == 1 and capture.malformed == 1
+        assert not rows(tmp_path / "PCPS.CSV")
+        capture.feed(label)
+        assert capture.counts["CPS"] == 1
+
+    assert (tmp_path / "wire_raw.log").read_bytes() == wire
+    row, = rows(tmp_path / "PCPS.CSV")
+    assert list(row) == nano.PCPS_FIELDS
+    assert (row["cap16"], row["latency16"], row["now32"]) == ("", "", "")
+    assert (row["seq"], row["edge_tick"], row["pps_state_before"], row["drop_pps"]) == ("1", "16000000", "2", "2")
+    assert (row["pps_utc"], row["pps_utc_source"]) == ("2000-01-01T00:00:00Z", "nmea_rmc")
+    assert json.loads((tmp_path / "manifest.json").read_text())["capture_timing"]["pps_schema"] == "canonical_pps_v2"

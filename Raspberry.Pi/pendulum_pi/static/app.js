@@ -141,9 +141,12 @@ function renderLive(state) {
  const gpsDetails={
   'Fix type':gpsKnown ? (fixNames[gps.fix_mode] || 'Not reported') : 'Unknown',
   'Fix status':gpsKnown ? (Number.isInteger(gps.fix_status) ? (statusNames[gps.fix_status] || `Code ${gps.fix_status}`) : 'Not reported') : 'Unknown',
-  'Satellites used':gpsKnown && Number.isInteger(gps.satellites_used) ? gps.satellites_used : 'Unknown',
-  'Satellites in view':gpsKnown && Number.isInteger(gps.satellites_visible) ? gps.satellites_visible : 'Unknown',
+  'Satellite diagnostics':state.service_stale ? 'Unknown' : gps.gnss_diag===false ? 'Disabled in firmware' : gps.gnss_diag===true ? 'Enabled in firmware' : 'Firmware setting unknown',
  };
+ if(state.service_stale || gps.gnss_diag!==false){
+  gpsDetails['Satellites used']=gpsKnown && Number.isInteger(gps.satellites_used) ? gps.satellites_used : 'Unknown';
+  gpsDetails['Satellites in view']=gpsKnown && Number.isInteger(gps.satellites_visible) ? gps.satellites_visible : 'Unknown';
+ }
  if(gpsKnown && Number.isFinite(gps.hdop))gpsDetails['Horizontal dilution (HDOP)']=number(gps.hdop,2);
  if(!state.service_stale && gps.fresh && Number.isFinite(gps.report_age_seconds))gpsDetails['Receiver report age']=number(gps.report_age_seconds,1,' seconds');
  if(!state.service_stale && gps.fresh && Number.isFinite(gps.sky_age_seconds))gpsDetails['Satellite report age']=number(gps.sky_age_seconds,1,' seconds');

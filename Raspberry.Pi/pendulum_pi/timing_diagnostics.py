@@ -24,6 +24,8 @@ REF_REASONS = (
     (0x2000, 'Survey status invalid'),
     (0x4000, 'Survey status stale'),
 )
+REF_REASONS_V2 = REF_REASONS + ((0x8000, 'RMC reporting hold'),)
+
 PPS_REASONS = (
     (0x01, 'PPS interrupt stale'),
     (0x02, 'PPS processing stale'),
@@ -41,6 +43,13 @@ RMC_RESULTS = {
     4: 'Invalid RMC date or time', 5: 'First RMC timestamp accepted',
     6: 'RMC timestamp advanced one second', 7: 'RMC timestamp accepted after forward gap',
     8: 'Duplicate RMC timestamp', 9: 'RMC timestamp went backward',
+}
+RMC_RESULTS_V2 = {
+    **RMC_RESULTS,
+    7: 'RMC timestamp advanced with a forward gap',
+    8: 'Exact repeated RMC timestamp',
+    10: 'Different fractional timestamp within the same UTC second',
+    11: 'Non-whole-second RMC observation',
 }
 TRANSITIONS = {'REF_EVT', 'PPS_EVT'}
 PERIODIC = {'ref': 'reference', 'PPS_DIAG': 'pps'}
@@ -77,15 +86,16 @@ def _mask(raw, name, width, reasons):
 
 
 def _reference(kind, raw, values, masks, labels):
+    reasons = REF_REASONS_V2 if int(raw['v']) == 2 else REF_REASONS
     if kind == 'REF_EVT':
         values['src'] = _integer(raw, 'src', maximum=255)
         labels['src'] = {0: 'GNSS', 1: 'External PPS'}.get(values['src'], 'Unknown')
-        masks['prev'] = _mask(raw, 'prev', 4, REF_REASONS)
-        masks['fail'] = _mask(raw, 'fail', 4, REF_REASONS)
+        masks['prev'] = _mask(raw, 'prev', 4, reasons)
+        masks['fail'] = _mask(raw, 'fail', 4, reasons)
     else:
         values['src'] = raw.get('src') or None
         labels['src'] = {'gnss': 'GNSS', 'external': 'External PPS'}.get(values['src'], 'Unknown')
-        masks['ref_fail'] = _mask(raw, 'ref_fail', 4, REF_REASONS)
+        masks['ref_fail'] = _mask(raw, 'ref_fail', 4, reasons)
     for name in ('cfg', 'err'):
         values[name] = _integer(raw, name, maximum=255)
     values['bad'] = _integer(raw, 'bad')
@@ -100,12 +110,16 @@ def _reference(kind, raw, values, masks, labels):
     values['rmc'] = _integer(raw, 'rmc', maximum=255)
     labels['rmc'] = chr(values['rmc']) if 32 <= values['rmc'] <= 126 else None
     values['parse'] = _integer(raw, 'parse', maximum=255)
-    labels['parse'] = RMC_RESULTS.get(values['parse'], 'Unknown')
+    outcomes = RMC_RESULTS_V2 if int(raw['v']) == 2 else RMC_RESULTS
+    labels['parse'] = outcomes.get(values['parse'], 'Unknown')
 
 
 def _pps(kind, raw, values, masks, labels):
     masks['fail'] = _mask(raw, 'fail', 2, PPS_REASONS)
-    masks['ref'] = _mask(raw, 'ref', 4, REF_REASONS)
+    if 'rv' in raw:
+        values['rv'] = _integer(raw, 'rv')
+    reasons = REF_REASONS_V2 if values.get('rv') == 2 else REF_REASONS
+    masks['ref'] = _mask(raw, 'ref', 4, reasons)
     if kind == 'PPS_EVT':
         masks['prev'] = _mask(raw, 'prev', 2, PPS_REASONS)
         states = ('from', 'to')
@@ -138,8 +152,11 @@ def decode_timing_status(fields: list[str]) -> dict | None:
             return dict(result, decode_status='legacy', raw_fields=raw)
         version = _integer(raw, 'v')
         result['version'] = version
-        if version != 1:
+        versions = (1, 2) if kind in {'REF_EVT', 'ref'} else (1,)
+        if version not in versions:
             return dict(result, decode_status='unsupported_version', raw_fields=raw)
+        if kind in {'PPS_EVT', 'PPS_DIAG'} and 'rv' in raw and _integer(raw, 'rv') not in (1, 2):
+            return dict(result, decode_status='unsupported_reference_version', raw_fields=raw)
         values = {name: _integer(raw, name) for name in ('seq', 'lost', 'ms')}
         masks, labels = {}, {}
         if kind in {'REF_EVT', 'ref'}:

@@ -74,6 +74,13 @@ def _collect(parts):
         # Even a finite optional channel must belong to a valid spot capture.
         z['spot_latency_valid'] = z.row_valid & z.latency16.between(0, 65535) & z.latency16.eq(np.floor(z.latency16))
         z['spot_phase_valid'] = z.row_valid & z.cap16.between(0, 65535) & z.cap16.eq(np.floor(z.cap16))
+        if 'capture_witness_status' in f:
+            z['capture_witness_status'] = f.capture_witness_status
+            z['spot_latency_valid'] &= f.capture_witness_status.eq('consistent')
+            z['spot_phase_valid'] &= f.capture_witness_status.eq('consistent')
+            unavailable = int(f.capture_witness_status.eq('unavailable').sum())
+            if unavailable:
+                notices.append(f"{part['id']}: capture witness unavailable on {unavailable:,} PPS records. They can contribute to timing, and are excluded from capture latency and timer-phase checks.")
         # Raw edge_tcb0 and captured cap16 are independent counter phases.
         z['spot_raw_edge_valid'] = (z.row_valid & z.edge_tcb0.between(0, 2**32-1)
             & z.edge_tcb0.eq(np.floor(z.edge_tcb0)))
@@ -297,6 +304,8 @@ def render(parts, stage, metadata):
         records=counts.to_numpy())).join(phase_latency.rename(columns={'count':'latency_records', 'median':'latency_median_cycles',
             'mean':'latency_mean_cycles', 'max':'latency_max_cycles'}))
     bins['latency_records'] = bins.latency_records.fillna(0).astype(int)
+    if phase.empty:
+        bins = bins.iloc[:0]
     unique = np.sort(phase.cap16.unique())
     coverage = pd.DataFrame([dict(valid_spot_captures=len(phase), unique_cap16=len(unique),
         coverage_percent=100*len(unique)/65536 if len(phase) else np.nan,
@@ -374,18 +383,20 @@ def render(parts, stage, metadata):
     fig, ax = plt.subplots(figsize=(9,3.5))
     ax.bar(gps.state, gps.records, color='#557fa6'); ax.set_ylabel('Captures'); ax.set_title('GPS state of valid spot captures; unavailable shown explicitly')
     save(fig,'combined_pps_states','GPS state counts are capture-weighted, not elapsed-time-weighted.')
-    section('Spot latency and timer-phase coverage', 'All valid spot captures contribute independently of frequency eligibility. No timer-phase alignment or projection normalization is applied.', coverage)
-    fig, ax = plt.subplots(figsize=(9,3.5))
+    if not latency.empty or not phase.empty:
+        section('Spot latency and timer-phase coverage', 'Valid capture witnesses contribute independently of frequency eligibility.', coverage)
     if not latency.empty:
+        fig, ax = plt.subplots(figsize=(9,3.5))
         ax.bar(latency.latency_cycles, latency.records, width=1.0); ax.set_yscale('log')
-    ax.set_xlabel('Capture/ISR latency (cycles)'); ax.set_ylabel('Spot captures (log scale)')
-    save(fig,'combined_pps_latency','Exact pooled spot-latency counts; unavailable captures are excluded.')
-    fig, axes = plt.subplots(2,1,figsize=(10,6),sharex=True)
-    axes[0].bar(bins.cap16_start, bins.records, width=256, align='edge'); axes[0].set_ylabel('Spot captures')
-    axes[1].plot(bins.cap16_start+127.5,bins.latency_median_cycles,label='Median')
-    axes[1].plot(bins.cap16_start+127.5,bins.latency_max_cycles,alpha=.6,label='Maximum')
-    axes[1].set_ylabel('Latency (cycles)'); axes[1].set_xlabel('Captured cap16 timer phase (ticks)'); axes[1].legend()
-    save(fig,'combined_pps_cap16','256 equal timer-phase bins; empty phase bins remain visible.')
+        ax.set_xlabel('Capture/ISR latency (cycles)'); ax.set_ylabel('Spot captures (log scale)')
+        save(fig,'combined_pps_latency','Exact pooled spot-latency counts; unavailable captures are excluded.')
+    if not phase.empty:
+        fig, axes = plt.subplots(2,1,figsize=(10,6),sharex=True)
+        axes[0].bar(bins.cap16_start, bins.records, width=256, align='edge'); axes[0].set_ylabel('Spot captures')
+        axes[1].plot(bins.cap16_start+127.5,bins.latency_median_cycles,label='Median')
+        axes[1].plot(bins.cap16_start+127.5,bins.latency_max_cycles,alpha=.6,label='Maximum')
+        axes[1].set_ylabel('Latency (cycles)'); axes[1].set_xlabel('Captured cap16 timer phase (ticks)'); axes[1].legend()
+        save(fig,'combined_pps_cap16','256 equal timer-phase bins; empty phase bins remain visible.')
     if not association_bins.empty:
         section('Available local PPS/period-record associations', 'Only existing local since_edge4_us values are pooled; no streams are rematched. Exposure is associated valid spot captures, including frequency-ineligible endpoints. Large-latency events use each source analysis threshold. Original counter-alignment assumptions remain in force; unmatched captures stay explicit.', association)
         fig,axes=plt.subplots(2,1,figsize=(10,5),sharex=True)

@@ -204,15 +204,26 @@ static inline void ppsData_push_isr(uint32_t seq,
                                     uint32_t now32,
                                     uint16_t cap16,
                                     uint16_t latency16) {
+#if !(CPS_HAS_CAPTURE_DIAGNOSTICS || ENABLE_RESTART_BREADCRUMBS)
+  (void)now32;
+#endif
+#if !CPS_HAS_CAPTURE_DIAGNOSTICS
+  (void)cap16;
+  (void)latency16;
+#endif
   uint8_t n = pps_mask(ppsHead + 1);
   const uint8_t tail = ppsTail;
   if (n != tail) {
     PpsCapture &slot = ppsBuffer[ppsHead];
     slot.seq = seq;
     slot.edge32 = edge32;
+#if CPS_HAS_CAPTURE_DIAGNOSTICS || ENABLE_RESTART_BREADCRUMBS
     slot.now32 = now32;
+#endif
+#if CPS_HAS_CAPTURE_DIAGNOSTICS
     slot.cap16 = cap16;
     slot.latency16 = latency16;
+#endif
     ppsHead = n;
 #if ENABLE_BUFFER_DIAGNOSTICS
     const uint8_t depth = pps_mask(n - tail);
@@ -548,10 +559,10 @@ ISR(TCB2_INT_vect) {
 
   const uint16_t ccmp = TCB2.CCMP;
   const CaptureMathResult captureMath = capture_math_from_regs_isr_only<_SFR_MEM_ADDR(TCB2.CNT), EVCTRL_PPS_CAPTURE>(ccmp);
-  const uint16_t cnt = (uint16_t)(ccmp + captureMath.latency16);
 
   pps_seen++;
 #if ENABLE_TCB_LATENCY_DIAG
+  const uint16_t cnt = (uint16_t)(ccmp + captureMath.latency16);
   tcbLatencyTracePushIsr(2U, TCB_LATENCY_EDGE_PPS, pps_seen, captureMath.edge32, ccmp, cnt, captureMath.latency16);
 #endif
   ppsData_push_isr(pps_seen, captureMath.edge32, captureMath.now32, ccmp, captureMath.latency16);

@@ -269,11 +269,11 @@ The Nano is the sole receiver configuration owner on `Serial1` (D0/RX, D1/TX).
 The Pi's `/dev/serial0` is a receive-only gpsd monitor with effective `-n -b`
 options, at the actual receiver baud selected by the Nano: normally 9600 or
 38400, or the actual discovery fallback rate in `reference status`. PMTK profile
-5 uses 9600. Nano capture records and commands continue over its separate
+5 uses 38400. Nano capture records and commands continue over its separate
 115200-baud USB link, with no GNSS-byte forwarding over USB.
 
-The receiver supplies RMC/GGA/GSA at 1 Hz and GSV every five seconds for the
-unchanged Pi TPV/SKY/HDOP collector. Check passive parsing through UBX/PMTK
+The Nano requests RMC at 1 Hz, with GGA disabled. Builds with GNSS diagnostics
+also request GSA at 1 Hz and GSV every five seconds. Check passive parsing through UBX/PMTK
 configuration replies. The Pi GPS PPS branch is unswitched: insertion of a
 Nano external PPS plug must not replace the Pi's raw 3.3 V GNSS PPS reference
 on GPIO17 (physical pin 11). See

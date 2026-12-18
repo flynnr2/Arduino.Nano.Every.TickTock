@@ -52,7 +52,7 @@ void releaseStatusLineBuf() {
 int __attribute__((noinline)) formatSampleConfig(char* out, size_t capacity) {
   return snprintf(out, capacity,
                   "%s=%u,%s=%lu,%s=%s,%s=%s,%s=%s,%s=%s,fw=%s"
-#if ENABLE_GNSS_CONTROL
+#if GNSS_HAS_RECEIVER
                   ",pps_utc=rmc_v1,pps_utc_min_ms=%u,pps_utc_max_ms=%u"
 #endif
                   ,
@@ -61,9 +61,9 @@ int __attribute__((noinline)) formatSampleConfig(char* out, size_t capacity) {
                   CFG_KEY_CANONICAL_SWING_TAG, TAG_CSW,
                   CFG_KEY_CANONICAL_SWING_SCHEMA, CANONICAL_SWING_SCHEMA_ID,
                   CFG_KEY_CANONICAL_PPS_TAG, TAG_CPS,
-                  CFG_KEY_CANONICAL_PPS_SCHEMA, CANONICAL_PPS_SCHEMA_ID,
+                  CFG_KEY_CANONICAL_PPS_SCHEMA, EMITTED_PPS_SCHEMA_ID,
                   FW_VERSION
-#if ENABLE_GNSS_CONTROL
+#if GNSS_HAS_RECEIVER
                   , (unsigned int)PPS_UTC_MIN_MS,
                   (unsigned int)PPS_UTC_MAX_MS
 #endif
@@ -74,7 +74,12 @@ void emitBuildIdentity() {
   char* line = prepareStatusLineBuf();
   if (!line) return;
   const int n = snprintf(line, CSV_PAYLOAD_MAX,
-                         "build_id,git=%s,dirty=%s,flags=%04x,pps_utc=%u,stack_canary=%u",
+                         "build_id,git=%s,dirty=%s,flags=%04x,pps_utc=%u,stack_canary=%u,gnss_target=" GNSS_TARGET_NAME
+#if ENABLE_GNSS_DIAGNOSTICS && GNSS_HAS_RECEIVER
+                         ",gnss_diag=1",
+#else
+                         ",gnss_diag=0",
+#endif
                          GIT_SHA, StsHeader::dirtyField(),
                          (unsigned int)StsHeader::identityFlags(),
                          (unsigned int)StsHeader::ppsUtcField(),
@@ -99,7 +104,7 @@ void emitSchemaHeader() {
                          CFG_KEY_CANONICAL_SWING_SCHEMA,
                          CANONICAL_SWING_SCHEMA_ID,
                          CFG_KEY_CANONICAL_PPS_SCHEMA,
-                         CANONICAL_PPS_SCHEMA_ID);
+                         EMITTED_PPS_SCHEMA_ID);
   if (n > 0) {
     sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry,
                               StatusCode::ProgressUpdate,

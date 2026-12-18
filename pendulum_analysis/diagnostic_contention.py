@@ -424,16 +424,23 @@ def _plot_separation(pairs, summary, root, embedded):
 
 def make_contention_plots(
     traces: pd.DataFrame, root: Path, *, embedded: bool = True,
-    nominal_hz: float = 16_000_000, summaries=None,
+    nominal_hz: float = 16_000_000, summaries=None, capture_inputs=None,
 ) -> dict:
     """Render full-range and close-up latency versus separation with exposure exports."""
     summary, pairs = analyze_contention(traces, nominal_hz=nominal_hz, summaries=summaries)
     eligible, phase_bins = _ir_pps_phase_bins(pairs)
     root = Path(root)
     (root / "plots").mkdir(parents=True, exist_ok=True)
+    from .diagnostic_ir_pps_history import capture_history
+
+    history = capture_history(pairs, root, inputs=capture_inputs or {},
+                              nominal_hz=nominal_hz, embedded=embedded)
+    eligible = eligible.assign(timeline_epoch=history.pop("timeline_epoch").reindex(eligible.index))
+    timeline_basis = history.pop("timeline_basis")
     with plt.rc_context(PLOT_STYLE):
         figure = _plot_separation(pairs, summary, root, embedded)
-        phase_figure = plot_ir_pps_phase(eligible, phase_bins, root, embedded=embedded) if not eligible.empty else None
+        phase_figure = (plot_ir_pps_phase(eligible, phase_bins, root, embedded=embedded,
+                                        timeline_basis=timeline_basis) if not eligible.empty else None)
     pairs_file = "capture_edge_separation_pairs.csv"
     bins_file = "capture_edge_separation_close_bins.csv"
     counts_file = "capture_edge_separation_counts.csv"
@@ -499,6 +506,7 @@ def make_contention_plots(
         "figures": [figure],
         "figure_names": ["capture_edge_separation"],
         "phase_plot": {"figures": [phase_figure], "figure_names": ["ir_pps_phase"]} if phase_figure else None,
+        "history_plot": history,
         "close_note": close_note,
         "summary_rows": rows,
         "analysis_rows": analysis_rows,
@@ -513,6 +521,7 @@ def make_contention_plots(
             "wrap_flag_phase_window_cycles": [WRAP_LEFT, WRAP_RIGHT],
             "analysis_threshold_away_cycles": ANALYSIS_THRESHOLD_AWAY_CYCLES,
             "analysis_threshold_near_wrap_cycles": ANALYSIS_THRESHOLD_NEAR_WRAP_CYCLES,
+            "history": history["metadata"],
         },
         "summary_table": _html_table(rows, "table-scroll capture-summary"),
         "support_links": _csv_links(exports),

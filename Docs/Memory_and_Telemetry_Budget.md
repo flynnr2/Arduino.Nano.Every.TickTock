@@ -31,8 +31,8 @@ Keep line formatting bounded:
 
 Use explicit controls for optional telemetry:
 
-- production includes five-second LTS and spike-only LT; capture-only omits
-  both, and latency-trace reports every retained event.
+- `production` and its `latency-trace` alias include five-second LTS and LT
+  for every retained event. `capture-only` omits both.
 - each profile defaults to UTC association and stack watermark reporting.
 - restart breadcrumbs, clock and EXTCLK handoff diagnostics, and periodic
   serial reports are individually selectable for investigation.
@@ -68,8 +68,9 @@ When adding telemetry or sample fields:
 
 ## Required production observability and flash trims
 
-The production default retains UTC/PPS association, 10-second stack watermark
-and buffer reporting, latency summaries/spike traces and every receiver profile.
+The production default includes UTC/PPS association, 10-second stack watermark
+and buffer reporting, five-second latency summaries, every retained LT event
+and the compiled GNSS receiver target. Each image includes only that receiver's driver.
 Compact registry metadata, immutable PMTK command frames, table-driven u-blox
 settings and linker relaxation recover flash. The PPS validator precomputes
 equivalent integer bounds and compares seed products directly. The blend
@@ -99,7 +100,7 @@ The index-based rings reserve one slot to distinguish full from empty.
 | Shared formatting buffer                 | 384 bytes  | 384 bytes including NUL |
 | UBX RX payload buffer                    | 384 bytes  | 384 payload bytes       |
 | UBX TX frame buffer                      | 64 bytes   | 64 frame bytes          |
-| PMTK/NMEA RX sentence buffer             | 128 bytes  | 127 stored characters   |
+| NMEA RX sentence buffer                  | 128 bytes  | 127 stored characters   |
 
 Full capacity records the maximum observed occupancy. For a loss diagnosis,
 read it alongside the capture and transport drop counters and the UART error
@@ -114,8 +115,21 @@ bytes, leaving 186 bytes. Static SRAM stayed at 3,225 of 6,144 bytes. The
 changes preserve the PPS history lengths, u-blox poll order, RMC calendar
 validation, command help and buffer capacities.
 
+The compact [RMC input evidence mask](Timing_Diagnostics.md#receiver-input-evidence)
+adds one pending byte and one byte in each of the three queued reference events.
+Keeping the Adafruit driver's scalar state before its 128-byte receive array lets
+AVR use shorter loads and stores. The seven receiver evidence bits use the
+existing event and periodic status paths; they add no per-sentence output.
+
+The [PPS rejection mask](Timing_Diagnostics.md#pps-rejection-evidence) adds one
+byte in the working PPS snapshot and each of its three queued events, four
+additional static SRAM bytes. It uses the existing PPS event and periodic
+status paths without adding events for individual rejections. With both evidence
+masks and GGA disabled in the receiver output schedule, production uses 49,049
+of 49,152 flash bytes (103 bytes free) and 3,233 bytes of static SRAM.
+
 Flash usage is fixed at link time and stays constant while the image runs.
-Static SRAM accounts for globals and fixed buffers. The remaining 2,919 bytes
+Static SRAM accounts for globals and fixed buffers. The remaining 2,911 bytes
 before runtime use are shared by the stack and any heap allocations.
 The stack canary measures observed use during a run. Queue high-water marks
 measure peak occupancy within memory already allocated.

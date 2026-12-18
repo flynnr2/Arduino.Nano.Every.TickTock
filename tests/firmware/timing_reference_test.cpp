@@ -1,6 +1,7 @@
 #include "TimingReference.h"
 #include "ReferenceDiagnostics.h"
 #include "SerialParser.h"
+#include "UartDiagnostics.h"
 #include <cassert>
 #include <deque>
 #include <vector>
@@ -28,6 +29,14 @@ bool ppsHealthValid() { return false; }
 uint32_t platformMillis() { ++millisReads;return now; }
 static uint32_t captureSeq, captureTick, captureMs;
 uint32_t capturePpsSeen() { return captureSeq; }
+uint32_t captureDroppedPpsEvents() { return 0; }
+uint32_t captureDroppedIrEvents() { return 0; }
+uint32_t captureDroppedTcbLatencyTraceEvents() { return 0; }
+bool uartDiagnosticsSnapshot(uint8_t instance,UartDiagnosticsSnapshot& out) {
+ assert(instance==1);
+ out={};
+ return true;
+}
 uint32_t tcb0NowCoherentMainLoop() { return captureTick + (now - captureMs) * 16000U; }
 namespace Tunables {
 uint8_t opticalBlockedHigh=1,receiverProfile=0,receiverTimingMode=0,externalPpsQualified=0;
@@ -92,7 +101,7 @@ int main() {
  incoming.assign(20,0);referenceDrainRx();
  assert(rxCount==0 && txCount==0 && starts==0 && incoming.size()==20);
  incoming.clear();
-#if !ENABLE_GNSS_CONTROL
+#if !GNSS_HAS_RECEIVER
  Tunables::receiverProfile=5;
  referenceBegin();referenceService();
  assert(starts==0 && rxCount==0 && txCount==0 && events.empty());
@@ -135,7 +144,7 @@ int main() {
  // only when both independent epochs advance. A bad TP immediately blocks it.
  incoming.clear();outgoing.clear();now=1000;pinLevel=HIGH;referenceBegin();referenceConsumeReset();
  Bytes q=request();assert(q[2]==10&&q[3]==4);Bytes ver(70);memcpy(ver.data()+40,"NEO-M8T",7);inject(frame(10,4,ver));
- for(int i=0;i<8;++i) {
+ for(int i=0;i<10;++i) {
   Bytes set=request();assert(set[2]==6);
   if(i==2) { // Read the real UART1 settings before writing protocol enables.
    assert(set[3]==0 && set[4]==1 && set[6]==1);
@@ -154,55 +163,33 @@ int main() {
  service(now+31);referenceConsumeReset();assert(!referencePpsAllowed());
  assert(referenceFailureMask()==(ReferenceFailure::NavUnseen|ReferenceFailure::TimePulseUnseen));
  nav(20000);pulse(2000);assert(!referencePpsAllowed());
- assert(referenceFailureMask()==(ReferenceFailure::NavProgression|ReferenceFailure::TimePulseProgression));
- nav(21000);pulse(3000);assert(referencePpsAllowed());
- assert(!referenceConsumeReset());pulse(4000,false);assert(!referencePpsAllowed());assert(!referenceConsumeReset());
- nav(22000);pulse(5000);assert(referencePpsAllowed());assert(!referenceConsumeReset());
- // A selected but stale receiver cannot fall back to the qualified external source.
- service(now+2600);assert(!referencePpsAllowed());assert(!referenceConsumeReset());
+ assert(referenceFailureMask()==(ReferenceFailure::NavUnseen|ReferenceFailure::NavProgression|ReferenceFailure::TimePulseProgression));
+ nav(21000);pulse(3000);
+ assert(referenceFailureMask()==ReferenceFailure::NavUnseen);
+ assert(!referenceConsumeReset());pulse(4000,false);
+ assert(referenceFailureMask()==(ReferenceFailure::NavUnseen|ReferenceFailure::TimePulseInvalid));
+ assert(!referenceConsumeReset());
+ nav(22000);pulse(5000);assert(referenceFailureMask()==ReferenceFailure::NavUnseen);
+ // Native OK alone does not admit a mismatched or absent RMC association.
+ assert(!referencePpsAllowed() && !referenceConsumeReset());
+ service(now+2600);
+ assert(referenceFailureMask()==(ReferenceFailure::NavUnseen|ReferenceFailure::NavStale|ReferenceFailure::TimePulseStale));
+ assert(!referenceConsumeReset());
  // Configure the PMTK profile through the shared wrapper. Qualification is
  // source-specific: valid external PPS cannot stand in for a bad GPS fix.
  incoming.clear();outgoing.clear();now=6000;pinLevel=HIGH;
  Tunables::receiverProfile=5;Tunables::externalPpsQualified=1;referenceBegin();referenceConsumeReset();
  assert(nmeaRequest()==nmea("PMTK605"));
  inject(nmea("PMTK705,AXN_2.10_3339_2012072601,5223,PA6H,1.0"));
- assert(nmeaRequest()==nmea("PMTK314,0,1,0,1,1,5,0,0,0,0,0,0,0,0,0,0,0,0,0"));
+ assert(nmeaRequest()==nmea("PMTK314,0,1,0,0,1,5,0,0,0,0,0,0,0,0,0,0,0,0,0"));
  inject(nmea("PMTK001,314,3"));assert(nmeaRequest()==nmea("PMTK414"));
- inject(nmea("PMTK514,0,1,0,1,1,5,0,0,0,0,0,0,0,0,0,0,0,0,0"));
+ inject(nmea("PMTK514,0,1,0,0,1,5,0,0,0,0,0,0,0,0,0,0,0,0,0"));
  assert(nmeaRequest()==nmea("PMTK220,1000"));inject(nmea("PMTK001,220,3"));
  service(now+31);referenceConsumeReset();assert(!referencePpsAllowed());
- inject(nmea("GPRMC,120000.00,A,5100.000,N,00000.000,E,0,0,041126,,,A"));assert(!referencePpsAllowed());
- inject(nmea("GPRMC,120001.00,A,5100.000,N,00000.000,E,0,0,041126,,,A"));assert(referencePpsAllowed());
- // Parsing may advance receiver state, but source admission remains the main
- // service's responsibility; no recursive eligibility/status work is allowed.
- { const Bytes bad=nmea("GPRMC,120002.00,V,5100.000,N,00000.000,E,0,0,041126,,,A");
-   incoming.insert(incoming.end(),bad.begin(),bad.end());
-   const int f=formatCalls, st=statusCalls, pins=pinReads;
-   while(!incoming.empty()) { rxCount=txCount=0;referenceDrainRx();assert(rxCount<=32 && txCount==0); }
-   assert(referencePpsAllowed() && formatCalls==f && statusCalls==st && pinReads==pins);
-   service(++now);assert(!referencePpsAllowed());
-   const std::string& loss=events.back();
-   assert(key(loss,"fail")=="0010" && key(loss,"rmc")=="86" && key(loss,"parse")=="3");
-   assert(key(loss,"step")=="1" && key(loss,"step_known")=="1" && key(loss,"rmc_invalid")=="1");
- }
- inject(nmea("GPRMC,120002.00,V,5100.000,N,00000.000,E,0,0,041126,,,A"));assert(!referencePpsAllowed());assert(!referenceConsumeReset());
- inject(nmea("GPRMC,120002.00,A,5100.000,N,00000.000,E,0,0,041126,,,A"));assert(referencePpsAllowed());
- // A transient RMC rejection while pumping serial is counted even if the
- // next foreground admission decision sees a valid, consecutive epoch.
- const size_t eventsBefore=events.size();
- for(char status:{'V','A'}) {
-  const Bytes sentence=nmea(std::string("GPRMC,120003.00,")+status+",5100.000,N,00000.000,E,0,0,041126,,,A");
-  incoming.insert(incoming.end(),sentence.begin(),sentence.end());
- }
- while(!incoming.empty())referenceDrainRx();
- emitReferenceStatus();
- assert(key(statuses.back(),"rmc_invalid")=="2"); // Latest applied snapshot.
- service(++now);emitReferenceStatus();
- assert(referencePpsAllowed() && events.size()==eventsBefore);
- assert(key(statuses.back(),"rmc_invalid")=="3");
- service(now+2600);assert(!referencePpsAllowed());assert(!referenceConsumeReset());
- pinLevel=LOW;service(now+1);assert(!referencePpsAllowed());service(now+30);assert(referencePpsAllowed());
- pinLevel=HIGH;service(now+1);assert(!referencePpsAllowed());service(now+30);assert(!referencePpsAllowed());
+ // UART traffic cannot qualify PMTK without an admissible physical association.
+ inject(nmea("GPRMC,120000.00,A,5100.000,N,00000.000,E,0,0,041126,,,A"));
+ inject(nmea("GPRMC,120001.00,A,5100.000,N,00000.000,E,0,0,041126,,,A"));
+ assert(!referencePpsAllowed());
  // Real driver and foreground adapter. Both capture identifiers wrap.
  captureSeq = UINT32_MAX - 2U;
  captureTick = UINT32_MAX - 24000000U;
@@ -218,7 +205,7 @@ int main() {
    captureMs=edgeMs;
    ++captureSeq;
    captureTick+=16000000U;
-   if (publishCapture) referenceNotePpsCapture(captureSeq,captureTick,now);
+   referenceObservePps(captureSeq,captureTick,now,true,publishCapture);
    if (fresh) service(edgeMs + lag - 1U);
    else now=edgeMs + lag - 1U;
    inject(nmea("GPRMC,"+time+",A,5100.000,N,00000.000,E,0,0,041126,,,A"));
@@ -242,6 +229,7 @@ int main() {
  // Lose a pulse while the RMC stream continues. Contiguous seconds alone are insufficient.
  captureMs += 1000U;
  captureTick += 16000000U;
+ referencePpsDiscontinuity();
  paired("120015.00", 180); paired("120016.00", 180);
  assert(countUtc()==utcBefore+2);
  paired("120017.00", 180);
@@ -280,7 +268,7 @@ int main() {
      captureMs = pulseMs;
      ++captureSeq;
      captureTick += 16000000U;
-     referenceNotePpsCapture(captureSeq, captureTick, now);
+     referenceObservePps(captureSeq,captureTick,now,true,true);
      if (receiverTxConnected) {
        service(pulseMs + 179U);
        inject(nmea("GPRMC,12003" + std::to_string(edge) +
@@ -325,7 +313,7 @@ int main() {
  assert(key(events[1],"ms")==std::to_string(t+31) && key(events[1],"fail")=="0000");
  assert(key(events[2],"ms")==std::to_string(t+32) && key(events[2],"fail")=="0001");
  assert(key(events[2],"lost")=="1" && key(statuses[0],"lost")=="1");
- assert(key(statuses[0],"v")=="1" && key(statuses[0],"ref_fail")=="0000");
+ assert(key(statuses[0],"v")=="2" && key(statuses[0],"ref_fail")=="0000");
  assert(key(statuses[0],"ms")==std::to_string(t+5203));
  assert(std::stoul(key(statuses[0],"seq"))==std::stoul(key(events[2],"seq"))+1);
 
@@ -349,5 +337,6 @@ int main() {
  service(now+1);assert(uartBaud==38400 && outgoing.empty());
  service(now+99);assert(outgoing.empty());
  service(now+1);assert(nmeaRequest()==nmea("PMTK605"));
+
 #endif
 }

@@ -96,6 +96,22 @@ def test_diagnostic_projection_is_separate_from_raw():
     assert c.frame.diagnostic_offset_cycles.iloc[50:52].tolist()==[16,16]
 
 
+def test_compact_clock_capture_keeps_timing_but_rejects_invalid_witness(tmp_path):
+    from pendulum_analysis.suite.clock import REQUIRED
+
+    d = clock_frame().drop(columns='source_row').assign(cap16='', latency16='', now32='')
+    d.loc[50, 'cap16'] = 'NaN'
+    path = tmp_path / 'PCPS.CSV'
+    d.to_csv(path, index=False)
+    c = analyze_clock(read_numeric(path, REQUIRED), Settings())
+    assert c.summary['eligible_intervals'] == len(d) - 3
+    assert c.frame.capture_witness_status.iloc[50] == 'invalid_fields'
+    assert not c.timescale.observations.calibration_interval_valid.iloc[50:52].any()
+    assert c.frame.diagnostic_offset_cycles.isna().all()
+    assert c.tables['clock_cap16_bins'].empty
+    assert c.tables['clock_latency_summary'].n.eq(0).all()
+
+
 def test_allan_does_not_bridge_invalid_interval():
     # Two long, perfectly constant plateaus separated by an excluded sample.
     y=np.r_[np.zeros(150),np.nan,np.ones(150)]

@@ -20,7 +20,7 @@ inline const char* dirtyField() {
 constexpr uint16_t identityFlags() {
   return (ENABLE_TCB_LATENCY_DIAG ? 1U << 3 : 0U)
       | ((ENABLE_TCB_LATENCY_DIAG && ENABLE_TCB_LATENCY_TRACE_ALL) ? 1U << 4 : 0U)
-      | (ENABLE_GNSS_CONTROL ? 1U << 5 : 0U)
+      | (GNSS_HAS_RECEIVER ? 1U << 5 : 0U)
       | (USE_EXTCLK_MAIN ? 1U << 6 : 0U)
       | (ENABLE_RESTART_BREADCRUMBS ? 1U << 10 : 0U)
       | (ENABLE_CLOCK_DIAG_STS ? 1U << 11 : 0U)
@@ -29,7 +29,7 @@ constexpr uint16_t identityFlags() {
 }
 
 inline uint8_t ppsUtcField() {
-  return ENABLE_GNSS_CONTROL ? 1U : 0U;
+  return GNSS_HAS_RECEIVER ? 1U : 0U;
 }
 
 inline uint8_t stackCanaryField() {

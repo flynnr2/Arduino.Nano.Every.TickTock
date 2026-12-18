@@ -7,7 +7,15 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from build_nano import FQBN, PROFILES
+from build_nano import FQBN
+from nano_build_options import DEFAULT_GNSS_TARGET, GNSS_TARGETS, PROFILES
+
+
+# Every release target gets a production build. The default receiver also
+# exercises every alternate telemetry profile.
+BUILDS = [(target, "production") for target in GNSS_TARGETS] + [
+    (DEFAULT_GNSS_TARGET, profile) for profile in PROFILES if profile != "production"
+]
 
 
 def main():
@@ -26,12 +34,13 @@ def main():
                     "tests/test_uart_diagnostics.py::test_uart_diagnostics_core"],
                    cwd=ROOT, env=env, check=True)
     failed = False
-    for profile in PROFILES:
-        build = ROOT / "build/nano-every" / profile
-        commands = ([sys.executable, "tools/build_nano.py", "--profile", profile,
-                     "--build-path", str(build)],
+    for target, profile in BUILDS:
+        label = f"{target}-{profile}"
+        build = ROOT / "build/nano-every" / label
+        commands = ([sys.executable, "tools/build_nano.py", "--gnss-target", target,
+                     "--profile", profile, "--build-path", str(build)],
                     [sys.executable, checker, "--linked-only", "--build-dir", str(build)])
-        with (output / (profile + ".txt")).open("w") as log:
+        with (output / (label + ".txt")).open("w") as log:
             for command in commands:
                 print("+ " + " ".join(command), flush=True)
                 result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE,

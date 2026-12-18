@@ -9,7 +9,8 @@ public:
   enum class DiscState : uint8_t { FREE_RUN = 0, ACQUIRE = 1, DISCIPLINED = 2, HOLDOVER = 3 };
 
   void reset(uint32_t f_cpu_nominal);
-  void observe(PpsValidator::SampleClass cls, bool pps_valid, uint32_t n_k, uint32_t now_ms, bool had_recent_anomaly);
+  void observe(PpsValidator::SampleClass cls, bool pps_valid, uint32_t n_k, uint32_t now_ms, bool had_recent_anomaly,
+               bool resume_reference_hold = false);
 
   uint32_t fast() const { return f_fast_; }
   uint32_t slow() const { return f_slow_; }

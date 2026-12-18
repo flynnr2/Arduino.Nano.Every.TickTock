@@ -197,7 +197,7 @@ def test_refresh_integrates_saved_capture_and_host_evidence(stored_report, monke
     assert {row['path']: row['sha256'] for row in manifest['diagnostic_sources']} == {
         str(path): hashlib.sha256(data).hexdigest() for path, data in before.items()}
     doc = Document((directory / 'report.html').read_text())
-    for view, count in (('ir-oscillator', 3), ('ir-pps', 4)):
+    for view, count in (('ir-oscillator', 3), ('ir-pps', 5)):
         panel = doc.identified('panel-' + view)
         images = [n for n in doc.nodes if n['tag'] == 'img' and doc.within(n, panel)]
         assert len(images) == count
@@ -216,6 +216,8 @@ def test_refresh_integrates_saved_capture_and_host_evidence(stored_report, monke
     signed_separation = doc.identified('signed-capture-separation')
     assert signed_separation['tag'] == 'details' and 'open' not in signed_separation['attrs']
     assert 'plots/ir_pps_phase.png' in manifest['assets_sha256']
+    assert 'plots/ir_pps_phase_density.png' in manifest['assets_sha256']
+    assert manifest['capture_products']['contention']['history']['density_rows'] > 0
     assert 'diagnostic_ir_pps_phase.py' in manifest['implementation_sha256']
     for view, panel in (('pps', 'pps'), ('ir', 'ir-oscillator')):
         details = doc.identified(view + '-local-phase')

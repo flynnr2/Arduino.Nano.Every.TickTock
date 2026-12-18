@@ -97,8 +97,8 @@ def _has_sky_view(message):
              isinstance(message.get('satellites'), list) and bool(message['satellites'])))
 
 
-def poll_gpsd(timeout=7.0):
-    """Poll gpsd, then await a full streamed SKY cycle within the time limit."""
+def poll_gpsd(timeout=7.0, *, wait_for_sky=True):
+    """Poll gpsd and optionally await a full SKY report within the time limit."""
     deadline = time.monotonic() + timeout
     with socket.create_connection(('127.0.0.1', 2947), timeout=timeout) as connection:
         connection.sendall(b'?WATCH={"enable":true,"json":true};?POLL;\n')
@@ -127,6 +127,8 @@ def poll_gpsd(timeout=7.0):
                     continue
                 if message.get('class') == 'POLL':
                     poll = message
+                    if not wait_for_sky:
+                        return dict(poll, sky=[])
                     full_sky = next((sky for sky in poll.get('sky', []) if _has_sky_view(sky)), full_sky)
                 elif _has_sky_view(message):
                     full_sky = message
@@ -153,6 +155,8 @@ class GPSHealthCollector:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._thread = None
+        self._gnss_diag = None
+        self._generation = 0
         self._cached = _unavailable('Not yet checked')
         self._sampled = None
 
@@ -169,13 +173,25 @@ class GPSHealthCollector:
             self._cached = _unavailable('GPS health worker stopped')
             self._sampled = None
 
+    def set_profile(self, enabled: bool | None, *, reset=False):
+        """Invalidate SKY data from the previous Nano profile or boot."""
+        with self._lock:
+            if reset or self._gnss_diag != enabled:
+                self._gnss_diag = enabled
+                self._generation += 1
+                self._cached.update(satellites_visible=None, satellites_used=None,
+                                    hdop=None, sky_age_seconds=None)
+
     def _collect(self):
+        with self._lock:
+            enabled, generation = self._gnss_diag, self._generation
         try:
-            value = parse_gpsd_poll(self._poller(self.timeout), self._wall_clock())
+            report = self._poller(self.timeout, wait_for_sky=enabled is not False)
+            value = parse_gpsd_poll(report, self._wall_clock())
         except (OSError, ValueError, json.JSONDecodeError, UnicodeError):
             value = _unavailable('gpsd diagnostics could not be read')
         with self._lock:
-            if not self._stop.is_set():
+            if not self._stop.is_set() and generation == self._generation:
                 self._cached, self._sampled = value, self._clock()
 
     def _run(self):
@@ -187,6 +203,7 @@ class GPSHealthCollector:
     def snapshot(self, now=None):
         with self._lock:
             value, sampled = dict(self._cached), self._sampled
+            enabled = self._gnss_diag
             now = self._clock() if now is None else now
         age = now - sampled if sampled is not None else None
         fresh = age is not None and math.isfinite(age) and 0 <= age <= self.stale_after
@@ -202,5 +219,5 @@ class GPSHealthCollector:
                              error='gpsd receiver report is stale')
             if value['sky_age_seconds'] is not None and value['sky_age_seconds'] > self.stale_after:
                 value.update(satellites_visible=None, satellites_used=None, hdop=None)
-        value.update(fresh=fresh, sample_age_seconds=age if age is not None and math.isfinite(age) else None)
+        value.update(gnss_diag=enabled, fresh=fresh, sample_age_seconds=age if age is not None and math.isfinite(age) else None)
         return value

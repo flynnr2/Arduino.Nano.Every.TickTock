@@ -225,18 +225,19 @@ A u-blox receiver
 found at a fallback rate must instead use that actual rate, reported in Nano
 `reference status`. The 115200-baud Nano USB port is a separate transport.
 
-The Nano configures RMC, GGA and GSA once per second and GSV every five seconds.
-u-blox uses one-second navigation epochs, NMEA plus UBX UART output, and GSV
-every five epochs. PMTK uses a 1000 ms update interval and the same sentence
-cadence. This retains the Pi collector's existing TPV/SKY/HDOP inputs; no Pi
-health-parser change is required. The shared receiver stream may contain
-UBX/PMTK configuration replies. Verify gpsd continues producing complete
-streamed SKY and fresh TPV/HDOP while those replies and Nano capture coexist.
+The Nano configures 1 Hz RMC in every GNSS build. Builds with GNSS diagnostics
+also request GSA at 1 Hz and GSV every five seconds. GGA is disabled in both
+modes. The Pi uses RMC for timekeeping in either mode. Its dashboard reads the
+firmware's `gnss_diag` setting to decide whether to wait for the satellite view.
+The shared receiver stream may contain UBX/PMTK configuration replies. Verify
+gpsd produces fresh TPV in either mode and full SKY in diagnostics mode.
 See the [firmware stream contract](../Docs/Firmware_Updates.md#shared-receiver-stream-for-the-pi).
 
 After configuring this variant, repeat the GPS/PPS/chrony acceptance checks,
 including correct UTC date and PPS second association against an independent
-reference such as separately sourced network time. Select `--gps-baud 38400`
+reference such as separately sourced network time. After changing the sentence
+schedule, measure RMC sample latency and recheck the configured chrony NMEA
+offset. Select `--gps-baud 38400`
 when commissioning a fresh host with profile 5. On an existing system, coordinate
 the gpsd rate with the Nano firmware change and verify the stream before
 recording. Comparing PPS with an oscillator disciplined by that same PPS
@@ -307,9 +308,10 @@ monotonic timing, segment age rotation and unsynchronised startup limitations.
 ## Adafruit PPS UTC in PCPS
 
 Every Nano build with GNSS UART support includes association for the Adafruit
-Ultimate GPS Breakout at 38,400 baud with 1 Hz RMC and the normal GGA, GSA and
-GSV workload.
-Its 40–850 ms RMC-start window is provisional and was measured on the Nano bench.
+Ultimate GPS Breakout at 38,400 baud with 1 Hz RMC. Builds with GNSS diagnostics
+also request 1 Hz GSA and GSV every five seconds. GGA is disabled in both modes.
+Its 40–850 ms RMC-start window is provisional and was measured on the Nano bench
+with the earlier GGA/GSA/GSV workload. Recheck it with the configured stream.
 Independent absolute UTC validation remains open. Establish the bounds for the
 exact receiver/configuration and override them with the build option below.
 PCPS UTC cells stay blank when receiver communication, configuration or

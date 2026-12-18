@@ -191,6 +191,25 @@ def test_older_recordings_without_labels_keep_calibration_and_blank_utc():
     assert out.utc_reason.eq('no_utc_labels').all()
 
 
+def test_compact_pps_keeps_calibration_and_utc():
+    frame = labelled_pps(np.arange(30))
+    reference = build_timescale(frame).calibrate_ticks(edges([4.25, 6.25]))
+    frame = frame.assign(cap16='', latency16=None, now32=np.nan)
+    scale = build_timescale(frame)
+    assert scale.observations.capture_witness_status.eq('unavailable').all()
+    pd.testing.assert_frame_equal(scale.calibrate_ticks(edges([4.25, 6.25])), reference)
+
+
+@pytest.mark.parametrize('witness', [('1', '', ''), ('bad', '', ''), ('NaN', '', '')])
+def test_present_invalid_pps_witness_blocks_both_adjacent_intervals(witness):
+    frame = labelled_pps(np.arange(30)).assign(cap16='', latency16='', now32='')
+    frame.loc[10, ['cap16', 'latency16', 'now32']] = witness
+    scale = build_timescale(frame)
+    assert scale.observations.capture_witness_status.iloc[10] == 'invalid_fields'
+    assert not scale.observations.loc[10:11, 'calibration_interval_valid'].any()
+    assert not scale.observations.loc[10:11, 'utc_interval_valid'].any()
+
+
 @pytest.mark.parametrize('field,value', [('pps_utc_source', ''), ('pps_utc_source', 'unknown'),
                                         ('pps_utc', '2026-11-02T00:00:11Z'),
                                         ('now32', 0)])

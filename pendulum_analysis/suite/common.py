@@ -100,6 +100,7 @@ def discover(path):
 
 def read_numeric(path, required):
     from ..measurement_csv import capture_columns, normalize_capture_frame
+    from ..pps.witness import WITNESS_FIELDS
     # Fail on malformed CSV syntax; do not let pandas infer an extra index field.
     import csv
     opener = gzip.open if str(path).lower().endswith('.gz') else open
@@ -110,13 +111,14 @@ def read_numeric(path, required):
     header = capture_columns(header)
     if set(required) - set(header):
         raise ValueError(f"{path.name} missing columns: {sorted(set(required)-set(header))}")
-    d = normalize_capture_frame(pd.read_csv(path, skip_blank_lines=False))
+    d = normalize_capture_frame(pd.read_csv(path, skip_blank_lines=False,
+                                          keep_default_na=False, na_values=[""]))
     if not isinstance(d.index, pd.RangeIndex) or d.empty:
         raise ValueError(f"Empty input or malformed field count: {path}")
     d.insert(0, "source_row", np.arange(2, len(d)+2, dtype=np.int64))
     invalid_fields=[]
     for col in d.columns:
-        if col not in ("source_row", "pps_utc", "pps_utc_source"):
+        if col not in ("source_row", "pps_utc", "pps_utc_source", *WITNESS_FIELDS):
             numeric = pd.to_numeric(d[col], errors="coerce")
             if col in required:
                 bad=~uint_valid(numeric,16 if col in ("cap16","latency16") else 32)

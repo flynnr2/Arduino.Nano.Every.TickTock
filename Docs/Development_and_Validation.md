@@ -65,6 +65,13 @@ CI uses it for the complete main-push range. PR validation uses
 unexpected merge relationships, shared dependency/configuration changes and
 unclassified source paths select the complete suite.
 
+Documentation helpers select their audit tests, and the prepared-response
+renderer and viewer select the offline handoff tests. The standalone PPS UTC,
+forecast replay, Nano IDE installer and buffer decoder tools select their
+direct regression tests. The Nano validation driver selects its own tests and
+board checks. Workflow, selector and shared component-registry changes exercise
+full validation.
+
 For scheduled checks, releases, or changes spanning several subsystems, run the
 complete software validation:
 
@@ -73,12 +80,13 @@ python scripts/validation.py --full
 ```
 
 This runs all maintained Python tests, all self-contained browser scripts,
-documentation audits and all three Nano build profiles. The Nano driver runs the
-independent reconstruction sweep and pinned-core UART harness once, then checks
-linked capture instructions for production, capture-only and latency-trace.
+documentation audits, all six production targets and the alternate
+Adafruit profiles. The Nano driver runs the independent reconstruction sweep
+and pinned-core UART harness once, then checks the linked capture instructions
+for each image.
 Builds require Arduino CLI and megaAVR 1.8.8, as described below; the runner
 neither installs tools nor uploads firmware. Reports and manifests are retained
-under `build/validation/` and `build/nano-every/PROFILE/`.
+under `build/validation/` and `build/nano-every/TARGET-PROFILE/`.
 
 Use `--full --only python`, `--full --only dashboard`, `--full --only docs`, or
 `--full --only nano` to investigate one check type. Standalone Python validation
@@ -136,7 +144,7 @@ subsystem check, `--components NAME` runs the declared group and its consumers:
 
 - `firmware-host`: compiled host firmware scenarios, without a board build.
 - `firmware`: firmware host scenarios, named wire/metrology/Pi consumers and all
-  three board builds. Pi command/tunable registries and diagnostic readers remain
+  eight board builds. Pi command/tunable registries and diagnostic readers remain
   part of this cross-component contract.
 - `capture`: laptop capture, emitted wire/schema and named metrology/Pi contracts.
 - `analysis`: current analysis, pooled reports, browser behavior and named Pi
@@ -204,7 +212,7 @@ arduino-cli core update-index
 arduino-cli core install arduino:megaavr@1.8.8
 arduino-cli version
 arduino-cli core list
-python3 tools/build_nano.py --build-path build/nano-every
+python3 tools/build_nano.py --gnss-target adafruit --build-path build/nano-every
 ```
 
 The wrapper now explicitly uses
@@ -231,32 +239,38 @@ and overlay hashes in the build manifest. The installed Arduino15 core stays
 intact. A different core version or mismatched source hash fails the build.
 Use `--no-buffer-diagnostics` to compile with the stock core and disable
 `BUF` telemetry. The diagnostic reporter requires the strong UART snapshot symbol
-from the overlay, so a default-source compile against an unpatched stock IDE
-core fails to link.
+from the overlay. The [project IDE board](Nano_Every_Setup.md#build-in-arduino-ide-with-the-receiver-menu) includes the same checked overlay.
 
 The default `production` profile includes stack watermark and buffer reporting
-every 10 seconds, and latency summaries with spike-only LT records.
-All three build profiles include all five receiver profiles and the PPS UTC
-association path for the Adafruit PMTK receiver profile. UTC uses the
-provisional 40–850 ms RMC-start window measured on the 38400-baud bench.
-Independent absolute UTC validation remains open. Set measured bounds with
-`--pps-utc-window-ms MIN MAX`. Specialized builds can disable stack watermark
-reporting with `--no-stack-canary`.
-For the capture baseline and optional every-event tracing:
+every 10 seconds, five-second latency summaries and LT records for every
+retained optical or PPS capture event.
+The wrapper records `--gnss-target` in the build manifest. Each GNSS target
+uses the same RMC recovery and UTC association policy. PPS only validates the
+physical input without a receiver driver or UTC labels. The provisional
+40–850 ms RMC-start window comes from the 38400-baud Adafruit bench. Measure
+other receiver setups and use `--pps-utc-window-ms MIN MAX` to set the
+validated window. Specialized builds can disable stack watermark reporting
+with `--no-stack-canary`.
+For a capture baseline without latency diagnostics:
 
 ```sh
 python3 tools/build_nano.py --profile capture-only --build-path build/capture-only
-python3 tools/build_nano.py --profile latency-trace --build-path build/latency-trace
 ```
 
-Only `ENABLE_TCB_LATENCY_DIAG` and `ENABLE_TCB_LATENCY_TRACE_ALL` vary by
-profile. `production` uses `1` / `0` for five-second
-summaries and spike-only LT records. `capture-only` uses `0` / `0` for a capture
-baseline with no LT or LTS records. `latency-trace` uses `1` / `1` for
-five-second summaries and LT for every retained optical or PPS trace event.
+`ENABLE_TCB_LATENCY_DIAG` and `ENABLE_TCB_LATENCY_TRACE_ALL` both default to `1`
+in source and in the wrapper's `production` and `latency-trace` profiles.
+`--profile spike-only` sets them to `1` and `0` for all three channels, with LT
+emitted at or above the threshold and LTS retained. `capture-only` sets both to
+`0` and omits LT and LTS.
+
+`production` and `latency-trace` enable the optional GSA and GSV receiver
+reports. `capture-only` and `spike-only` default to RMC-only NMEA. Use
+`--gps-diags` or `--no-gps-diags` to override the profile without changing
+its latency instrumentation. GNSS receivers always send RMC at 1 Hz.
+
 See the [diagnostic inventory](Config_Defines_Guide.md#diagnostic-inventory-by-build-profile)
 and the [retired selector list](Config_Defines_Guide.md#retired-selectors) for
-custom builds. CI compiles the three wrapper profiles. Host checks exercise
+custom builds. CI compiles every GNSS target in production and the alternate Adafruit profiles. Host checks exercise
 both runtime timebases and the individually selected forensic paths. Measure
 flash and static SRAM for the exact custom options before bench use.
 
@@ -269,14 +283,15 @@ These custom builds still need board load and stack-margin checks.
 
 At boot and on `emit startup`, every profile emits a compact `build_id` record
 with source revision, dirty status, the stable feature mask, and additive
-`pps_utc`/`stack_canary` capability fields. `emit meta` retains its
+`pps_utc`/`stack_canary` capability fields, the compiled `gnss_target`, and the
+configured `gnss_diag` setting. `emit meta` retains its
 existing CFG/SCH-only scope. Direct custom Arduino CLI/IDE builds must inject
 `GIT_SHA` and `BUILD_DIRTY` themselves or the record explicitly reports unknown
 identity. Use the wrapper for the normal build path; it does not automatically
 stamp an independently built binary.
 
 Both C and C++ builds use `-mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once` to
-recover flash headroom while retaining all five receiver profiles. Preserve
+recover flash headroom and bound large caller stack frames. Preserve
 these options in both properties when adding overrides. Compiler outlining can
 change call timing; rerun the linked capture checker below after toolchain or
 flag changes, and retain physical capture/load acceptance as a separate check.

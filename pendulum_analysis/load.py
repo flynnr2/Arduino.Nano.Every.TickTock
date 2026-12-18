@@ -11,6 +11,7 @@ import pandas as pd
 
 from .io import sha256_file
 from .measurement_csv import normalize_capture_frame
+from .pps.witness import capture_witness_status
 from .schema import (
     CANONICAL_PPS,
     CANONICAL_PPS_REQUIRED_COLUMNS,
@@ -109,7 +110,7 @@ def _add_swing_intervals(data: pd.DataFrame, path: Path, warnings: List[str]) ->
         warnings.append("Canonical period-record input has no sibling PCPS.CSV/CPS.CSV; gps_status defaulted to 0")
         return result
 
-    pps = normalize_capture_frame(pd.read_csv(pps_path))
+    pps = normalize_capture_frame(pd.read_csv(pps_path, keep_default_na=False, na_values=[""]))
     missing_pps = [column for column in CANONICAL_PPS_REQUIRED_COLUMNS if column not in pps.columns]
     if missing_pps:
         result[INPUT.gps_status] = 0
@@ -118,6 +119,7 @@ def _add_swing_intervals(data: pd.DataFrame, path: Path, warnings: List[str]) ->
 
     for column in CANONICAL_PPS_REQUIRED_COLUMNS:
         pps[column] = _required_numeric(pps, column)
+    witness_ok = capture_witness_status(pps).isin(["unavailable", "consistent"])
 
     swing_key = unwrap_u32(result[CANONICAL_SWING.edge0_tcb0]).rename("_edge0_unwrapped")
     pps_key = unwrap_u32(pps[CANONICAL_PPS.edge_tcb0]).rename("_pps_edge_unwrapped")
@@ -125,8 +127,8 @@ def _add_swing_intervals(data: pd.DataFrame, path: Path, warnings: List[str]) ->
     pps_lookup = pd.DataFrame(
         {
             "_pps_edge_unwrapped": pps_key,
-            INPUT.gps_status: pps[CANONICAL_PPS.gps_status],
-            INPUT.holdover_age_ms: pps[CANONICAL_PPS.holdover_age_ms],
+            INPUT.gps_status: pps[CANONICAL_PPS.gps_status].where(witness_ok),
+            INPUT.holdover_age_ms: pps[CANONICAL_PPS.holdover_age_ms].where(witness_ok),
         }
     )
     merged = pd.merge_asof(

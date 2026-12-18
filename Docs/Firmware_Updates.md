@@ -96,10 +96,10 @@ interpretation, not the captured timestamp correction.
 
 Use the [stamped build wrapper](Development_and_Validation.md#nano-board-build)
 and retain its manifest and binary hash for every candidate. The wrapper
-profiles differ only in `ENABLE_TCB_LATENCY_DIAG` and
-`ENABLE_TCB_LATENCY_TRACE_ALL`. All three include GNSS control with all five
-receiver profiles and the Adafruit PMTK PPS UTC association path with a
-provisional 40–850 ms window. The wrapper accepts measured bounds with
+profiles set `ENABLE_TCB_LATENCY_DIAG`, `ENABLE_TCB_LATENCY_TRACE_ALL` and
+the default for `ENABLE_GNSS_DIAGNOSTICS`. The separate `--gnss-target` setting selects
+one receiver or PPS only. Every GNSS target includes RMC recovery and PPS UTC
+association with the provisional 40–850 ms window. The wrapper accepts measured bounds with
 `--pps-utc-window-ms MIN MAX`. Stack watermark reporting runs every 10 seconds
 by default and can be disabled with `--no-stack-canary`. `build_id` reports
 the compiled UTC and canary capabilities in separate fields. The masks below
@@ -107,11 +107,16 @@ assume the default external main clock and
 the remaining default selectors. Retain the complete settings and mask for
 custom builds.
 
-| Profile         | Purpose                                          | Latency diagnostics / every-event trace                  | Default identity mask | Validation use                                                                     |
-| --------------- | ------------------------------------------------ | -------------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------- |
-| `production`    | Normal operation                                 | `1` / `0`: LTS every 5 s and spike-only LT               | `0068`                | Main functional, persistence, receiver, source-switch and combined-load acceptance |
-| `capture-only`  | Capture baseline without latency instrumentation | `0` / `0`                                                | `0060`                | H3a corrected CSW/CPS comparison and instrumentation-effect baseline               |
-| `latency-trace` | Optional every-event raw capture context         | `1` / `1`, LTS every 5 s and LT for every retained event | `0078`                | H3a raw LT comparison and trace-drop/load assessment; compare against capture-only |
+| Profile         | Purpose                                          | Latency diagnostics / every-event trace                  | Default identity mask | Validation use                                                               |
+| --------------- | ------------------------------------------------ | -------------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------- |
+| `production`    | Normal operation                                 | `1` / `1`, LTS every 5 s and LT for every retained event | `0078`                | Main functional, persistence, receiver, source-switch, H3a and combined load |
+| `spike-only`    | Trace spikes on all three capture channels       | `1` / `0`, LTS every 5 s and thresholded LT              | `0068`                | Compare latency tracing with reduced output                                  |
+| `capture-only`  | Capture baseline without latency instrumentation | `0` / `0`                                                | `0060`                | H3a corrected CSW/CPS comparison and instrumentation-effect baseline         |
+| `latency-trace` | Compatibility alias for `production`             | `1` / `1`, LTS every 5 s and LT for every retained event | `0078`                | Same acceptance checks as `production`                                       |
+
+`production` and `latency-trace` default to GSA at 1 Hz and GSV every five
+seconds. `capture-only` and `spike-only` default to RMC-only NMEA. The
+`--gps-diags` and `--no-gps-diags` overrides leave the latency profile intact.
 
 Restart breadcrumbs, clock diagnostics and periodic serial reports can be
 selected for specific investigations. Build and measure the exact configuration
@@ -138,10 +143,10 @@ receivers do not establish electrical compatibility or absolute PPS accuracy.
 | Shared PPS health and separate source eligibility        | Existing common interval/continuity algorithm retained; fresh UBX status or advancing valid PMTK UTC epochs; survey completion, duplicate/stale epochs and configuration-not-ready cases                         | F1–F3/F7: valid pulses with bad/stale receiver status, loss/reacquisition, survey behavior and holdover/staleness transitions                                        |
 | PPS freshness and holdover timing                        | Stale capture/ISR detection, wrap-safe timeouts, reset/reacquisition and holdover expiry; delayed foreground service anchors loss at the freshness boundary rather than starting a new holdover period late      | F7 and H1/H2: stop pulses and delay service under load; verify measured transition/expiry times and clean reacquisition with saved thresholds                        |
 | D3 jack selection, debounce and no fallback              | 30 ms stability, transition invalidation, GNSS-high/external-low, unqualified/silent inserted external source and shared-engine reprime tests                                                                    | F4 onward: physical insertion/removal, contact bounce, dead external source and no mixed-source intervals or hidden GNSS fallback                                    |
-| Shared GNSS stream for the Pi                            | UBX/PMTK output setup/readback; 1 s RMC/GGA/GSA and 5 s GSV cadence; synthetic mixed-stream real-gpsd integration and unchanged Pi TPV/SKY/HDOP collector                                                        | G: conditioned TX fan-out, Pi TX disconnected, baud, complete SKY/HDOP/fix and passive gpsd `-n -b`; verify chrony UTC/PPS second association                        |
+| Shared GNSS stream for the Pi                            | UBX/PMTK output setup/readback for RMC-only and GSA/GSV profiles, plus real-gpsd integration for both                                                                                                            | G: conditioned TX fan-out, Pi TX disconnected, baud, fresh TPV, SKY when enabled and passive gpsd `-n -b`. Verify chrony UTC/PPS second association.                 |
 | Compact metadata and startup/command behavior            | Required CFG/SCH, schema/config/eep/ref and structured replies retained; `emit meta` remains metadata-only; startup/replay/command regressions                                                                   | B1–B4: actual boot/open/replay recordings, command behavior and both host consumers; confirm compact reset output without missing ACK/config records                 |
 | Git identity, wrapper and CI artifacts                   | Known/unknown/dirty `build_id`, stable masks, boot/`emit startup`, wrapper profile flags, safe build paths, exact compiler command and manifest; CI retains toolchain/build/manifest reports                     | A5/B1: match loaded device identity to the reviewed clean source, manifest and binary hash; no installed revision is inferred from a compile                         |
-| Production latency diagnostics                           | LTS cadence/statistics, threshold-only LT, trace-all opt-in, trace drops and diagnostic-off compile checks                                                                                                       | H1/H3: combined traffic/load, host draining and trace-drop assessment on production; compare capture-only and latency-trace where used                               |
+| Production latency diagnostics                           | LTS cadence/statistics, every-event LT by default, explicit spike-only LT, trace drops and diagnostic-off compile checks                                                                                         | H1/H3: combined traffic/load, host draining and trace-drop assessment on production against the capture-only baseline                                                |
 | Retained forensic and serial diagnostics                 | Host coverage for both timebases and the individual breadcrumbs, clock/handoff and serial reporting settings; build-fit checks for the exact diagnostic selectors used                                           | H1–H5: retain reset/clock/transport evidence from the selected configuration; check load and observed stack margin                                                   |
 | Retired dual-PPS mechanism and unused selectors/counters | Reject legacy selector definitions; remove snapshots/pairing/EDGE/SUMMARY and unused coherent-overflow observation counters; preserve historical bit assignments; verify active overflow/timebase logic retained | H3/H3a: continuity and rollover on real inputs, using offline CSW/CPS and optional LT pairing instead of firmware pair counters                                      |
 | Compiler outlining and capture invariants                | Both C/C++ retain `-mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once`; compile supported profiles and run reconstruction sweeps plus linked four-LDS/six-tick checks                | H2–H5: actual capture timing in both polarities, rollover/load continuity, measured stack reserve and extended soak; build/static SRAM totals alone are insufficient |
@@ -280,8 +285,9 @@ and verifies a fresh identity reply at 38400 before applying the output schedule
 The identity check cannot
 prove the physical breakout is an Adafruit board or has the expected PPS
 hardware. Confirm that separately during board acceptance. Configuration sends
-`PMTK314` with RMC/GGA/GSA rates `1` and GSV rate `5`, leaving other
-sentence rates `0`; it requires the success ACK, then polls `PMTK414` and verifies
+`PMTK314` with RMC rate `1` and GSA/GSV rates `1`/`5` or `0`/`0` according to
+the build, leaving GGA and other sentence rates `0`. It requires the success ACK,
+then polls `PMTK414` and verifies
 the complete `PMTK514` sentence-rate readback. Accept either the 19-field
 layout documented in MT3339 PMTK A11 or the 22-field layout observed during
 Adafruit bench validation; all three extension fields must be zero. Every
@@ -306,12 +312,22 @@ on the separate USB stream; GNSS serial bytes are not forwarded over Nano USB.
 The Pi GPS PPS branch remains unswitched even when the Nano jack selects an
 external PPS source.
 
-All receiver profiles retain the Pi diagnostic stream: RMC, GGA and GSA once
-per second and GSV every five seconds. u-blox configuration establishes a
-one-second navigation epoch and enables both NMEA and UBX output on UART1;
-GSV is emitted every five navigation epochs. PMTK uses the 1000 ms update
-interval and the sentence rates/readback above. GGA/GSA/GSV preserve the Pi's
-fix, satellite and HDOP inputs; the Pi TPV/SKY/HDOP collector remains unchanged.
+All GNSS profiles request RMC once per second and verify the configured
+sentence rates. With GNSS diagnostics enabled, the receiver also sends GSA
+every second and GSV every five seconds. GGA is disabled in both modes.
+u-blox configuration keeps one-second navigation epochs and UBX protocol
+support on UART1. PMTK uses the 1000 ms update interval. RMC supplies UTC date,
+time and fix status where reported. GSA supplies fix dimension, satellite IDs
+used and dilution of precision. GSV supplies the satellite view. For RMC-only
+builds, the Pi can use the first gpsd report without waiting for a full SKY
+cycle. Older firmware follows the existing SKY polling path.
+
+gpsd can use the first eligible timestamp for each second. Changing the
+sentence schedule can alter RMC arrival latency. Recheck chrony's
+configured NMEA offset and PPS second association, and the Nano's provisional
+RMC-to-PPS association window, on the reduced stream before accepting a new
+hardware recording. A source update or successful build does not establish
+the installed receiver schedule or its timing.
 
 Run gpsd as a continuous receive-only monitor with `-n -b`, restricted to the
 GPS UART. Set its effective baud to the actual selected receiver rate: 9600 or
@@ -325,10 +341,11 @@ complete streamed SKY reports and TPV/HDOP on the board, rather than inferring
 compatibility from a serial port opening successfully. See the
 [A.8 commissioning variant](../Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant).
 
-PMTK source eligibility requires two valid RMC UTC date/time epochs advancing
-by exactly one second, with fresh status. Duplicate or replayed epochs cannot
-refresh freshness. Captured PPS interval continuity is checked separately by
-the PPS engine. RMC validity and plausible intervals do not establish absolute
+Every GNSS target requires advancing valid RMC UTC date/time epochs matched
+to PPS to establish trusted receiver time. Duplicate or replayed epochs cannot
+refresh freshness. u-blox builds also require their native navigation, timepulse
+and applicable survey checks. Captured PPS interval continuity is checked
+separately. See [RMC progression and bounded PPS recovery](RMC_PPS_Recovery.md). RMC validity and plausible intervals do not establish absolute
 UTC alignment or PPS accuracy. An RMC second value of `60` is currently rejected;
 a leap-second indication therefore temporarily removes eligibility until normal
 advancing timestamps resume.
@@ -802,8 +819,8 @@ not prior physical certification of the named modules.
   intended operating mode after testing.
 - [ ] **E5 — Adafruit path.** Verify actual breakout identity and fitted PPS
   hardware separately from the `PMTK705` family reply to `PMTK605`. Require
-  `PMTK314` success ACK, exact `PMTK414`/`PMTK514` readback for RMC/GGA/GSA rate 1
-  and GSV rate 5, accepting the supported 19-field or 22-field layout with
+  `PMTK314` success ACK, exact `PMTK414`/`PMTK514` readback for RMC rate 1,
+  GGA rate 0 and the configured GSA/GSV rates. Accept the 19-field or 22-field layout with
   zero extension rates, then `PMTK220,1000` success ACK. There is no separate
   interval readback here: observe one-second RMC progression. Check actual PPS levels,
   rate and polarity; PMTK setup does not certify or configure the u-blox pulse
@@ -885,22 +902,25 @@ This checklist does not install/update the Pi application or change its services
   discovery of Nano USB. Verify Pi TX remains disconnected. Observe the receiver
   RX path and confirm only the Nano sends setup bytes; gpsd restart must not
   create another writer.
-- [ ] **G2 — Actual receiver stream.** For each receiver tested in E, capture
-  RMC/GGA/GSA at one-second cadence and complete GSV groups every five navigation
-  epochs (about 5 s). Allow constellation/talker variants and multiple sentences
+- [ ] **G2 — Actual receiver stream.** For each receiver tested in E, verify
+  RMC at one-second cadence and GGA absent. With diagnostics enabled, verify GSA
+  each second and complete GSV groups every five navigation epochs (about 5 s).
+  With diagnostics disabled, verify GSA and GSV are absent. Allow constellation/talker variants and multiple sentences
   per epoch: cadence does not mean exactly one GSA/GSV line. Retain a trace long
   enough for multiple complete sky cycles. Include Nano startup/restart with
   actual UBX/PMTK replies interleaved, not just synthetic NMEA.
-- [ ] **G3 — Pi consumer output.** Verify fresh UTC TPV, correct fix mode,
-  complete streamed SKY, visible/used satellite counts and HDOP reach the
-  unchanged Pi collector/dashboard. Match observations to the receiver trace;
-  do not require the synthetic test's eight/six satellites or HDOP 1.4 outdoors.
+- [ ] **G3 — Pi consumer output.** Verify fresh UTC TPV in both modes. With
+  diagnostics enabled, confirm fix mode, full SKY, visible/used counts and HDOP
+  match the receiver trace. With diagnostics disabled, confirm the dashboard
+  shows the firmware setting and receives fresh fix reports without waiting for SKY.
   Verify stale/unavailable behavior on GNSS loss and recovery without stopping
   Nano capture. Preserve the Pi recording and status evidence.
 - [ ] **G4 — PPS second association.** Verify Pi PPS events continue once per
   second on the unswitched GNSS branch even with Nano external PPS selected.
   Complete the existing chrony acceptance, including date/whole-second
   association against an independent UTC source and recorded comparison path.
+  Recheck the NMEA offset after the sentence schedule changes; do not assume
+  the correction measured with GGA still applies to RMC time samples.
   Nano USB delivery is not a precision PPS reference. This functional check
   does not require benchmarking PPS against its own disciplined oscillator.
 
@@ -973,8 +993,8 @@ This checklist does not install/update the Pi application or change its services
    cadence, never row sequence equality or USB arrival order. Exclude/segment
    gaps, drop-counter changes, resets and ambiguous or missing pairs. Do not
    pair an optical falling edge one pulse-width later to a PPS rising edge.
-4. **Add optional raw context separately.** For the raw comparison build
-   `python3 tools/build_nano.py --profile latency-trace --build-path build/latency-trace`.
+4. **Capture raw context with production.** For the raw comparison build
+   `python3 tools/build_nano.py --build-path build/production`.
    Retain LT events with `t=1,e=T/K` for optical and `t=2,e=P` for PPS, using
    the saved polarity/timestamps to select physical rises. `c` is raw `cap16`,
    `l` is `latency16`, `n` is raw `CNT`, and `x` is corrected shared time.

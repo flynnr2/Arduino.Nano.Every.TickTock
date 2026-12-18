@@ -355,30 +355,6 @@ void processSerialCommands() {
   }
 }
 
-namespace {
-
-#if LED_ACTIVITY_ENABLE
-  volatile uint8_t* s_ledOut = nullptr;
-  uint8_t s_ledMask = 0;
-
-  void initActivityLed() {
-    if (s_ledOut) return;
-    pinMode(LED_BUILTIN, OUTPUT);
-    const uint8_t port = digitalPinToPort(LED_BUILTIN);
-    s_ledMask = digitalPinToBitMask(LED_BUILTIN);
-    s_ledOut = portOutputRegister(port);
-  }
-
-  inline void toggleActivityLed() {
-    if (!s_ledOut) initActivityLed();
-    if (s_ledOut) {
-      *s_ledOut ^= s_ledMask;
-    }
-  }
-#endif
-
-} // namespace
-
 // CONTRACT: Foreground-only API.
 // queueCSVLine() must be called from main-loop/task context, never from an ISR.
 // If ISR emission is needed, queue data in ISR and flush from foreground code.
@@ -440,19 +416,6 @@ bool queueCSVLine(const char* buf, int len, EmissionReliability reliability) {
     emitNewlineFence(reliability);
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { s_partialWriteFenced++; }
   }
-
-#if LED_ACTIVITY_ENABLE
-  static_assert(LED_ACTIVITY_DIV > 0, "LED_ACTIVITY_DIV must be greater than 0");
-  static_assert((LED_ACTIVITY_DIV & (LED_ACTIVITY_DIV - 1)) == 0,
-                "LED_ACTIVITY_DIV must be a power of two");
-
-  if (written == writeLen) {
-    static uint8_t ledActivityCounter = 0;
-    if (((++ledActivityCounter) & (LED_ACTIVITY_DIV - 1U)) == 0U) {
-      toggleActivityLed();
-    }
-  }
-#endif
 
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     txGuard = 0U;
@@ -584,7 +547,7 @@ void printCsvHeader() {
   if (!lineBuf) return;
 
   printSchemaDeclaration(lineBuf, TAG_CSW, CANONICAL_SWING_SCHEMA_ID, CANONICAL_SWING_SCHEMA);
-  printSchemaDeclaration(lineBuf, TAG_CPS, CANONICAL_PPS_SCHEMA_ID, CANONICAL_PPS_SCHEMA);
+  printSchemaDeclaration(lineBuf, TAG_CPS, EMITTED_PPS_SCHEMA_ID, EMITTED_PPS_SCHEMA);
   releaseFormatBuffer(FormatBufferOwner::SerialParser);
 }
 
@@ -616,9 +579,11 @@ bool sendCanonicalPpsSample(const CanonicalPpsSample& s) {
                     appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.edge_tcb0) &&
                     appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.gps_status) &&
                     appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.holdover_age_ms) &&
+#if CPS_HAS_CAPTURE_DIAGNOSTICS
                     appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.cap16) &&
                     appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.latency16) &&
                     appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.now32) &&
+#endif
                     appendCommaU32(lineBuf, CSV_LINE_MAX, pos, s.drop_pps) &&
                     finishCanonicalSample(lineBuf, pos);
   releaseFormatBuffer(FormatBufferOwner::SerialParser);

@@ -12,6 +12,7 @@ import pandas as pd
 from .allan import compute_allan
 from .config import AnalysisConfig
 from .measurement_csv import normalize_capture_frame
+from .pps.witness import capture_witness_status
 from .schema import CANONICAL_PPS, FLAGS
 from .stats import describe_series
 from .timeline import delta_u32, duplicate_timestamps, suspicious_reverse_jumps, unwrap_u32
@@ -29,7 +30,7 @@ def analyze_pcps(path: Optional[Path], config: AnalysisConfig) -> PcpsAnalysis:
     if path is None:
         return PcpsAnalysis(pd.DataFrame(), {}, ["No PCPS/CPS file was available for dedicated PPS analysis"])
 
-    data = normalize_capture_frame(pd.read_csv(path))
+    data = normalize_capture_frame(pd.read_csv(path, keep_default_na=False, na_values=[""]))
     required = [CANONICAL_PPS.seq, CANONICAL_PPS.edge_tcb0]
     missing = [column for column in required if column not in data.columns]
     if missing:
@@ -43,6 +44,9 @@ def analyze_pcps(path: Optional[Path], config: AnalysisConfig) -> PcpsAnalysis:
     if bad_required.any():
         warnings.append(f"PCPS/CPS has {int(bad_required.sum())} malformed required row(s); they were excluded from interval analysis")
     data = data.loc[~bad_required].reset_index(drop=True)
+    witness = capture_witness_status(data)
+    data["capture_witness_status"] = witness
+    witness_ok = witness.isin(["unavailable", "consistent"])
 
     data["edge_unwrapped_cycles"] = unwrap_u32(data[CANONICAL_PPS.edge_tcb0])
     data["pps_interval_cycles"] = data["edge_unwrapped_cycles"].diff()
@@ -52,7 +56,7 @@ def analyze_pcps(path: Optional[Path], config: AnalysisConfig) -> PcpsAnalysis:
     data["raw_pps_error_ns"] = data["raw_pps_error_s"] * 1e9
     data["raw_pps_error_ppm"] = data["raw_pps_error_cycles"] / config.nominal_hz * 1_000_000.0
 
-    valid = data["pps_interval_cycles"].notna()
+    valid = data["pps_interval_cycles"].notna() & witness_ok & witness_ok.shift(fill_value=False)
     if CANONICAL_PPS.seq in data.columns:
         valid &= data["seq_delta"] == 1
     if CANONICAL_PPS.gps_status in data.columns:
@@ -85,12 +89,12 @@ def analyze_pcps(path: Optional[Path], config: AnalysisConfig) -> PcpsAnalysis:
         "offline_adjusted_residual_cycles": describe_series(data.loc[data["is_valid_pps_interval"], "offline_adjusted_residual_cycles"]),
         "offline_adjusted_residual_ns": describe_series(data.loc[data["is_valid_pps_interval"], "offline_adjusted_residual_ns"]),
         "offline_adjusted_residual_ppm": describe_series(data.loc[data["is_valid_pps_interval"], "offline_adjusted_residual_ppm"]),
-        "cap16": describe_series(data[CANONICAL_PPS.cap16]) if CANONICAL_PPS.cap16 in data.columns else None,
-        "latency16": describe_series(data[CANONICAL_PPS.latency16]) if CANONICAL_PPS.latency16 in data.columns else None,
+        "cap16": describe_series(data.loc[witness.eq("consistent"), CANONICAL_PPS.cap16]) if witness.eq("consistent").any() else None,
+        "latency16": describe_series(data.loc[witness.eq("consistent"), CANONICAL_PPS.latency16]) if witness.eq("consistent").any() else None,
         "methodology": {
             "raw_pps_error_cycles": "pps_interval_cycles - nominal_cycles_per_second",
             "offline_adjusted_residual": f"current raw PPS error minus previous {config.pps_residual_window} valid-interval trailing median",
-            "filters": "seq_delta == 1, gps_status == 2 when present, drop_pps == 0 when present, plausible one-second interval",
+            "filters": "seq_delta == 1, gps_status == 2 when present, drop_pps == 0 when present, capture witness consistent when provided at each endpoint, plausible one-second interval",
         },
     }
     return PcpsAnalysis(data, summary, warnings)

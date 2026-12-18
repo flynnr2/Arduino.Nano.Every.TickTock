@@ -2,11 +2,12 @@
 # Scratch dirs
 #######################################
 Data/
+/data/
 /workbench/
 analysis_real/
 analysis_test/
-Docs/datasheets/
-Docs/research
+/Docs/[Dd]atasheets/
+/Docs/[Rr]esearch/
 output/
 tmp/
 
@@ -25,9 +26,9 @@ Icon?
 .Spotlight-V100
 .Trashes
 
-Thumbs.db
+[Tt]humbs.db
 ehthumbs.db
-Desktop.ini
+[Dd]esktop.ini
 
 #######################################
 # Editor / IDE
@@ -73,6 +74,10 @@ dist/
 
 secrets.h
 *.env
+*.env.*
+!*.env.example
+!*.env.sample
+!*.env.template
 
 compile_commands.json
 .clangd/
@@ -81,6 +86,7 @@ compile_commands.json
 .pytest_cache/
 *.egg-info/
 __pycache__/
+*.py[cod]
 
 # Pi receiver settings contain an administrator token; recordings are local data.
 /Raspberry.Pi/config.json

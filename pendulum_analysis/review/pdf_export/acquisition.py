@@ -244,9 +244,23 @@ def build(run: Path) -> Report:
         if phase_plot in assets:
             pages.append(Page('IR capture phase after PPS',
                               plot(phase_plot, 'Phase is elapsed time since the actual preceding PPS in the verified '
-                                   'bracket. The timeline uses recorded receipt UTC. Flag rates and capture counts '
+                                   'bracket. The axis labels the timeline’s time basis. Flag rates and capture counts '
                                    'use matched tick and tock targets away from TCB0 wrap, with 50 ms bins and an '
                                    'explicit ≥1,000 ms overflow bucket.', size='tall'), COMPARISON))
+        full_trace_plots = (
+            ('ir_pps_unwrapped_phase', 'Unwrapped IR phase',
+             'Cumulative IR phase through one-second wraps. The panel below removes a linear fit '
+             'to show changes in the rate of drift.'),
+            ('ir_pps_phase_density', 'IR arrival phase density',
+             'Colors show the capture count per time and PPS phase bin for IR tick and tock.'),
+            ('ir_pps_close_arrivals', 'Closest IR and PPS arrivals',
+             'Signed trigger separation for IR captures near PPS. Negative separations place IR before PPS. '
+             'Outlines mark the firmware’s 160-cycle latency threshold.'),
+        )
+        for name, title, caption in full_trace_plots:
+            relative = f'plots/{name}.png'
+            if relative in assets and (diagnostics / relative).is_file():
+                pages.append(Page(title, plot(relative, caption, size='tall'), COMPARISON))
         edges = separation.get('close_bin_edges_us') or [-100, 100]
         close_window = _number(max(abs(edge) for edge in edges))
         pages.append(Page('Separation between IR and PPS arrivals',

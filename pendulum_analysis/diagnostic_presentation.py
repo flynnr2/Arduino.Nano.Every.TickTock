@@ -223,7 +223,7 @@ def _trace_continuity(doc, evidence, view):
         doc.link(f'{ASSETS}/evidence.json', 'Complete firmware summary records and reconciliation windows (JSON)')
 
 
-def _capture_views(output, assets, evidence):
+def _capture_views(output, assets, evidence, capture_inputs=None):
     from .diagnostic_plots import make_capture_phase_plots, make_comparison_plots, make_ir_oscillator_plots
     from .diagnostic_contention import make_contention_plots
     ir, comparison = _doc(output), _doc(output)
@@ -266,7 +266,8 @@ def _capture_views(output, assets, evidence):
     _append_plots(comparison, paired_all, assets)
     comparison.heading('Separation between IR and PPS arrivals', 3)
     if coverage.get('nominal_hz'):
-        paired = make_contention_plots(traces, assets, summaries=evidence['summaries'], nominal_hz=coverage['nominal_hz'])
+        paired = make_contention_plots(traces, assets, summaries=evidence['summaries'],
+                                      nominal_hz=coverage['nominal_hz'], capture_inputs=capture_inputs)
         if paired['phase_plot']:
             comparison.paragraph('For bracketed IR captures away from TCB0 wrap, the timeline shows drift '
                                  'relative to the preceding PPS. The bars show how often latency reached '
@@ -275,6 +276,9 @@ def _capture_views(output, assets, evidence):
             _append_plots(comparison, paired['phase_plot'], assets)
         else:
             comparison.paragraph('The IR phase view requires bracketed IR captures away from TCB0 wrap.')
+        if paired['history_plot']['figures']:
+            comparison.heading('IR and PPS across the trace window', 4)
+            _append_plots(comparison, paired['history_plot'], assets)
         if paired['close_note']:
             comparison.paragraph(paired['close_note'])
         comparison.heading('Latency flags across all bracketed matches', 4)
@@ -577,6 +581,7 @@ def refresh(directory, *, context_run=None, presentation_source=None, diagnostic
             _link_directory=None):
     """Replace the standard presentation atomically; preserve numerical products."""
     from .diagnostic_evidence import load_evidence
+    from .diagnostic_capture_inputs import resolve_capture_inputs
     from .pps_report_context import load_context
     directory = Path(directory).resolve(strict=True)
     summary_path = directory/'summary.json';original = summary_path.read_bytes();summary = json.loads(original)
@@ -588,11 +593,17 @@ def refresh(directory, *, context_run=None, presentation_source=None, diagnostic
     inputs = (_list(diagnostic_sources) if diagnostic_sources is not None else
               discover_sources(_link_directory or directory,summary,context_run))
     evidence = load_evidence(inputs + _list(host_health))
+    capture_inputs = resolve_capture_inputs(evidence, summary, _link_directory or directory, context_run)
+    capture_hashes = {}
+    for role in ('pcps', 'pcsw', 'pcsw_receipt'):
+        if role in capture_inputs:
+            path, digest = capture_inputs[role]
+            capture_hashes[str(path)] = digest
     context_hashes = {str(p):_sha(p) for p in context.get('source_files',[])}
     with tempfile.TemporaryDirectory(prefix='.diagnostic-presentation-',dir=directory.parent) as temporary:
         stage = Path(temporary);assets = stage/ASSETS;assets.mkdir();(assets/'plots').mkdir()
         pps_html, pps_md, pps_meta = _historical(directory,assets,summary,context,context_run,_link_directory)
-        ir, comparison, products = _capture_views(stage,assets,evidence)
+        ir, comparison, products = _capture_views(stage,assets,evidence,capture_inputs)
         overview,nano,pi,sources = _support(stage,assets,summary,evidence,context)
         panels = [('pps','PPS ISR & oscillator','<h2 id="pps">PPS ISR &amp; oscillator</h2>'+pps_html),
                   ('ir-oscillator','IR ISR & oscillator','\n'.join(ir.html)),
@@ -623,10 +634,12 @@ def refresh(directory, *, context_run=None, presentation_source=None, diagnostic
             analysis_source=summary.get('production_source'),analysis_sources=summary.get('production_sources',[]),
             presentation_source=presentation_source,context_sha256=context_hashes,
             diagnostic_sources=evidence['sources'],coverage=evidence['coverage'],capture_products=products,
+            diagnostic_capture_sha256=capture_hashes,
             pps_presentation=pps_meta,
             implementation_sha256={name:_sha(Path(__file__).with_name(name)) for name in (
                 'diagnostic_presentation.py', 'diagnostic_evidence.py', 'diagnostic_plots.py',
-                'diagnostic_contention.py', 'diagnostic_ir_pps_phase.py', 'diagnostic_pps_style.py',
+                'diagnostic_contention.py', 'diagnostic_capture_inputs.py', 'diagnostic_ir_pps_history.py',
+                'diagnostic_ir_pps_phase.py', 'diagnostic_pps_style.py',
                 'pps_presentation.py', 'pps_report_context.py')},
             report_sha256={name:_sha(stage/name) for name in ('report.html','report.md')},
             assets_sha256={p.relative_to(assets).as_posix():_sha(p) for p in sorted(assets.rglob('*')) if p.is_file()})
@@ -642,6 +655,8 @@ def refresh(directory, *, context_run=None, presentation_source=None, diagnostic
         (stage/'presentation.json').write_text(json.dumps(manifest,indent=2,allow_nan=False)+'\n')
         if summary_path.read_bytes()!=original or any(_sha(p)!=sha for p,sha in context_hashes.items()):
             raise ValueError('Historical or context evidence changed during diagnostic rendering')
+        if any(_sha(path) != digest for path, digest in capture_hashes.items()):
+            raise ValueError('Canonical capture input changed during diagnostic rendering')
         for path,expected in pps_meta['style']['sources'].items():
             if _sha(path)!=expected:
                 raise ValueError('Stored PPS products changed during diagnostic rendering')

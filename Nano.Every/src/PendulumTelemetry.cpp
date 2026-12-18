@@ -41,23 +41,28 @@ void emit_tcb_latency_trace_event(uint32_t now_ms, const TcbLatencyTraceEvent& e
   telemetryReleaseLineBuf();
 }
 
-void emit_tcb_latency_summary(uint32_t now_ms,
-                              uint32_t dropped,
-                              uint32_t tick_n, uint16_t tick_last, uint16_t tick_min, uint16_t tick_max, uint32_t tick_spikes,
-                              uint32_t tock_n, uint16_t tock_last, uint16_t tock_min, uint16_t tock_max, uint32_t tock_spikes,
-                              uint32_t pps_n, uint16_t pps_last, uint16_t pps_min, uint16_t pps_max, uint32_t pps_spikes) {
-  // latency16 is ISR service latency in timer cycles; edge32 is already backdated in ISR.
-  // LT/LTS are diagnostics-only and separate from the capture record contract.
+void emit_tcb_latency_summary(uint32_t now_ms, uint32_t dropped,
+                             const TcbLatencyStats (&stats)[TCB_LATENCY_CHANNELS]) {
+  // Each channel can use 75 characters: 40 for keys and 35 for values.
+  static_assert(CSV_PAYLOAD_MAX >= 30U + 75U * TCB_LATENCY_CHANNELS,
+                "Latency summary must fit the format buffer");
   char* line = telemetryEmitLineBuf();
   if (!line) return;
-  const int n = snprintf(line,
-                         CSV_PAYLOAD_MAX,
-                         "LTS,m=%lu,d=%lu,t1t_n=%lu,t1t_l=%u,t1t_min=%u,t1t_max=%u,t1t_sp=%lu,t1k_n=%lu,t1k_l=%u,t1k_min=%u,t1k_max=%u,t1k_sp=%lu,t2p_n=%lu,t2p_l=%u,t2p_min=%u,t2p_max=%u,t2p_sp=%lu",
-                         (unsigned long)now_ms, (unsigned long)dropped,
-                         (unsigned long)tick_n, (unsigned int)tick_last, (unsigned int)tick_min, (unsigned int)tick_max, (unsigned long)tick_spikes,
-                         (unsigned long)tock_n, (unsigned int)tock_last, (unsigned int)tock_min, (unsigned int)tock_max, (unsigned long)tock_spikes,
-                         (unsigned long)pps_n, (unsigned int)pps_last, (unsigned int)pps_min, (unsigned int)pps_max, (unsigned long)pps_spikes);
-  if (n > 0) {
+
+  static constexpr char channels[TCB_LATENCY_CHANNELS][4] = {"t1t", "t1k", "t2p"};
+  int used = snprintf(line, CSV_PAYLOAD_MAX, "LTS,m=%lu,d=%lu",
+                      (unsigned long)now_ms, (unsigned long)dropped);
+  for (uint8_t i = 0; used > 0 && i < TCB_LATENCY_CHANNELS; ++i) {
+    const auto& bucket = stats[i];
+    const char* tag = channels[i];
+    const int count = snprintf(line + used, CSV_PAYLOAD_MAX - used,
+        ",%s_n=%lu,%s_l=%u,%s_min=%u,%s_max=%u,%s_sp=%lu",
+        tag, (unsigned long)bucket.count, tag, (unsigned int)bucket.last,
+        tag, (unsigned int)(bucket.count ? bucket.min : 0U), tag,
+        (unsigned int)bucket.max, tag, (unsigned long)bucket.spikes);
+    used = count > 0 ? used + count : count;
+  }
+  if (used > 0) {
     sendStatusFromOwnedBuffer(FormatBufferOwner::PendulumCore, StatusCode::ProgressUpdate, line);
   }
   telemetryReleaseLineBuf();

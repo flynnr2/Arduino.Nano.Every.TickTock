@@ -18,7 +18,7 @@ from .acquisition_diagnostics import Stage, staged
 from .common import atomic_json, read_json, utc_now
 from .config import Settings, settings_to_dict
 from .measurement_csv import ENV_FIELDS, MEASURED_FIELDS, SCHEMA, format_receipt, header
-from .protocol import PPS_UTC_CAPABILITY
+from .protocol import CPS_DIAGNOSTIC_FIELDS, PPS_UTC_CAPABILITY
 from .summaries import MinuteSummaries, SUMMARY_FIELDS
 
 PCSW_FIELDS = header('CSW')
@@ -403,7 +403,8 @@ class Recorder:
         mono = time.monotonic() if received_mono is None else received_mono
         epoch = time.time() if received_utc is None else received_utc
         row = [format_receipt(epoch), self.elapsed(mono)]
-        row.extend(values[key] for key in MEASURED_FIELDS[tag])
+        row.extend(values.get(key, '') if key in CPS_DIAGNOSTIC_FIELDS else values[key]
+                   for key in MEASURED_FIELDS[tag])
         for key in ENV_FIELDS:
             value = environment.get(key)
             row.append(f'{value:.2f}' if value is not None and math.isfinite(value) else '')

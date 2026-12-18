@@ -115,6 +115,23 @@ def test_consistency_failure_excludes_both_touching_intervals():
     assert not result.frame.frequency_valid.iloc[3:5].any()
 
 
+def test_compact_capture_report_keeps_timing_without_latency(tmp_path):
+    path = tmp_path / 'PCPS.CSV'
+    data = captures().assign(cap16='', latency16='', now32='', holdover_age_ms=0)
+    data.to_csv(path, index=False)
+    result = analyze_files(path)
+    assert result.summary['frequency_valid_intervals'] == len(data) - 1
+    assert result.summary['capture_witness_records'] == 0
+    assert result.summary['capture_witness_unavailable_records'] == len(data)
+    assert result.tables['pps_cap16_bins'].empty
+    from pendulum_analysis.pps.report import write_report
+    report = tmp_path / 'report'
+    write_report(result, report)
+    assert (report / 'plots/03_frequency_and_integrity.png').is_file()
+    assert not (report / 'plots/01_capture_overview.png').exists()
+    assert 'PPS capture witness unavailable' in (report / 'report.html').read_text()
+
+
 def test_missing_optional_inputs_produce_unavailable_statistics_not_successful_zero():
     data = captures().drop(columns=["gps_status", "drop_pps", "temperature_C"])
     result = analyze_frame(data)

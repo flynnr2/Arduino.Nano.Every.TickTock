@@ -66,7 +66,7 @@ Internet access is needed for installation, not for an already provisioned build
 ## 4. Compile production
 
 ```sh
-python3 tools/build_nano.py --profile production --build-path build/nano-every
+python3 tools/build_nano.py --gnss-target adafruit --build-path build/nano-every
 ```
 
 Wait for a successful exit and the flash/SRAM report. The wrapper selects Nano
@@ -118,8 +118,8 @@ get externalPpsQualified
 reference status
 ```
 
-Compare the `build_id` Git stamp, dirty flag and capabilities with the build
-manifest. Receiving records alone does not identify the loaded firmware.
+Compare the `build_id` Git stamp, dirty flag, `gnss_target=adafruit` and
+capabilities with the build manifest. Receiving records alone does not identify the loaded firmware.
 
 For the Adafruit/OPB912 recipe above, inspect the existing values first, then
 change only values that differ, in this order:

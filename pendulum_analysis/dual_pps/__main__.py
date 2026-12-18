@@ -27,7 +27,10 @@ def main(argv=None):
     parser.add_argument('--compare-windows', type=_integers, nargs='?', const=(31,61,101,129,181,301), default=(),
                         help='Compare candidate odd fit windows; optional comma-separated list')
     parser.add_argument('--operator-notes', type=Path, help='Explicit wiring/context notes to retain with the private report')
-    parser.add_argument('--raw-scatter', action='store_true', help='Include every individual PPS interval, without extra averaging')
+    parser.add_argument('--utc-context', type=Path,
+                        help='Optional JSON with analysis_start_utc, clock_boundaries and receipt_context; retained with the report')
+    parser.add_argument('--raw-scatter', action='store_true',
+                        help='Compatibility flag: raw points and their distribution are now always shown when available')
     args = parser.parse_args(argv)
     if args.pps_window_seconds < 5 or args.pps_window_seconds % 2 == 0:
         parser.error('--pps-window-seconds must be an odd integer of at least five seconds')
@@ -39,7 +42,7 @@ def main(argv=None):
             rising_indices=tuple(int(v) for v in args.rising_indices.split(',')),
             warmup_seconds=args.warmup_seconds, pps_window_seconds=args.pps_window_seconds,
             gates=args.gates, comparison_windows=args.compare_windows,
-            operator_notes=args.operator_notes, raw_scatter=args.raw_scatter)
+            operator_notes=args.operator_notes, raw_scatter=args.raw_scatter, utc_context=args.utc_context)
     except (ValueError, OSError) as exc:
         parser.exit(2, f'dual-pps: {exc}\n')
     print(result['report'])

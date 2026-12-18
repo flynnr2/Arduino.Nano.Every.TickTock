@@ -106,11 +106,35 @@ The [optional customization below](#optional-ide-clock-menu) adds that menu for
 users who want it. Application code
 subsequently switches to the external 16 MHz D2 clock when `USE_EXTCLK_MAIN=1`.
 
-The recommended IDE workflow is to edit and monitor in the IDE, then compile
-with the wrapper and upload its output with CLI. An IDE-installed core can be
-used by CLI when both use the same Arduino data directory; confirm with
-`arduino-cli core list`. An IDE installation alone does not put the separate
-`arduino-cli` executable on your terminal's PATH.
+### Build in Arduino IDE with the receiver menu
+
+Install **Arduino megaAVR Boards 1.8.8** as above. Find **Sketchbook location**
+in Arduino IDE Settings, then run this command from the repository root, with
+the actual sketchbook path:
+
+```sh
+python3 tools/install_nano_ide.py --sketchbook "/path/to/Arduino"
+```
+
+The installer adds **Pendulum Nano Every** to that sketchbook's hardware
+platforms. It copies and checks the pinned core and adds the UART diagnostics
+used by the production build. Use `--dry-run` to see the destination. After a
+project/toolchain update, run it with `--replace` to refresh an existing
+project installation.
+
+Restart the IDE, open `Nano.Every/Nano.Every.ino`, and select **Pendulum Nano
+Every** in the board picker. In **Tools → GNSS receiver**, choose **Adafruit**,
+**PPS only**, **NEO-M8T**, **NEO-F10T**, **MAX-M10S** or **ZED-F9T**. The board
+definition sets native registers and 16 MHz and enables every-event traces,
+stack watermark and buffer diagnostics. Use **Verify** to build and check
+the size. For an intentional firmware installation, select the intended port
+and follow the [upload and rollback guidance](#upload-and-rollback).
+
+An installation made through IDE Board Manager is visible to CLI when both
+use the same Arduino data directory. If CLI uses a different configuration,
+point the installer at the IDE's Arduino CLI YAML with `--config-file`.
+The IDE build reports its GNSS target in startup status. Use the CLI wrapper
+when you also need an automatically stamped Git revision and build manifest.
 
 ### Compiling entirely in the IDE with the stock core
 
@@ -145,8 +169,9 @@ compiler.c.extra_flags=-Os -ffunction-sections -fdata-sections -flto -mcall-prol
 compiler.c.elf.extra_flags=-Wl,--gc-sections -Wl,--relax -flto
 ```
 
-This keeps source defaults for latency, UTC association and stack watermark,
-but omits `BUF` reports. Identity reports unknown unless you separately inject
+This uses the Adafruit source default and retains latency, UTC association
+and stack watermark. The stock core omits `BUF` reports, and missing UART
+integrity counters prevent fast reporting recovery. Identity reports unknown unless you separately inject
 `GIT_SHA` and `BUILD_DIRTY`; use the wrapper for reproducible identity stamping.
 The equivalent stock-core CLI compile is documented in the
 [development guide](Development_and_Validation.md#nano-board-build).
@@ -199,27 +224,56 @@ so it works with either installation.
 
 ## Choose a build
 
-| Wrapper profile | Purpose                          | Latency output                         |
-| --------------- | -------------------------------- | -------------------------------------- |
-| `production`    | Normal recording                 | Five-second summaries; spike-only LT   |
-| `capture-only`  | Baseline without latency tracing | No LT or LTS                           |
-| `latency-trace` | Investigate capture latency      | Summaries and every retained LT event  |
+| Wrapper profile | Optical tick, optical tock and PPS latency output  |
+| --------------- | -------------------------------------------------- |
+| `production`    | 5 s summaries and every retained event             |
+| `spike-only`    | 5 s summaries and events at or above the threshold |
+| `capture-only`  | Latency trace and summary disabled                 |
+
+The wrapper also accepts `latency-trace` as an alias for `production`.
+Every-event builds retain the eight-field PPS record. The two reduced-output
+profiles use the compact PPS record, which requires a recorder with
+[`canonical_pps_v2` support](Protocol_Wire_Contract.md#pps-records).
 
 Compile from the repository root, keeping each build in its own directory:
 
 ```sh
-python3 tools/build_nano.py --profile production --build-path build/nano-every/production
+python3 tools/build_nano.py --gnss-target adafruit --build-path build/nano-every/production
+python3 tools/build_nano.py --profile spike-only --build-path build/nano-every/spike-only
 python3 tools/build_nano.py --profile capture-only --build-path build/nano-every/capture-only
-python3 tools/build_nano.py --profile latency-trace --build-path build/nano-every/latency-trace
 ```
 
-Only the two latency selectors differ between these profiles. All three
-include all five GNSS receiver implementations, PPS UTC association, stack
-watermark reporting and buffer diagnostics by default. **Build profile and
-receiver profile are different settings.** Select the actual receiver at runtime
-without rebuilding. See the [diagnostic inventory](Config_Defines_Guide.md#diagnostic-inventory-by-build-profile)
-for outputs and the [persistent settings](Firmware_Updates.md#persistent-settings)
-for receiver choices and compatible timing modes.
+The build profile controls telemetry. Select the compiled receiver with
+`--gnss-target`. Adafruit is the default. Each target has the same production
+trace and diagnostics defaults.
+
+| CLI target | IDE selection | Required receiverProfile |
+| ---------- | ------------- | ------------------------ |
+| `adafruit` | Adafruit      | 5                        |
+| `pps-only` | PPS only      | Ignored                  |
+| `neo-m8t`  | NEO-M8T       | 1                        |
+| `neo-f10t` | NEO-F10T      | 2                        |
+| `max-m10s` | MAX-M10S      | 3                        |
+| `zed-f9t`  | ZED-F9T       | 4                        |
+
+For example, build the F10T image with:
+
+```sh
+python3 tools/build_nano.py --gnss-target neo-f10t --build-path build/nano-every/neo-f10t
+```
+
+All GNSS targets share RMC recovery and UTC labels, with their own receiver
+configuration and validity checks. Select the matching saved profile to enable
+the receiver, or use profile 0 to leave it unconfigured. An incompatible
+saved profile leaves GNSS ineligible and preserves other settings. External
+PPS remains available through the qualified selector on GNSS builds.
+
+**PPS only** uses the physical PPS input with interval validation and frequency
+discipline. It needs no receiver UART configuration and produces no receiver
+UTC labels. In this target, the physical signal drives qualification without
+the GNSS/external source selector checks. Use it with a known PPS source.
+See the [diagnostic inventory](Config_Defines_Guide.md#diagnostic-inventory-by-build-profile)
+and the [persistent settings](Firmware_Updates.md#persistent-settings).
 
 The wrapper generates a hash-checked core copy beside each output directory,
 stamps source identity and retains the exact compile command in the manifest.
@@ -228,10 +282,10 @@ disposable and, inside the repository, Git-ignored; the supplied `build/` paths
 meet that requirement. Static SRAM remainder is not measured stack headroom.
 
 The wrapper supports `--no-buffer-diagnostics` and `--no-stack-canary` for
-specialized builds. PPS UTC association is included across profiles.
+specialized builds. PPS UTC association is included on every GNSS target.
 Use `--pps-utc-window-ms MIN MAX` to set a measured RMC start-lag window.
-The provisional **40–850 ms** default applies to the 38400-baud Adafruit PMTK
-receiver configuration. Consult the development and configuration guides for
+The provisional **40–850 ms** default comes from the 38400-baud Adafruit
+setup. Verify the arrival window on the receiver, baud and mode in use. Consult the development and configuration guides for
 retained forensic options and their flash requirements.
 
 ### Internal-clock and other custom builds

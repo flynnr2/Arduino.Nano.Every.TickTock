@@ -15,7 +15,7 @@ def test_optical_capture_polarity_and_transition(tmp_path):
     compiler = shutil.which("c++")
     if not compiler:
         pytest.skip("A host C++ compiler is required")
-    (tmp_path / "Arduino.h").write_text("#pragma once\n#include <stdint.h>\n#define LED_BUILTIN 13\n")
+    (tmp_path / "Arduino.h").write_text("#pragma once\n#include <stdint.h>\n")
     (tmp_path / "util").mkdir()
     (tmp_path / "util/atomic.h").write_text(
         "#pragma once\n#define ATOMIC_RESTORESTATE 0\n"

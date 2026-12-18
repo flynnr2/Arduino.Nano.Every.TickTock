@@ -113,10 +113,26 @@ The host stamps a line when its final serial chunk arrives. Lines completed
 in the same read may have the same receipt timestamps. Counter values are
 preserved and remain the timebase for measurement. The laptop leaves the
 environmental fields blank because it has no attached environmental readings.
+For compact `canonical_pps_v2` records the same PCPS header is used, with
+`cap16`, `latency16` and `now32` blank.
 When enabled, the Adafruit firmware can send a PPS UTC label after the capture
 record. The laptop retains the status line and joins it by sequence and capture
 tick while the PCPS row is pending. Both UTC cells remain blank when the label
 is unavailable at timeout or recording end.
+
+Experimental firmware can emit a later `PPS_UTC_EST` status for an earlier
+capture. To view these estimates alongside the original capture receipt and
+measurement fields, run against a finished recording or a frozen copy.
+
+```sh
+python3 tools/derive_pps_utc.py /path/to/recording --out /path/to/PCPS.derived.csv
+```
+
+The command reads the bench wire log or Pi segment raw log and fills empty UTC
+cells in a new CSV when sequence and capture tick identify one earlier capture.
+`pps_utc_source=pps_count` identifies an estimate. Existing labels and recording
+files are preserved. Strict UTC calibration and audit calculations exclude
+count-based estimates.
 
 Check resets and sequence gaps before combining recordings. For meanings of
 the receipt coordinates and measurement fields, see the

@@ -156,6 +156,22 @@ int main() {
    assert(after.ppsFastShift==before.ppsFastShift && after.ppsSlowShift==before.ppsSlowShift);
    assert(validateConfig(after));
  }
+ // Existing records remain readable across receiver-specific builds, but a new
+ // incompatible receiver selection must not write EEPROM or change runtime.
+ assert(Tunables::receiverProfile==0);
+ const auto profileSeq=getEepromLoadDiag().sequence;
+ for (unsigned profile=1;profile<=5;++profile) {
+   if (profile==GNSS_TARGET) continue;
+   const char value[] = {char('0'+profile),0};
+   set("receiverProfile",value);
+   assert(status==StatusCode::InvalidValue && Tunables::receiverProfile==0);
+   assert(getEepromLoadDiag().sequence==profileSeq);
+ }
+ const char nativeProfile[] = {char('0'+GNSS_TARGET),0};
+ set("receiverProfile",nativeProfile);
+ assert(status==StatusCode::Ok && loadConfig(loaded) && loaded.receiverProfile==GNSS_TARGET);
+ set("receiverProfile","0");
+ assert(status==StatusCode::Ok && loadConfig(loaded) && loaded.receiverProfile==0);
  // Signed coordinates accept the full documented range and reject malformed
  // and overflowing inputs without changing either RAM or the journal.
  for (const char* name : {"fixedXcm", "fixedYcm", "fixedZcm"}) {

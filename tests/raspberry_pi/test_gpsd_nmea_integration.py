@@ -25,7 +25,9 @@ def sentence(body):
     return f"${body}*{checksum:02X}\r\n".encode("ascii")
 
 
-def test_gpsd_mixed_nmea_supplies_pi_health(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("include_gga", "diagnostics"), [(True, True), (False, True), (False, False)],
+                         ids=["with-gga", "without-gga", "rmc-only"])
+def test_gpsd_mixed_nmea_supplies_pi_health(monkeypatch, tmp_path, include_gga, diagnostics):
     gpsd = os.environ.get("GPSD_BIN") or shutil.which("gpsd")
     if not gpsd:
         if os.environ.get("PENDULUM_REQUIRE_GPSD") == "true":
@@ -52,16 +54,24 @@ def test_gpsd_mixed_nmea_supplies_pi_health(monkeypatch, tmp_path):
         while not stop.is_set():
             now = datetime.now(timezone.utc)
             utc, date = now.strftime("%H%M%S"), now.strftime("%d%m%y")
-            bodies = [
-                f"GPRMC,{utc}.00,A,5100.000,N,00000.000,E,0.0,0.0,{date},,,A",
-                f"GPGGA,{utc}.00,5100.000,N,00000.000,E,1,06,1.4,10.0,M,0.0,M,,",
-                "GPGSA,A,3,01,02,03,04,05,06,,,,,,,2.0,1.4,1.5",
-            ]
-            if cycle % 5 == 0:
+            rmc_type, faa_mode = ("GPRMC", "A") if include_gga else ("GNRMC", "D")
+            rmc = f"{rmc_type},{utc}.00,A,5100.000,N,00000.000,E,0.0,0.0,{date},,,{faa_mode}"
+            bodies = []
+            if include_gga:
+                bodies.extend([
+                    rmc,
+                    f"GPGGA,{utc}.00,5100.000,N,00000.000,E,1,06,1.4,10.0,M,0.0,M,,",
+                ])
+            if diagnostics:
+                bodies.append("GPGSA,A,3,01,02,03,04,05,06,,,,,,,2.0,1.4,1.5")
+            if diagnostics and cycle % 5 == 0:
                 bodies.extend([
                     "GPGSV,2,1,08,01,45,010,40,02,50,050,42,03,30,090,38,04,20,130,36",
                     "GPGSV,2,2,08,05,60,170,44,06,35,210,39,07,25,250,34,08,15,290,30",
                 ])
+            if not include_gga:
+                # Match the receiver's GSA, optional GSV, then RMC wire order.
+                bodies.append(rmc)
             try:
                 if cycle == 0:
                     # Both controller families share this read-only monitor:
@@ -98,19 +108,28 @@ def test_gpsd_mixed_nmea_supplies_pi_health(monkeypatch, tmp_path):
                 pytest.fail(f"gpsd exited with {proc.returncode} before the test could connect:\n"
                             + gpsd_log.read_text(errors='replace'))
             try:
-                health = parse_gpsd_poll(poll_gpsd(timeout=2.5), time.time())
-                if health['satellites_visible'] == 8:
+                health = parse_gpsd_poll(poll_gpsd(timeout=2.5, wait_for_sky=diagnostics), time.time())
+                if not diagnostics and health['fix_mode'] in (2, 3) and health['report_age_seconds'] is not None:
+                    break
+                if (health['satellites_visible'] == 8 and health['satellites_used'] == 6
+                        and health['fix_mode'] == 3
+                        and (include_gga or health['fix_status'] == 2)):
                     break
             except (OSError, ValueError):
                 pass
             time.sleep(0.25)
         assert health is not None, gpsd_log.read_text(errors='replace')
         assert health['status'] == 'available'
-        assert health['fix_mode'] == 3
+        assert health['fix_mode'] in ((3,) if diagnostics else (2, 3))
         assert health['report_age_seconds'] is not None and health['report_age_seconds'] < 10
-        assert health['satellites_visible'] == 8
-        assert health['satellites_used'] == 6
-        assert health['hdop'] == pytest.approx(1.4)
+        if diagnostics:
+            assert health['satellites_visible'] == 8
+            assert health['satellites_used'] == 6
+            assert health['hdop'] == pytest.approx(1.4)
+        else:
+            assert all(health[key] is None for key in ('satellites_visible', 'satellites_used', 'hdop'))
+        if diagnostics and not include_gga:
+            assert health['fix_status'] == 2  # RMC FAA mode D supplies DGPS status.
         # The carrier monitor has no TX path. Read-only gpsd must not send
         # discovery/configuration commands back toward the simulated receiver.
         try:

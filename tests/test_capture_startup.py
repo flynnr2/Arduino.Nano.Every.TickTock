@@ -20,7 +20,7 @@ def capture_startup_binary(tmp_path_factory, request):
     (tmp_path / "util").mkdir()
     (tmp_path / "Arduino.h").write_text(
         "#pragma once\n#include <stdint.h>\n#include <avr/io.h>\n"
-        "#define LED_BUILTIN 13\n#define ISR(vector) void vector()\n"
+        "#define ISR(vector) void vector()\n"
         "inline void cli() {}\n")
     (tmp_path / "util/atomic.h").write_text(
         "#pragma once\n#define ATOMIC_RESTORESTATE 0\n"

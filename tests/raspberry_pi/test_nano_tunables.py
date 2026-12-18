@@ -47,13 +47,21 @@ def snapshot(commands, reader):
 
 
 def test_catalog_matches_firmware_registry_and_ranges():
-    root = Path(__file__).resolve().parents[2]
-    header = (root / 'Nano.Every/src/PendulumCommands.h').read_text()
-    registry = (root / 'Nano.Every/src/TunableRegistry.cpp').read_text()
+    firmware_source = Path(__file__).resolve().parents[2] / 'Nano.Every/src'
+    header = (firmware_source / 'PendulumCommands.h').read_text()
+    registry = (firmware_source / 'TunableRegistry.cpp').read_text()
+    config = (firmware_source / 'Config.h').read_text()
     names = dict(re.findall(r'char (PARAM_PPS_\w+)\[\] = "(\w+)"', header))
-    firmware = {names[param]: (int(low), int(high))
+    limits = {name: int(value) for name, value in re.findall(
+        r'\bconstexpr\s+\w+\s+(PPS_\w+_(?:MIN|MAX))\s*=\s*(\d+)[uUlL]*\s*;', config)}
+
+    def limit(token):
+        return int(token) if token.isdecimal() else limits[token]
+
+    firmware = {names[param]: (limit(low), limit(high))
                 for param, low, high in re.findall(
-                    r'\{ (PARAM_PPS_\w+), "range (\d+)\.\.(\d+)"', registry)}
+                    r'TUNABLE\(\s*(PARAM_PPS_\w+)\s*,\s*"[^"]*"\s*,\s*\w+\s*,'
+                    r'\s*(\w+)\s*,\s*(\w+)\s*,\s*\w+\s*\)', registry)}
     assert len(firmware) == 16
     assert {key: (meta['min'], meta['max']) for key, meta in NANO_TUNABLES.items()} == firmware
     assert all(meta['min'] <= meta['default'] <= meta['max'] for meta in NANO_TUNABLES.values())

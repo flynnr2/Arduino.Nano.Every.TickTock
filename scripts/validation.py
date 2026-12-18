@@ -70,7 +70,8 @@ def select(paths: list[str]) -> dict:
             components.add("pi")
             reasons.append(dict(path=name, reason="Pi dependencies/fixtures: all Pi and browser checks"))
             continue
-        if name.startswith((".github/", "scripts/")) or name in {
+        if name.startswith(".github/") or name in {
+            "scripts/components.py", "scripts/validation.py",
             "pyproject.toml", ".gitignore", ".gitattributes",
             "pytest.ini", "setup.cfg", "tox.ini", "conftest.py",
         } or path.name == "conftest.py" or path.name.startswith("requirements") or path.suffix == ".lock":
