@@ -43,6 +43,14 @@ def test_pi_changes_keep_pi_and_known_host_consumers(path):
         "tests/raspberry_pi", "tests/test_render_prepared_response.py"}
 
 
+@pytest.mark.parametrize("path", ["examples/operator-context.json", "examples/station-reference.json",
+                                 "examples/csv-formats/pcps-compact-gnss.csv"])
+def test_example_input_changes_select_the_public_example_smoke_test(path):
+    plan = validation.select([path])
+    assert plan["components"] == ["example-inputs"]
+    assert validation.selected_python_targets(plan) == ["tests/test_examples.py"]
+
+
 @pytest.mark.parametrize("name", ["protocol.py", "recording.py"])
 def test_pi_wire_and_recording_changes_include_analysis_consumers(name):
     assert validation.select([f"Raspberry.Pi/pendulum_pi/{name}"])["suites"] == ["analysis", "firmware", "historical", "pi"]

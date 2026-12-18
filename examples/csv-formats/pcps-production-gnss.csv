@@ -1,0 +1,4 @@
+receipt_utc,receipt_mono_ms,seq,edge_tick,pps_state_before,holdover_age_ms,cap16,latency16,now32,drop_pps,temperature_C,humidity_pct,pressure_hPa,pps_utc,pps_utc_source
+2001-02-03T00:00:10.008000Z,10008,10,160000000,2,0,26624,100,160000100,0,,,,2001-02-03T00:00:10Z,nmea_rmc
+2001-02-03T00:00:11.008000Z,11008,11,176000000,2,0,35840,100,176000100,0,,,,,
+2001-02-03T00:00:12.008000Z,12008,12,192000000,2,0,45056,100,192000100,0,,,,2001-02-03T00:00:12Z,nmea_rmc

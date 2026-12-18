@@ -24,7 +24,7 @@ run. For Arduino IDE builds or a different hardware configuration, see the
 ## Analyse data offline
 
 Use a USB recording, a [measurement export from the Pi](Raspberry.Pi/STORAGE.md#summaries-and-analysis),
-or the bundled synthetic example. To try the example, run these commands from the
+or the [bundled synthetic example](examples/README.md). To try the example, run these commands from the
 repository root with Python 3.9 or newer:
 
 ```sh

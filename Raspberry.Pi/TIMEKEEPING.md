@@ -300,23 +300,23 @@ Pi UTC, USB receipt time is later than the event. Exact UTC labelling of a Nano
 event needs a verified association between Nano PPS captures and UTC seconds.
 The measurement CSVs preserve the Nano ticks and include host wall-clock and
 monotonic receipt coordinates. PCPS includes a PPS UTC association when the
-Nano reports an eligible label from the Adafruit PMTK profile.
+Nano reports an eligible label from its active managed GNSS receiver.
 See [DATA_FORMAT.md](DATA_FORMAT.md#utc-and-capture-time) for host timestamps,
 monotonic timing, segment age rotation and unsynchronised startup limitations.
 
 
-## Adafruit PPS UTC in PCPS
+<a id="adafruit-pps-utc-in-pcps"></a>
 
-Every Nano build with GNSS UART support includes association for the Adafruit
-Ultimate GPS Breakout at 38,400 baud with 1 Hz RMC. Builds with GNSS diagnostics
-also request 1 Hz GSA and GSV every five seconds. GGA is disabled in both modes.
-Its 40–850 ms RMC-start window is provisional and was measured on the Nano bench
-with the earlier GGA/GSA/GSV workload. Recheck it with the configured stream.
-Independent absolute UTC validation remains open. Establish the bounds for the
-exact receiver/configuration and override them with the build option below.
-PCPS UTC cells stay blank when receiver communication, configuration or
-pairing evidence is missing. The external PPS source and the u-blox receiver
-profiles provide raw PPS timestamps without UTC labels.
+## PPS UTC in PCPS
+
+Every Nano build with GNSS UART support can associate 1 Hz RMC with PPS when
+the managed GNSS reference is active. The provisional 40–850 ms RMC-start window
+was measured on the Nano bench with an Adafruit Ultimate GPS Breakout at
+38,400 baud and the earlier GGA/GSA/GSV workload. Recheck it with the configured
+receiver and stream. Independent absolute UTC validation remains open. Establish
+the bounds for the exact receiver and configuration, then override them with the
+build option below. PCPS UTC cells stay blank when the Nano uses external PPS
+or when receiver communication, configuration or pairing evidence is missing.
 
 1. Feed the same receiver PPS to the Nano and the Pi PPS GPIO. For the test,
    synchronize the Pi to qualified independent network time. Check chrony's

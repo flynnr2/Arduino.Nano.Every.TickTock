@@ -131,7 +131,7 @@ An RMC leap-second value of 60 is ineligible. The Nano emits this record only
 for a successfully sent CPS. A raw pulse without a usable RMC association
 has no follow-up record. The record does not assert the quality of the Pi's
 system clock or the absolute phase accuracy of the GNSS receiver. See
-[commissioning](../Raspberry.Pi/TIMEKEEPING.md#adafruit-pps-utc-in-pcps).
+[commissioning](../Raspberry.Pi/TIMEKEEPING.md#pps-utc-in-pcps).
 
 ## Estimated PPS UTC
 
