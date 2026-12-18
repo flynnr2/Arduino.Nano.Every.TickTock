@@ -23,7 +23,7 @@ run. For Arduino IDE builds or a different hardware configuration, see the
 
 ## Analyse data offline
 
-Use a USB recording, a [measurement export from the Pi](Raspberry.Pi/STORAGE.md#summaries-and-analysis),
+Use a USB recording, a [measurement export from the Pi](Docs/Raspberry.Pi/STORAGE.md#summaries-and-analysis),
 or the [bundled synthetic example](examples/README.md). To try the example, run these commands from the
 repository root with Python 3.9 or newer:
 
@@ -45,8 +45,8 @@ On Windows PowerShell, use `python` to create the environment and
 Use a Raspberry Pi Zero 2 W for continuous recording and a web dashboard on your
 local network.
 
-1. Set up Raspberry Pi OS Lite, Wi-Fi and SSH. [Pi setup checklist](Raspberry.Pi/SETUP_CHECKLIST.md)
-2. Connect the Nano and install the recording and web services. [Wiring](Raspberry.Pi/WIRING.md) · [Installation](Raspberry.Pi/INSTALL.md)
+1. Set up Raspberry Pi OS Lite, Wi-Fi and SSH. [Pi setup checklist](Docs/Raspberry.Pi/SETUP_CHECKLIST.md)
+2. Connect the Nano and install the recording and web services. [Wiring](Docs/Raspberry.Pi/WIRING.md) · [Installation](Docs/Raspberry.Pi/INSTALL.md)
 3. Open `http://pendulum.local:8080/` from another device, using your Pi’s hostname
    or IP address. Check that the dashboard shows live pendulum data and the Pi is
    saving recordings. [Pi receiver guide](Raspberry.Pi/README.md)

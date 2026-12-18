@@ -10,7 +10,7 @@ internet access when the GPS supplies valid time. See the
 
 This document specifies the agreed deployment. The application installer does
 not install or configure gpsd/chrony. A separate, repeatable OS commissioning
-helper, [`deploy/provision-timekeeping.py`](deploy/provision-timekeeping.py),
+helper, [`Raspberry.Pi/deploy/provision-timekeeping.py`](../../Raspberry.Pi/deploy/provision-timekeeping.py),
 provides a read-only preflight by default and an explicit fresh-host apply mode. The application provides read-only
 chrony health and gpsd receiver diagnostics; independent GPS validity and
 event-to-UTC mapping remain separate work. The instructions below are
@@ -231,7 +231,7 @@ modes. The Pi uses RMC for timekeeping in either mode. Its dashboard reads the
 firmware's `gnss_diag` setting to decide whether to wait for the satellite view.
 The shared receiver stream may contain UBX/PMTK configuration replies. Verify
 gpsd produces fresh TPV in either mode and full SKY in diagnostics mode.
-See the [firmware stream contract](../Docs/Firmware_Updates.md#shared-receiver-stream-for-the-pi).
+See the [firmware stream contract](../Firmware_Updates.md#shared-receiver-stream-for-the-pi).
 
 After configuring this variant, repeat the GPS/PPS/chrony acceptance checks,
 including correct UTC date and PPS second association against an independent

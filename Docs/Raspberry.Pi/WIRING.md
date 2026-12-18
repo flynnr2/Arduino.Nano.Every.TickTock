@@ -4,9 +4,9 @@
 > arrangement, where the Pi owns the GPS UART. Its SN74AHCT125 pin numbers are
 > not A.9 carrier connector or jumper numbers.
 >
-> For the published [A.9 carrier](../Hardware/NanoEveryCarrier/README.md#nano-every-carrier-a9-earlier-reference), use
-> its [schematic](../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Schematic-A9.pdf)
-> and [assembly and acceptance guide](../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf)
+> For the published [A.9 carrier](../../Hardware/NanoEveryCarrier/README.md#nano-every-carrier-a9-earlier-reference), use
+> its [schematic](../../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Schematic-A9.pdf)
+> and [assembly and acceptance guide](../../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf)
 > for carrier connections, level conditioning, power and shunt settings. Use only
 > the wiring/receiver-ownership arrangement supported by your selected firmware.
 >
@@ -141,7 +141,7 @@ Sources and distinctions:
   4.5 V. The emitter is a separate LED and needs its existing correctly sized
   series resistor/current driver; do not put 5 V directly across it. The fitted
   **OPB912W55Z** is confirmed; the older OPB718Z reference has been corrected in
-  [the capture wiring guide](../Docs/Wiring.md).
+  [the capture wiring guide](../Wiring.md).
 - [ECS oscillator specification](https://ecsxtal.com/store/pdf/ECS-TXO-5032.pdf),
   p. 1: the documented TCXO uses 3.3 V. Keep its supply on the capture side so
   an ordinary Pi reboot does not interrupt the clock. With USB-powered capture,
@@ -237,7 +237,7 @@ assembly at 3.3 V ([processor speed grades, p. 5](https://ww1.microchip.com/down
 
 - Keep **both** `DATA_SERIAL` and `CMD_SERIAL` set to `Serial`, consistently
   across all compilation units. These are the current USB defaults in
-  [SerialParser.h](../Nano.Every/src/SerialParser.h).
+  [SerialParser.h](../../Nano.Every/src/SerialParser.h).
 - Keep the Nano protocol baud setting at **115200**. Connect the cable and
   identify its device with `ls -l /dev/serial/by-id/`; it will normally appear
   as `/dev/ttyACM0`, but that number can change. Prefer the observed by-id path.
@@ -537,8 +537,9 @@ recovery limits and hardware acceptance.
 ## Raspberry Pi OS configuration
 
 Install Raspberry Pi OS Lite and configure Wi-Fi, SSH and a user with Raspberry
-Pi Imager. See the application [README](README.md) for installation and service
-configuration. The following settings select the pins above on a Zero 2 W.
+Pi Imager. See the application [README](../../Raspberry.Pi/README.md) for
+installation and service configuration. The following settings select the pins
+above on a Zero 2 W.
 
 Edit `/boot/firmware/config.txt` and add or reconcile this block, avoiding
 contradictory existing settings:

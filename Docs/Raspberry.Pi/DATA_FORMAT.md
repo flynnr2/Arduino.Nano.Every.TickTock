@@ -5,7 +5,7 @@ It does not replace captured counters with serial-arrival times or apply its
 OLED/PPS estimates to the recorded measurements. These file formats belong to
 this Pi producer: the laptop capture tool and retained Uno receiver have their
 own output contracts. Wire-field meanings remain
-owned by the [protocol contract](../Docs/Protocol_Wire_Contract.md).
+owned by the [protocol contract](../Protocol_Wire_Contract.md).
 
 ## UTC and capture time
 
@@ -103,7 +103,7 @@ and starts a receiver rejoin after a backward/reordered sequence.
 Reference changes and clock health belong to the status and diagnostic streams.
 The manifest's latest reference report is a timestamped observation.
 Older measurement CSVs lack the two optional PPS UTC columns. The
-[CSV examples](../examples/README.md#compare-current-capture-csvs) show
+[CSV examples](../../examples/README.md#compare-current-capture-csvs) show
 the current headers and values by Nano build profile and active reference.
 
 On the Pi, `pps_utc` is the UTC second (ISO 8601, with `Z`) of the Nano's
@@ -224,7 +224,7 @@ survived a storage or power failure.
 
 ## Minute summary CSV
 
-`SUMMARY.CSV` is produced by [summaries.py](pendulum_pi/summaries.py) from
+`SUMMARY.CSV` is produced by [summaries.py](../../Raspberry.Pi/pendulum_pi/summaries.py) from
 successfully recorded captures. It is independent of both offline analysis and
 the observatory history database. One row describes one `CSW` or `CPS` stream's
 session-relative minute bin or segment fragment. The 41 columns, in file order,
@@ -338,7 +338,7 @@ The current producers write the following version identifiers:
 | Archive `archive.json`     | `format_version` | 1             | Archive identity and physical member size/SHA-256 inventory       |
 | Export `export.json`       | `format_version` | 1             | Requested range, selected sets, retained/unavailable files        |
 
-Manifest fields are produced by [recording.py](pendulum_pi/recording.py).
+Manifest fields are produced by [recording.py](../../Raspberry.Pi/pendulum_pi/recording.py).
 
 | Field(s)                                  | Meaning                                                                                                |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -556,7 +556,7 @@ fresh samples independently of period priming. `motion_geometry` records the
 model, provisional effective path and measured sensor radius. Older points have
 null motion values and a true motion-learning flag. A motion eligibility change
 breaks its own continuity without breaking valid period traces. See
-[motion interpretation](OBSERVATORY.md#velocity-estimated-amplitude-and-the-impulse-cycle)
+[motion interpretation](OBSERVATORY.md#velocity-and-estimated-amplitude)
 for formulas, direction convention and the impulse-cycle snapshot.
 
 Quality additionally records `calibration_age_seconds` and

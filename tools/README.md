@@ -137,7 +137,7 @@ count-based estimates.
 
 Check resets and sequence gaps before combining recordings. For meanings of
 the receipt coordinates and measurement fields, see the
-[Pi recording format](../Raspberry.Pi/DATA_FORMAT.md#measurement-csvs),
+[Pi recording format](../Docs/Raspberry.Pi/DATA_FORMAT.md#measurement-csvs),
 the
 [wire contract](../Docs/Protocol_Wire_Contract.md) for field definitions and
 [period and swing analysis](../Docs/Clock_Swing_Analysis.md) for interpretation.

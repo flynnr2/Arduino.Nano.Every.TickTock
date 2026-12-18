@@ -52,7 +52,7 @@ profile changes the fields sent over the wire. The recorders use the same
 
 The three-row CSVs are excerpts for comparing formats. Use `examples/synthetic`
 for the complete runnable example. See the
-[measurement CSV contract](../Raspberry.Pi/DATA_FORMAT.md#measurement-csvs) and
+[measurement CSV contract](../Docs/Raspberry.Pi/DATA_FORMAT.md#measurement-csvs) and
 [build profile inventory](../Docs/Config_Defines_Guide.md#diagnostic-inventory-by-build-profile).
 
 ## Configure a station reference
@@ -60,4 +60,4 @@ for the complete runnable example. See the
 [station-reference.json](station-reference.json) is a synthetic template for
 declaring a clean-period boundary for Pi history and prepared offline response.
 Replace its timestamp and optional note with your station's values. See the
-[station configuration instructions](../Raspberry.Pi/OBSERVATORY.md#station-reference).
+[station configuration instructions](../Docs/Raspberry.Pi/OBSERVATORY.md#station-reference).

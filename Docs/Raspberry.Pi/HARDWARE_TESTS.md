@@ -175,7 +175,7 @@ the GPS/PPS/chrony checks above; they do not revise the recorded working baselin
       and any whole-second error.
 
 See [A8 timekeeping commissioning](TIMEKEEPING.md#a8-nano-owned-receiver-variant)
-and the [firmware stream contract](../Docs/Firmware_Updates.md#shared-receiver-stream-for-the-pi).
+and the [firmware stream contract](../Firmware_Updates.md#shared-receiver-stream-for-the-pi).
 
 ## 3. Join the Nano stream and verify output
 

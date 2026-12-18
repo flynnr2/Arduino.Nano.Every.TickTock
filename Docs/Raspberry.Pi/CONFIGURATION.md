@@ -1,10 +1,10 @@
 # Pi configuration reference
 
 This document owns the shared Pi application's JSON configuration. The implemented
-validator is [config.py](pendulum_pi/config.py); installation and service setup
+validator is [config.py](../../Raspberry.Pi/pendulum_pi/config.py); installation and service setup
 remain in [INSTALL.md](INSTALL.md). The separate ThingSpeak publisher file and
 credentials are owned by [THINGSPEAK.md](THINGSPEAK.md), and are not fields in this
-configuration. Nano tunables use the [firmware command contract](../Docs/Command_Interface_Contract.md)
+configuration. Nano tunables use the [firmware command contract](../Command_Interface_Contract.md)
 rather than this file.
 
 ## Loading, validation and application
@@ -165,7 +165,7 @@ the defaults above but generates a random administrator token; `--lan` also sets
 `web_host` to `0.0.0.0`. The generated relative `data` and `runtime` paths subsequently
 resolve beside that configuration file.
 
-The supplied [installer](deploy/install.sh) creates a missing configuration with
+The supplied [installer](../../Raspberry.Pi/deploy/install.sh) creates a missing configuration with
 `data_dir=/var/lib/pendulum/data`, `runtime_dir=/run/pendulum`,
 `web_host=0.0.0.0` and a generated administrator token. Its other shared settings
 start at the defaults above, including `serial_port=/dev/serial0`. Existing

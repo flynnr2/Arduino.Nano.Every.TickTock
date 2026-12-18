@@ -339,7 +339,7 @@ The shared receiver stream can include UBX/PMTK configuration replies as well
 as NMEA; passive gpsd parsing must continue through those replies. Verify
 complete streamed SKY reports and TPV/HDOP on the board, rather than inferring
 compatibility from a serial port opening successfully. See the
-[A.8 commissioning variant](../Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant).
+[A.8 commissioning variant](Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant).
 
 Every GNSS target requires advancing valid RMC UTC date/time epochs matched
 to PPS to establish trusted receiver time. Duplicate or replayed epochs cannot
@@ -892,8 +892,8 @@ oscillator being disciplined by those pulses.
 
 ### G. Shared GNSS output and Pi Zero 2 W integration
 
-Use the [A.8 passive-monitor commissioning guide](../Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant)
-and [Pi acceptance checks](../Raspberry.Pi/HARDWARE_TESTS.md#a8-receive-only-gps-monitor-acceptance).
+Use the [A.8 passive-monitor commissioning guide](Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant)
+and [Pi acceptance checks](Raspberry.Pi/HARDWARE_TESTS.md#a8-receive-only-gps-monitor-acceptance).
 Verify the installed Pi application revision separately from its checkout.
 This checklist does not install/update the Pi application or change its services.
 

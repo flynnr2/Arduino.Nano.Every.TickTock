@@ -85,7 +85,7 @@ framer checks LF before its size bound: a line ending with LF as byte 2048 is a
 complete frame; 2048 non-LF bytes begin discarded fragments until the next LF.
 Pi queue capacity is configurable; a full queue can lose raw bytes as well as
 structured rows. Pi raw retention also depends on logging/storage availability.
-See [Pi recording guarantees](../Raspberry.Pi/DATA_FORMAT.md) for those limits.
+See [Pi recording guarantees](Raspberry.Pi/DATA_FORMAT.md) for those limits.
 
 ## Example sequence
 
@@ -135,4 +135,4 @@ as host parse-error counts; no single counter reports every possible loss.
 Existing checks are in `tests/test_nano_capture.py`,
 `tests/test_capture_protocol.py`, and `tests/raspberry_pi/test_acquisition.py`.
 They complement code inspection; hardware reconnect and logging acceptance are
-separate checks in [Pi hardware tests](../Raspberry.Pi/HARDWARE_TESTS.md).
+separate checks in [Pi hardware tests](Raspberry.Pi/HARDWARE_TESTS.md).

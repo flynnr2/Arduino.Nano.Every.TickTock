@@ -1,8 +1,8 @@
 # Bounded overnight capture experiment
 
-`deploy/diagnostics_stress.py` is an optional, finite native-Pi experiment. It
-monitors acquisition directly and introduces short, identified apt/cache/CPU
-bursts. It does not install packages, change capture settings, control acquisition,
+`Raspberry.Pi/deploy/diagnostics_stress.py` is an optional, finite native-Pi
+experiment. It monitors acquisition directly and introduces short, identified
+apt/cache/CPU bursts. It does not install packages, change capture settings, control acquisition,
 change timers/sysctls, evict caches, reset hardware or reboot. Application source
 must reach the Pi through a committed, merged Git revision, then be installed;
 a pulled checkout alone does not prove the installed revision.
@@ -312,8 +312,8 @@ stop. Individual file-operation timings and stacks answer a different question.
 
 ## Isolated acquisition watchdog trials
 
-The separate `deploy/acquisition_shadow_test.py` runs the normal acquisition
-consumer with a paced synthetic serial reader. Its two transient user services
+The separate `Raspberry.Pi/deploy/acquisition_shadow_test.py` runs the normal
+acquisition consumer with a paced synthetic serial reader. Its two transient user services
 have a real 30-second systemd watchdog. They deliberately pause the synthetic
 consumer in its sync path for 25 and 28 seconds. Each case has its own runtime,
 recording directory and bounded tmpfs allocation. Only the consumer can send

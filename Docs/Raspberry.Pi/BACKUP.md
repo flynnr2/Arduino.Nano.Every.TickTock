@@ -14,7 +14,7 @@ replaces them. Browser-local station preferences are separate; saved event
 attribution snapshots remain recoverable from the logbook database.
 
 Deployment backup requirements come from changed source owners in the shared
-[component registry](../scripts/components.py), independently of which services
+[component registry](../../scripts/components.py), independently of which services
 restart. Compatible static/UI changes use `none`; registered state writers use
 `component` with fixed scopes; full activation, unknown changes and compatibility
 escalations use `full`. Both component and full evidence require snapshot and
@@ -241,9 +241,10 @@ than an interactive agent's current keys. Keep existing monitoring identities
 separate. On macOS, Keychain can unlock interactive management keys; the Pi
 continues to use standard OpenSSH public-key authentication.
 
-The optional Git-managed dispatcher `deploy/backup_ssh.py` permits only the four
-fixed full/component stream and receipt commands. After pulling the merged
-revision on the Pi, a dedicated key can use an `authorized_keys` entry such as:
+The optional Git-managed dispatcher `Raspberry.Pi/deploy/backup_ssh.py` permits
+only the four fixed full/component stream and receipt commands. After pulling
+the merged revision on the Pi, a dedicated key can use an `authorized_keys`
+entry such as:
 
 ```text
 restrict,command="/usr/bin/python3 -I /PATH/TO/CHECKOUT/Raspberry.Pi/deploy/backup_ssh.py" ssh-ed25519 PUBLIC_KEY_HERE backup-computer

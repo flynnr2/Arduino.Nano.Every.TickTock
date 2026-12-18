@@ -35,6 +35,8 @@
 ### Documentation
 
 - Run the offline prepared response renderer at `tools/render_prepared_response.py`.
+- Move the Raspberry Pi guides to `Docs/Raspberry.Pi/` and keep the receiver
+  quick start alongside its source.
 - Add Nano Every quick-start and full setup guides covering clone, dependencies,
   IDE/CLI builds, profiles, flashing, receiver settings and the A.11 assembly
   handoff; correct outdated IDE/GNSS instructions in the A.9 guide.

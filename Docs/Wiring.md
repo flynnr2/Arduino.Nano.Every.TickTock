@@ -24,11 +24,11 @@ GPS TX/RX ↔ Pi GPIO UART (3.3 V logic)
 
 The selected Pi wiring uses the Nano's **USB connector**, superseding the old
 D0/D1 Serial1 connection to the receiver. The deprecated Uno remains a reference.
-See the [complete Pi wiring schedule](../Raspberry.Pi/WIRING.md) for power,
+See the [complete Pi wiring schedule](Raspberry.Pi/WIRING.md) for power,
 physical pins and Pi configuration.
 
 The preferred build uses **one SN74AHCT125N powered at 5 V**, with independent
-channels for PPS, TCXO and photogate. Its [combined pin schedule](../Raspberry.Pi/WIRING.md#preferred-quad-buffer-pin-schedule-pps-clock-and-photogate)
+channels for PPS, TCXO and photogate. Its [combined pin schedule](Raspberry.Pi/WIRING.md#preferred-quad-buffer-pin-schedule-pps-clock-and-photogate)
 includes the three enables, unused fourth gate and decoupling. The Pi supply,
 Nano, buffer and photogate detector use 5 V; the TCXO, OLED, sensors and Pi GPIO
 signals use 3.3 V. GPS VIN may be 3.3 V or 5 V while TX/PPS remain 3.3 V.
@@ -59,7 +59,7 @@ same Nano USB connection with the [minimal capture tool](../tools/README.md).
 The Pi acquisition service must use the Nano USB device; `/dev/serial0` is now
 reserved for gpsd. The application reports read-only chrony/gpsd health; OS
 service provisioning and hardware acceptance remain commissioning work. See the
-[timekeeping guide](../Raspberry.Pi/TIMEKEEPING.md).
+[timekeeping guide](Raspberry.Pi/TIMEKEEPING.md).
 
 | Signal                    | Nano connection               | Interface                                           |
 | ------------------------- | ----------------------------- | --------------------------------------------------- |
@@ -79,7 +79,7 @@ Nano/capture 5 V. The oscillator's minimum specified HIGH is only 0.8 × VDD
 (2.64 V at nominal 3.3 V), below the Nano's guaranteed 3.5 V HIGH at 5 V.
 
 Use a separate **SN74AHCT1G125** for the clock, or an independent channel of
-**SN74AHCT125N**. The complete [TCXO wiring schedule](../Raspberry.Pi/WIRING.md#tcxo-33-v-oscillator-through-a-5-v-clock-buffer)
+**SN74AHCT125N**. The complete [TCXO wiring schedule](Raspberry.Pi/WIRING.md#tcxo-33-v-oscillator-through-a-5-v-clock-buffer)
 lists oscillator pads, both buffer pinouts, bypass capacitors and startup/layout
 checks. The preferred quad-buffer assignment is **gate 1 for GPS PPS, gate 2
 for the 16 MHz clock, and gate 3 for photogate**. Never combine signals on one gate.
@@ -93,7 +93,7 @@ specified logic margin. Replace that direct wire with a **non-inverting 5 V
 AHCT buffer**, preserving rising-edge polarity. USB power does not change the
 Nano's GPIO domain to 3.3 V.
 
-The [Pi schedule's PPS section](../Raspberry.Pi/WIRING.md#correct-the-pps-input-level)
+The [Pi schedule's PPS section](Raspberry.Pi/WIRING.md#correct-the-pps-input-level)
 gives separate pin schedules for **SN74AHCT1G125** (single gate) and
 **SN74AHCT125N** (quad gate), both powered at 5 V, with decoupling and datasheet
 references. SN74LVC1G17 is not the preferred substitute for this level conversion;
@@ -102,7 +102,7 @@ GPS TX/RX connect directly to the Pi's 3.3 V UART, separately from PPS capture.
 Also branch the original GPS PPS output, **before the AHCT buffer**, directly
 to Pi GPIO17 (physical pin 11). Never connect the buffer's 5 V output to the Pi.
 The Pi uses gpsd and chrony for GPS/PPS UTC, with network NTP as fallback;
-NMEA processing stays off the Nano. See the [shared PPS schedule](../Raspberry.Pi/WIRING.md#shared-pps-for-pi-utc-and-nano-capture).
+NMEA processing stays off the Nano. See the [shared PPS schedule](Raspberry.Pi/WIRING.md#shared-pps-for-pi-utc-and-nano-capture).
 
 ## Confirmed photogate supply and interface
 
@@ -135,6 +135,6 @@ existing circuit already provides suitable conditioning. The emitter has a
 40 mA absolute maximum and a maximum switching threshold specified at 20 mA;
 retain its verified resistor/current-driver design.
 
-See the [Pi voltage audit and complete wiring schedule](../Raspberry.Pi/WIRING.md)
+See the [Pi voltage audit and complete wiring schedule](Raspberry.Pi/WIRING.md)
 for voltage domains, input-buffer rationale, USB/GPS serial wiring and separate
 shared sensor/OLED I²C bus. The photogate, PPS and external clock remain Nano inputs.

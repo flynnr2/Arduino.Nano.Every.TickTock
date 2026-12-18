@@ -1,7 +1,7 @@
 # Pi HTTP interface
 
 This reference describes the routes implemented by
-[web.py](pendulum_pi/web.py) and their acquisition/storage counterparts. It owns
+[web.py](../../Raspberry.Pi/pendulum_pi/web.py) and their acquisition/storage counterparts. It owns
 transport, authentication, validation and response behaviour. Measurement, history
 and statistical meanings remain in [DATA_FORMAT.md](DATA_FORMAT.md), live-setting
 validation in [CONFIGURATION.md](CONFIGURATION.md), and archive policy in
@@ -148,7 +148,7 @@ Older points have null motion values. `cycle.periods=15` counts periods per patt
 and `cycle.half_phases=30` counts swing positions. `cycle` also reports `complete_cycles`,
 `candidate_phase` and 30 `points` containing `phase`, `side`, `count`,
 `velocity_mm_s` and `amplitude_deg`. Parent display/capture freshness still gates
-all current readings. See [motion interpretation](OBSERVATORY.md#velocity-estimated-amplitude-and-the-impulse-cycle).
+all current readings. See [motion interpretation](OBSERVATORY.md#velocity-and-estimated-amplitude).
 
 `display.forecast` is the optional causal next-period diagnostic, with
 `enabled`, `cycle_length`, `model`, `version`, `half_life_seconds`, `learning`,
@@ -366,7 +366,7 @@ Monitoring never supplies a default as a current value.
 `PARAM` starts with an ASCII letter followed by letters, digits or underscores.
 A set value uses decimal digits and must not exceed 4294967295. The Pi validates
 syntax; the Nano validates supported parameters and firmware value limits. See
-[Command_Interface_Contract.md](../Docs/Command_Interface_Contract.md) for exact
+[Command_Interface_Contract.md](../Command_Interface_Contract.md) for exact
 firmware meanings, EEPROM saving/repair and acknowledgement content.
 
 Success returns `202 {"id":"<32 lowercase hex characters>","state":"queued"}`.

@@ -64,7 +64,7 @@ Nano firmware or the receiver.
 Earlier A.6/A.8 wiring discussions describe their named revisions. Use the current
 schematic and assembly guide for A.9 connector and power details. The
 [system wiring guide](../../Docs/Wiring.md) and
-[Pi wiring schedule](../../Raspberry.Pi/WIRING.md) describe capture connections.
+[Pi wiring schedule](../../Docs/Raspberry.Pi/WIRING.md) describe capture connections.
 
 ## Verify the carrier files
 

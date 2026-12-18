@@ -103,8 +103,8 @@ A configuration change after preparation requires preparing a new release.
 
 ## Select a component deployment
 
-The [component deployment entry point](deploy/deploy-components.py) uses the
-same [ownership registry](../scripts/components.py) as local validation and CI.
+The [component deployment entry point](../../Raspberry.Pi/deploy/deploy-components.py) uses the
+same [ownership registry](../../scripts/components.py) as local validation and CI.
 Validation dependencies and runtime impact are separate: running a consumer's
 tests does not imply restarting that consumer. Prepare an immutable release as
 above, then inspect its deployment plan before activating anything:
@@ -259,9 +259,10 @@ verified release; a narrowly scoped web activation is available below.
 
 ## Update web readers without interrupting capture
 
-For compatible changes confined to `pendulum_pi/web.py` and
-`pendulum_pi/static/`, prepare a fresh release using the procedure above, after
-committing, merging and pulling the reviewed Git revision on the Pi. Inspect the
+For compatible changes confined to `Raspberry.Pi/pendulum_pi/web.py` and
+`Raspberry.Pi/pendulum_pi/static/`, prepare a fresh release using the procedure
+above, after committing, merging and pulling the reviewed Git revision on the Pi.
+Inspect the
 component plan and obtain any required scoped recovery evidence first. Changes
 to `history.py` require a full recovery backup because its replay state depends
 on preserved causal journals; a compatible update can still restart only web

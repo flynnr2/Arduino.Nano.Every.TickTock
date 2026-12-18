@@ -223,7 +223,7 @@ Environmental regressions and compensation studies run offline.
 
 To declare when a clean period begins, place `station-reference.json` beside the
 Pi configuration and make the file readable by the web service. Start from
-the [station reference template](../examples/station-reference.json) and supply your
+the [station reference template](../../examples/station-reference.json) and supply your
 station's timestamp with an explicit timezone and optional single-line note.
 History labels selections before or spanning the boundary. Capture validity
 and continuity checks still apply. History displays no boundary when the file
@@ -297,7 +297,7 @@ reference lineage and target. The Pi no longer serves `/api/response` or a
 prepared-result viewer. Existing derived artifacts are not deleted by this update.
 
 Use the [offline response workflow](OFFLINE_RESPONSE.md) and downloadable
-[command reference](pendulum_pi/static/offline-response.txt). Work from a verified
+[command reference](../../Raspberry.Pi/pendulum_pi/static/offline-response.txt). Work from a verified
 complete copy of enriched recordings and required frozen reference history.
 Ordinary dashboard exports are bounded recording downloads; they do not promise
 the complete evidence union or frozen reference cache.

@@ -350,8 +350,8 @@ The Pi installer offers a read-only prerequisites check:
 bash Raspberry.Pi/deploy/install.sh --check
 ```
 
-Use [Pi installation](../Raspberry.Pi/INSTALL.md) for deployment, service
-configuration and updates, and [hardware acceptance](../Raspberry.Pi/HARDWARE_TESTS.md)
+Use [Pi installation](Raspberry.Pi/INSTALL.md) for deployment, service
+configuration and updates, and [hardware acceptance](Raspberry.Pi/HARDWARE_TESTS.md)
 for power, input levels, shared I²C, GPS/chrony, sustained acquisition, storage
 pressure and reboot testing. Demo/replay, host tests and board compilation do
 not prove those results. Do not mark unchecked physical acceptance items done

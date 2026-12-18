@@ -13,16 +13,8 @@ This directory is the entry point for maintained project documentation. Implemen
 - Minimal laptop serial capture: [Nano capture tool](../tools/README.md)
 - Development environments, builds and checks: [Development_and_Validation.md](Development_and_Validation.md)
 - Deprecated Uno receiver setup and documentation: [Uno.R4.Deprecated/README.md](../Uno.R4.Deprecated/README.md)
-- Raspberry Pi receiver and quickstart: [Raspberry.Pi/README.md](../Raspberry.Pi/README.md)
-- Pi OS Lite setup checklist: [Raspberry.Pi/SETUP_CHECKLIST.md](../Raspberry.Pi/SETUP_CHECKLIST.md)
-- Pi deployment: [Raspberry.Pi/INSTALL.md](../Raspberry.Pi/INSTALL.md)
-- Pi settings, defaults and reload rules: [Raspberry.Pi/CONFIGURATION.md](../Raspberry.Pi/CONFIGURATION.md)
-- Pi HTTP routes and command lifecycle: [Raspberry.Pi/HTTP_API.md](../Raspberry.Pi/HTTP_API.md)
-- Pi live views and measurement interpretation: [Raspberry.Pi/OBSERVATORY.md](../Raspberry.Pi/OBSERVATORY.md)
-- Pi wiring, voltage domains and confirmed photogate: [Raspberry.Pi/WIRING.md](../Raspberry.Pi/WIRING.md)
-- Pi recording format and recovery: [Raspberry.Pi/DATA_FORMAT.md](../Raspberry.Pi/DATA_FORMAT.md)
-- Pi GPS/PPS UTC and chrony deployment plan: [Raspberry.Pi/TIMEKEEPING.md](../Raspberry.Pi/TIMEKEEPING.md)
-- Pi hardware acceptance: [Raspberry.Pi/HARDWARE_TESTS.md](../Raspberry.Pi/HARDWARE_TESTS.md)
+- [Raspberry Pi receiver quick start](../Raspberry.Pi/README.md)
+- [Raspberry Pi deployment, operations and reference guides](Raspberry.Pi/README.md)
 - Uno source import: [Uno.R4.Deprecated/IMPORT.md](Uno.R4.Deprecated/IMPORT.md)
 - Protocol v3 migration context and consumer formats: [Receiver_Protocol_v3.md](Receiver_Protocol_v3.md)
 - Acquisition responsibilities: [Acquisition_Guide.md](Acquisition_Guide.md)
@@ -42,13 +34,13 @@ This directory is the entry point for maintained project documentation. Implemen
 
 | Topic                                                                  | Owner                                                                                                                      | Status                     |
 | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| Pi recordings, summaries, manifests and receiver recovery              | [Raspberry.Pi/DATA_FORMAT.md](../Raspberry.Pi/DATA_FORMAT.md)                                                              | Canonical                  |
-| Pi rotation, archive, retention and export policy                      | [Raspberry.Pi/STORAGE.md](../Raspberry.Pi/STORAGE.md)                                                                      | Canonical                  |
-| Pi settings, defaults, validation and reload                           | [Raspberry.Pi/CONFIGURATION.md](../Raspberry.Pi/CONFIGURATION.md)                                                          | Reference                  |
-| Pi HTTP requests, responses and access                                 | [Raspberry.Pi/HTTP_API.md](../Raspberry.Pi/HTTP_API.md)                                                                    | Reference                  |
-| Pi dashboard estimates and live views                                  | [Raspberry.Pi/OBSERVATORY.md](../Raspberry.Pi/OBSERVATORY.md)                                                              | Operating guide            |
-| Pi UTC/GPS monitoring and OS commissioning                             | [Raspberry.Pi/TIMEKEEPING.md](../Raspberry.Pi/TIMEKEEPING.md)                                                              | Operating guide            |
-| Pi installation, service management and receiver wiring                | [Raspberry.Pi/INSTALL.md](../Raspberry.Pi/INSTALL.md), [Raspberry.Pi/WIRING.md](../Raspberry.Pi/WIRING.md)                 | Operating guide            |
+| Pi recordings, summaries, manifests and receiver recovery              | [Raspberry.Pi/DATA_FORMAT.md](Raspberry.Pi/DATA_FORMAT.md)                                                                 | Canonical                  |
+| Pi rotation, archive, retention and export policy                      | [Raspberry.Pi/STORAGE.md](Raspberry.Pi/STORAGE.md)                                                                         | Canonical                  |
+| Pi settings, defaults, validation and reload                           | [Raspberry.Pi/CONFIGURATION.md](Raspberry.Pi/CONFIGURATION.md)                                                             | Reference                  |
+| Pi HTTP requests, responses and access                                 | [Raspberry.Pi/HTTP_API.md](Raspberry.Pi/HTTP_API.md)                                                                       | Reference                  |
+| Pi dashboard estimates and live views                                  | [Raspberry.Pi/OBSERVATORY.md](Raspberry.Pi/OBSERVATORY.md)                                                                 | Operating guide            |
+| Pi UTC/GPS monitoring and OS commissioning                             | [Raspberry.Pi/TIMEKEEPING.md](Raspberry.Pi/TIMEKEEPING.md)                                                                 | Operating guide            |
+| Pi installation, service management and receiver wiring                | [Raspberry.Pi/INSTALL.md](Raspberry.Pi/INSTALL.md), [Raspberry.Pi/WIRING.md](Raspberry.Pi/WIRING.md)                       | Operating guide            |
 | Serial wire records, tags, schema versions, CFG keys                   | [Protocol_Wire_Contract.md](Protocol_Wire_Contract.md)                                                                     | Normative                  |
 | Pendulum row interpretation and common pitfalls                        | [Pendulum_Data_Record_Guide.md](Pendulum_Data_Record_Guide.md)                                                             | Normative                  |
 | Python clock and pendulum suite, outputs, phase mapping and validation | [Clock_Swing_Analysis.md](Clock_Swing_Analysis.md)                                                                         | Canonical                  |

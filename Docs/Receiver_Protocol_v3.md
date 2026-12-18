@@ -44,7 +44,7 @@ fields. Both recorders leave unavailable values blank. The retained Uno
 uses its own recording format.
 
 Exact headers and field meanings are in the [laptop guide](../tools/README.md)
-and [Pi data format](../Raspberry.Pi/DATA_FORMAT.md).
+and [Pi data format](Raspberry.Pi/DATA_FORMAT.md).
 
 There is no compatibility negotiation with older protocol versions. Deploy
 matching emitter and receiver versions and start a new recording. The laptop

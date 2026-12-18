@@ -40,7 +40,7 @@ and SSH settings in Imager before writing the card.
   (for example `Europe/London`). Reboot before commissioning.
 - [ ] **Install Git for remote deployment:** run `sudo apt install git`.
   Thereafter, use SSH to clone/update the repository and install or restart
-  the Python services. See the [Git workflow](INSTALL.md#deploy-from-git-over-ssh).
+  the Python services. See the [Git workflow](INSTALL.md#get-committed-source-through-git).
   Routine application updates need no flashing or Pi reboot.
 - [?] **Network access:** if filtering is enabled, allow incoming TCP **22**
   for SSH/SFTP and **8080** for the application, from trusted LAN clients.

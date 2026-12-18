@@ -511,7 +511,7 @@ period record per sequence number, with five edge timestamps and the optical
 and period-record drop counters. In measurement CSV v1 these timestamps are
 `edge_tick` and `edge0_tick` through `edge4_tick`; older recordings and
 internal calculations use `*_tcb0`. The historical counter name `drop_swing`
-counts lost period records. See the [measurement headers](../Raspberry.Pi/DATA_FORMAT.md#measurement-csvs)
+counts lost period records. See the [measurement headers](Raspberry.Pi/DATA_FORMAT.md#measurement-csvs)
 for the exact recorded columns and receipt-time semantics.
 
 File-name case is ignored, but ambiguous case variants fail. The input may
@@ -650,7 +650,7 @@ period calibration.
 The suite can timestamp each recorded optical edge using the optional `pps_utc`
 and `pps_utc_source` columns in PCPS. The `nmea_rmc` source identifies a GNSS UTC
 second associated with the specific hardware-captured rising PPS edge by the
-receiver and recorder. The [measurement format](../Raspberry.Pi/DATA_FORMAT.md#measurement-csvs)
+receiver and recorder. The [measurement format](Raspberry.Pi/DATA_FORMAT.md#measurement-csvs)
 describes how these labels reach PCPS.
 
 The shared TCB0 range establishes the counter alignment for both the UTC mapping
