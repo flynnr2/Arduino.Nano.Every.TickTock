@@ -153,8 +153,13 @@ COMPONENTS = {
         python=tuple("tests/raspberry_pi/test_" + name + ".py" for name in
                      ("phase", "response", "response_history", "prepared_response", "earthquakes")),
     ),
+    "example-inputs": dict(
+        paths=("examples/operator-context.json", "examples/station-reference.json"),
+        prefixes=("examples/csv-formats/",), requires=(),
+        python=("tests/test_examples.py",), dashboard=(),
+    ),
     "wire-contracts": dict(
-        paths=(), requires=("analysis-contracts", "web-assets"),
+        paths=(), requires=("analysis-contracts", "web-assets", "example-inputs"),
         dashboard=("tests/raspberry_pi/test_live.cjs", "tests/raspberry_pi/test_cycle.cjs",
                    "tests/raspberry_pi/test_response.cjs"),
         python=("tests/test_capture_protocol.py", "tests/test_nano_capture.py", "tests/test_build_identity.py",

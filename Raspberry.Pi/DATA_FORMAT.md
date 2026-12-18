@@ -12,8 +12,8 @@ owned by the [protocol contract](../Docs/Protocol_Wire_Contract.md).
 The selected [timekeeping design](TIMEKEEPING.md) uses GPS NMEA plus Pi GPIO PPS
 with chrony, and network NTP as fallback. This disciplines the Pi wall clock;
 it does not replace the Nano's capture counters or make USB receipt timestamps
-exact event timestamps. A commissioned Adafruit Nano build can label its
-captured PPS edges independently of the Pi wall clock. The association below
+exact event timestamps. A commissioned Nano using a managed GNSS reference can label
+its captured PPS edges independently of the Pi wall clock. The association below
 uses the capture identity carried by the Nano.
 
 Host `epoch` values and date-based session/segment names reflect the Pi clock at
@@ -102,7 +102,9 @@ and starts a receiver rejoin after a backward/reordered sequence.
 
 Reference changes and clock health belong to the status and diagnostic streams.
 The manifest's latest reference report is a timestamped observation.
-Older measurement CSVs lack the two optional PPS UTC columns.
+Older measurement CSVs lack the two optional PPS UTC columns. The
+[CSV examples](../examples/README.md#compare-current-capture-csvs) show
+the current headers and values by Nano build profile and active reference.
 
 On the Pi, `pps_utc` is the UTC second (ISO 8601, with `Z`) of the Nano's
 hardware-captured rising edge. `pps_utc_source` is `nmea_rmc` for this
@@ -112,7 +114,7 @@ in the current receiver session. A bounded PCPS queue waits up to two
 monotonic seconds and preserves capture order. Unresolved rows are written
 with both cells blank at timeout, queue pressure, or recording boundaries.
 The live analysis journal still receives the raw capture immediately. See
-[commissioning](TIMEKEEPING.md#adafruit-pps-utc-in-pcps) for verifying the
+[commissioning](TIMEKEEPING.md#pps-utc-in-pcps) for verifying the
 physical pulse against independent UTC.
 
 Environmental values are formatted to two decimal places:

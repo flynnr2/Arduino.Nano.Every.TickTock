@@ -155,7 +155,8 @@ Open `analysis_test/synthetic/report.html`. On Windows, activate with
 the workflow; it cannot demonstrate long-run stability or environmental models.
 Replace `examples/synthetic` with your recording directory for real analysis;
 without `--out`, output goes into its `analysis_suite` directory. Local recordings
-under `Data/` are not distributed with the repository.
+under `Data/` are not distributed with the repository. The [examples guide](examples/README.md)
+shows current CSVs for the Nano build profiles and a runnable operator annotation.
 
 The commands default to one shared report across recording sessions and gaps.
 Calibrated observations and valid local calculations feed shared PPS and period

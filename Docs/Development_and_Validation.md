@@ -118,7 +118,7 @@ specific evidence; their success does not complete physical acceptance.
 
 ## Fresh-checkout analysis example
 
-The checked-in `examples/synthetic` directory contains both PCPS and PCSW:
+The [checked-in example](../examples/README.md) contains current-format PCPS and PCSW CSVs.
 
 ```sh
 python -m pendulum_analysis.suite examples/synthetic --out analysis_test/synthetic

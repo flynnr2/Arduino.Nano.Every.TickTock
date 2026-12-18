@@ -223,7 +223,7 @@ Environmental regressions and compensation studies run offline.
 
 To declare when a clean period begins, place `station-reference.json` beside the
 Pi configuration and make the file readable by the web service. Start from
-the [synthetic example](../examples/station-reference.json) and supply your
+the [station reference template](../examples/station-reference.json) and supply your
 station's timestamp with an explicit timezone and optional single-line note.
 History labels selections before or spanning the boundary. Capture validity
 and continuity checks still apply. History displays no boundary when the file

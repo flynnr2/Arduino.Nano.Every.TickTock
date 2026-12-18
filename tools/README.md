@@ -115,10 +115,11 @@ preserved and remain the timebase for measurement. The laptop leaves the
 environmental fields blank because it has no attached environmental readings.
 For compact `canonical_pps_v2` records the same PCPS header is used, with
 `cap16`, `latency16` and `now32` blank.
-When enabled, the Adafruit firmware can send a PPS UTC label after the capture
-record. The laptop retains the status line and joins it by sequence and capture
+A GNSS build using its managed receiver can send a PPS UTC label after the
+capture record. The laptop retains the status line and joins it by sequence and capture
 tick while the PCPS row is pending. Both UTC cells remain blank when the label
-is unavailable at timeout or recording end.
+is unavailable at timeout or recording end. See the [CSV examples](../examples/README.md#compare-current-capture-csvs)
+for differences by build profile and active reference.
 
 Experimental firmware can emit a later `PPS_UTC_EST` status for an earlier
 capture. To view these estimates alongside the original capture receipt and

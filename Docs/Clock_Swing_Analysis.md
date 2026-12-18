@@ -24,7 +24,8 @@ python -m pendulum_analysis.suite examples/synthetic --out analysis_test/synthet
 This checked-in example runs without private recordings. Open
 `analysis_test/synthetic/report.html`; its short synthetic span cannot establish
 long-term stability or environmental effects. For real data, replace
-`examples/synthetic` with your recording directory. `Data/67Days` referenced in
+`examples/synthetic` with your recording directory. See the [examples guide](../examples/README.md)
+for current CSV format samples. `Data/67Days` referenced in
 historical investigations is local data, not part of a fresh checkout.
 
 Without `--out`, output goes to the input directory's `analysis_suite/report.html`,
@@ -200,7 +201,7 @@ For example, this deliberately synthetic observation is also supplied in
   "schema": "pendulum-operator-context.v1",
   "events": [
     {
-      "receipt_utc": "2001-02-03T12:00:40Z",
+      "receipt_utc": "2001-02-03T00:00:40Z",
       "approximate": true,
       "kind": "adjustment",
       "event": "Synthetic rating adjustment"
@@ -216,11 +217,10 @@ verified Nano event UTC. Without audited receipt mapping, an observation stays
 as report text rather than being assigned to a row or elapsed-time coordinate.
 
 ```sh
-python -m pendulum_analysis.suite RECORDINGS --out analysis_test/swing \
-    --profile synchronome --impulse-alignment --export-intervals \
+pendulum-analyze examples/synthetic --out analysis_test/synthetic-context \
     --operator-context examples/operator-context.json
-python -m pendulum_analysis.pps.historical_main RECORDINGS --out analysis_test/pps \
-    --export-intervals --operator-context examples/operator-context.json
+python -m pendulum_analysis.pps.historical_main examples/synthetic \
+    --out analysis_test/pps --operator-context examples/operator-context.json
 ```
 
 Single, collection and combined summaries retain the normalized observations
