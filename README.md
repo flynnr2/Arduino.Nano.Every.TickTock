@@ -19,6 +19,7 @@ dashboard.
 flowchart LR
     Optical[Optical sensor] --> Nano[Nano Every]
     PPS[GNSS or external PPS] --> Nano
+    TCXO[16 MHz TCXO] -->|External clock| Nano
     Nano -->|USB serial| Laptop[Computer recorder]
     Nano -->|USB serial| Pi[Pi recorder and dashboard]
     Laptop -->|CSV recording| Analysis[Offline analysis]
