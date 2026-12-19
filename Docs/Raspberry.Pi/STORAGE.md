@@ -1,17 +1,14 @@
 # Recording storage, archives and downloads
 
-Recording, retention and downloads use independent boundaries. The recorder
-keeps each segment's measurements, diagnostics, raw evidence and minute summaries
-together. The storage service compresses closed files, copies complete sets to
-a configured archive, and expires eligible local files. The web service exports
-selected completed sets without concatenating independent receiver sessions.
+The recorder rotates measurements, diagnostics, raw evidence and summaries
+as one set. The storage service compresses and archives completed sets, then
+expires eligible local copies. The web service exports complete selected
+segments by session.
 
-The observatory also maintains a separately capped display-history sidecar in
-the data root. It counts toward total local usage, but is not a raw recording
-set and is not copied into verified archives. Its worker expires only derived
-history and leaves additional headroom for recording. See
-[display history](DATA_FORMAT.md#observatory-display-history) for sampling,
-retention, budget and time semantics.
+Derived [display history](DATA_FORMAT.md#observatory-display-history) has its
+own budget and counts toward local usage. Segment archives contain capture
+evidence, while the [off-device backup](BACKUP.md) also covers the history
+database.
 
 ## Defaults
 
@@ -57,9 +54,8 @@ reports the scan age, pending state, and last scan error.
 
 The separate `pendulum-storage` process handles completed segments. Segments
 with an unconsumed analysis journal are protected until the durable SQLite
-cursor acknowledges the committed frontier. `ANALYSIS.jsonl` follows measurement
-retention rather than the shorter diagnostic retention. It never
-compresses an active segment or treats an interrupted/failed closure as complete.
+cursor acknowledges the committed frontier. `ANALYSIS.jsonl` follows measurement retention. The storage service handles
+only segments with a successful close.
 Compression uses a temporary file, verifies decompressed content against the
 original hash, and publishes the gzip file before deleting the original.
 Metadata retains session identity, original file sizes/counts and checksums.

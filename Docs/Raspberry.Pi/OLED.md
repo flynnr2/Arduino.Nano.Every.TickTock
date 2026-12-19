@@ -1,12 +1,8 @@
 # Pi OLED display
 
-The SSD1306 uses the same information grouping as the deprecated Uno:
-30 seconds of rating, 15 seconds of supplemental status, then 15 seconds of
-PPS timebase. Rating uses the same canonical PPS-calibrated 300-period
-mean as the HTTP dashboard and ThingSpeak publisher. Each completed period's four
-component durations use the unchanged PPS dual EWMA available at observation;
-period, BPM, gain/loss and balance all share that one window. OLED text only
-rounds those values to fit 21 characters; it performs no second calculation.
+The SSD1306 rotates through rating (30 seconds), status (15 seconds)
+and PPS timebase (15 seconds). Rating uses the same PPS-calibrated 300-period
+mean as the dashboard and ThingSpeak, rounded to fit 21 characters per row.
 
 | Row | Rating                       | Supplemental status                  | Timebase                  |
 | --- | ---------------------------- | ------------------------------------ | ------------------------- |
@@ -19,11 +15,11 @@ rounds those values to fit 21 characters; it performs no second calculation.
 | 6   | MEAN300per filling/timebase  | MEAN 300 periods or 300 periods FC:K | PPS status                |
 | 7   | Warnings/transient losses    | Warnings/transient losses            | Warnings/transient losses |
 
-The rating mean is provisional while collecting 300 fresh complete periods. A missing target gives `R: --`; stale or unavailable measurement values
-are replaced by explicit stale/waiting rows. There is no nominal clock-frequency
-fallback. Expired PPS calibration masks current values; recovery retains prior
-measured observations while provisionally refilling 300 fresh complete periods. The beat rate counts two beats per period (60 BPM at 2 s). Signed `dO` and `dB` compare tick minus tock open and blocked
-durations respectively. Positive rate is gaining; negative is losing.
+A missing target shows `R: --`. Stale values show a warning, and the mean is
+provisional until 300 fresh periods fill the window. The beat rate counts both
+beats per period (60 BPM at 2 s). Signed `dO` and `dB` are tick minus tock for
+open and blocked durations. Positive rate means gaining.
+[Display timebase](OBSERVATORY.md#period-rate-and-display-timebase)
 
 The status page labels `MEAN 300 periods` and, when the optional individual-period
 forecast is enabled, `300 periods FC:15` for a 15-period forecast cycle.

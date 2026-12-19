@@ -1,11 +1,8 @@
 # Receiver migration to protocol version 3
 
-Status: migration reference for older deployments. The current Nano, Pi receiver,
-laptop capture tool, and retained Uno receiver already implement protocol v3.
-Use the [wire contract](../Development/Protocol_Wire_Contract.md) for the current schema and the
-[host parser guide](../Development/Host_Parser_State_Machine.md) for consumer recovery policies.
-This note describes what changed from older wire formats; it is not a statement
-that receiver implementation is still pending.
+This migration note covers older receiver deployments. For active reference,
+see the [wire schema](../Development/Protocol_Wire_Contract.md) and
+[parser recovery](../Development/Host_Parser_State_Machine.md).
 
 ## Changes required in an older receiver
 
@@ -37,14 +34,10 @@ consume the C++ header at runtime.
 
 ## Receiver file formats
 
-The laptop and Pi publish the same separately versioned measurement format.
-Both CSVs preserve the host receipt coordinates and three environmental
-fields. PCSW has 13 columns, and PCPS has 15 with the two optional PPS UTC
-fields. Both recorders leave unavailable values blank. The retained Uno
-uses its own recording format.
-
-Exact headers and field meanings are in the [laptop guide](../../tools/README.md)
-and [Pi data format](../Raspberry.Pi/DATA_FORMAT.md).
+The laptop and Pi use a separate measurement schema with receipt coordinates
+and environmental columns. See the [laptop guide](../../tools/README.md),
+[Pi headers](../Raspberry.Pi/DATA_FORMAT.md#measurement-csvs) and the retained
+[Uno format](../Z.Uno.R4.Deprecated/protocol-and-csv.md#csv-storage).
 
 There is no compatibility negotiation with older protocol versions. Deploy
 matching emitter and receiver versions and start a new recording. The laptop

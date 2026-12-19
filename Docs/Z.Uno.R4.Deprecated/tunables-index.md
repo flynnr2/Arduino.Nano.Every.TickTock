@@ -25,7 +25,10 @@ The former `statsWindowSize`, `rollingWindowMs` and `blockJumpUs` fields are ine
 
 ## Runtime tunables (Nano)
 
-(Selected tunables; the complete 16-name proxy list is in `NanoComm.cpp`, with shared names in `PendulumCommands.h`. Interface documented for integration; Nano firmware sources are external to this repository.)
+The retained proxy list is in
+[`NanoComm.cpp`](../../Uno.R4.Deprecated/src/NanoComm.cpp). See the
+[Nano command contract](../Development/Command_Interface_Contract.md) for the
+firmware interface.
 
 | Name                | Effect                                  |
 | ------------------- | --------------------------------------- |

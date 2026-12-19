@@ -2,7 +2,8 @@
 
 ## Build, validate and maintain
 
-- [Development setup and validation](Development_and_Validation.md) for local environments, test selection, firmware builds and CI
+- [Development setup and validation](Development_and_Validation.md) for builds,
+  tests and CI
 - [Documentation maintenance](Documentation_Guide.md) for topic owners and review checks
 - [Firmware settings, validation and board acceptance](Firmware_Updates.md)
 - [Raspberry Pi overnight capture experiment](Raspberry_Pi_Diagnostics_Stress.md)

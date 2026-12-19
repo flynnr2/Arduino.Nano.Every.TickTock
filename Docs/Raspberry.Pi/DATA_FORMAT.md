@@ -577,9 +577,10 @@ and history session. Selecting elapsed time is limited to a single history
 session; all-session host-time order is explicitly uncertain when UTC is unverified.
 
 The sidecar defaults to a 30-day maximum age and 256 MiB budget. Size limits can
-expire points earlier; 30 days is not guaranteed. SQLite uses write-ahead logging
-(WAL), `synchronous=NORMAL`, and periodic checkpoints. Page limits and journal
-headroom constrain disk use; the worker prunes only its own derived store. For raw
+expire points earlier. The causal analysis writer uses write-ahead logging
+(WAL) and `synchronous=FULL` for history, model state and replay progress.
+The legacy standalone history adapter uses `synchronous=NORMAL`. Page limits and
+journal headroom bound space, and the worker prunes only derived data. For raw
 recording priority it conservatively reserves an additional full history budget
 plus 1 MiB against recorder-reported total usage, and 1 MiB above the configured
 filesystem free-space reserve. History pauses when that headroom is unavailable.
@@ -645,155 +646,30 @@ errors are specified in [HTTP_API.md](HTTP_API.md#history-queries).
 
 ### Environmental relationships
 
-**Historical offline algorithm reference:** the environmental and temperature
-HTTP endpoints described below were retired from the Pi dashboard. These sections
-preserve their calculation semantics for offline analysis, not a current API
-contract. The maintained HTTP routes are listed in [HTTP_API.md](HTTP_API.md).
+The former `/api/history/environment` and `/api/history/temperature` routes
+were retired. Use the [offline analysis guides](../Analysis/README.md) for
+current workflows and the [HTTP reference](HTTP_API.md) for current Pi routes.
 
-`GET /api/history/environment` accepts finite Unix-second `start`/`end` and an
-optional `session`. The dashboard uses this endpoint for temperature, relative
-humidity and pressure individually and together. It requires no new stored series
-or database migration. The older temperature endpoint below remains available
-for historical clients.
-
-At each observation time, the response pairs the stored tracking
-`window_period_s` (300-period mean) with sensor averages over
-its measured duration (`300 * window_period_s`) of `temperature_C`, `humidity_pct` and `pressure_hPa`. These environmental means
-are sample averages of retained fresh observations, not individual sensor reads
-or duration-weighted integrals. History normally samples approximately every ten
-seconds. Environmental coverage must reach to within 30 seconds of the window's
-start, with no inter-observation gap over 30 seconds or null environmental/gap
-observation in the window. Period learning observations can contribute
-**environmental** warm-up; only tracking, positive 300-period means
-supply regression responses. Windows never cross a session/continuity boundary.
-These sampling and coverage policies approximate the same trailing window used
-by the period mean; their underlying sampling rates differ.
-
-All four values are then averaged together in epoch-aligned time buckets, at least
-60 seconds wide and rounded up to a whole minute for approximately 600 buckets
-across the selected range. A 24-hour selection uses three-minute buckets. Partial
-buckets report actual sample counts. Empty buckets are omitted, never filled.
-All individual fits and the joint model use these **same complete paired bucket
-means**, each equally weighted, within one selected uninterrupted segment.
-
-For bucket b the individual models are `P_b = alpha + beta * X_b + error_b`,
-with X respectively temperature, humidity and pressure. The combined model is
-`P_b = alpha + beta_T*T_b + beta_H*H_b + beta_B*B_b + error_b`.
-Period is the response (left-hand side); environment supplies the predictors
-(right-hand side). Centred period deviations are expressed in microseconds and
-predictors are centred/scaled internally. Slopes are converted back to µs/°C,
-µs per percentage point of relative humidity, and µs/hPa. Adjusted slopes include
-the other two predictors in the joint model; no causal interpretation or delay
-is applied.
-
-The result contains `bucket_seconds`, `environmental_window_periods` (300),
-`coverage_tolerance_seconds` (30), and `segments`. Each segment includes its
-source, settings, timebase, bounds, sample count, `spans`, paired `points`,
-`individual` fits keyed by the environmental series names, and a `joint` fit.
-Individual fits report `slope_us_per_unit`, `mean_x`, `mean_period_s`,
-`r_squared`, `residual_rms_us`, and `uncertainty` with `se_us_per_unit` and
-`ci95_us_per_unit`. Uncertainty metadata otherwise follows the temperature
-endpoint below. Constant predictors leave their individual fit unavailable.
-
-At least five paired averages are needed for a joint fit. It reports
-`r_squared`, `adjusted_r_squared`, `residual_rms_us`,
-`temperature_residual_rms_us`, `residual_reduction_pct` relative to temperature
-alone on the same points, `predictor_rank`, `condition_number`, `condition_limit`
-(30), `coefficients_available`, `coefficients`, and `uncertainty`.
-Each coefficient contains `slope_us_per_unit`, `se_us_per_unit`,
-`ci95_us_per_unit`. Points also include `fitted_period_s` and `residual_us`.
-Constant response has null R²; an unavailable temperature fit or zero temperature
-residual RMS leaves the relative reduction null. These describe in-sample fit,
-not performance on unseen data. No readings or clock-rate estimates are corrected.
-
-A three-by-three spectral decomposition of the scaled predictor correlation
-matrix detects rank deficiency (eigenvalues at or below 1e-10 times the largest
-are omitted). Rank-deficient models retain their fitted response through a
-spectral pseudoinverse, but all adjusted slopes are withheld. The same applies
-when the scaled design condition number exceeds 30. These thresholds are explicit
-display policies for unstable/separable contributions. Fitted-history plots and
-R² remain available even when separate slopes cannot be identified.
-
-Joint uncertainty uses each slope's full-model influence score
-`q_i = [(X'X)^-1 X_i]_j * error_i`, in original predictor units. The Bartlett
-Newey–West sum below applies with `n/(n-rank-1)` in place of `n/(n-2)`.
-The same lag, consecutive-bucket, minimum-history and residual-resolution gates
-apply to all fits. Joint intervals are displayed only when all three resolve.
-No IID fallback is provided. The normal-reference intervals are approximate and
-conditional on a stable linear model; they do not account for sensor errors,
-response delays or arbitrarily slow drift. The API retains the two-query limit,
-four-second SQL budget, 366-day range limit and 2000-average cap. The browser
-refreshes at most every 30 seconds and clears stale results on a failed refresh.
+For interpreting old environmental results, the historical method paired
+tracking 300-period means with capture-time temperature, humidity and pressure
+averages over the measured mean window. It required coverage within 30 seconds
+of the window start and no gap over 30 seconds within one session and continuity
+segment. It reduced complete paired points to equal-weight time buckets before
+fitting individual and joint models. Adjusted slopes were withheld for deficient
+rank or a condition number above 30. These fits described association and did
+not correct the clock.
+[Historical calculation](../../Raspberry.Pi/pendulum_pi/environmental.py)
 
 ### Legacy temperature relationship
 
-`GET /api/history/temperature` accepts Unix-second `start`/`end`, optional
-`session`, and `estimate=window|short|long|blended` (default `window`).
-The latter three selections read only retained historical EWMAs. It reads the
-observations directly, independently of the chart extrema index. Temperature and
-the selected positive period must be present in the same non-gap observation;
-the selected estimator must be tracking, with both tracking for the blend.
-The paired values are averaged within epoch-aligned buckets separately for each
-session and continuity segment. The width is a whole number of minutes, at least
-one minute and chosen for approximately 600 buckets across the requested range.
-Partial buckets retain their actual observation counts; empty buckets are omitted.
-
-The response includes `bucket_seconds` and `segments`, each with its paired
-`points`, source, settings, timebase, covered times, observation count and `fit`.
-Points contain `temperature_C`, `period_s`, average observation `time`,
-epoch-aligned `bucket_start`, and `samples`. Each point has equal weight in an
-ordinary least-squares fit with an intercept. The fit reports `slope_us_per_C`,
-`r_squared`, and centred coordinates
-`mean_temperature_C`/`mean_period_s` for drawing the line. Fewer than three points
-or constant temperature make the fit unavailable with a reason; constant period
-has a horizontal line and null R². Segments are never pooled into a single fit.
-
-Available fits also report `residual_rms_us` (sqrt(mean squared residual), without
-a degrees-of-freedom adjustment) and an `uncertainty` object. The latter includes
-`available`/`reason`, `method`, `reference`, `confidence_level`, the relevant
-recorded `smoothing_window_seconds` (the longest measured 300-period span in the fitted segment) or historical
-`half_life_minutes`, `lag_buckets`, `window_seconds`, `minimum_points`,
-`slope_se_us_per_C`, `slope_ci95_us_per_C` (lower/upper), and `p_value`.
-Unavailable uncertainty leaves its SE, interval and p-value null; it does not
-hide the descriptive slope, R² or RMS.
-
-For centred temperatures x and residuals e in µs, the slope influence is
-`q_i = x_i * e_i / sum(x_i²)`. Newey–West slope variance is
-`n/(n-2) * [sum(q_i²) + 2*sum_l((1-l/(L+1))*sum_i(q_i*q_(i-l)))]`.
-This is the Bartlett HAC sandwich with an intercept and the usual n/(n-k)
-correction for k=2. See the
-[Statsmodels HAC reference](https://www.statsmodels.org/stable/generated/statsmodels.stats.sandwich_covariance.cov_hac.html).
-It includes both residual correlation and unequal variance, rather than scaling
-the ordinary standard error by a residual-only effective sample count.
-
-For the mean, `L = max(floor(4*(n/100)^(2/9)), ceil(longest_measured_span_seconds/bucket_seconds))`.
-For historical EWMAs the second term is
-`ceil(5*half_life_minutes*60/bucket_seconds)`: the recorded half-life applies,
-and the historical blend uses the maximum of both. The minimum-history policy
-requires `n >= max(30, 5*(L+1))`. No lag cap forces short segments to qualify.
-These explicit policies recognize overlapping windows and historical EWMA
-memory; slower drift and shared calibration can add dependence beyond them.
-
-Bucket identities must be consecutive and equally spaced; missing, duplicate
-or reordered buckets withhold uncertainty rather than treating separated
-observations as adjacent. No fallback to IID inference is used. Numerically
-unresolvable residual scatter or nonpositive/unresolvable covariance also
-withhold inference. Otherwise, `SE=sqrt(variance)`, the approximate 95% interval
-is `slope ± 1.959963984540054*SE`, and the two-sided zero-slope p-value is
-`erfc(abs(slope/SE)/sqrt(2))`. This is asymptotic normal inference, not a finite
-sample Student-t test. Underflowed p-values are shown as `< 0.001`, never as proof
-of a zero probability. Interpretation remains conditional on a stable linear
-relationship and dependence fading within the window; no thermal lag, sensor
-error model, nonstationary drift correction or causal inference is provided.
-
-The endpoint shares the two-query history limit, permits at most 366 days, has a
-four-second database execution budget, and returns at most 2000 paired averages
-across all segments. Excessively fragmented ranges are rejected with a request
-to narrow the range, rather than returning a fit on a silently truncated subset.
-The browser refreshes this comparison at most every 30 seconds in live mode.
-The temperature-comparison endpoint itself adds no stored series or database
-migration and does not scan raw files; the separate window-series migration
-is described above.
+The earlier temperature-only fit used equal-weight pairs of temperature and
+tracking period estimates bucketed within each continuous segment. It supported
+the 300-period series and retained short, long and blended EWMA estimates.
+The descriptive fit used ordinary least squares. Its Bartlett Newey–West
+uncertainty required consecutive buckets and enough history for the measured
+period window or the retained EWMA half-life. It omitted intervals when those
+conditions failed or the residual scatter was numerically unresolved.
+[Historical calculation](../../Raspberry.Pi/pendulum_pi/correlation.py)
 
 Initial and changed display-model settings are recorded as `display,configuration`
 JSON diagnostics in `PI.CSV`, with model identities, revisions and the latest
@@ -802,5 +678,5 @@ The fixed-configuration replay tool does not automatically apply these events.
 
 History, UTC collector status and GPS receiver status are included in periodic `PI.CSV` health
 diagnostics. The sidecar is not offered as a raw-file download or included in
-the existing date-range archive exports. Adjustment notes and comparison/export
-features remain a later stage.
+date-range archive exports. The [off-device backup](BACKUP.md) includes
+the derived history and [operator logbook](LOGBOOK.md) databases.

@@ -2,45 +2,29 @@
 
 ## Selected design and implementation status
 
-Use **GPS NMEA plus a directly wired PPS input as the Pi's preferred UTC
-reference**, with internet NTP retained for fallback and independent comparison.
-A local PPS avoids Wi-Fi/network delivery variation and can maintain UTC without
-internet access when the GPS supplies valid time. See the
-[GPSD timing guide](https://gpsd.gitlab.io/gpsd/gpsd-time-service-howto.html).
+Use GNSS NMEA for the UTC second and a directly wired PPS for its boundary.
+Keep network NTP for fallback and independent comparison.
 
-This document specifies the agreed deployment. The application installer does
-not install or configure gpsd/chrony. A separate, repeatable OS commissioning
-helper, [`Raspberry.Pi/deploy/provision-timekeeping.py`](../../Raspberry.Pi/deploy/provision-timekeeping.py),
-provides a read-only preflight by default and an explicit fresh-host apply mode. The application provides read-only
-chrony health and gpsd receiver diagnostics; independent GPS validity and
-event-to-UTC mapping remain separate work. The instructions below are
-commissioning work for the physical Pi, not evidence of an already tested
-deployment.
+Configure gpsd and chrony separately from the Pi application. The
+[provisioning helper](../../Raspberry.Pi/deploy/provision-timekeeping.py)
+provides a read-only check and an explicit fresh-host apply mode. The dashboard
+reports gpsd and chrony diagnostics. Verify the actual timing independently
+with the checks below.
 
 ## Connections and responsibilities
 
-- In the existing Pi-owned receiver arrangement, GPS TX/RX connect only to the
-  Pi UART, GPIO15/RX and GPIO14/TX respectively. gpsd owns this UART; the
-  application consumes GPS information from gpsd rather than opening a competing
-  serial reader. The [A8 Nano-owned variant](#a8-nano-owned-receiver-variant)
-  instead leaves Pi TX disconnected and uses gpsd as a receive-only monitor.
-- The original 3.3 V GPS PPS branches directly to Pi **GPIO17 / physical pin 11**.
-  The separate Nano branch must match the actual board: the discrete breadboard
-  uses AHCT125 gate 1 with its 5 V output only to Nano A3/D17; carrier routing and
-  shunts follow that carrier's guide. The Pi branch remains raw 3.3 V and
-  unswitched. Grounds are common. Follow the exact
-  [wiring schedule](WIRING.md#shared-pps-for-pi-utc-and-nano-capture).
-- Linux timestamps the Pi's PPS rising edge. NMEA supplies the UTC date and
-  second; chrony associates these and disciplines the Pi system clock.
-- Nano Every continues hardware capture of PPS and optical edges. It performs
-  no Pi clock-setting work. The A8 receiver-control firmware parses receiver
-  status, including RMC for the PMTK profile, for its own discipline eligibility;
-  gpsd still supplies Pi receiver diagnostics and UTC seconds. Nano USB message
-  arrival is not a precision reference for the Pi clock.
-
-The kernel supports PPS timestamping independently of application scheduling;
-USB delivery introduces additional latency and jitter. See
-[Linux PPS documentation](https://docs.kernel.org/driver-api/pps.html).
+- **Pi-owned breadboard.** The GPS UART connects to the Pi alone. Build the
+  Nano with `--gnss-target pps-only` for PPS and optical capture.
+- **Carrier with Nano-owned GNSS.** The Nano controls GNSS over `Serial1`.
+  Connect the Pi as a [receive-only monitor](#nano-owned-gnss-receiver).
+- In either arrangement, wire raw 3.3 V GNSS PPS to Pi GPIO17 (physical pin 11)
+  and follow the capture hardware's guide for the separate Nano branch. The Pi
+  branch stays on GNSS when the Nano selects a different reference.
+  [Wiring and levels](WIRING.md)
+- gpsd owns the Pi GPS UART. chrony uses NMEA and kernel PPS timestamps to
+  discipline Pi UTC. Nano USB carries independent capture data and commands.
+  [GPSD time service](https://gpsd.gitlab.io/gpsd/gpsd-time-service-howto.html) ·
+  [Linux PPS](https://docs.kernel.org/driver-api/pps.html)
 
 ## Operating policy
 
@@ -204,46 +188,27 @@ The syntax and native layout were checked against the
 [chrony configuration reference](https://chrony-project.org/doc/latest/chrony.conf.html).
 The installed target versions and physical behavior still need acceptance.
 
-## A8 Nano owned receiver variant
+<a id="a8-nano-owned-receiver-variant"></a>
 
-This Nano-owned receiver interface was introduced for the A.8 carrier and
-receiver-control firmware; use the matching interface and power schedule for
-the published A.9 carrier. Follow the actual board revision's wiring and level
-conditioning. The preserved breadboard arrangement is a separate wiring profile. The Nano alone sends receiver configuration through `Serial1`.
-Receiver TX also feeds Pi RX at the Pi-safe signal level; leave Pi TX
-unconnected to receiver RX. gpsd remains the sole OS process opening the Pi GPS
-UART, but runs as a passive monitor rather than a second configuration owner.
-Nano data/commands remain on USB. The Pi's GPS PPS branch is unswitched and
-continues to carry GNSS PPS when the Nano selects an external reference.
+## Nano-owned GNSS receiver
 
-Configure the effective gpsd service options with continuous polling and
-receive-only mode, `-n -b`, restricted to the intended GPS UART. Confirm those
-options on the running service; the distribution service/defaults layout may
-differ. Set the GPS UART to the receiver's actual selected baud. The normal
-rates are 9600 for M8T/M10S and 38400 for F10T/F9T and Adafruit profile 5.
-A u-blox receiver
-found at a fallback rate must instead use that actual rate, reported in Nano
-`reference status`. The 115200-baud Nano USB port is a separate transport.
+Use the [receive-only wiring](WIRING.md#nano-owned-gnss-receive-only-monitor).
+gpsd must poll continuously without sending GNSS configuration (`-n -b`).
+Restrict it to the GPS UART and set the actual rate from Nano `reference status`.
+Typical rates are 9600 for M8T/M10S and 38400 for F10T/F9T and Adafruit profile 5.
+For a fresh Adafruit host, select `--gps-baud 38400` in the provisioning helper.
 
-The Nano configures 1 Hz RMC in every GNSS build. Builds with GNSS diagnostics
-also request GSA at 1 Hz and GSV every five seconds. GGA is disabled in both
-modes. The Pi uses RMC for timekeeping in either mode. Its dashboard reads the
-firmware's `gnss_diag` setting to decide whether to wait for the satellite view.
-The shared receiver stream may contain UBX/PMTK configuration replies. Verify
-gpsd produces fresh TPV in either mode and full SKY in diagnostics mode.
-See the [firmware stream contract](../Development/Firmware_Updates.md#shared-receiver-stream-for-the-pi).
+The Nano requests RMC at 1 Hz. With GNSS diagnostics enabled it adds GSA at
+1 Hz and GSV every five seconds. GGA remains disabled. Verify fresh TPV in both
+modes and complete SKY when diagnostics are enabled, including through receiver
+configuration replies.
+[Firmware receiver stream](../Development/Firmware_Updates.md#shared-receiver-stream-for-the-pi)
 
-After configuring this variant, repeat the GPS/PPS/chrony acceptance checks,
-including correct UTC date and PPS second association against an independent
-reference such as separately sourced network time. After changing the sentence
-schedule, measure RMC sample latency and recheck the configured chrony NMEA
-offset. Select `--gps-baud 38400`
-when commissioning a fresh host with profile 5. On an existing system, coordinate
-the gpsd rate with the Nano firmware change and verify the stream before
-recording. Comparing PPS with an oscillator disciplined by that same PPS
-establishes system diagnostics, not
-independent absolute PPS accuracy. The existing working installation and
-recorded baseline remain separate until this variant passes board acceptance.
+After changing receiver profile, baud or sentence schedule, measure NMEA latency
+again and check the configured chrony offset. Verify UTC date and PPS second
+association against an independent clock. Use the
+[receive-only checklist](HARDWARE_TESTS.md#receive-only-gnss-monitor-acceptance)
+before accepting the installation.
 
 ## Verification and monitoring
 
@@ -329,12 +294,16 @@ or when receiver communication, configuration or pairing evidence is missing.
    including bursts containing GSV. Check cold start, loss of fix and
    reacquisition. Choose bounds that include normal serial service variation
    and stop short of the next pulse.
-3. Build in isolation with
-   `python3 tools/build_nano.py --profile production --pps-utc-window-ms MIN MAX --build-path build/pps-utc`,
-   substituting the two measured bounds. The limits accepted by the prototype
-   are 30 through 900 ms. The lower guard gives margin for the Nano's 20 ms
-   UART servicing limit. A build for capacity measurement can use a synthetic
-   window. A recorded hardware run needs the measured one.
+3. From the repository root, build the driver for the receiver tested above:
+
+   ```sh
+   python3 tools/build_nano.py --gnss-target RECEIVER_TARGET --profile production \
+     --pps-utc-window-ms MIN MAX --build-path build/pps-utc
+   ```
+
+   Replace `RECEIVER_TARGET` with the matching GNSS target and `MIN MAX` with
+   the measured bounds, where `30 <= MIN < MAX <= 900` ms. The 30 ms lower
+   guard allows for the Nano's 20 ms UART servicing limit.
 4. On the bench, compare labelled PCPS rows against the independently
    UTC-stamped physical pulses. Use the same physical edge for each
    comparison. With the reference uncertainty comfortably below 100 ms,

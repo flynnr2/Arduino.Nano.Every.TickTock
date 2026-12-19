@@ -1,11 +1,9 @@
 # Pi configuration reference
 
-This document owns the shared Pi application's JSON configuration. The implemented
-validator is [config.py](../../Raspberry.Pi/pendulum_pi/config.py); installation and service setup
-remain in [INSTALL.md](INSTALL.md). The separate ThingSpeak publisher file and
-credentials are owned by [THINGSPEAK.md](THINGSPEAK.md), and are not fields in this
-configuration. Nano tunables use the [firmware command contract](../Development/Command_Interface_Contract.md)
-rather than this file.
+Use this reference for the Pi receiver's JSON configuration.
+[Validator](../../Raspberry.Pi/pendulum_pi/config.py) ·
+[Installation](INSTALL.md) · [ThingSpeak settings](THINGSPEAK.md) ·
+[Nano tunables](../Development/Command_Interface_Contract.md)
 
 ## Loading, validation and application
 
@@ -43,8 +41,9 @@ listener address and port are established at process startup. Sensor/OLED worker
 use startup settings. For fields marked **Restart**, edit the file, validate it
 and restart affected services; moving shared directories requires coordinating
 all services and their filesystem permissions. Although storage can pick up an
-archive path without a restart and web authentication can pick up a token on
-the next request, neither is exposed through the live-settings API.
+archive path without a restart, the service permissions and mount must also
+allow it. The web service reads the token from the file on each protected
+request. Neither setting is exposed through the live-settings API.
 
 Live persistence does not guarantee immediate completion of work. Rotation
 thresholds take effect at recorder checks; retention/compression act on subsequent
@@ -52,24 +51,24 @@ maintenance; existing measurements are never recalibrated by a display setting.
 
 ## Connection, paths and web access
 
-| Field         | JSON type | Default        | Allowed values / meaning                                 | Apply   |
-| ------------- | --------- | -------------- | -------------------------------------------------------- | ------- |
-| `serial_port` | string    | `/dev/serial0` | Nonempty serial device path, maximum 512 characters      | Restart |
-| `baudrate`    | integer   | 115200         | Exactly 115200 baud                                      | Restart |
-| `data_dir`    | string    | `data`         | Recording and display-history root                       | Restart |
-| `runtime_dir` | string    | `runtime`      | Status snapshots, command queue/results and worker locks | Restart |
-| `web_host`    | string    | `127.0.0.1`    | Nonempty listener host/address, maximum 512 characters   | Restart |
-| `web_port`    | integer   | 8080           | 1024–65535                                               | Restart |
-| `api_token`   | string    | empty string   | Empty disables mutations; otherwise 24–512 characters    | Restart |
+| Field         | JSON type | Default        | Allowed values / meaning                                 | Apply        |
+| ------------- | --------- | -------------- | -------------------------------------------------------- | ------------ |
+| `serial_port` | string    | `/dev/serial0` | Nonempty serial device path, maximum 512 characters      | Restart      |
+| `baudrate`    | integer   | 115200         | Exactly 115200 baud                                      | Restart      |
+| `data_dir`    | string    | `data`         | Recording and display-history root                       | Restart      |
+| `runtime_dir` | string    | `runtime`      | Status snapshots, command queue/results and worker locks | Restart      |
+| `web_host`    | string    | `127.0.0.1`    | Nonempty listener host/address, maximum 512 characters   | Restart      |
+| `web_port`    | integer   | 8080           | 1024–65535                                               | Restart      |
+| `api_token`   | string    | empty string   | 24–512 characters or empty to disable admin writes       | Next request |
 
 `serial_port`, `web_host` and `api_token` reject characters with code points below
 32. Read-only monitoring and downloads do not require the administrator token.
 The built-in HTTP listener does not encrypt it; deployment access guidance is in
 [INSTALL.md](INSTALL.md#administrator-token-and-network-access).
 
-The default serial path is a software default, not a hardware recommendation for
-all wiring. The current USB receiver arrangement needs the observed Nano
-`/dev/serial/by-id/...` path; see [WIRING.md](WIRING.md).
+For Nano USB capture, replace `/dev/serial0` with the Nano's observed
+`/dev/serial/by-id/...` path. On the documented Pi wiring, gpsd uses
+`/dev/serial0`. [Wiring](WIRING.md)
 
 ## Recording and storage
 
@@ -112,15 +111,10 @@ file representation. Retention cannot delete the only unarchived copy.
 | `history_retention_days` | integer        | 30      | 1–3650 days; derived display-history retention                    | Live  |
 | `history_max_mb`         | integer        | 256     | 8–4096 MiB; derived history budget                                | Live  |
 
-The period mean window is fixed at 300 complete periods, with no smoothing setting.
-Each completed period's four durations are calibrated using the unchanged PPS
-dual EWMA at observation, and averaged in the same window. OLED, HTTP dashboard
-and ThingSpeak all consume the resulting shared period, BPM and gain/loss.
-The current period estimate requires PPS calibration; there is no nominal fallback.
-Its values are provisional until 300 fresh complete periods are
-available. On calibration expiry, values are masked. Recovery retains previous
-observations during provisional refilling and requires 300 fresh complete periods before
-becoming ready again.
+The dashboard, OLED and publisher use the same PPS-calibrated
+300-period mean. The window length is fixed. See the
+[display timebase](OBSERVATORY.md#period-rate-and-display-timebase) for filling,
+holdover and recovery.
 
 `forecast_cycle_length=0` disables the individual-period diagnostic. Set `1` for
 mean-only next-period prediction on a uniform pendulum, or `15` for this

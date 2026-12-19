@@ -6,7 +6,8 @@
 ## Data path overview
 
 1. IR sensor events are captured by Nano Every.
-2. Nano projects and compensates captures onto a shared free-running counter, then assembles swings.
+2. The Nano projects captures onto a shared free-running counter, compensates
+   input-filter delay and assembles complete periods.
 3. Nano emits CFG, SCH, CSW, CPS and STS rows over UART.
 4. UNO R4 receives protocol rows, appends environment metrics, and logs CSV.
 5. UNO R4 serves operator views via HTTP and LED matrix status indicators.
@@ -16,7 +17,7 @@
 ### Nano Every
 - Time-critical edge capture and timestamping
 - PPS discipline and correction estimation
-- Swing assembly and serial tunables interface
+- Period assembly and serial tunables interface
 
 ### UNO R4 WiFi
 - Validated capture-contract ingestion and four-file SD recording

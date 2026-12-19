@@ -1,11 +1,10 @@
 # Shared I²C bus recovery
 
-OLED, SHT4x and BMP280 use hardware bus 1 on GPIO2/SDA and GPIO3/SCL.
-Their worker processes remain independent of serial acquisition. A small
-`pendulum-i2c-recovery.service` runs as root because it must temporarily
-unbind/rebind the Linux controller. The sensor and OLED services remain
-unprivileged. The helper accepts only a fixed fault notification, never
-client-supplied paths, commands, pins or bus numbers.
+The OLED, SHT4x and BMP280 share hardware bus 1 on GPIO2/SDA and
+GPIO3/SCL. The unprivileged peripheral workers notify
+`pendulum-i2c-recovery.service` of failures. This root-owned helper alone can
+detach and restore the controller using its fixed bus configuration. Serial
+acquisition runs separately.
 
 ## Fixed bus speed
 

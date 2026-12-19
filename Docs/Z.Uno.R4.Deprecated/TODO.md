@@ -3,6 +3,8 @@
 > Deprecated Uno R4 reference. New receiver development targets
 > [Raspberry.Pi](../../Raspberry.Pi/README.md).
 
+Historical proposals and their status at the time of the Uno project.
+
 | ID      | Priority | Area        | Proposal                                                                                           | Risk/Tradeoff                                                            | Effort | Status                   |
 | ------- | -------- | ----------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------ | ------------------------ |
 | UNO-001 | Medium   | serial      | Non-blocking line assembly using `available()`                                                     | Reduces stalls on incomplete lines; requires parser state handling       | M      | Implemented              |

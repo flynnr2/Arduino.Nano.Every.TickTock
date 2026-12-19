@@ -2,17 +2,19 @@
 
 ## Set up and record
 
-- [Firmware quick start](Nano_Every_Quick_Start.md) for the production build, flashing and first USB recording
-- [Full setup guide](Nano_Every_Setup.md) for Arduino IDE, alternate builds, receiver settings and rollback
-- [Discrete breadboard wiring](Wiring.md) for a setup without a carrier PCB
-- [Laptop capture tool](../../tools/README.md) for recording the Nano over USB
+- [Firmware quick start](Nano_Every_Quick_Start.md) for building, flashing and recording over USB
+- [Full setup guide](Nano_Every_Setup.md) for Arduino IDE, receiver targets and rollback
+- [Discrete breadboard wiring](Wiring.md) for the buffered inputs and Pi-owned GNSS UART
+- [Laptop capture tool](../../tools/README.md)
 
 ## Carrier PCBs
 
 Use the assembly and power instructions for the revision printed on your board.
 
-- [Nano Every carrier revisions](../../Hardware/NanoEveryCarrier/README.md) for B.1, Reviewed A.11 and A.9 assembly guides, schematics and fabrication files
-- [A.9 setup and first recording](../../Hardware/NanoEveryCarrier/A9/Quick_Start_A9.md) for the A.9 power, wiring and jumper sequence
+- [B.1 project and assembly](../../Hardware/NanoEveryCarrier/B1/README.md)
+- [Reviewed A.11 assembly and checks](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
+- [A.9 setup and first recording](../../Hardware/NanoEveryCarrier/A9/Quick_Start_A9.md)
+- [Carrier revision index](../../Hardware/NanoEveryCarrier/README.md) for schematics and fabrication files
 
 ## After setup
 

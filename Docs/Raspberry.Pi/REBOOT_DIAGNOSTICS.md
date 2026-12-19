@@ -1,11 +1,8 @@
 # Reboot diagnostics on the Pi Zero 2 W
 
-The independent host recorder captures acquisition stalls, acquisition watchdog
-failures and service-control stalls. It aims to save evidence before recovery or
-the existing hardware watchdog resets the Pi. It never opens the Nano serial
-device, changes capture settings, restarts acquisition, or feeds/disables the watchdog.
-Diagnostics are installed separately from the application environment and use
-only the operating system's Python standard library.
+The independent host recorder collects evidence of acquisition stalls,
+watchdog failures and service-control stalls. It uses the OS Python standard
+library and runs separately from the recorder, Nano serial port and watchdog.
 
 ## Install a merged revision
 

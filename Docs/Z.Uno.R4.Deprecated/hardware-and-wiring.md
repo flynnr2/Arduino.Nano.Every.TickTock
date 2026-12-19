@@ -11,10 +11,18 @@
 - External SSD1306 OLED on `Wire` (A4/SDA pin 18, A5/SCL pin 19): 128×64, I2C address `0x3D`, no separate reset pin (`OLED_RESET = -1`).
 - The built-in 12×8 LED matrix provides a separate status display.
 
-`setup()` starts Wire at 400 kHz and Wire1 at 100 kHz with 10 ms transaction timeouts. Recovery restores these settings. The buses are independent; do not assume the OLED and environmental sensors share SDA/SCL. Earlier source defaulted the sensors to `Wire`; sensor constructors/initialization now explicitly select `Wire1`. Use pull-ups and voltage levels appropriate for each bus (the Qwiic connector is 3.3 V). Recovery only pulls lines low or releases them to their external pull-ups; it does not power-cycle devices. Hardware SD card detection is disabled by default (`SD_CARD_DETECT_PIN = -1`).
+`Wire` runs at 400 kHz and `Wire1` at 100 kHz, both with 10 ms transaction
+timeouts. Use the pull-ups and voltage levels for each bus. Qwiic is 3.3 V.
+See [I²C recovery](i2c-recovery.md) for bus restoration. Hardware SD card
+detection is disabled by default (`SD_CARD_DETECT_PIN = -1`).
 
 ## Nano connections
 
-IR capture and GPS PPS wiring belong to the Nano firmware under `Nano.Every/`.
-See the [Nano wiring guide](../Nano.Every/Wiring.md) and verify its pin/timer configuration
-before wiring.
+Connect Nano D1/TX1 to Uno `Serial1` RX, Uno `Serial1` TX to Nano D0/RX1,
+and share ground. Build the Nano with `-DENABLE_GNSS_CONTROL=0`,
+`-DDATA_SERIAL=Serial1` and `-DCMD_SERIAL=Serial1` in its C++ build flags.
+Use the default capture diagnostics and every-event tracing for `canonical_pps_v1`.
+Check `cps=canonical_pps_v1` in the startup CFG as described in the
+[Uno protocol](protocol-and-csv.md).
+See the [Nano build procedure](../Development/Development_and_Validation.md#nano-board-build)
+and the [Nano hardware guides](../Nano.Every/README.md).

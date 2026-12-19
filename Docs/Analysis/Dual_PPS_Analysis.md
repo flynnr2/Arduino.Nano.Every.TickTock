@@ -1,21 +1,16 @@
 # Dual-PPS acquisition analysis
 
-`pendulum_analysis.dual_pps` is the maintained offline package for feeding the
-same GNSS PPS into the normal PPS input and the sensor/IR input. It compares
-capture paths and the shared clock without interpreting PCSW rows as pendulum
-swings. Standard firmware and recording software remain unchanged.
-
-The package is tracked source. Captures, wiring observations, generated reports
-and experiment-specific evidence belong in private `workbench/` directories.
-Tests contain synthetic measurements only. The package never opens a serial
-port, contacts a host, flashes firmware or changes a receiver or clock setting.
+Use `pendulum_analysis.dual_pps` to compare a recording of the same GNSS pulse
+on the normal PPS input and the optical input. In this test PCSW rows describe
+pulse edges. Keep recordings, wiring notes and reports in a private workspace.
 
 ## Run a report
 
-Run from the repository with its analysis environment:
+With the [analysis environment](Clock_Swing_Analysis.md#run) active, use a
+new output directory outside the recording:
 
 ```sh
-.venv/bin/python -m pendulum_analysis.dual_pps path/to/recording \
+python -m pendulum_analysis.dual_pps path/to/recording \
   --out workbench/dual-pps/run-001 \
   --compare-windows
 ```
@@ -23,21 +18,18 @@ Run from the repository with its analysis environment:
 The installed entry point also supports `pendulum-analyze dual-pps` with the
 same arguments. Run `--help` for the complete option list.
 
-The input directory must contain `PCPS.CSV` and `PCSW.CSV`. A previous analysis
-directory containing `snapshot/` is also accepted. `STS.CSV`, `CFG.CSV`,
-`HDR.CSV`, `manifest.json` and `wire_raw.log` provide additional evidence when
-present. Missing diagnostics remain unavailable rather than becoming healthy
-zero counts. The recorded nominal counter frequency is used when available;
-use `--nominal-hz` to declare an override. Without recorded metadata the default
-is 16 MHz.
+Supply `PCPS.CSV` and `PCSW.CSV`, or a previous analysis directory containing
+`snapshot/`. Keep `STS.CSV`, `CFG.CSV`, `HDR.CSV`, `manifest.json` and
+`wire_raw.log` when available. Use `--nominal-hz` to override the recorded
+counter frequency. The fallback is 16 MHz.
 
-The output must be a new, separate directory. The runner copies individually
-sized byte prefixes into `snapshot/`, preserving source bytes and hashes. A
-final partial CSV row is retained as evidence and excluded from calculation.
-Files copied while recording continues have separate endpoints; they are not
-an atomic cross-file snapshot. The acquisition continues untouched.
+The runner copies and hashes each file prefix in `snapshot/`. Final partial CSV
+rows stay in the snapshot and are excluded from calculation. During live
+recording, each file has its own copy boundary. Use a completed recording when
+you need a fixed cross-file endpoint.
 
-The output contains:
+Open `report.html` and check pair coverage, polarity and exclusions against the
+recording. The evidence files are:
 
 - `report.html`: a self-contained four-tab report with embedded figures.
 - `summary.json` and `provenance.json`: settings, coverage, exclusions, results
@@ -85,7 +77,7 @@ host clock corrections do not change captured durations.
 ## Compare an earlier report
 
 ```sh
-.venv/bin/python -m pendulum_analysis.dual_pps path/to/later-recording \
+python -m pendulum_analysis.dual_pps path/to/later-recording \
   --baseline workbench/dual-pps/run-001 \
   --out workbench/dual-pps/run-002 \
   --compare-windows 31,61,101,129,181,301

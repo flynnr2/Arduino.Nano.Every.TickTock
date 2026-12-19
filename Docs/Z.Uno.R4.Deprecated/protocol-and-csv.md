@@ -3,11 +3,10 @@
 > Deprecated Uno R4 reference. New receiver development targets
 > [Raspberry.Pi](../../Raspberry.Pi/README.md).
 
-The shared [wire contract](../Development/Protocol_Wire_Contract.md) is implemented by
-`Nano.Every/src/PendulumProtocol.h` and its byte-for-byte identical Uno copy,
-`Uno.R4.Deprecated/src/PendulumProtocol.h`. The receiver accepts protocol version **3** and
-reports STS schema version **5**. Deploy matching Nano and Uno firmware together;
-earlier capture formats are unsupported.
+The retained receiver expects protocol **3**, STS schema **5**, and the
+`canonical_pps_v1` layout. Use a matching Nano build. The active system's
+[wire contract](../Development/Protocol_Wire_Contract.md) also documents newer
+formats supported by the Pi and laptop receivers.
 
 ## Wire records
 
@@ -15,7 +14,7 @@ earlier capture formats are unsupported.
 | ----- | ----------------------------------- | ----------------------------------- |
 | `CFG` | `key=value` pairs                   | Session contract and firmware ID    |
 | `SCH` | `<tag>,<schema_id>,<csv_fields>`    | Complete capture schema declaration |
-| `CSW` | Nine unsigned 32-bit decimal fields | Completed swing capture             |
+| `CSW` | Nine unsigned 32-bit decimal fields | Completed period capture            |
 | `CPS` | Eight unsigned decimal fields       | PPS capture and health context      |
 | `STS` | `<status_code>[,<payload...>]`      | Status and command acknowledgements |
 

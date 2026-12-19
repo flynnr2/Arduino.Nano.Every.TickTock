@@ -1,51 +1,28 @@
 # Nano Every setup, builds and flashing
 
-Use the [quick start](Nano_Every_Quick_Start.md) for the current production
-recipe. This guide covers prerequisites, Arduino IDE choices, alternative
-builds, hardware configuration and loading an identified binary. Detailed
-settings remain in the [configuration reference](../Development/Config_Defines_Guide.md) and
-[firmware settings guide](../Development/Firmware_Updates.md).
+Use the [quick start](Nano_Every_Quick_Start.md) for a first build and recording.
+Use this guide for Arduino IDE, alternate builds, upload and rollback.
 
 ## Hardware companion
 
-Select the hardware instructions by **PCB revision and assembly edition**.
-The firmware guide owns software setup; the assembly guide owns connectors,
-shunts, power, voltage limits and physical acceptance.
+Use the assembly instructions for the exact PCB revision. They cover power,
+connectors, shunts and first power-up.
 
-- **Reviewed A.11:** use the [illustrated assembly guide](../../Hardware/NanoEveryCarrier/A11/Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf)
-  and [commissioning notes](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md) for the 18 November 2026
-  Reviewed board and schematic. Find the editable design and matching
-  fabrication files in the [hardware index](../../Hardware/NanoEveryCarrier/README.md#nano-every-carrier-a11-reviewed).
-- **A.9:** use the [hardware index](../../Hardware/README.md) and its assembly guide.
-  The [A.9 quick start](../../Hardware/NanoEveryCarrier/A9/Quick_Start_A9.md) describes that revision's hardware;
-  use this firmware guide for current compilation and receiver setup.
-- **Discrete breadboard:** the [wiring guide](Wiring.md) describes a separate
-  arrangement, including a Pi-owned GNSS UART. Check that UART ownership against
-  the firmware build before connecting it.
+- **B.1 carrier** — [project and assembly guide](../../Hardware/NanoEveryCarrier/B1/README.md).
+- **Reviewed A.11 carrier** — [assembly and commissioning notes](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md).
+- **A.9 carrier** — [board setup and first recording](../../Hardware/NanoEveryCarrier/A9/Quick_Start_A9.md).
+- **Discrete breadboard** — [wiring and firmware selection](Wiring.md). Select
+  `pps-only` for the wiring in which the Pi owns the GNSS UART.
 
-For normal A.11 GNSS operation, follow its assembly guide's shunt schedule:
-JP12 selects GNSS and JP13 leaves the source-mode input high. For external PPS,
-both source selectors change together. J4 plug insertion alone does not select
-external PPS on A.11. A.11 uses Nano Micro-USB power; A.9's J6/VIN instructions
-do not apply. Verify the 16 MHz clock, actual receiver supply and USB load budget
-before running the normal firmware. Do not copy jumper settings across revisions.
-
-Record the board/assembly revision, receiver identity, optical polarity,
-clock source/frequency, jumper state, firmware identity and saved settings.
-The firmware [board acceptance checklist](../Development/Firmware_Updates.md#board-acceptance-on-arrival)
-complements the assembly guide's electrical and mechanical checks.
+Record the board revision, clock, receiver, optical polarity, shunts, firmware
+identity and saved settings. Use the [firmware acceptance checklist](../Development/Firmware_Updates.md#board-acceptance-on-arrival)
+after the assembly guide's electrical checks.
 
 ## Get the source
 
-Follow the [quick start](Nano_Every_Quick_Start.md#3-clone-and-install-the-board-package)
-to clone the production repository and install the board package.
-
-Clone the whole repository: the small `.ino` file depends on the complete
-`Nano.Every/src` directory and the build tools. A ZIP download lacks the Git
-identity required by the wrapper; use Git for the supported build path.
-Choose the intended release/commit before building, record `git rev-parse HEAD`
-and inspect `git status --short`. A revision must include the guide and wrapper
-being followed; a hosted older snapshot may have different defaults.
+[Clone the full repository and install the board package](Nano_Every_Quick_Start.md#3-clone-and-install-the-board-package).
+The sketch uses `Nano.Every/src` and the wrapper uses Git to identify the build.
+Before compiling, record `git rev-parse HEAD` and `git status --short`.
 
 ## Prerequisites and libraries
 
@@ -58,20 +35,10 @@ being followed; a hosted older snapshot may have different defaults.
 | Arduino IDE 2                         | Optional editor and Serial Monitor          | [Arduino software](https://www.arduino.cc/en/software/)                                    |
 | `pyserial`                            | Optional laptop capture; not firmware build | Install in a virtual environment as shown in the quick start                               |
 
-There are **no additional Arduino libraries to install**. Arduino/EEPROM and AVR
-headers come with the board package; GPS support is project-local code, not the
-Adafruit GPS Library Manager package. Pi sensor/display packages, NumPy, Node
-and the complete test environment are not prerequisites for compiling the Nano.
-
-Core installation downloads its own AVR GCC and upload tools. Do not substitute
-the similarly named **Arduino AVR Boards** package: Nano Every needs
-**Arduino megaAVR Boards**. No third-party board-manager URL is needed.
-
-The core is pinned because the wrapper verifies and instruments its UART files.
-The earlier investigations used CLI 1.4.1; this documentation was also checked
-with CLI 1.5.1. Record the CLI version used rather than assuming a future version
-has been tested. On Windows use `python` for `python3`; all normal wrapper and
-upload commands can be entered on one line in PowerShell.
+Install **Arduino megaAVR Boards**, which includes Arduino, EEPROM, the AVR
+compiler and upload tools. GPS support is built into this project. The wrapper
+checks and instruments the UART files from core 1.8.8. Record the CLI version
+used for a firmware installation. On Windows use `python` for `python3`.
 
 ## Arduino IDE and board options
 
@@ -85,20 +52,10 @@ select:
 - **Registers emulation:** **None (ATMEGA4809)**. Leave ATMEGA328 emulation off.
 - **Port:** the intended Nano's USB port.
 
-We keep emulation off to avoid legacy register aliases conflicting with native
-ATmega4809 access; earlier firmware used `PORTB.PIN0CTRL` directly. This currently
-saves no memory: production builds at `7d596cf` were byte-identical with emulation
-on or off, using **48,966 flash bytes** and **3,225 static SRAM bytes** each.
-
-These options exist in the CLI too. The wrapper explicitly selects
-`arduino:megaavr:nona4809:mode=off` and sets `build.f_cpu=16000000L`.
-With core 1.8.8, the bare
-FQBN defaults to **ATMEGA328 emulation on**, so do not rely on that shorthand
-for the intended configuration. Stock core 1.8.8 builds Nano Every at 16 MHz
-and has no Clock menu. Portable commands therefore omit a `clock` FQBN option.
-The [optional customization below](#optional-ide-clock-menu) adds that menu for
-users who want it. Application code
-subsequently switches to the external 16 MHz D2 clock when `USE_EXTCLK_MAIN=1`.
+The CLI wrapper selects `arduino:megaavr:nona4809:mode=off` and
+`build.f_cpu=16000000L`. The bare FQBN defaults to ATMEGA328 emulation on.
+Stock core 1.8.8 builds at 16 MHz and has no Clock menu. Firmware selects the
+external D2 clock at startup when `USE_EXTCLK_MAIN=1`.
 
 ### Build in Arduino IDE with the receiver menu
 
@@ -124,11 +81,10 @@ stack watermark and buffer diagnostics. Use **Verify** to build and check
 the size. For an intentional firmware installation, select the intended port
 and follow the [upload and rollback guidance](#upload-and-rollback).
 
-An installation made through IDE Board Manager is visible to CLI when both
-use the same Arduino data directory. If CLI uses a different configuration,
-point the installer at the IDE's Arduino CLI YAML with `--config-file`.
-The IDE build reports its GNSS target in startup status. Use the CLI wrapper
-when you also need an automatically stamped Git revision and build manifest.
+The IDE build reports its GNSS target at startup. Use the CLI wrapper for an
+automatically stamped Git revision and manifest. If the IDE and CLI use different
+Arduino data directories, pass the IDE's Arduino CLI YAML to the installer with
+`--config-file`.
 
 ### Compiling entirely in the IDE with the stock core
 
@@ -172,15 +128,10 @@ The equivalent stock-core CLI compile is documented in the
 
 ### Optional IDE Clock menu
 
-The development Mac has a local addition to `boards.txt` that exposes **Clock →
-16MHz / 20MHz**. This is optional: a fresh Arduino megaAVR 1.8.8 installation
-already builds Nano Every at 16 MHz. You do not need this menu to build or upload
-the pendulum firmware, and adding it does not supply the compiler settings or
-diagnostic core described above.
-
-To reproduce the menu, use Arduino's
+Stock megaAVR 1.8.8 already builds this project at 16 MHz. To reproduce the
+development Clock menu, use Arduino's
 [boards.local.txt override mechanism](https://docs.arduino.cc/arduino-cli/platform-specification/#boardslocaltxt)
-instead of editing the supplied `boards.txt`:
+alongside `boards.txt` in the core platform directory.
 
 1. Find the installed **megaAVR 1.8.8 platform directory** in verbose compilation
    output, as described above. If your IDE already offers the Clock menu, the
@@ -211,10 +162,8 @@ it is not a validated configuration for this instrument. The menu does not
 select the external D2 clock: that remains the firmware's `USE_EXTCLK_MAIN`
 setting. Selecting the menu cannot make a 16 MHz external source run at 20 MHz.
 
-With this override installed, CLI also recognizes `clock=16internal` or
-`clock=20internal` as board options. Those options are absent on a stock core.
-The repository wrapper keeps `mode=off` and the explicit 16 MHz build property
-so it works with either installation.
+With the override, CLI recognizes `clock=16internal` and `clock=20internal`.
+The wrapper selects native registers and 16 MHz on either installation.
 
 ## Choose a build
 
@@ -262,10 +211,10 @@ the receiver, or use profile 0 to leave it unconfigured. An incompatible
 saved profile leaves GNSS ineligible and preserves other settings. External
 PPS remains available through the qualified selector on GNSS builds.
 
-**PPS only** uses the physical PPS input with interval validation and frequency
-discipline. It needs no receiver UART configuration and produces no receiver
-UTC labels. In this target, the physical signal drives qualification without
-the GNSS/external source selector checks. Use it with a known PPS source.
+**PPS only** validates the physical PPS input and disciplines frequency without
+receiver UART, receiver UTC labels or D3 source qualification. Select it for the
+Pi-owned breadboard GNSS UART or another known PPS source. On a carrier, follow
+its hardware guide to route the intended PPS signal to A3.
 See the [diagnostic inventory](../Development/Config_Defines_Guide.md#diagnostic-inventory-by-build-profile)
 and the [persistent settings](../Development/Firmware_Updates.md#persistent-settings).
 

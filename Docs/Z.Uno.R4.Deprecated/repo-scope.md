@@ -7,7 +7,7 @@
 
 - UNO R4 WiFi firmware (`Uno.R4.Deprecated/`)
 - Nano Every capture firmware (`Nano.Every/`)
-- Implemented Raspberry Pi receiver (`Raspberry.Pi/`; physical acceptance outstanding)
+- Raspberry Pi receiver (`Raspberry.Pi/`)
 - Offline analysis, shared protocol documentation and component tests
 
 ## Source archive
@@ -18,4 +18,6 @@ repository. See [import provenance](IMPORT.md).
 
 ## Integration model
 
-The UNO R4 firmware consumes Nano protocol version 3 with `CFG`, `SCH`, `CSW`, `CPS` and `STS` records. See `protocol-and-csv.md` for the capture contract. The Nano and Uno copies of `PendulumProtocol.h` must remain byte for byte identical.
+The Uno consumes Nano protocol v3 with `CFG`, `SCH`, `CSW`, `CPS` and `STS`
+records. See the [Uno capture contract](protocol-and-csv.md). Keep the Nano
+and Uno `PendulumProtocol.h` copies byte-for-byte identical.

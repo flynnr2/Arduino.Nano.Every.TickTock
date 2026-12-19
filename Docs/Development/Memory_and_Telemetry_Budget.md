@@ -1,5 +1,3 @@
-Status: architecture decision / design constraint. This file records the memory and telemetry budget strategy; code remains the source of truth for exact constants.
-
 # ADR 0001: Memory and Telemetry Budget Strategy
 
 ## Status
@@ -7,13 +5,8 @@ Accepted
 
 ## Context
 
-Target platform (ATmega4809 / Nano Every) has constrained SRAM and limited serial bandwidth headroom under ISR-driven capture load.
-
-Firmware must preserve:
-- deterministic capture behavior
-- bounded queue growth
-- stable main-loop fairness
-- wire-contract continuity
+The ATmega4809 has 6,144 bytes of SRAM. Keep capture deterministic and bound
+foreground queues and serial work under load.
 
 ## Decision
 
@@ -33,7 +26,8 @@ Use explicit controls for optional telemetry:
 
 - `production` and its `latency-trace` alias include five-second LTS and LT
   for every retained event. `capture-only` omits both.
-- each profile defaults to UTC association and stack watermark reporting.
+- every profile defaults to stack watermark and buffer reporting. UTC association
+  is available on GNSS targets.
 - restart breadcrumbs, clock and EXTCLK handoff diagnostics, and periodic
   serial reports are individually selectable for investigation.
 - offline analysis uses raw CPS/CSW records, with compact PPS/reference
@@ -68,9 +62,9 @@ When adding telemetry or sample fields:
 
 ## Required production observability and flash trims
 
-The production default includes UTC/PPS association, 10-second stack watermark
-and buffer reporting, five-second latency summaries, every retained LT event
-and the compiled GNSS receiver target. Each image includes only that receiver's driver.
+The production default includes 10-second stack watermark and buffer reports,
+five-second latency summaries and every retained LT event. GNSS targets include
+UTC/PPS association and their selected receiver driver. PPS-only omits both.
 Compact registry metadata, immutable PMTK command frames, table-driven u-blox
 settings and linker relaxation recover flash. The PPS validator precomputes
 equivalent integer bounds and compares seed products directly. The blend
@@ -108,7 +102,14 @@ fields. [Wire layout](Protocol_Wire_Contract.md#buffer-diagnostics).
 
 ## Measured flash and SRAM tradeoffs
 
-The production build saves 54 bytes of flash by advancing the bounded PPS and
+These figures describe earlier firmware snapshots. Use the current
+[Nano build reports](Development_and_Validation.md#nano-board-build) for fit.
+
+At `7d596cf`, compiling with ATMEGA328 register emulation on and off produced
+byte-identical images (48,966 bytes flash and 3,225 bytes static SRAM). The
+supported build still selects native ATmega4809 registers.
+
+One measured change saved 54 bytes of flash by advancing the bounded PPS and
 u-blox indices with explicit wraparound and using month-start offsets for
 Adafruit RMC date conversion. Flash use fell from 49,020 to 48,966 of 49,152
 bytes, leaving 186 bytes. Static SRAM stayed at 3,225 of 6,144 bytes. The
@@ -125,18 +126,18 @@ The [PPS rejection mask](Timing_Diagnostics.md#pps-rejection-evidence) adds one
 byte in the working PPS snapshot and each of its three queued events, four
 additional static SRAM bytes. It uses the existing PPS event and periodic
 status paths without adding events for individual rejections. With both evidence
-masks and GGA disabled in the receiver output schedule, production uses 49,049
+masks and GGA disabled in the receiver output schedule, that build used 49,049
 of 49,152 flash bytes (103 bytes free) and 3,233 bytes of static SRAM.
 
 Flash usage is fixed at link time and stays constant while the image runs.
-Static SRAM accounts for globals and fixed buffers. The remaining 2,911 bytes
-before runtime use are shared by the stack and any heap allocations.
+Static SRAM accounts for globals and fixed buffers. The stack and heap share
+what remains (2,911 bytes in the 3,233-byte build above).
 The stack canary measures observed use during a run. Queue high-water marks
 measure peak occupancy within memory already allocated.
 
 The following experiments were measured against the 49,020-byte flash and
-3,225-byte static SRAM baseline. The production build retains its existing
-help, buffer sizes and schema accessors.
+3,225-byte static SRAM baseline. That build kept its help, buffer sizes and
+schema accessors.
 
 | Trial                                | Flash change | Static SRAM change | Review                                                                |
 | ------------------------------------ | ------------ | ------------------ | --------------------------------------------------------------------- |

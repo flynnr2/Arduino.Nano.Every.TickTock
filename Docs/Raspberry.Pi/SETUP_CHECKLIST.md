@@ -1,16 +1,14 @@
 # Raspberry Pi OS Lite configuration checklist
 
-OS settings for our **Raspberry Pi Zero 2 W**, after the standard
-[Raspberry Pi setup](https://www.raspberrypi.com/documentation/computers/getting-started.html#hardware-prerequisites).
-Run commands on the Pi unless stated otherwise. `USER`, `pendulum.local`,
-`YOUR_SSID` and `PROFILE` are placeholders for your username, hostname, network
-name and saved Wi-Fi profile. Network commands below assume Bookworm or newer
-with NetworkManager. For a first boot without a screen, supply Wi-Fi, your user
-and SSH settings in Imager before writing the card.
+Prepare Raspberry Pi OS Lite on a **Zero 2 W**. For headless setup, set Wi-Fi,
+your user and SSH in Raspberry Pi Imager. Run commands on the Pi unless stated
+otherwise. Network examples use NetworkManager on Bookworm or newer. Replace
+`USER`, `pendulum.local`, `YOUR_SSID` and `PROFILE` with your own values.
+[Raspberry Pi setup](https://www.raspberrypi.com/documentation/computers/getting-started.html#hardware-prerequisites)
 
 ## Network and headless access
 
-- [X] **Set up Wi-Fi:** in `sudo raspi-config` → Localisation Options → WLAN
+- [ ] **Set up Wi-Fi:** in `sudo raspi-config` → Localisation Options → WLAN
   Country, select your country (GB in the UK). Connect to your 2.4 GHz network:
 
   ```sh
@@ -24,25 +22,25 @@ and SSH settings in Imager before writing the card.
   disconnect you. **Check:** `nmcli device status` should show `wlan0` connected;
   `hostname -I` should show an IP address. Avoid guest/client-isolated Wi-Fi.
   See [NetworkManager commands](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli.html).
-- [X] **Set the hostname:** `sudo raspi-config` → System Options → Hostname;
+- [ ] **Set the hostname:** `sudo raspi-config` → System Options → Hostname;
   for example `pendulum`. After reboot, try `pendulum.local`. Record the IP
   from `hostname -I` as a fallback; reserve it in the router's DHCP settings
   if you want a stable address.
-- [X] **Enable SSH:** `sudo raspi-config` → Interface Options → SSH → Yes,
-  or run `sudo systemctl enable --now ssh`. **Check from the Mac:**
+- [ ] **Enable SSH:** `sudo raspi-config` → Interface Options → SSH → Yes,
+  or run `sudo systemctl enable --now ssh`. **Check from another computer:**
   `ssh USER@pendulum.local` (use the IP if name discovery fails).
-- [X] **Set unattended boot:** in `sudo raspi-config` → System Options,
+- [ ] **Set unattended boot:** in `sudo raspi-config` → System Options,
   choose console/text boot without automatic login under Boot/Auto Login,
   and disable Network at Boot / “Wait for network at boot”. Menu wording can
   vary by release. A desktop, VNC and HDMI configuration are unnecessary.
-- [X] **Updates and locale:** run `sudo apt update`, then
+- [ ] **Updates and locale:** run `sudo apt update`, then
   `sudo apt full-upgrade`. Set timezone and locale in `sudo raspi-config`
   (for example `Europe/London`). Reboot before commissioning.
 - [ ] **Install Git for remote deployment:** run `sudo apt install git`.
   Thereafter, use SSH to clone/update the repository and install or restart
   the Python services. See the [Git workflow](INSTALL.md#get-committed-source-through-git).
   Routine application updates need no flashing or Pi reboot.
-- [?] **Network access:** if filtering is enabled, allow incoming TCP **22**
+- [ ] **Network access:** if filtering is enabled, allow incoming TCP **22**
   for SSH/SFTP and **8080** for the application, from trusted LAN clients.
   Allow local mDNS (UDP **5353**) for `.local` names, and outgoing DNS,
   HTTP/HTTPS downloads and NTP (UDP **123**). Keep gpsd port **2947** local to
@@ -56,7 +54,7 @@ section, avoiding contradictory entries. Reboot after these changes; the checks
 below are for after that reboot. Overlay options are documented in the
 [official reference](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README).
 
-- [X] **Enable `/dev/i2c-1` (main I²C bus).** Run `sudo raspi-config` →
+- [ ] **Enable `/dev/i2c-1` (main I²C bus).** Run `sudo raspi-config` →
   Interface Options → I²C → **Yes**, or set `dtparam=i2c_arm=on` in
   `config.txt`. Add `dtparam=i2c_arm_baudrate=400000` for one fixed
   400 kHz speed shared by all peripherals (100000 is the whole-bus fallback).
@@ -77,7 +75,7 @@ below are for after that reboot. Overlay options are documented in the
   if present; GPIO23/24 and `/dev/i2c-3` are no longer needed. Make wiring
   changes with power off, then check all three addresses on bus 1 as described
   in the [hardware checks](HARDWARE_TESTS.md#2-os-and-peripheral-discovery).
-- [X] **Enable `/dev/serial0` for GPS, without a login console.** In
+- [ ] **Enable `/dev/serial0` for GPS, without a login console.** In
   `sudo raspi-config` → Interface Options → Serial Port, answer **No** to a
   login shell and **Yes** to serial hardware. Ensure `config.txt` contains:
 
@@ -99,11 +97,11 @@ below are for after that reboot. Overlay options are documented in the
   A missing-service message is harmless if the service is absent.
   **Check:** `readlink -f /dev/serial0` should normally show `/dev/ttyAMA0` on
   this Zero 2 W setup; its serial-getty must be inactive.
-- [X] **Enable `/dev/pps0` (PPS input).** Add
+- [ ] **Enable `/dev/pps0` (PPS input).** Add
   `dtoverlay=pps-gpio,gpiopin=17` to `config.txt`.
   **Check:** `ls -l /dev/pps0`. This enables the OS device; clock
   synchronisation still requires the gpsd/chrony setup below.
-- [X] **USB serial:** leave USB in normal host mode; no raspi-config serial
+- [ ] **USB serial:** leave USB in normal host mode; no raspi-config serial
   switch is needed for USB. Do not enable USB gadget/Ethernet mode.
   **Check when connected:** `ls -l /dev/serial/by-id/`. If ModemManager is
   installed, disable competing serial probing with
@@ -111,11 +109,11 @@ below are for after that reboot. Overlay options are documented in the
 - [ ] **Permissions:** the account accessing these devices needs **dialout**
   and **i2c** group membership. The application installer assigns both to its
   service account. Check with `id pendulum` after installation.
-- [X] **Unused interfaces:** leave SPI, 1-Wire and remote GPIO disabled.
+- [ ] **Unused interfaces:** leave SPI, 1-Wire and remote GPIO disabled.
 
 ## Power saving and storage
 
-- [X] **Disable Wi-Fi power saving** and enable automatic reconnection:
+- [ ] **Disable Wi-Fi power saving** and enable automatic reconnection:
 
   ```sh
   nmcli -f NAME,TYPE,DEVICE connection show --active
@@ -126,7 +124,7 @@ below are for after that reboot. Overlay options are documented in the
   reboot rather than dropping the current SSH connection. Afterwards,
   `iw dev wlan0 get power_save` should report `off`.
   [NetworkManager defines 2 as disabled](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nm-settings-nmcli.html).
-- [X] **USB autosuspend (optional precaution for this dedicated logger):**
+- [ ] **USB autosuspend (optional precaution for this dedicated logger):**
   append `usbcore.autosuspend=-1` to the existing single line in
   `/boot/firmware/cmdline.txt` (`/boot/cmdline.txt` on older releases).
   Reboot, then check `cat /sys/module/usbcore/parameters/autosuspend` reports
@@ -134,10 +132,10 @@ below are for after that reboot. Overlay options are documented in the
   of potential extra power use. It is usually already disabled for non-hub
   devices. Avoid tools such as `powertop --auto-tune` that can override device
   power settings. See [Linux USB power management](https://docs.kernel.org/driver-api/usb/power-management.html).
-- [!] **System sleep:** baseline Lite needs no extra sleep-disabling setting.
+- [ ] **System sleep:** baseline Lite needs no extra sleep-disabling setting.
   Avoid scheduled suspend, shutdown or automatic reboot during runs. Screen
   blanking can stay enabled; it does not stop background services.
-- [!] **GPIO edge timing:** use the kernel `pps-gpio` overlay above. There is
+- [ ] **GPIO edge timing:** use the kernel `pps-gpio` overlay above. There is
   no separate GPIO “keep awake” switch. The driver timestamps PPS in an
   interrupt handler, so CPU idle exit and interrupt latency can affect the
   timestamp; it is not a hardware-latched edge timestamp. Disabling Wi-Fi or
@@ -149,21 +147,21 @@ below are for after that reboot. Overlay options are documented in the
   initial commissioning, then measure Pi PPS jitter before choosing CPU idle
   or frequency tuning. `force_turbo=1` is not a guarantee of immediate edge
   timestamps and is not part of the baseline setup.
-- [X] **Keep the filesystem writable:** leave raspi-config's overlay/read-only
+- [ ] **Keep the filesystem writable:** leave raspi-config's overlay/read-only
   filesystem option disabled. Check available storage with `df -h /var/lib`.
 
 ## Time synchronisation and final OS checks
 
-- [X] Configure **gpsd + chrony** following [TIMEKEEPING.md](TIMEKEEPING.md).
-  gpsd must use only `/dev/serial0`, poll continuously (`-n`), and avoid USB
-  auto-discovery. chrony must use GPS/PPS with network NTP fallback and be the
+- [ ] Configure **gpsd + chrony** following [TIMEKEEPING.md](TIMEKEEPING.md).
+  Restrict gpsd to `/dev/serial0`, poll continuously and disable USB
+  auto-discovery. The provisioning helper uses passive mode (`-n -b`). chrony must use GPS/PPS with network NTP fallback and be the
   only active clock-disciplining service. Keep existing network time working
   until chrony is ready. The application installer does not configure these.
   Run `python3 Raspberry.Pi/deploy/provision-timekeeping.py --check` from the
   Git checkout for the read-only OS preflight; the separate guarded apply mode
   is for fresh-host commissioning before capture only, with an explicitly
   measured NMEA offset. A passing preflight is not hardware acceptance.
-- [X] **Reboot**, reconnect by SSH, then check the OS devices and services:
+- [ ] **Reboot**, reconnect by SSH, then check the OS devices and services:
 
   ```sh
   systemctl is-active ssh NetworkManager
@@ -173,7 +171,7 @@ below are for after that reboot. Overlay options are documented in the
   ```
 
   Expect active services, `/dev/serial0` normally resolving to `/dev/ttyAMA0`,
-  both I²C devices and the PPS device present, and Wi-Fi power saving off.
+  `/dev/i2c-1` and `/dev/pps0` present, and Wi-Fi power saving off.
   Once timekeeping is configured, also check `chronyc sources -v` and
   `chronyc tracking` for actual synchronisation.
 

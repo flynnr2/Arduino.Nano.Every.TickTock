@@ -1,91 +1,52 @@
 # Documentation maintenance
 
-Use the topic owners below when changing maintained project documentation. The
-[documentation index](../README.md) gives readers a starting point.
+Use the [documentation index](../README.md) for reader navigation. Keep detailed
+settings, formats and interfaces in the owning guide and link to it from setup
+instructions.
 
-## Canonical Owners
+## Canonical owners
 
-| Topic                                                                  | Owner                                                                                                                          | Status                     |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------- |
-| Pi recordings, summaries, manifests and receiver recovery              | [Raspberry.Pi/DATA_FORMAT.md](../Raspberry.Pi/DATA_FORMAT.md)                                                                  | Canonical                  |
-| Pi rotation, archive, retention and export policy                      | [Raspberry.Pi/STORAGE.md](../Raspberry.Pi/STORAGE.md)                                                                          | Canonical                  |
-| Pi settings, defaults, validation and reload                           | [Raspberry.Pi/CONFIGURATION.md](../Raspberry.Pi/CONFIGURATION.md)                                                              | Reference                  |
-| Pi HTTP requests, responses and access                                 | [Raspberry.Pi/HTTP_API.md](../Raspberry.Pi/HTTP_API.md)                                                                        | Reference                  |
-| Pi dashboard estimates and live views                                  | [Raspberry.Pi/OBSERVATORY.md](../Raspberry.Pi/OBSERVATORY.md)                                                                  | Operating guide            |
-| Pi UTC/GPS monitoring and OS commissioning                             | [Raspberry.Pi/TIMEKEEPING.md](../Raspberry.Pi/TIMEKEEPING.md)                                                                  | Operating guide            |
-| Pi installation, service management and receiver wiring                | [Raspberry.Pi/INSTALL.md](../Raspberry.Pi/INSTALL.md), [Raspberry.Pi/WIRING.md](../Raspberry.Pi/WIRING.md)                     | Operating guide            |
-| Serial wire records, tags, schema versions, CFG keys                   | [Protocol_Wire_Contract.md](Protocol_Wire_Contract.md)                                                                         | Normative                  |
-| Pendulum row interpretation and common pitfalls                        | [Pendulum_Data_Record_Guide.md](../Analysis/Pendulum_Data_Record_Guide.md)                                                     | Normative                  |
-| Python clock and pendulum suite, outputs, phase mapping and validation | [Clock_Swing_Analysis.md](../Analysis/Clock_Swing_Analysis.md)                                                                 | Canonical                  |
-| High-level firmware module architecture                                | [Implementation_Overview.md](Implementation_Overview.md)                                                                       | Informational              |
-| Common readiness and consumer-specific parser policies                 | [Host_Parser_State_Machine.md](Host_Parser_State_Machine.md)                                                                   | Implemented host contracts |
-| Runtime command grammar and acknowledgements                           | [Command_Interface_Contract.md](Command_Interface_Contract.md)                                                                 | Normative                  |
-| Build-time defines and defaults                                        | [Config_Defines_Guide.md](Config_Defines_Guide.md)                                                                             | Normative                  |
-| Capture timer, EVSYS, PPS discipliner details                          | [Capture_Timebase_Architecture.md](Capture_Timebase_Architecture.md), [PPS_Discipliner_Guide.md](PPS_Discipliner_Guide.md)     | Informational              |
-| Memory/telemetry design decision                                       | [Memory_and_Telemetry_Budget.md](Memory_and_Telemetry_Budget.md)                                                               | Accepted ADR               |
-| Development setup, test entry points and build prerequisites           | [Development_and_Validation.md](Development_and_Validation.md)                                                                 | Operating guide            |
-| Nano firmware installation and hardware-guide handoff                  | [Nano_Every_Quick_Start.md](../Nano.Every/Nano_Every_Quick_Start.md), [Nano_Every_Setup.md](../Nano.Every/Nano_Every_Setup.md) | Startup guides             |
-| Historical material and prompt-removal note                            | [Historical archive](../Z.Historical/README.md)                                                                                | Historical, non-normative  |
+| Topic                              | Owner                                                                                                                             |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Nano setup, flashing and wiring    | [Nano Every guides](../Nano.Every/README.md)                                                                                      |
+| Carrier assembly and power         | [Carrier revision guides](../../Hardware/NanoEveryCarrier/README.md)                                                              |
+| Nano serial records and CFG keys   | [Wire contract](Protocol_Wire_Contract.md)                                                                                        |
+| Host readiness and parser recovery | [Host parser](Host_Parser_State_Machine.md)                                                                                       |
+| Nano runtime commands              | [Command interface](Command_Interface_Contract.md)                                                                                |
+| Nano build settings                | [Compile-time settings](Config_Defines_Guide.md)                                                                                  |
+| Nano architecture and timing       | [Firmware overview](Implementation_Overview.md) and [capture timebase](Capture_Timebase_Architecture.md)                          |
+| Pi setup and service operation     | [Installation](../Raspberry.Pi/INSTALL.md), [wiring](../Raspberry.Pi/WIRING.md) and [timekeeping](../Raspberry.Pi/TIMEKEEPING.md) |
+| Pi settings and routes             | [Configuration](../Raspberry.Pi/CONFIGURATION.md) and [HTTP API](../Raspberry.Pi/HTTP_API.md)                                     |
+| Pi formats and retention           | [Recording formats](../Raspberry.Pi/DATA_FORMAT.md) and [storage](../Raspberry.Pi/STORAGE.md)                                     |
+| Pi live metrics and controls       | [Observatory dashboard](../Raspberry.Pi/OBSERVATORY.md)                                                                           |
+| Offline measurements and reports   | [Analysis guides](../Analysis/README.md) and [record interpretation](../Analysis/Pendulum_Data_Record_Guide.md)                   |
+| Build and test commands            | [Development and validation](Development_and_Validation.md)                                                                       |
+| Historical material                | [Historical notes](../Z.Historical/README.md) and [Uno R4 archive](../Z.Uno.R4.Deprecated/README.md)                              |
 
-## Navigation Rules
+## Navigation rules
 
-- README files orient; they do not own detailed contracts.
-- Protocol field definitions live only in [Protocol_Wire_Contract.md](Protocol_Wire_Contract.md).
-- Current analysis behavior lives in [Clock_Swing_Analysis.md](../Analysis/Clock_Swing_Analysis.md), implemented in `pendulum_analysis/suite/`. Older analysis guides are historical references.
-- Historical material may explain context, but it does not override maintained docs or code.
-- Link to an owner instead of copying its tables or explanations.
-- Wire declarations do not define every on-disk CSV: laptop, Pi and deprecated
-  Uno output formats have separate owners. Link the applicable recording guide.
-- Mark plans, implemented software, deployment configuration and physical
-  acceptance separately. A software implementation or passing host test is not
-  evidence that a device has been commissioned.
+Distinguish Nano wire records from each recorder’s on-disk format. The laptop,
+Pi and archived Uno each have their own output contract. Link to the guide that
+owns the format in question.
 
-## Documentation Governance
+Use current source and tests for implementation claims. Label historical
+measurements with their revision or date. Keep planned work, software checks
+and physical acceptance separate. Keep private logs, recordings and station
+settings out of public examples.
 
-When code changes alter public behavior, update the owning document in the same change. Keep implementation details in source, design rationale in docs, and historical context under [Historical archive](../Z.Historical/README.md).
+## Documentation governance
 
-Before adding a new document, check whether the topic already has an owner. Prefer extending the owner, shortening duplicate material, or linking to the owner. Run the local documentation audit before review:
+Limit documentation-only changes to documentation files.
 
-```bash
-python3 scripts/doc_audit.py
-```
-
-The audit includes new non-ignored files. Verify prose against code, section
-anchors and image links separately. See the
-[documentation verification procedures](Development_and_Validation.md#documentation-verification)
-for the table checker and the audit's limitations.
-Record actual failures and their disposition; do not describe an audit as
-passing when local artifacts or deployment-path false positives remain.
-
-Review each documentation change against this checklist:
-
-- Identify the implemented source of truth and the relevant owner above.
-  Use the working tree being delivered, including intentional pending changes.
-- For Nano record changes, review the wire contract, shared header consumers,
-  host readiness policies and each recording format. Preserve historical schemas
-  as historical; do not silently rewrite old evidence.
-- For Nano command/tunable changes, review the command contract, configuration
-  guide and PPS reference, including acknowledgements, persistence, rollback and
-  build-policy gates. Search overviews and Pi command guidance for stale copies.
-- For Pi settings/routes/data changes, review CONFIGURATION, HTTP_API and
-  DATA_FORMAT, then STORAGE or OBSERVATORY where semantics change. Keep detailed
-  rules with their owner and use links in README/installation guidance.
-- For deployment changes, review INSTALL, both wiring guides, TIMEKEEPING,
-  HARDWARE_TESTS and the current status of plans. Preserve unperformed acceptance
-  checks and distinguish OS configuration from implemented monitoring.
-- For analysis changes, review Clock_Swing_Analysis and the supported CLI's
-  actual options. Keep historical entry points explicitly labelled and ensure
-  fresh-checkout examples do not depend on private `Data/` recordings.
-- Exercise relevant documented commands with their stated prerequisites.
-  Record environment, source revision, local modifications, results and skips;
-  use existing focused tests rather than adding tests that merely mirror prose.
-- Check local links, section anchors, referenced images and newly added files.
-  Align raw Markdown table separators, preserve alignment colons, and use
-  leading/trailing pipes with padded cells.
-- Update the Unreleased changelog for current delivered behaviour. Historical
-  provenance and measured build/test results remain attached to their snapshot.
-
-Documentation-only work must leave implementation, tests, build settings and
-deployment scripts untouched. Verify that boundary against the starting working
-tree rather than assuming all pre-existing uncommitted changes belong to the
-documentation change.
+1. Find the source of truth and update the owning guide with a behaviour
+   change. For a wire or settings change, check each consumer, including
+   recording formats, acknowledgement handling and rollback.
+2. For deployment and wiring, check the installer, wiring guides, timekeeping
+   and hardware acceptance. Keep unfinished acceptance checks open.
+3. Exercise commands with their documented prerequisites and record any
+   failures or skips. Use checked-in synthetic inputs for public examples.
+4. Run the [documentation checks](Development_and_Validation.md#documentation-verification).
+   Check links, heading anchors, images and table alignment. Keep pipe table
+   cells padded and preserve alignment markers.
+5. Update the Unreleased changelog for a change in shipped behaviour. Preserve
+   historical evidence with the revision it describes.

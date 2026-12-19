@@ -1,35 +1,73 @@
 # RMC progression and bounded PPS recovery
 
-The policy is the same for all supported GNSS receivers configured for 1 Hz. It separates physical pulse health, native receiver assurance, RMC timestamp assurance and UTC-label association. The exception applies after frequency discipline has been established. Startup uses normal acquisition. The PPS only target uses physical pulse validation without RMC or UTC labels.
+GNSS targets match active, advancing RMC timestamps to physical PPS. With an
+already locked reference, one isolated RMC reporting fault can hold the trusted
+rate while the firmware checks whether it can resume discipline. A PPS-only
+target uses pulse validation without RMC or UTC labels.
 
 ## Timestamp classification
 
-Normalize the complete RMC date/time, including supported fractional precision, with integer arithmetic. Distinct fractional timestamps in the same UTC second are not exact duplicates. Zero fractional spellings denote the same timestamp. Unsupported precision is rejected rather than rounded into another epoch.
+The parser compares the complete UTC date and time. It keeps six fractional
+digits and accepts additional trailing zeros. More nonzero precision is rejected.
+Only whole-second active observations advance the trusted PPS association.
 
-GNSS targets use whole-second RMC solutions for trusted PPS association. An observation with a nonzero fraction is retained without advancing the trusted whole-second reference. On a clean pulse exactly one count after the trusted anchor, an active fractional report within the inclusive `RMC_RECOVERY_TOLERANCE_MS` build-time limit can consume the one reporting exception. The default is 1 ms on either side of the predicted second. The receiver date is checked as part of the epoch. The fractional observation never counts toward confirmation. Keep observed and candidate timestamps separate from the last trusted anchor, so an implausible forward jump cannot make normal subsequent timestamps permanently appear backward. Ordinary recovery can establish a different mapping only through three consecutive independently matched observations and normal acquisition; a long reporting outage cannot permanently lock recovery to an ancient anchor.
-
-An exact repeated RMC is harmless only when it refers to the same already verified PPS sequence and admissible frame window. It does not refresh progress, emit a second label or restore a recovery allowance. A repeat against a later PPS is an anomaly. A single stale repeat followed by a corroborated two-second catch-up may describe one missed reporting slot; a further repeated or unmatched slot escalates the failure.
+- A repeat on the same verified pulse is harmless. It adds no proof or freshness.
+- A repeat on the next pulse is one possible missed-report indication.
+- A fractional report on the next pulse can consume the same exception if it is
+  within `RMC_RECOVERY_TOLERANCE_MS` of the expected second (default ±1 ms).
+- Keep untrusted times separate from the last trusted anchor. Normal recovery
+  can establish a different mapping after three consecutive matched observations.
 
 ## Recovery gates
 
-Only an already disciplined, stable GNSS reference can enter the exception. The receiver must remain ready with recent valid active-status whole-second observations. For u-blox, a native navigation, timepulse or applicable survey failure vetoes the exception independently. The physical PPS support must be consecutive, independently accepted by the filter and validator, successfully published, and free of rejected edges, capture/drop changes, stale ISR/processing, counter ambiguity and UART integrity faults. Unknown or saturated UART error evidence cannot authorize recovery.
+Start with a locked GNSS reference and 30 clean matched reports. The receiver
+must stay ready. u-blox also needs fresh qualifying native navigation,
+timepulse and, in survey mode, survey reports. Require consecutive accepted PPS
+captures that were published, fresh ISR and processing evidence, and unchanged
+drop and UART integrity counters. Unknown or saturated UART evidence disallows
+fast recovery. Stock-core builds without buffer diagnostics lack that evidence.
 
-A two-second RMC candidate must agree with exactly two accepted PPS sequence advances and the previous trusted mapping. Frame duration, input backlog and frame-start phase must pass their bounds. The default 40–850 ms phase window is provisional for the measured Adafruit setup. Check arrival timing and active whole-second RMC in each receiver mode before commissioning. The candidate is the first of five consecutive, exact whole-second matches. All five must match their own accepted pulse and agree with the unchanged pre-anomaly anchor and counter. Repeated copies of one match do not increase the count. Every RMC frame is processed before another frame can overwrite decisive evidence; a receive-only serial/EEPROM drain can veto pending recovery without recursively emitting telemetry or changing reference admission. If an exact PPS has been seen but its publication/validation is still in progress, retain one immutable frame keyed to that PPS and evaluate it after acceptance. A second frame before validation cancels that pending evidence rather than overwriting it; an unverified repeat does not qualify for the harmless already-verified-repeat exception.
+The first catch-up report must advance two seconds over exactly two accepted
+PPS sequence steps from the original anchor. Require five successive exact
+whole-second matches, each on its own pulse. Duplicate copies do not count.
+Frame duration, UART backlog and start phase must also pass. The default
+40–850 ms frame-start window is provisional for the measured Adafruit setup.
 
-During reference uncertainty, hold the last trusted rate and freeze its update history. Publish HOLDOVER (`3`), never LOCKED (`2`), for affected captures. Preserve each raw capture and its actual pre-edge status; do not repair earlier statuses after recovery. The candidate and its confirming report are not independently sufficient: only the genuinely next admissible validated PPS edge may resume retained discipline without the normal full acquisition dwell.
+Evaluate each frame before a later frame can overwrite its evidence. While an
+edge is still being published or validated, the firmware can hold one immutable
+frame keyed to that PPS. A second frame cancels the pending evidence. A
+receive-only drain during serial or EEPROM operations can record a veto.
 
 ## Deadlines and repeated anomalies
 
-The missing slot and five confirmations must maintain consecutive pulse sequence. An unconfirmed slot expires when the next slot passes without its expected match. The fifth matching frame must complete within 7,000 ms of the original anchor report. This limit stays fixed during matching. The following accepted edge must still pass the integrity gates and arrive within 1,250 ms of the fifth frame. Time limits use frame completion, including when evaluation is deferred by a foreground writer.
+- Begin the exception within 3,500 ms of the original trusted report.
+- Complete five matching frames within 7,000 ms of that report. A missing
+  expected match expires when its slot passes.
+- Resume on the next admissible edge, within 1,250 ms of the fifth frame and
+  1,200 ms of the preceding pulse. Deadlines use frame completion when
+  evaluation is deferred.
+- Require 30 clean matched reports before another exception. An integrity
+  fault marks the affected slot unclean.
 
-Allow another isolated exception only after 30 consecutive clean matched seconds. An integrity fault marks that entire slot unclean even if a later callback has already sampled and updated a diagnostic counter baseline. Missing proof, expiry, repeated anomalies, invalid or inactive navigation, receiver reset/silence, unstable source/settings, bad pulse health, capture loss or integrity failure use normal holdover and acquisition. Holdover expiry stays anchored to the original loss, rather than restarting its clock when a short-recovery attempt fails.
+An expired or unproven exception uses ordinary holdover and acquisition.
+Receiver reset, source changes, bad PPS health, missing evidence and integrity
+faults can end it. Holdover expiry stays anchored to the original loss.
 
 ## UTC and consumers
 
-Normal UTC publication remains a separate three-consecutive-association gate, with whole-second solutions, frame/phase bounds and matching PPS sequence/ticks. After actual resumption, an additive `PPS_UTC_EST` record associates the one affected capture with the whole second inferred from the original anchor and the pulse count. The original capture and original RMC remain evidence. Estimated labels carry distinct provenance and strict UTC fits use directly matched anchors. A held rate is provisional and excluded from strict calibration. Canonical CSW/CPS schemas, PPS_UTC v1 and the four existing capture status values are preserved. Richer reference diagnostics must identify their version; old recorded flag meanings are not silently redefined.
+The public PPS state during this hold is HOLDOVER (`3`). The Nano freezes the
+trusted frequency history and preserves original captures and pre-edge status.
+Ordinary `PPS_UTC` publication requires a separate streak of three associations.
+Successful next-edge recovery can emit `PPS_UTC_EST` for the single affected pulse,
+with distinct inferred provenance. Strict UTC fits use directly matched anchors.
+See the [wire contract](Protocol_Wire_Contract.md#pps-utc-association) and
+[timing diagnostic versions](Timing_Diagnostics.md#rmc-recovery-diagnostics-reference-version-2).
 
 ## Verification
 
-Required integration coverage includes established duplicate/catch-up/recovery, exact repeat on the same pulse versus a stale repeat on another pulse, normalized fractions, unsupported precision, backward/future timestamp poisoning, batched invalid/valid frames, reentrant receive drains during capture publication, failed publication, rejected early/late pulses, queue/drop and UART errors, deadline equality/expiry, millisecond/sequence wrap, repeat-credit replenishment, source/reset changes and unchanged startup dwell. UTC tests must prove no duplicate/backfilled labels and independent requalification.
-
-Use the [Nano board build checks](Development_and_Validation.md#nano-board-build) to verify production fit for each receiver with every-event traces, UTC association, stack watermark and buffer diagnostics enabled. Review the flash and static SRAM figures in the build reports. The PPS-only build omits the receiver and UTC association. An oversized image can help diagnose memory use and is unsuitable for deployment.
+Use the [firmware validation commands](Development_and_Validation.md#existing-test-entry-points)
+to cover repeat versus stale repeat, fractional precision, bad reports,
+deferred frames, failed publication, drop/UART faults, expiry and counter wraps.
+Verify ordinary startup dwell and independent UTC requalification. Use the
+[Nano build checks](Development_and_Validation.md#nano-board-build) for fit and
+commission the actual receiver's RMC timing separately.

@@ -1,17 +1,15 @@
 # Bounded overnight capture experiment
 
-`Raspberry.Pi/deploy/diagnostics_stress.py` is an optional, finite native-Pi
-experiment. It monitors acquisition directly and introduces short, identified
-apt/cache/CPU bursts. It does not install packages, change capture settings, control acquisition,
-change timers/sysctls, evict caches, reset hardware or reboot. Application source
-must reach the Pi through a committed, merged Git revision, then be installed;
-a pulled checkout alone does not prove the installed revision.
+Use `Raspberry.Pi/deploy/diagnostics_stress.py` for a bounded acquisition
+experiment on the Pi. It checks capture directly during short apt, cache and CPU
+bursts. Start from a reviewed merged revision and record the installed
+application revision.
 
-The default experiment has a 60-second healthy baseline and six hours of
-monitoring. Each sixth is a phase: quiet control; apt check; apt plus cache read;
-apt plus one CPU worker; apt plus cache read and 32 MiB memory/CPU worker; combined
-load followed by a half-phase quiet settling period. Active phases use one
-25-second burst followed by 275 seconds of cooldown. Apt runs at most once per
+The default run requires a 60-second healthy baseline, then monitors for six
+hours. The phases use quiet control, apt alone, apt with cache reads, apt with
+one CPU worker, apt/cache with a 32 MiB memory/CPU worker, then combined load
+and a quiet settling period. Active phases use 25-second bursts and 275-second
+cooldowns. Apt runs at most once per
 burst; its process normally finishes earlier. The parent fixes one absolute
 monotonic end time for every worker in a burst, clipped to the phase/load cutoff.
 Interpreter startup and apt guard checks consume that wall-clock burst budget; a

@@ -1,27 +1,14 @@
 # Capture & Timebase Architecture
 
-This document explains the internal free-running timebase and how IR/PPS events are projected onto it.
-
-Primary references:
-- `Nano.Every/src/CaptureInit.cpp`
-- `Nano.Every/src/PendulumCapture.cpp`
-- `Nano.Every/src/PlatformTime.cpp`
-- `Nano.Every/src/ClockSource.cpp`
-
----
+See `CaptureInit.cpp` and `PendulumCapture.cpp` for capture, `PlatformTime.cpp`
+for runtime deadlines, and `ClockSource.cpp` for boot-time clock selection.
 
 ## 1) Why a shared internal timeline exists
 
-The firmware needs pendulum edges and PPS edges represented in one monotonic domain for robust interval reconstruction and correction.
+The ISR projects optical and PPS captures onto the same wrapping counter.
 
-Architecture:
-- `TCB0`: free-running counter + overflow extension (shared timeline)
-- `TCB1`: IR capture timer
-- `TCB2`: PPS capture timer
-
-ISR logic maps captured local timer events back to shared `TCB0` time.
-
----
+- `TCB0` is free-running with a software overflow extension.
+- `TCB1` captures optical edges and `TCB2` captures PPS edges.
 
 ## 2) EVSYS and channel routing
 
@@ -38,8 +25,6 @@ pairing state or aligned source counters are required. Optional LT records add
 raw capture context; the [H3a procedure](Firmware_Updates.md#h3a-procedure-and-expected-deltas)
 defines pairing and exclusions. Normal pendulum capture retains separate
 IR/PPS wiring above. The legacy dual-PPS selector and outputs are retired.
-
----
 
 ## 3) TCB capture configuration details
 
@@ -58,8 +43,6 @@ Implication:
 - TCB1 and TCB2 have intentionally different front-end filtering behavior.
 - Shared-timeline projection removes the configured filter delay; raw local
   capture registers still include it.
-
----
 
 ## 4) Projection to shared timeline
 
@@ -114,15 +97,6 @@ interrupts enabled, after a short atomic queue-index snapshot. The capture queue
 [host and board checks](Development_and_Validation.md) cover the reconstruction
 and build paths.
 
----
-
-The unused coherent-overflow observation counters (`coherentOvfFlagSeenCount`
-and `coherentOvfAppliedCount`) are removed. The overflow flag handling,
-overflow extension and counter state used to construct the actual timebase are
-retained. The four-LDS paired reads, six-tick alignment and four-tick optical
-filter compensation predate this branch; they are preserved and rechecked,
-not new capture mathematics introduced by the cleanup.
-
 ## 5) Relationship to the runtime clock
 
 `USE_ARDUINO_TIMEBASE` selects the source for `PlatformTime` deadlines and delays.
@@ -133,8 +107,6 @@ not new capture mathematics introduced by the cleanup.
   `delay()`. This mode requires `DISABLE_ARDUINO_TCB3_TIMEBASE=0`.
 
 Optical and PPS capture timestamps use the TCB0 counter domain in both modes.
-
----
 
 ## 6) Clock source variants
 
@@ -147,8 +119,6 @@ External main clock path (`USE_EXTCLK_MAIN=1`):
 - source frequency must match `F_CPU` and `MAIN_CLOCK_HZ`
 
 Switching is not intended dynamically after startup.
-
----
 
 ## 7) Troubleshooting checklist
 

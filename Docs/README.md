@@ -1,15 +1,18 @@
 # Project documentation
 
-- [Set up the Nano Every](Nano.Every/README.md) to wire the hardware, flash the firmware and make a USB recording.
-- [Run the Raspberry Pi receiver](Raspberry.Pi/README.md) for continuous recording, the dashboard and storage.
-- [Analyse a recording](Analysis/README.md) to measure clock rate and stability and interpret the reports.
+- [Nano Every](Nano.Every/README.md) for breadboard and carrier setup, firmware
+  and a first USB recording.
+- [Raspberry Pi](Raspberry.Pi/README.md) for installation, continuous recording
+  and the dashboard.
+- [Analysis](Analysis/README.md) for measuring clock rate and stability from a
+  recording.
 
 ## Hardware and development
 
 - [Carrier revisions and assembly](../Hardware/NanoEveryCarrier/README.md)
 - [Optical sensor mount](../Hardware/OpticalSensorMount/README.md)
-- [Development guides](Development/README.md) for architecture, interfaces, builds and validation
-- [Repository overview](../README.md)
+- [Development](Development/README.md) for architecture, interfaces and tests
+- [Project overview and quick starts](../README.md)
 
 ## Archives
 

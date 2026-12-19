@@ -70,7 +70,8 @@ through actual spike traces. Build with the
 | `rstfr`, boot sequence, conditional `setup_entry_none` | Reset causes and unexpected restarts                                | On                      | On                      | On                      |
 | `eep`                                                  | Saved slots, schema, sequence, migration and protection             | Boot/replay/repair      | Boot/replay/repair      | Boot/replay/repair      |
 | Command replies, errors and basic help                 | Inspect/change settings and confirm results                         | On, compact             | On, compact             | On, compact             |
-| `ref` / `reference status`                             | Selected source, GNSS setup, eligibility, PPS state and health      | Changes / 5 s / request | Changes / 5 s / request | Changes / 5 s / request |
+| `REF_EVT`, `ref`                                       | GNSS builds: reference transitions, periodic or requested status    | Event / 5 s / request   | Event / 5 s / request   | Event / 5 s / request   |
+| `PPS_EVT`, `PPS_DIAG`                                  | PPS transitions and periodic failure-mask snapshots                 | Event / 5 s             | Event / 5 s             | Event / 5 s             |
 | `PPS_UTC`                                              | Qualified RMC-to-PPS labels on GNSS targets; provisional 40–850 ms  | On when eligible        | On when eligible        | On when eligible        |
 | `stack_canary`                                         | Painted SRAM, minimum untouched bytes and heap movement             | Every 10 s              | Every 10 s              | Every 10 s              |
 | `BUF`                                                  | UART receive errors and peak buffer occupancy                       | Every 10 s              | Every 10 s              | Every 10 s              |
@@ -201,15 +202,13 @@ to `Serial1`, the controller leaves discipline eligibility disabled and reports
 `reference status` reports `err=255` for this conflict. It is a runtime guard,
 not a compile-time rejection.
 
-Set this to `0` for historical-board or reconstruction builds requiring the
-previous UART arrangement. Those builds capture legacy PPS with no receiver
-communication or UTC labels. A configured receiver profile is required for
-GNSS configuration and qualification. The default profile is `0` (none).
-PPS UTC needs verified receiver configuration and eligible RMC observations
-on every GNSS target. `--gnss-target pps-only` selects the pulse-only path.
-PPS capture continues when UART communication or an eligible label is absent.
-Receiver setup uses bounded foreground work and RAM-only settings, with no
-receiver flash saves. See the [implementation and board acceptance checklist](Firmware_Updates.md).
+Set this to `0` in custom legacy builds. `GNSS_TARGET=0` is then required.
+For a standard pulse-only build, use `--gnss-target pps-only`. It validates
+physical PPS without the receiver UART, D3 qualification or UTC labels.
+On GNSS targets, save the matching receiver profile to enable configuration.
+The default saved profile is `0` (none). Receiver setup uses bounded foreground
+work and RAM-only changes. Raw PPS capture continues when receiver admission
+fails or a label is unavailable. See [firmware settings and acceptance](Firmware_Updates.md).
 
 ### `CLI_ALLOW_MUTATIONS` (default: `1`)
 Controls mutating CLI commands:

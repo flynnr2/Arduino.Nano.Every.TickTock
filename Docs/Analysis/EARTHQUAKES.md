@@ -1,10 +1,8 @@
 # Offline earthquake analysis
 
-The current Pi recorder and dashboard do not run an earthquake watch. There is
-no on-Pi catalogue polling, station discovery, waveform download, earthquake
-supervisor, or `/api/earthquakes` endpoint. The dashboard cannot display saved
-seismic comparisons. These analyses run separately on a computer using the
-optional seismic tools in the analysis package.
+Use the optional seismic tools on an analysis computer to compare recorded
+pendulum variation with archived earthquake and station data. The Pi recorder
+and dashboard leave catalogue and waveform processing to this workflow.
 
 ## Offline reports
 
@@ -15,11 +13,11 @@ in a separate analysis environment on your computer:
 python -m pip install '.[seismic]'
 ```
 
-The commands below run in the analysis environment and keep private settings
-and provenance under a user-controlled cache directory. Substitute a real period
-report path when preparing a report. The address and coordinates shown are
-synthetic examples; `locate` contacts its configured geocoding service, while
-`configure` writes the supplied coordinates and does not geocode them.
+Use a complete [period report](Clock_Swing_Analysis.md) with full interval exports
+and audited UTC receipt provenance. Keep the report's independent child outputs
+at their recorded paths. The following location and paths are synthetic. Use
+`locate` only if you need a geocoded location. `configure` stores coordinates
+directly in the private cache.
 
 ```sh
 python -m pendulum_analysis.seismic locate \
@@ -33,16 +31,14 @@ python -m pendulum_analysis.seismic report \
   --clock-report /PRIVATE/reports/swing-report
 ```
 
-The `update` command performs the comparison and report attachment on the
-computer. `report` can display a saved context without upstream networking. The
-former Pi `--context-url` flow is retired; no Pi earthquake context endpoint
-exists. The period suite and combined-report CLI can also accept
-`--earthquake-context` with a saved context JSON; this attaches offline results
-and does not download seismic data.
+`update` fetches upstream data, compares it with the clock report and attaches
+the result. `report --context FILE` reattaches saved results offline. Check the
+event context and comparison status in `seismic/report.html` under the clock
+report directory. The suite and
+combiner can also attach a snapshot via `--earthquake-context FILE`.
 
-For prepared pendulum response analysis and its separate importable display
-artifact, see [offline response analysis](OFFLINE_RESPONSE.md). The response
-viewer reads imported prepared results; it does not schedule analysis jobs.
+See [offline response analysis](OFFLINE_RESPONSE.md) for the separate prepared
+response artifact and viewer.
 
 Earthquake comparisons are retrospective screening, not a detector, warning,
 calibrated significance test, or earthquake attribution. Raspberry Shake and BGS

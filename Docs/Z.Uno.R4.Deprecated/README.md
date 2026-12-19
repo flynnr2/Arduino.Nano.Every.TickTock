@@ -1,6 +1,8 @@
 # Deprecated Uno R4 receiver documentation
 
-The [Uno R4 source guide](../../Uno.R4.Deprecated/README.md) gives the build and setup instructions for this retained receiver. Current receiver setup is covered in the [Raspberry Pi guides](../Raspberry.Pi/README.md).
+Use the [Uno R4 source guide](../../Uno.R4.Deprecated/README.md) for build
+dependencies and the wiring guide below for the Nano UART build flags. For
+current receiver setup, use the [Raspberry Pi guides](../Raspberry.Pi/README.md).
 
 ## Setup and operation
 

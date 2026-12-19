@@ -1,12 +1,10 @@
 # Timing failure diagnostics
 
-These additive `STS,PROGRESS_UPDATE` records explain the existing reference
-eligibility and PPS processing decisions. They do not change admission criteria,
-freshness thresholds, acquisition dwell, holdover duration, or the canonical
-`CPS`/`CSW` schemas. Version 1 and the experimental version 2 reference records use hexadecimal masks, decimal values for
-other numeric fields, and unsigned 32-bit Nano monotonic milliseconds (`ms`).
-Nano timestamps wrap; host receipt UTC is a separate observation, not the exact
-UTC of a queued transition.
+`STS,PROGRESS_UPDATE` records expose reference eligibility and PPS processing.
+Current GNSS builds emit version 2 reference records. This guide also defines
+version 1 for older captures. Masks are hexadecimal, other numbers are decimal,
+and `ms` is wrapping unsigned 32-bit Nano monotonic time. Host receipt UTC
+describes delivery and can lag a queued transition.
 
 ## Reference mask
 
@@ -39,7 +37,8 @@ checks relevant to the selected source, receiver and timing mode apply.
 In version 2, every GNSS target checks advancing RMC epochs against matched
 PPS. u-blox also requires NAV-PVT and TIM-TP to progress independently.
 Their epochs use different time grids and are checked separately. See the
-[version 2 details](#experimental-rmc-recovery-diagnostics-reference-version-2) below. Freshness remains `age > 2500 ms`.
+[version 2 details](#rmc-recovery-diagnostics-reference-version-2) below. A
+required report is stale at `age > 2500 ms`.
 Survey bits apply only in survey mode. Before a required report is seen, its
 unseen bit replaces validity/progression/staleness claims about absent data.
 Receiver-not-ready similarly suppresses downstream report checks. A selected
@@ -227,11 +226,13 @@ recovery clears the current in-memory diagnostic scope; persisted evidence is
 retained. Diagnostic decoding never drives capture recovery or calibration.
 
 
-## Experimental RMC recovery diagnostics (reference version 2)
+<a name="experimental-rmc-recovery-diagnostics-reference-version-2"></a>
 
-The bounded GNSS reporting-recovery policy is specified in [RMC progression and bounded PPS recovery](RMC_PPS_Recovery.md). Its `REF_EVT` and periodic `ref` records use `v=2`; their existing field layout is retained. Canonical CSW/CPS and `PPS_UTC,1` are unchanged. Existing captures remain interpreted under their original versions. For v2 GNSS
-records, `nav_age` measures age from the last trusted RMC association. The
-`bad` counter includes rejected NMEA frames and, on u-blox, rejected UBX frames.
+## RMC recovery diagnostics (reference version 2)
+
+See [RMC recovery](RMC_PPS_Recovery.md) for the policy. In v2 `REF_EVT` and
+`ref`, `nav_age` measures time since the last trusted RMC association. `bad`
+includes rejected NMEA frames and, on u-blox, rejected UBX frames.
 
 For reference version 2, mask `8000` means an RMC reporting hold is active, including the wait for the next accepted edge after confirming proof. It blocks qualified reference admission while the previous trusted frequency estimate is held. The public capture state is HOLDOVER (`3`), not LOCKED (`2`). Version 1 reserved this bit; a decoder must not reinterpret an old unknown bit as evidence of this policy.
 

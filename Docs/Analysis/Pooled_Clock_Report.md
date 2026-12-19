@@ -1,9 +1,8 @@
 # Pooled clock report
 
-The supported daily analysis package is `pendulum_analysis.review`. It is the
-maintained version of the reviewed pooled Synchronome report. The underlying
-suite and PPS packages still calculate and verify native measurements; this
-package presents those measurements in one report.
+Use the pooled report to compare recordings from a completed, audited daily
+dataset. Its inputs are the native period and PPS calculations plus the
+selection and receipt evidence.
 
 ## Open a completed daily dataset
 
@@ -13,24 +12,19 @@ pendulum-analyze RUN
 python -m pendulum_analysis.review RUN
 ```
 
-`RUN` is a completed audited daily dataset containing its selection audit, receipt
-provenance, independent analyses and pooled products. The command builds
-`RUN/analysis_report/report.html` and finishes. An unchanged, complete result is
-reused; changed source evidence, analysis code or report assets causes a rebuild.
+The command builds `RUN/analysis_report/report.html`. It reuses a complete report
+when the source evidence, timing settings, package code and assets match.
 
-Open `report.html` for the saved report, recording views and source record details.
-Open **Open report.command** in the same folder for the local calculator, or run:
+Open `report.html` for saved views and individual record details. For interactive
+recording selection, launch `Open report.command` or run:
 
 ```sh
 python -m pendulum_analysis.review RUN --serve --open-browser
 ```
 
-The calculator serves only on the local computer. Select recordings and apply
-the selection to recalculate. Results are cached by selected recordings, timing
-reference, historical-comparison choice, source evidence and calculation code.
-The first calculation can take a few minutes for long recordings; cached
-selections reopen immediately. Closing the server leaves the saved report usable.
-Use `--out DIRECTORY` to put the report outside the dataset.
+The calculator runs locally. Apply a selection to recalculate, or reopen a
+cached result for the same inputs, timing and comparison settings.
+Use `--out DIRECTORY` to keep the report outside the dataset.
 
 ## Export both reports as offline PDFs
 
@@ -56,49 +50,25 @@ filenames already exist, so earlier PDFs are preserved.
 
 ## Read the report
 
-- **Operating assessment:** supported hourly gain or loss, mean rate at the same
-  rating setting, and estimated one-sided pendulum arc. The report states the
-  averaging population; it differs from the live display's latest 300 periods.
-- **General horology:** individual periods and swings, speed, estimated
-  semi-amplitude, complete-cycle rate, Allan and Hadamard stability, local
-  15-period means and trailing two-minute range/standard deviation. Folded optical
-  evidence includes adjacent-pair A/D, normalized phase profiles, directional and
-  blocked-time asymmetry, phase evolution and 24-hour interval distributions with
-  actual coverage. Environmental evidence includes observed/fitted/residual
-  plots, coefficients, centres, rank, sensitivity and later-hour checks;
-  amplitude² models compare identical supported hourly populations. Separate
-  recordings and unverified gaps remain separate.
-- **Synchronome:** **Phase pattern and contributions** restores the full 15-phase
-  profile, recording comparison, phase distributions, weekly/five-minute
-  evolution and full-width signed contributions versus nominal and each
-  continuous segment's own phase medians. It also includes impulse-aligned
-  swing positions, motion around the impulse cycle and individual swing distributions.
-  Unanchored recordings remain available for ordinary timing.
-- **PPS** and **Data quality:** collapsed at the bottom. Exceptions at the top
-  link to the reasons for exclusions and the supporting source records. PPS
-  environmental response uses its independent selected-window clock population.
+- **Operating assessment** shows hourly gain or loss, mean rate at the same
+  rating setting, and estimated one-sided pendulum arc. Use the displayed
+  averaging population when comparing with the Pi's latest 300 periods.
+- **General horology** shows periods, swings, speed, estimated semi-amplitude,
+  complete-cycle rate, local variation, Allan/Hadamard stability and the
+  environmental fits and holdouts.
+- **Synchronome** shows the 15-phase profile, signed contributions versus nominal
+  and local phase medians, impulse-aligned swing positions and motion. Unanchored
+  recordings remain available for ordinary timing.
+- **PPS** and **Data quality** hold the independent clock results, exclusions,
+  coverage and supporting source records.
 
-The same format serves pooled and individual recording views. Full-period phase
-history uses every eligible period in each five-minute bin, retaining the median
-and observed minimum and maximum. Source records load on demand. The raw overview
-is explicitly sampled; focused windows can load every row. Static distributions
-retain individual swing populations, counts and tail identities. Swing positions
-0–1 share one pooled central-99% x range and 2–29 another, with common bin width;
-each view has its own common percentage y scale.
-
-Local-variation interval controls load complete 15-period mean series only when
-opened. Statistics use every supported row in the requested interval. Drawing
-retains each pixel's first, minimum, maximum and last observation within each
-continuous run, so a brief dip survives reduction. The standard view marks tails
-outside its central display range; full-range figures and complete numeric
-exports remain available. Missing support is stated in place of an omitted section.
-
-Diagnostics are calculated once per recording and timing convention, then pooled
-or filtered for each view. Mechanical tick/tock labels are aligned before paired
-diagnostics; original capture-side labels and source ownership remain in the
-source inspector. No cycles or rolling windows are formed across recordings,
-gaps or calibration boundaries. A coverage inventory in `build.json` and
-independent source verification protect against silently losing report sections.
+Five-minute phase history uses every eligible period and retains the median and
+extrema. The raw overview is sampled. Open a focused interval for all supported
+rows and use the full-range view for outlying values. Statistics use every
+supported row in the selected interval. Original tick/tock labels and source
+ownership remain in the inspector after mechanical alignment. Computation
+keeps recordings, gaps and calibration boundaries separate. See `build.json`
+for coverage and source hashes.
 
 ## Timing and interpretation
 

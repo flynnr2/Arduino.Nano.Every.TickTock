@@ -1,22 +1,16 @@
 # Operator logbook
 
-The dashboard logbook records observations, interventions and service work beside
-the recorded history. It does not change capture data, correct the clock, or
-exclude measurements from analysis.
+Use the dashboard logbook to place observations, interventions and
+service work beside recorded measurements.
 
 ## Recording an event
 
-Expand **Operator’s logbook** in History. Its **Record an event** form is already
-visible: there is no separate reveal button. Choose an event, review its time and
-details, then use **Save entry** or **Cancel**. Every manual event follows that
-same flow, including case opening/closing and routine checks.
+In History, expand **Operator’s logbook**, choose an event and fill in its
+time and details. **Save entry** records it, and **Cancel** clears the draft.
+The form stays open. Validation errors keep the draft.
 
-Save records the event and resets the form in place to **Observation / note** and
-**Now**. Cancel clears only the unsaved draft and leaves the form visible. Saved
-settings and existing entries remain intact. Validation errors preserve the draft.
-**Now** means the occurrence time at saving; use the alternative time control for
-an earlier observation. Times display in Europe/London with GMT or BST, while
-stored timestamps identify an unambiguous instant.
+Use **Now** for the save time or select an earlier time in Europe/London.
+Stored event and audit times use UTC.
 
 Rating entries record method, change and intended effect without declaring the
 adjustment successful. COA means **Clean, Oil & Adjust**. Its tasks start as
@@ -111,43 +105,12 @@ preferences can be re-entered; saved event attribution remains in the database.
 
 ## Deployment
 
-Commit and merge the reviewed revision, then pull it on the Pi through Git.
-The wheel already includes all `pendulum_pi` modules and `static/*`, so the new
-logbook module and dashboard asset need no separate file transfer or dependency.
-
-Use the [targeted logbook activation](INSTALL.md#update-logbook-web-and-analysis-without-interrupting-capture)
-for the approved additive logbook change. It updates only web and analysis using
-immutable release commands. Acquisition, sensors, OLED, storage and I²C recovery
-keep their existing environments and process identities. No reboot is needed.
-
-On the Pi, from a clean checkout of the merged revision:
-
-```sh
-git pull --ff-only
-bash Raspberry.Pi/deploy/install.sh --check
-sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only
-```
-
-Preparation builds a fresh release without stopping acquisition. It requires root,
-available wheel downloads and free disk space. Keep the printed release ID.
-The targeted preflight checks the existing verified [off-device backup](BACKUP.md)
-receipt and checkpoints an existing logbook with SQLite's online backup API. It
-does not require a new full-system backup solely because that receipt is more than
-an hour old. Run its check before activation:
-
-```sh
-sudo python3 Raspberry.Pi/deploy/activate-logbook.py --revision REVIEWED_COMMIT --activate RELEASE_ID --check
-sudo python3 Raspberry.Pi/deploy/activate-logbook.py --revision REVIEWED_COMMIT --activate RELEASE_ID
-```
-
-Follow [installed-revision verification](INSTALL.md#verify-what-is-installed).
-Check the separate web and analysis activation receipts; the global producer
-revision deliberately remains the baseline used by the other services.
-A source pull is not installation, and preparation is not activation.
-
-The targeted path rejects unrelated producer, dependency, configuration or unit
-changes. A release that changes an existing recording format or other producer
-logic needs separate review and the full-release recovery procedure.
+Pull the reviewed merged revision through Git. Prepare a release and use the
+[component deployment plan](INSTALL.md#select-a-component-deployment) to see
+which services and backup scopes are required. Follow the
+[targeted logbook activation procedure](INSTALL.md#update-logbook-web-and-analysis-without-interrupting-capture)
+when the plan selects analysis/web. It covers the preflight, recovery proof,
+activation and installed-revision checks.
 
 After activation, verify that the form stays visible after Save/Cancel, a saved
 entry survives a web-service restart, source attribution distinguishes observed

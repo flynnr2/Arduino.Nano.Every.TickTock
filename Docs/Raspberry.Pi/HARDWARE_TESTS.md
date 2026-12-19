@@ -1,23 +1,13 @@
 # Raspberry Pi hardware acceptance checks
 
-These checks complement the automated replay and unit tests. The full acceptance
-programme has **not** been completed. Record the Pi
-model, OS release, software revision, Nano firmware/build settings,
-OTG adapter/data cable, PPS buffer, breakout models, addresses, session directories, and
-pass/fail evidence when carrying them out.
+Commission the assembled system using the [wiring](WIRING.md) and
+[installation](INSTALL.md) guides. This checklist complements automated tests.
+Complete and record only the checks that apply to your wiring, including the
+[receive-only monitor](#receive-only-gnss-monitor-acceptance) for Nano-owned GNSS.
+Use [OS timekeeping diagnostics](TIMEKEEPING.md) to verify Pi UTC.
 
-Use the [wiring schedule](WIRING.md) and [installation instructions](INSTALL.md).
-The installer does not configure gpsd/chrony. The dashboard reports cached
-chrony and gpsd diagnostics; use [TIMEKEEPING.md](TIMEKEEPING.md) and OS
-diagnostics for physical timekeeping acceptance. The checks below are future
-acceptance requirements, not claims of completed hardware validation.
-For the planned A.8 Nano-owned receiver variant, apply the dedicated
-[receive-only monitor checks](#a8-receive-only-gps-monitor-acceptance) in place
-of older Pi-TX-to-GPS-RX instructions. The recorded operating baseline and
-existing Pi-owned receiver arrangement are not evidence for that variant.
-
-Keep a backup of measurements before fault testing. Prefer stopped-service
-rewiring or software-injected faults over disconnecting live bare wires.
+Back up recordings before fault testing. Prefer stopped-service rewiring or
+software-injected faults to disconnecting live bare wires.
 
 ## Recording an operating baseline
 
@@ -33,38 +23,23 @@ separately, and identify the Nano's flashed binary and build settings.
 
 ## 1. Unpowered and initial electrical checks
 
-- [ ] Header orientation and every physical pin match the schedule. In the
-      existing Pi-owned arrangement, GPS TX goes to Pi RX (pin 10), and GPS RX
-      to Pi TX (pin 8). For A.8, leave Pi TX disconnected as specified below.
-- [ ] Nano USB connects to Pi USB data through an OTG host adapter and data
-      cable. Nano D0/D1 have no Pi connection; no former UART translator remains.
-- [ ] Original GPS PPS branches at 3.3 V directly to Pi GPIO17 (physical pin 11)
-      before the AHCT gate. No 5 V buffer output reaches Pi GPIO. Check the
-      rising edge at both receivers with both branches connected.
-- [ ] GPS PPS reaches Nano A3/D17 through the non-inverting 5 V AHCT buffer.
-      Check supply, enable, decoupling, unused inputs and the Nano-side waveform.
-- [ ] TCXO pad 4 receives 3.3 V; pad 3 feeds a dedicated 5 V AHCT gate whose
-      output reaches Nano D2/PA0. GPS PPS and clock use independent gates.
-- [ ] Check the 16 MHz clock level/edges at D2 with a suitable low-capacitance
-      probe. Clock is present before EXTCLK handoff; F_CPU and MAIN_CLOCK_HZ
-      both equal 16000000. Verify local oscillator/buffer bypass capacitors.
-- [ ] Preferred quad-buffer assignment is gate 1 PPS, gate 2 clock and gate 3
-      photogate. Blue photogate output feeds IC pin 9; IC pin 8 feeds Nano D9.
-      Retain the existing red-lead LED resistors; no direct blue-to-D9 bypass.
-- [ ] IC pins 1/4/10 are grounded; unused gate 4 has pin 13 high, pin 12 low
-      and pin 11 disconnected. Pin 14 is 5 V, pin 7 ground, with 100 nF bypass.
-- [ ] Check photogate input and output transitions as well as static levels;
-      AHCT125 has no Schmitt-trigger or debounce function.
-- [ ] Nano IR and EXTCLK pin assignments still match its firmware build.
-- [ ] Pi and Nano share ground; independent 5 V supply outputs are not connected.
-- [ ] USB powers the Nano with no second independent 5 V feed. Verify the
-      capture rail stays above 4.5 V under load and the TCXO supply is correct.
-- [ ] Every Pi-facing logic signal and I²C pull-up is limited to 3.3 V. Verify
-      idle UART and I²C voltages before connecting the Pi signal inputs.
-- [ ] Each breakout's actual supply and signal specification has been checked;
-      OLED and sensor SDA/SCL share bus 1 on GPIO2/GPIO3 (physical pins 3/5).
-- [ ] Check power budget, secure connectors and strain relief. Keep the
-      temperature/humidity sensor away from the Pi's own heat.
+- [ ] Check header orientation, common ground, USB OTG host adapter and data
+      cable. Connect Nano capture to Pi USB. Verify all Pi-facing logic and I²C
+      pull-ups are 3.3 V before connecting the Pi.
+- [ ] For the **breadboard**, verify the
+      [AHCT pin schedule](WIRING.md#preferred-quad-buffer-pin-schedule-pps-clock-and-photogate),
+      including channel enables, bypass and the unused channel. Check the PPS,
+      clock and photogate waveforms at the Nano and the LED current-limiting
+      circuit. Build for `--gnss-target pps-only` when the GPS UART goes to the Pi.
+- [ ] For a **carrier**, complete the actual
+      [revision's assembly and acceptance checks](../../Hardware/NanoEveryCarrier/README.md).
+      Verify its supply path, PPS selection, level conditioning and shunts.
+      For Pi GNSS monitor wiring, keep Pi TX disconnected.
+- [ ] Verify the actual Nano pin assignments and build. For a 16 MHz external
+      clock, check the waveform at D2/PA0 before handoff and the supply margins
+      under load. Check the original PPS level and edge at Pi GPIO17 (pin 11).
+- [ ] Check breakout supply limits, shared I²C bus 1, power budget, connector
+      strain relief and sensor placement away from Pi heat.
 
 Also complete the [bus recovery and fixed-speed acceptance checks](I2C_RECOVERY.md#hardware-acceptance),
 and verify the [OLED screens and changed-page transfers](OLED.md).
@@ -90,9 +65,9 @@ sudo i2cdetect -y 1 0x3c 0x3d
       opens the observed Nano USB by-id path, never the GPS UART.
 - [ ] Once gpsd is deployed, it alone owns the GPS UART and polls continuously;
       it does not probe the Nano USB port. Verify valid NMEA/fix data on the Pi
-      while Nano capture continues. In the existing Pi-owned arrangement the
-      Nano does not parse NMEA; the A.8 PMTK profile parses RMC only for its own
-      discipline eligibility, without replacing gpsd on the Pi.
+      while Nano capture continues. In the breadboard PPS-only build, gpsd
+      receives NMEA independently of Nano capture. For Nano-owned GNSS, check
+      the receive-only profile below.
 - [ ] Bus 1 sees SHT4x, BMP280 and OLED at their configured addresses. Both
       `sensor_bus` and `oled_bus` are `1`. Neither application workers nor
       another diagnostic tool use the bus during these scans.
@@ -144,10 +119,12 @@ a healthy acquisition dashboard is not proof of valid Pi UTC.
       direct Pi PPS freshness are not implemented application checks. Verify
       those with the OS tools above rather than expecting dashboard proof.
 
-### A8 receive only GPS monitor acceptance
+<a id="a8-receive-only-gps-monitor-acceptance"></a>
 
-These checks are pending for the new carrier/firmware variant. They supplement
-the GPS/PPS/chrony checks above; they do not revise the recorded working baseline.
+### Receive-only GNSS monitor acceptance
+
+Run these checks as well as the GPS/PPS/chrony checks above for a carrier with
+Nano-owned GNSS and a Pi monitor. Record results for the actual board.
 
 - [ ] Verify the board revision, level conditioning and receive-only Pi branch:
       receiver TX reaches Pi RX and Nano RX, only Nano TX drives receiver RX,
@@ -165,8 +142,8 @@ the GPS/PPS/chrony checks above; they do not revise the recorded working baselin
 - [ ] Verify receiver startup/recovery and gpsd restart do not introduce a
       competing receiver configuration writer. Record the selected baud,
       receiver firmware, Nano build and effective gpsd service configuration.
-- [ ] Insert/remove the Nano external PPS plug and confirm Pi GPIO17 continues
-      receiving the unswitched GNSS PPS while Nano source selection changes.
+- [ ] Change Nano PPS source using the actual board's procedure and confirm
+      Pi GPIO17 continues receiving raw GNSS PPS throughout.
 - [ ] Recheck chrony's UTC date and PPS second association against an
       independent reference. Recheck the NMEA offset after changing the sentence
       schedule because the RMC sample can have a different serial latency. Residuals against
@@ -174,13 +151,13 @@ the GPS/PPS/chrony checks above; they do not revise the recorded working baselin
       not independent absolute accuracy evidence. Record the comparison path
       and any whole-second error.
 
-See [A8 timekeeping commissioning](TIMEKEEPING.md#a8-nano-owned-receiver-variant)
+See [timekeeping for Nano-owned GNSS](TIMEKEEPING.md#nano-owned-gnss-receiver)
 and the [firmware stream contract](../Development/Firmware_Updates.md#shared-receiver-stream-for-the-pi).
 
 ## 3. Join the Nano stream and verify output
 
-Start the application using the README instructions with real peripherals and
-serial enabled. Keep the Nano running before starting the Pi receiver.
+Start the [installed services](INSTALL.md#check-service-health) with the
+configured peripherals and serial input. Keep the Nano running before starting the Pi receiver.
 
 - [ ] The receiver requests `emit meta`, validates metadata, and becomes ready
       without a Nano reset or changes to timing settings.

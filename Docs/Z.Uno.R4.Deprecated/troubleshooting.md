@@ -5,9 +5,10 @@
 
 ## Common checks
 
-- Consult the external Nano firmware for supported diagnostic commands.
-- UNO OLED/LED capture status and SD logs for capture health. Statistics are computed off-device; `/stats`, **/stats.json**, `/json` and `/log` return 404. Use `/uno` for logging settings and OLED EWMA half-lives.
-- If sensor values are NaN/zero, verify I2C wiring and installed libraries.
+- See the [Nano command guide](../Development/Command_Interface_Contract.md).
+- Inspect the Uno OLED, LED matrix and SD logs for capture health. Use `/uno`
+  for logging and OLED half-lives. See the [registered HTTP routes](http-api.md).
+- If sensor values are missing, check [I²C wiring and libraries](hardware-and-wiring.md).
 - If no logs appear, verify SD card format (FAT32), media health, and insertion timing.
 
 ## Build and integration notes

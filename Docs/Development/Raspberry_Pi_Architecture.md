@@ -1,8 +1,8 @@
 # Capture and saved-result architecture
 
-The Pi records captures first. Independent analysis follows durable records in
-capture order. The website, OLED and ThingSpeak consume the same saved, rated
-result. Website visits do not run the continuous estimator.
+Acquisition records captures. A separate causal analysis worker follows
+the durable journal and publishes one result for the dashboard, OLED and
+ThingSpeak.
 
 ```mermaid
 flowchart LR
@@ -32,14 +32,9 @@ retrospective saved-view worker is retired; historical computations are offline.
   the most recent snapshot preceding a capture receipt, within the same Pi boot.
   The journal retains up to two days, bounded by 64 MiB; pressure can shorten
   that horizon. Joined readings are retained in capture and analysis records.
-  Timestamp cleanup uses an epoch index and deletes at most 2,048 expired
-  snapshots per maintenance tick. The deployed sensor unit enables Python
-  fault traces so a watchdog abort identifies the blocked Python call in the
-  journal; a kernel I/O stall can still delay signal handling.
-  Each BMP280 initialization discards its first pressure conversion, releases
-  the bus, and waits at least 100 ms before publishing a reading. During this
-  warm-up the channel is not healthy and any retained reading keeps its old
-  timestamp. Sensor recovery repeats the same warm-up.
+  The worker prunes at most 2,048 expired snapshots per tick. At startup
+  and after bus recovery, it discards the first BMP280 conversion and waits
+  at least 100 ms before publishing a fresh pressure reading.
 - `pendulum-analyze` follows `ANALYSIS.jsonl` in recording order. It owns the PPS
   clock, 300-period mean, causal forecast and history. Results, complete model
   state and replay offsets are saved in one SQLite transaction per batch.
@@ -113,9 +108,9 @@ method from the causal estimator and identifies its durable capture frontier.
 
 ## Storage and compatibility
 
-`observatory-history.sqlite3` upgrades history schema 3 to 4 while preserving existing observations.
-New `analysis_state` and `analysis_offsets` tables store the recoverable model and
-consumer progress. Model state uses versioned JSON containers; incompatible
+The history writer uses `observatory-history.sqlite3` schema 4 and can
+upgrade versions 1–3 in place. `analysis_state` and `analysis_offsets` store
+the recoverable model and consumer progress. Model state uses versioned JSON containers; incompatible
 models fail explicitly rather than skipping records with a fresh estimator.
 
 Historical plots continue to sample routine estimates every ten seconds, with
@@ -144,7 +139,7 @@ Optional display fields are explicitly nullable; missing historical learning
 flags retain their learning defaults. Full provenance reads and stored capture
 bytes are unchanged. Seven vertically stacked, synchronised charts
 retain period or rate, tick/tock velocity, tick/tock semi-amplitude, temperature,
-pressure, both air-density formulae and humidity.
+pressure, CIPM-2007 air density and humidity.
 
 Historical response calibration, phase fitting, environmental regressions and
 earthquake processing run on a computer using a verified complete evidence copy.

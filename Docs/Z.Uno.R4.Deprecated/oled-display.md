@@ -3,7 +3,11 @@
 > Deprecated Uno R4 reference. New receiver development targets
 > [Raspberry.Pi](../../Raspberry.Pi/README.md).
 
-The 128×64 SSD1306 alternates a **rating screen for 30 seconds**, a **supplemental screen for 15 seconds**, then a **timebase screen for 15 seconds** (60 seconds total). All three use the existing 6×8 default font, with a maximum of 21 characters (126 pixels) per row. The six body rows give each measurement a short and a long row: full-width numbers take priority over squeezing high-resolution values into aligned columns. The first and last rows are shared by all screens. Rating and timebase values redraw every two seconds, supplemental values every ten seconds, with an immediate body redraw on a screen transition or configuration request. Work remains deferred while ingestion or an existing OLED transfer is busy.
+The 128×64 OLED cycles through rating (30 s), supplemental (15 s) and timebase
+(15 s) screens. Rows fit 21 characters of the 6×8 font. Rating and timebase
+values redraw every 2 s, supplemental values every 10 s. Screen transitions and
+configuration requests trigger a redraw as soon as ingestion and transfer work
+allow it.
 
 | Row | Rating screen                             | Supplemental screen             |
 | --- | ----------------------------------------- | ------------------------------- |
@@ -22,12 +26,13 @@ The logger's cached UTC clock is refreshed at 15-second boundaries; rendering ma
 
 ## Display estimators
 
-These are downstream **display-only** estimates. Authoritative analysis remains offline from raw `PCPS` / `PCSW` and swing measurements. No raw capture semantics, CSV fields or logged scale provenance are changed.
-
-For each accepted full-swing measurement, independently update short and long period and signed block-difference EWMAs:
+The Uno calculates these estimates for display from complete period captures.
+The raw PCPS and PCSW files retain the original timestamps. The older OLED label
+`BPM` displays complete oscillations per minute. A two-second period shows 30 on
+this display and represents 60 beats per minute by the current project convention.
 
 ```
-alpha = 1 - exp(-ln(2) * swing_seconds / half_life_seconds)
+alpha = 1 - exp(-ln(2) * period_seconds / half_life_seconds)
 estimate += alpha * (measurement - estimate)
 BPM = 60,000,000 / period_us
 ```
@@ -99,14 +104,17 @@ The bus guard suspends transactions during a stuck-bus episode; see
 [i2c-recovery.md](i2c-recovery.md). This is not a guarantee against every peripheral stall. Unlike Adafruit's full-frame `display()`
 call, the foreground path checks each transaction result and stops on failure.
 
-Two short records are attempted in the UNO diagnostic log every 30 seconds,
-independently of the optional verbose service heartbeat. They use the existing SD
-diagnostic rate limits and fixed-size counters, with no growing in-memory history:
+The Uno diagnostic log attempts `oled.health` and `i2c.health` every 30 s,
+subject to its SD diagnostic rate limits.
 
-| Category      | Fields and interpretation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `oled.health` | `ready`: framebuffer initialization succeeded (not proof the panel acknowledged initialization); `try`, `ok`, `fail`: changed-image attempts, complete transfers and aborted transfers; `defer`: seconds with display work deferred for ingestion, not individual loop skips; `active`: transfer pending; `ok_age_ms`: time since last successful image transfer; `frame_max_ms`: maximum successful transfer duration including waits between chunks; `tx_max_us`: maximum OLED transfer transaction duration; `last_err`: most recent nonzero OLED transfer error, retained after recovery; `same`: unchanged images skipped; `pages`: successfully transmitted pages |
-| `i2c.health`  | `Wire OLED_3d` and `Wire1 SHT41_44` / `BMP280_77`: readable address-probe results, explicitly routed to each bus; `SDA`/`SCL`: that bus's current levels; `error_SDA`/`error_SCL`: Wire levels on the last failed OLED transfer; `pending` and `age_ms`: probe-round status                                                                                                                                                                                                                                                                                                                                                                                             |
+- `oled.health` records framebuffer readiness, image attempts (`try`), complete
+  transfers (`ok`), aborts (`fail`), active transfer state (`active`), unchanged
+  images (`same`) and sent pages (`pages`). `defer` counts seconds deferred for
+  ingestion. `ok_age_ms`, `frame_max_ms`, `tx_max_us` and `last_err` track good
+  transfer age, longest successful frame, longest transaction and last error.
+- `i2c.health` reports the OLED probe on `Wire` and SHT41/BMP280 probes on
+  `Wire1`, each bus's `SDA`/`SCL`, Wire's levels at the last OLED error, and
+  probe-round `pending`/`age_ms`.
 
 Probe results say `responding`, `address NACK/absent`, `data NACK`, `controller error`,
 `timeout`, `controller not initialized`, `suspended for bus recovery`, or `not probed`.
@@ -119,5 +127,5 @@ others. Probes yield to ingestion and do not perform a complete address scan.
 An increasing `defer` count with no transactions points toward scheduling pressure.
 Increasing failures, lost acknowledgements or low bus lines support an I²C-path
 problem. Combine these records with `sensor.health` and `mem` records. An unchanged
-screen can legitimately increase `ok_age_ms` without missed work. ACKs and completed transfers still do not prove pixels changed on the panel.
-Bounded bus recovery runs independently for each controller. Initial OLED setup deferred by a stuck bus resumes after release; ACKs do not verify panel contents.
+screen can legitimately increase `ok_age_ms` without missed work. Confirm
+visible panel contents separately from successful transfers.

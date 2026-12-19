@@ -1,13 +1,10 @@
 # Pi HTTP interface
 
-This reference describes the routes implemented by
-[web.py](../../Raspberry.Pi/pendulum_pi/web.py) and their acquisition/storage counterparts. It owns
-transport, authentication, validation and response behaviour. Measurement, history
-and statistical meanings remain in [DATA_FORMAT.md](DATA_FORMAT.md), live-setting
-validation in [CONFIGURATION.md](CONFIGURATION.md), and archive policy in
-[STORAGE.md](STORAGE.md). This API has no route-version prefix or separately
-negotiated schema version; clients should tolerate additional object fields and
-use the documented named fields.
+Use the documented named fields and allow additional object keys. The API
+has no route-version prefix or schema negotiation.
+[Implementation](../../Raspberry.Pi/pendulum_pi/web.py) ·
+[Measurement and history fields](DATA_FORMAT.md) ·
+[Settings](CONFIGURATION.md) · [Archive policy](STORAGE.md)
 
 ## Access and shared limits
 
@@ -46,8 +43,8 @@ The supplied server uses six request threads, at most 24 connections, backlog
 limit. Application semaphores allow two combined archive/individual downloads
 and two concurrent history queries per web process. They return `429`
 when occupied. The channel timeout is not a promise that every computation or
-stream finishes within 30 seconds. Configuration saves and command submission
-share a process-local mutation lock; deployment runs one web service.
+stream finishes within 30 seconds. Configuration saves and command submissions use a thread lock and the
+shared runtime file `web-mutation.lock`.
 
 ## Route inventory
 
@@ -410,8 +407,10 @@ older than 30 seconds or predating acquisition startup are rejected; mutations
 are never automatically replayed after restart. The ten-second acknowledgement
 timer starts when acquisition accepts a request for dispatch, and timeout is
 checked only after the receive-event queue is empty so an already-received
-acknowledgement is not discarded behind captures. Timeout blocks dispatch and
-forces transport reconnect/metadata rejoin without resetting the Nano. Polling
+acknowledgement is not discarded behind captures. A timed-out parameter read
+uses the ordered metadata acknowledgement described above. A timeout on other
+commands blocks dispatch and forces a transport reconnect and metadata rejoin.
+Polling
 also presents a `timeout` when a stored `queued`/`sent` result is over 30 seconds
 old; this is a response overlay, not a cancellation or durable state transition.
 Acquisition retains only the most recent 256 result files by modification time;

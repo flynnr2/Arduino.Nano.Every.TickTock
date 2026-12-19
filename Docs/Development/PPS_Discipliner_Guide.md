@@ -108,6 +108,10 @@ Transitions (high level):
 - HOLDOVER with valid PPS => ACQUIRE
 - HOLDOVER age exceeds `ppsHoldoverMs` => FREE_RUN
 
+An isolated GNSS reporting fault that meets the full
+[bounded recovery policy](RMC_PPS_Recovery.md) can resume DISCIPLINED on the
+next accepted edge. Other recovery uses the acquisition dwell.
+
 ---
 
 ## 4) Lock/unlock criteria
@@ -176,7 +180,7 @@ calibration from the captured PPS edges.
 
 - ACQUIRE: converging, not yet trusted as long-term stable
 - DISCIPLINED: stable PPS-referenced operation
-- HOLDOVER: no valid PPS, using last known-good slow estimate
+- HOLDOVER: PPS or reference admission lost; last known-good slow estimate held
 - FREE_RUN: no PPS discipline active
 
 For downstream analysis, preserve raw CPS data with its `gps_status` and the

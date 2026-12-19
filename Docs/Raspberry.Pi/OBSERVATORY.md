@@ -1,10 +1,10 @@
 # Observatory dashboard reference
 
-This describes implemented live dashboard behaviour. For stored observations and
-statistical formulas, use [DATA_FORMAT.md](DATA_FORMAT.md#observatory-display-history);
-for requests and limits, use [HTTP_API.md](HTTP_API.md). Settings and restart
-requirements belong to [CONFIGURATION.md](CONFIGURATION.md). Physical acceptance
-remains outstanding; see the [hardware acceptance checklist](HARDWARE_TESTS.md).
+Use the dashboard to check live measurements, inspect history and export
+recordings. For commissioning, use the [hardware checklist](HARDWARE_TESTS.md).
+[Data format](DATA_FORMAT.md#observatory-display-history) ·
+[HTTP reference](HTTP_API.md) ·
+[Configuration](CONFIGURATION.md)
 
 ## Dashboard views
 
@@ -22,11 +22,10 @@ NMEA/PPS and Pi UTC reference details. All Health and Data & storage sections st
 collapsed, including the individual time-reference sections. Tabs support arrow,
 Home and End keys.
 
-History requests run only while its tab is open. Cycle shape uses the normal
-status update and makes no additional requests. Detailed response, earthquake,
-period phase and environmental regression work stays offline; their HTTP routes
-are absent. The established acquisition and environmental enrichment paths are
-unchanged.
+Live History refreshes while its tab and browser page are visible. Cycle
+shape uses the regular status response. Use the
+[offline analysis guides](../Analysis/README.md) for response, phase and
+environmental or seismic analysis.
 
 Configuration lists all shared Pi settings (except the administrator token),
 with the 18 live settings editable and restart settings read-only. Nano controls
@@ -179,17 +178,10 @@ The seven history charts default to **Full range** vertical scaling, including
 all eligible visible extrema. **Central 98%** remains an optional view. For each
 trace, sort the eligible loaded readings and omit `floor(count / 100)` values at
 each end when setting the limits, then combine the trace limits for the
-shared chart axis. This preserves tick/tock and density-formula separation.
-Traces with fewer than 100 readings use their full range; rate axes still include
-zero. Triangles in the top/bottom chart margins and a per-chart count identify
-readings outside the central range. The trace breaks at those readings; it never
-connects ordinary values to a forced limit or bridges the omitted point. Keeping
-the indicators away from the line prevents artificial stems and overlapping
-markers from obscuring ordinary variation. Hover shows the original readings,
-including both density formulas. Scaling uses the returned display observations, which may already be
-reduced for the history point budget; it is not a percentile estimate of every
-raw period. Changing scale redraws locally without a query, fit or stored-data
-change. Existing gaps and startup visibility rules still apply.
+shared chart axis. Traces with fewer than 100 observations use their full range. Rate axes
+include zero. Triangles and a count mark out-of-range points, and the trace
+breaks at those points. Hover to inspect the original readings. Scaling uses
+the loaded, possibly reduced history points and redraws locally.
 
 History contains sampled capture-time display estimates and environmental readings, not raw
 metrology. It follows recording enablement, persists without an open browser,
@@ -212,8 +204,9 @@ with matching capture and configuration provenance; raw records remain unchanged
 
 ## Air density
 
-Current density and the history stack display CIPM-2007. Historical values for
-the previous formula remain stored but are no longer plotted or shown at the cursor. CIPM uses local absolute pressure, SHT41 temperature and humidity and an
+Overview and History display CIPM-2007. Overview also shows the previous
+formula's current result in the density note. The History plot and cursor use
+CIPM-2007 alone. It uses local pressure, SHT4x temperature and humidity and an
 assumed CO₂ concentration of 400 ppm. Density requires fresh inputs within
 0–40 °C, 600–1100 hPa and 0–100% RH. The same equation is used continuously across
 that temperature range, with estimates outside 15–27 °C flagged as extrapolated.

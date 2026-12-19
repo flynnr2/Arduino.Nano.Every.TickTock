@@ -32,25 +32,26 @@ should silently reinterpret existing CSV columns after a contract change.
 
 ## Consumer recovery policies
 
-The Pi service is designed to rejoin a continuous deployment. The laptop tool
-owns one output directory and stops on an incompatible or changed contract.
-These distinctions are observable behaviour, not alternative interpretations of
-the wire schema.
+The Pi can rejoin a continuous recording. The laptop recorder uses one output
+directory and stops on an incompatible or changed capture contract.
 
-| Input or event                                   | Laptop capture tool                               | Pi acquisition service                                                               |
-| ------------------------------------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Identical CFG and SCH replay                     | Preserve readiness and files                      | Preserve readiness, session and sequence tracking                                    |
-| Supported CFG changes `nhz`, `fw` or `cps`       | End run with an error                             | Open a new session, cache new CFG, await both schemas                                |
-| Added or changed extra CFG keys                  | Preserve metadata; continue in same files         | Any dictionary change opens a new session and requires schemas again                 |
-| Unsupported protocol or complete SCH declaration | End run with an error                             | Reject and clear readiness; start a new session if previously ready                  |
-| Malformed CFG or SCH                             | Clear readiness; await valid CFG and both schemas | Clear readiness; start a new session if previously ready                             |
-| Malformed CSW, CPS or STS                        | Count and skip; keep readiness                    | Count and skip; keep readiness                                                       |
-| Unknown tag or ordinary text                     | Count as malformed and skip; keep readiness       | Unknown tag clears readiness; recognized command text is ignored after raw retention |
-| Duplicate capture sequence                       | Write row unchanged                               | Count and exclude from structured captures                                           |
-| Forward sequence gap                             | Write row unchanged                               | Record missing count and accept current row                                          |
-| Backward/reordered sequence after readiness      | Write row unchanged                               | Open a new session and require fresh metadata; triggering row stays raw only         |
-| Serial disconnect                                | End run; no reconnect                             | Recover and reopen serial connection; rejoin with metadata                           |
-| Receiver queue overflow                          | No independent receive queue                      | Record loss and open a new session requiring fresh metadata                          |
+| Input or event                                                                | Laptop capture tool                               | Pi acquisition service                                                               |
+| ----------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Identical CFG and SCH replay                                                  | Preserve readiness and files                      | Preserve readiness, session and sequence tracking                                    |
+| Supported CFG changes frequency, firmware, PPS schema or UTC association keys | End run with an error                             | Open a new session, cache new CFG, await both schemas                                |
+| Added or changed extra CFG keys                                               | Preserve metadata; continue in same files         | Any dictionary change opens a new session and requires schemas again                 |
+| Unsupported protocol or complete SCH declaration                              | End run with an error                             | Reject and clear readiness; start a new session if previously ready                  |
+| Malformed CFG or SCH                                                          | Clear readiness; await valid CFG and both schemas | Clear readiness; start a new session if previously ready                             |
+| Malformed CSW, CPS or STS                                                     | Count and skip; keep readiness                    | Count and skip; keep readiness                                                       |
+| Unknown tag or ordinary text                                                  | Count as malformed and skip; keep readiness       | Unknown tag clears readiness; recognized command text is ignored after raw retention |
+| Duplicate capture sequence                                                    | Write row unchanged                               | Count and exclude from structured captures                                           |
+| Forward sequence gap                                                          | Write row unchanged                               | Record missing count and accept current row                                          |
+| Backward/reordered sequence after readiness                                   | Write row unchanged                               | Open a new session and require fresh metadata; triggering row stays raw only         |
+| Serial disconnect                                                             | End run; no reconnect                             | Recover and reopen serial connection; rejoin with metadata                           |
+| Receiver queue overflow                                                       | No independent receive queue                      | Record loss and open a new session requiring fresh metadata                          |
+
+The laptop checks `nhz`, `fw`, `cps`, `pps_utc`, `pps_utc_min_ms` and
+`pps_utc_max_ms` for contract changes. The Pi checks the entire CFG mapping.
 
 The Pi interprets a modular sequence step of zero as a duplicate, `1..2^31-1`
 as forward progress (including normal wrap), and `2^31..2^32-1` as a restart or
@@ -106,20 +107,10 @@ capture tool requests this replay automatically unless `--passive` is selected.
 
 ## Bundled laptop capture tool
 
-The [Nano capture tool](../../tools/README.md) writes received bytes to
-`wire_raw.log` before parsing, including malformed input and original line
-endings. It counts malformed and pre-readiness rows and continues waiting.
-Unknown tags are counted and skipped. Valid data rows must have the declared
-field count and unsigned integer values within the firmware fields' ranges.
-
-The policies and deadlines in the tables above apply throughout the run. After
-a fatal error, start another recording in a new directory; the tool neither
-changes output schemas nor creates sessions itself. The old reference logger and
-ingest example have been replaced by this single entry point.
-
-Persist protocol/schema IDs, nominal frequency and firmware identity alongside
-each recording. Check sequence gaps and cumulative drop-counter changes as well
-as host parse-error counts; no single counter reports every possible loss.
+The [Nano capture tool](../../tools/README.md) saves the original bytes in
+`wire_raw.log` before parsing. After a fatal error, start a new output directory.
+Keep the manifest and check sequence gaps, drop counters and host parse-error
+counts before using a recording.
 
 ## Implementation and verification owners
 

@@ -1,35 +1,55 @@
 # Install on a Raspberry Pi Zero 2 W
 
-Use Raspberry Pi OS Lite with Python 3.11 or newer. Complete the
-[setup checklist](SETUP_CHECKLIST.md), [wiring](WIRING.md) and
-[hardware acceptance checks](HARDWARE_TESTS.md). The installer never edits boot
-configuration or flashes Nano firmware.
+## Requirements
 
-The live Pi runs six application services: acquisition/recording, causal analysis,
-environmental sensors, OLED, web and storage. A bounded I²C recovery helper runs
-separately. Heavy response, phase, correlation and earthquake work belongs on the
-workstation; there is no saved-view worker. ThingSpeak remains optional and off
-until explicitly commissioned. See [THINGSPEAK.md](THINGSPEAK.md).
+- **Base system** — Raspberry Pi OS Lite with systemd, Git, Bash, Python 3.11
+  or newer, and a user with `sudo` access. Preparation needs internet access
+  and space for a separate release environment.
+- **OS packages** — The `--install-prerequisites` step installs `python3-venv`,
+  `python3-dev`, `build-essential`, `i2c-tools`, `libjpeg-dev` and `zlib1g-dev`.
+- **Python libraries** — Release preparation installs `pendulum-pi[hardware]`
+  and the bundled `pendulum-runtime-support` in the release environment.
+  This includes `pyserial`, Flask, Waitress, GPIO and Adafruit peripheral
+  drivers, and Pillow. [Python package and version list](../../Raspberry.Pi/pyproject.toml)
+- **GNSS timekeeping** — For Pi UTC from GNSS, install `gpsd`, `gpsd-clients`,
+  `chrony` and `pps-tools` through the [timekeeping guide](TIMEKEEPING.md).
+- **Dashboard** — Use a web browser on the same local network.
 
-Existing raw Nano and environment recordings are preserved. A restart of
-acquisition creates a visible gap; record the activation window. Physical spare-Pi
-restore and hardware acceptance remain separate checks.
+## Installation sequence
+
+1. Follow the [OS checklist](SETUP_CHECKLIST.md), with GNSS timekeeping in
+   step 4 below. Choose the
+   [wiring](WIRING.md) and
+   [build and flash the Nano](../Nano.Every/Nano_Every_Setup.md). For a first
+   installation, leave the Pi’s GNSS UART leads disconnected until step 4.
+2. [Clone through Git](#get-committed-source-through-git), check the installer,
+   then [prepare a release](#prepare-without-interrupting-capture).
+3. Verify recovery evidence and [activate the release](#verify-recovery-then-activate-the-full-application).
+   When updating an existing installation, review the
+   [component plan](#select-a-component-deployment) to see whether a narrower
+   update can preserve capture.
+4. [Set the Nano USB device](#check-and-adjust-configuration). If using GNSS
+   for Pi UTC, shut down the Pi to finish the UART wiring, then commission
+   [GNSS timekeeping](TIMEKEEPING.md).
+5. [Verify the installed revision](#verify-what-is-installed) and complete the
+   [hardware acceptance checks](HARDWARE_TESTS.md).
 
 ## Get committed source through Git
 
-Install Git once, then clone your authorized repository. For example:
+Install Git once, then clone the production repository:
 
 ```sh
 sudo apt update
 sudo apt install git
-git clone https://github.com/flynnr2/Arduino.Nano.Every.TickTock.git ~/Arduino.Pendulum.Timer
-cd ~/Arduino.Pendulum.Timer
+git clone https://github.com/flynnr2/Arduino.Nano.Every.TickTock.git \
+  "$HOME/Arduino.Nano.Every.TickTock"
+cd "$HOME/Arduino.Nano.Every.TickTock"
 ```
 
-Use a reviewed commit available in that repository. Updates must be committed and
-merged, then pulled on the Pi; do not copy source hotfixes to the installed app.
-A source pull alone does not update the installed application. All installation
-commands require a clean checkout and reject an explicit revision mismatch.
+Deploy only reviewed, merged commits pulled through Git. Use a clean checkout
+at the selected revision for preparation, then verify the installed revision
+separately after activation. Run the remaining checkout-relative commands from
+the repository root on the Pi unless a step names another computer.
 
 ## Prepare without interrupting capture
 
@@ -49,10 +69,7 @@ sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-on
 ```
 
 Replace `REVIEWED_COMMIT` with the selected full commit or tag. `--check` is
-read-only and works on the Mac. Preparation requires root on the Pi, internet
-access for Python wheels and sufficient free disk space for a second environment.
-It changes no systemd services, account memberships, existing configuration or
-recordings. Build failures leave capture running.
+read-only and works on the Mac. Keep capture running during preparation.
 
 Preparation builds `/opt/pendulum/releases/RELEASE_ID/venv` from a private source
 copy and retains the resolved wheel files. It installs the Pi package with
@@ -215,15 +232,11 @@ No read-only plan or recovery check captures data, schedules jobs or installs he
 
 ## Verify recovery, then activate the full application
 
-Preserve and verify an off-device recovery snapshot before activation. The
-installer requires `/var/lib/pendulum/backup-status.json` to be a root-owned,
-non-writable-by-others receipt from this host recording a successful recovery
-check. Both its snapshot boundary and verification must be within the last hour.
-Rechecking an older snapshot does not refresh its protected boundary. The receipt
-certifies its snapshot boundary; ongoing capture after that boundary is not
-automatically included. Refresh and
-verify the active recording tail before proceeding. A source Git bundle alone
-contains no private recordings, runtime state or credentials.
+Capture and verify a [full off-device backup](BACKUP.md) before activation. The
+installer checks the root-owned receipt at `/var/lib/pendulum/backup-status.json`.
+Its snapshot boundary and verification must both be within the last hour and
+belong to this host. Refresh the active recording tail before cutover. The
+receipt certifies only the selected snapshot boundary.
 
 Preparation prints the release ID and exact activation command:
 
@@ -412,15 +425,16 @@ Wait for shutdown before disconnecting power.
 
 ## Check and adjust configuration
 
-The revised [wiring schedule](WIRING.md) uses **Nano USB serial** and reserves
-`/dev/serial0` for GPS serial. Nano data and commands default to USB `Serial`.
-Set the Pi acquisition `serial_port` to its observed `/dev/serial/by-id/...` device at 115200 baud.
-**Do not leave Nano acquisition pointed at the GPS UART.** gpsd will own that
-UART at the module's configured baud. The fresh-host helper defaults to 9600.
-Use `--gps-baud 38400` for a Nano-owned Adafruit profile 5. The application
-reads gpsd and chrony health; install/configure those OS services separately and
-complete physical acceptance. Confirm Nano firmware routing and the Pi USB
-device setting before starting live acquisition with the revised wiring.
+The Pi configuration starts with `serial_port` set to `/dev/serial0`, which the
+[wiring guide](WIRING.md) reserves for GNSS timekeeping. Connect the Nano over
+USB and identify its device with `ls -l /dev/serial/by-id/`. In the configuration
+edit below, set `serial_port` to the Nano’s observed path and `baudrate` to
+`115200`. Use the [USB device checks](HARDWARE_TESTS.md#2-os-and-peripheral-discovery)
+if the device does not appear. Restart `pendulum-acquire` after validation.
+
+Use the [timekeeping guide](TIMEKEEPING.md) to configure gpsd for the receiver's
+UART baud. The fresh-host helper defaults to 9600. For Nano-owned Adafruit
+profile 5, use `--gps-baud 38400`.
 
 The OLED and both environmental sensors now default to **I²C bus 1**. Existing
 configuration files are preserved by the installer: set both `sensor_bus` and
@@ -464,20 +478,13 @@ sudo -u pendulum /opt/pendulum/venv/bin/python -m pendulum_pi check-config \
 
 Keep `data_dir` under `/var/lib/pendulum` and `runtime_dir` at `/run/pendulum` with the provided service units. Moving either outside those paths requires updating the units’ `ReadWritePaths` and arranging ownership first.
 
-The dashboard can change recording/storage settings, the optional forecast
-cycle length, PPS holdover, target full period and display-history limits. The
-period mean window is fixed at 300 periods; PPS keeps its existing dual EWMA. Acquisition reloads those live settings.
-The target defaults to unset; changing it does not reset period estimates.
-History defaults to 30 days and 256 MiB, within the overall data budget and
-free-space reserve. Hardware, network, token and service settings require a restart:
+The dashboard can change the settings marked **Live** in the
+[configuration reference](CONFIGURATION.md). For other settings, restart the
+affected services. For example, restart `pendulum-acquire` after changing the
+Nano USB device or `pendulum-web` after changing the listener. Coordinate all
+workers when moving shared paths and record any acquisition gap.
 
-```sh
-sudo systemctl restart pendulum-acquire pendulum-sensors pendulum-oled pendulum-web pendulum-storage
-```
-
-Restarting acquisition creates a collection gap. Restart only the affected peripheral or web service when a full restart is unnecessary.
-See [CONFIGURATION.md](CONFIGURATION.md) for every setting, default, validation
-rule and restart requirement, and [HTTP_API.md](HTTP_API.md) for the web interface.
+The web endpoints and their permissions are in the [HTTP reference](HTTP_API.md).
 
 ## Optional ThingSpeak diary
 
@@ -487,9 +494,8 @@ status-only write before enabling the hourly timer. Missing credentials or an
 unverified/replaced key keep the publisher out of service. Normal installation
 and updates never perform a validation write.
 
-An update preserves a previously enabled timer only when the local readiness
-check succeeds for its current configuration and key. Otherwise the timer is
-left disabled, while the seven core services continue normally.
+An update restores a previously enabled timer only when the current
+configuration and key pass the local readiness check.
 
 ## Archive setup
 
@@ -518,13 +524,17 @@ the Pi clock; chrony replaces any other active time synchronisation daemon.
 
 ## Administrator token and network access
 
-Monitoring and log downloads are available to anyone who can reach this server. Configuration changes and Nano writes/control commands require the administrator token. Reading documented Nano tunables, including automatic startup readback, does not. To display it in your own SSH terminal:
+Monitoring, downloads and logbook entries are available to anyone who can reach
+the server. Configuration changes and Nano control require an administrator
+token. To read it in your SSH terminal:
 
 ```sh
 sudo python3 -c 'import json; print(json.load(open("/var/lib/pendulum/config.json"))["api_token"])'
 ```
 
-Paste it into the dashboard’s administrator field. The page does not store it in cookies or browser local storage. Setting `api_token` to an empty string disables web changes while leaving monitoring and downloads available.
+Paste it into the dashboard’s administrator field. The page keeps it in memory.
+Set `api_token` to an empty string to disable administrative changes. Permitted
+Nano parameter reads and same-origin logbook entries remain available.
 
 HTTP does not encrypt the token or recordings. Use the server on a trusted local network; do not expose port 8080 directly to the public internet. For encrypted access through SSH, set `web_host` to `127.0.0.1`, restart `pendulum-web`, and run this on your Mac:
 
@@ -537,8 +547,11 @@ Keep that terminal open and browse to `http://127.0.0.1:8080/`. An authenticated
 ## Check service health
 
 ```sh
-systemctl status pendulum-acquire pendulum-sensors pendulum-oled pendulum-web pendulum-storage --no-pager
-journalctl -u pendulum-acquire -u pendulum-sensors -u pendulum-oled -u pendulum-web -u pendulum-storage -n 100 --no-pager
+systemctl status pendulum-acquire pendulum-analyze pendulum-sensors \
+  pendulum-oled pendulum-web pendulum-storage pendulum-i2c-recovery --no-pager
+journalctl -u pendulum-acquire -u pendulum-analyze -u pendulum-sensors \
+  -u pendulum-oled -u pendulum-web -u pendulum-storage \
+  -u pendulum-i2c-recovery -n 100 --no-pager
 ```
 
 Use `sudo` for the journal if your SSH account cannot read it. Follow acquisition messages while connecting hardware:
@@ -549,7 +562,9 @@ sudo journalctl -u pendulum-acquire -f
 
 A running process does not prove valid capture. In the dashboard, check source **serial**, fresh capture, validated metadata, active recording, sensor/OLED health and advancing counters. Demo and replay are explicitly labelled and do not validate physical hardware.
 
-The acquisition, sensor and OLED units use a 30-second software watchdog; the
-analysis worker uses 60 seconds. A blocked process is restarted independently. Each of the six always-on application services also restarts after a failure, with a three-second delay. These are process watchdogs; they do not reset a frozen kernel or recover a power failure. See the [systemd service reference](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) for watchdog semantics.
+Acquisition, sensors, OLED and I²C recovery have 30-second process watchdogs.
+Analysis has 60 seconds. The managed units restart after failure with a
+three-second delay.
+[systemd service reference](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)
 
 The web server limits concurrent downloads, streaming a fixed snapshot of complete lines so acquisition can keep writing. Storage maintenance expires only verified archived recordings according to the configured retention and budget. Unarchived recordings are preserved; if no eligible files can be removed, recording stops at the limit. See [archive setup and storage policy](STORAGE.md).

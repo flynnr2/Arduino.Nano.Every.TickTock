@@ -1,18 +1,12 @@
 # Optional ThingSpeak clock diary
 
-The Pi can publish one fresh snapshot approximately each hour to a ThingSpeak
-channel. This is a deliberately missable public diary: acquisition, recording,
-sensors and the local dashboard continue independently of uploads. There is no
-backlog, catch-up burst or immediate retry after a failed request. The next
-hourly invocation tries the latest eligible saved result. Upload outcome and
-the observation time of the last successful upload are saved locally across
-restarts and exposed in dashboard status.
+The Pi can send one fresh saved observation approximately each hour.
+Missed uploads are skipped. Check the last successful upload and its observation
+time in dashboard status.
 
-The software is implemented; physical Pi and live-channel commissioning remain
-pending. Installation supplies the service and timer but creates no publisher
-configuration or key and leaves the timer disabled. Leave it that way until you
-are ready to set up the channel. The commands below describe that later setup;
-normal installation performs no ThingSpeak validation or publication.
+On a fresh installation the timer is disabled. Configure and verify your channel
+and key before enabling it. Recording and the local dashboard run independently
+of upload success.
 
 ## Public fields and precision
 
@@ -45,31 +39,14 @@ eligible fields continue to publish. Each field also requires finite, positive
 values for both tick and tock; it never substitutes a single direction or zero.
 Motion publication does not depend on environmental sensors being enabled.
 
-The rate uses the target full period and the PPS-calibrated 300-period mean
-from the same saved analysis result used by the OLED and HTTP dashboard. Positive means gaining time; negative means losing time.
-Set the target period explicitly in the receiver configuration or dashboard:
-there is no automatic assumption of two seconds. A two-second target with a
-2.000100-second measured period gives `-4.319784` seconds/day.
+Set the target full period explicitly. The publisher takes the rate and
+period from the same PPS-calibrated 300-period mean as the dashboard and OLED.
+For example, a 2 s target and a 2.000100 s mean give `-4.319784` s/day.
+Positive rate means gaining time. The six decimals describe output resolution.
 
-Six decimal places preserve 1 microsecond/day numerical increments for rate and
-1 microsecond per full period for period. These are different resolutions and
-are not measurement-accuracy claims. Rate is calculated from the unrounded period
-estimate before either field is formatted. Changing chart rounding must not
-change the upload units or precision.
-
-The period estimate is the arithmetic mean of completed periods in a fixed
-300-period window. Each period's four component durations are
-normalized using the unchanged PPS dual EWMA available when it is received. The
-same window supplies period, BPM and estimated gain/loss; the publisher performs
-no additional smoothing or rate calculation. It requires 300 fresh complete periods and skips provisional values during filling. Passing that
-state does not establish convergence or accuracy.
-
-A published point is a snapshot of the continuous 300-period estimator,
-sampled approximately hourly. It is not an hourly average. There is no nominal
-clock-frequency fallback for the current period estimate. Expired PPS calibration
-masks its values; following recovery, another 300 fresh complete periods
-are needed before publication. Previously measured observations remain
-available to the provisional mean during refilling.
+The upload is a current snapshot of the estimator. The publisher skips filling
+windows and requires 300 fresh periods and locked PPS.
+[Period, rate and timebase](OBSERVATORY.md#period-rate-and-display-timebase)
 
 For the current clock, use this channel description:
 
@@ -227,9 +204,9 @@ acquisition, ready metadata, fresh capture, a valid target, a positive finite
 300-period mean outside learning, a finite shared gain/loss value and positive
 finite BPM, and a fresh locked PPS timebase. Freshness is
 recomputed using monotonic time; cached “fresh” flags cannot keep a stopped
-producer eligible. Sensor freshness is checked independently. Recording may be
-paused while eligible live measurements continue to publish: these controls are
-independent.
+producer eligible. Sensor freshness is checked independently. Publication looks for a fresh
+saved result. Pausing recording stops new journal inputs, so publication waits
+once the last saved result ages out.
 
 To stop optional publication:
 

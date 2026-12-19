@@ -19,10 +19,9 @@ The destination column uses current paths. The imported documentation originally
 | `Docs/`         | `Docs/Z.Uno.R4.Deprecated/`         |
 | `TODO.md`       | `Docs/Z.Uno.R4.Deprecated/TODO.md`  |
 
-The source README's setup instructions are maintained in
-[Uno.R4.Deprecated/README.md](../../Uno.R4.Deprecated/README.md). Documentation paths and repository
-ownership statements were updated for the consolidated tree. Imported Markdown
-tables were aligned without changing their content.
+The [Uno source README](../../Uno.R4.Deprecated/README.md) lists build
+dependencies. The [wiring guide](hardware-and-wiring.md) lists the matching
+Nano UART flags and the required PPS schema.
 
 The firmware files retain their source contents except for the host-test-only
 include in `Uno.R4.Deprecated/src/SDLogger.cpp`: the test runner now locates
@@ -39,14 +38,10 @@ were not imported.
 
 ## Maintenance
 
-Maintain the system in this repository. The Uno implementation is deprecated
-and retained for reference; new receiver work targets `Raspberry.Pi/`.
-The canonical protocol
-owner is [Protocol_Wire_Contract.md](../Development/Protocol_Wire_Contract.md). The Nano and
-Uno copies of `PendulumProtocol.h` must remain byte for byte identical.
-
-Historical validation reports under this directory describe the original board
-and toolchain runs; importing them does not constitute a new hardware validation.
+The retained Uno and active Nano share the [wire contract](../Development/Protocol_Wire_Contract.md).
+Keep both `PendulumProtocol.h` copies byte-for-byte identical. Active receiver
+work targets `Raspberry.Pi/`. The historical validation below describes the
+original board and toolchain runs at import.
 
 ## Consolidation Validation
 

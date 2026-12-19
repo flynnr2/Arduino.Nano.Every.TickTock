@@ -11,8 +11,11 @@ setup, recording formats, dashboard metrics, and troubleshooting.
 
 ## Try it on the Mac without hardware
 
-Use Python 3.11 or newer. From the repository root, create the demo environment
-and start synthetic acquisition.
+- Python 3.11 or newer with `venv` and `pip`, and the repository checkout.
+- The install command adds `pendulum-pi` with `pyserial`, Flask and Waitress.
+- A web browser and an available local port 8080 for the default demo URL.
+
+From the repository root, create the environment and start synthetic acquisition.
 
 ```sh
 python3 -m venv Raspberry.Pi/.venv

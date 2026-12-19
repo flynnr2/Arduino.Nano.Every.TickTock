@@ -19,7 +19,8 @@ The route registrations in `Uno.R4.Deprecated/src/HttpServer.cpp` define the ava
 | `/download?file=...` | GET       | Download a selected SD file                            |
 | `/force_reconnect`   | GET       | Schedule reconnection; returns `202 Accepted`          |
 
-`/json`, `/stats`, **/stats.json** and `/log` are not registered and return `404 Not Found`. Configure logging through `/uno`. The home page does not show a latest measurement.
+Configure logging through `/uno`. `/download` returns `503 Service Unavailable`
+while logging is active. `/json`, `/stats`, **/stats.json** and `/log` return `404`.
 
 ## OLED half-life configuration
 
@@ -29,6 +30,5 @@ The page provides both inputs and persists them in EEPROM. Changing either horiz
 
 ## Retained export implementation
 
-JSON emission and logging-page helper code remain in the source, but have no registered routes. Their presence does not make them accessible over HTTP. In particular, sensor/SD health counters in the JSON helper are not currently a public health API.
-
-The retained JSON helper now describes the v3 capture contract, latest CSW and CPS values, and sensor/SD health. It has no registered route.
+The retained JSON helper includes contract, latest CSW/CPS and sensor/SD health
+fields, with no registered route.

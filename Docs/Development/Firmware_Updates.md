@@ -1,24 +1,10 @@
 # Firmware settings and reference updates
 
-Status: implemented and validated with the production build profile.
-The initial implementation and shared Pi stream/compiler-option follow-up passed
-their recorded software checks. The user made integration into `main` conditional
-on overnight capture health; the 17–18 November 2026 review passed that gate.
-The merge policy below also requires checks against the integration candidate.
-Hardware flashing and Pi application installation are separate actions.
-
-Full PCB acceptance, other-receiver coverage and dual-PPS tests remain
-operator-deferred. The antenna-handling overread is unresolved and accepted as
-a low-urgency edge case. The overnight result does not close those checks or
-establish complete hardware acceptance.
-
-This change adds persistent optical and receiver settings, Nano-controlled GNSS
-configuration, and automatic selection of the physically connected PPS source.
-The nine workstreams below form the completion checklist. Their acceptance
-boxes stay open until the implementation, software checks, and applicable board
-tests have all passed. They track full acceptance separately from the
-operator-approved overnight merge gate; the current integration performs no
-Nano flash or Pi application installation.
+Use this reference for saved settings, receiver behavior, PPS source admission
+and board acceptance. The [software record](#software-verification-record) and
+[17–18 November 2026 capture review](#overnight-capture-validation-on-18-november-2026)
+describe their original snapshots. Full PCB, other-receiver and dual-PPS
+acceptance remained deferred in that review.
 
 ## Completion checklist
 
@@ -65,10 +51,10 @@ Nano flash or Pi application installation.
    disciplining. Configuration success alone cannot grant eligibility. Replayed
    or stale status removes eligibility even while pulses continue. A physical
    source change reprimes the shared algorithm to avoid mixed-source intervals.
-8. [ ] **Debounce D3 source detection.** A stable D3 high selects GNSS; a stable
-   D3 low selects external PPS. Require 30 ms stability and invalidate during
-   transitions. An inserted external plug selects external even when that
-   source is silent or unqualified; do not fall back to GNSS behind the plug.
+8. [ ] **Verify D3 source indication and hardware routing.** Require 30 ms
+   stability. High indicates GNSS; low indicates external PPS. Check that the
+   actual pulse on A3 agrees with D3 for the tested board. A silent or
+   unqualified external selection stays external.
 9. [ ] **Complete software and physical acceptance.** Run the relevant host
    tests, supported Nano builds, capture-path checks and memory review. Then
    exercise the new boards, each receiver profile in use, both optical
@@ -77,15 +63,11 @@ Nano flash or Pi application installation.
 
 ## Complete branch change and validation inventory
 
-Scope is the cumulative branch difference from
+This inventory originated with the cumulative branch difference from
 `b5abae49985173aa9432555e27339f48e776e706`, including the settings/reference
 implementation, shared-Pi-stream and compiler follow-ups, CI/test isolation,
-board checklist, stamped-build/diagnostic changes and unused-selector/counter
-cleanup. This inventory describes the current candidate, rather than treating
-any earlier software snapshot as proof for later changes. Historical results
-below retain their original revisions and counts. Record current software
-checks separately; all applicable physical acceptance boxes remain open. This
-inventory authorizes neither merge nor firmware flashing or Pi installation.
+board checklist and build/diagnostic work. Use the matrix to select checks for
+the current revision. Keep previous results tied to their measured revisions.
 
 The existing four-LDS paired counter reads, six-tick sample alignment and
 four-tick optical filter compensation were preserved and verified on this
@@ -142,7 +124,7 @@ receivers do not establish electrical compatibility or absolute PPS accuracy.
 | Bounded receiver startup and RAM-only configuration      | Identification, ACK/NAK/timeout, malformed/checksum frames, readback mismatch, absent/wrong receiver and restart tests; no nonvolatile-save request                                                              | E1–E6: observe real startup/recovery and configuration reapplication after power loss; confirm intended output and no receiver flash saves                           |
 | Shared PPS health and separate source eligibility        | Existing common interval/continuity algorithm retained; fresh UBX status or advancing valid PMTK UTC epochs; survey completion, duplicate/stale epochs and configuration-not-ready cases                         | F1–F3/F7: valid pulses with bad/stale receiver status, loss/reacquisition, survey behavior and holdover/staleness transitions                                        |
 | PPS freshness and holdover timing                        | Stale capture/ISR detection, wrap-safe timeouts, reset/reacquisition and holdover expiry; delayed foreground service anchors loss at the freshness boundary rather than starting a new holdover period late      | F7 and H1/H2: stop pulses and delay service under load; verify measured transition/expiry times and clean reacquisition with saved thresholds                        |
-| D3 jack selection, debounce and no fallback              | 30 ms stability, transition invalidation, GNSS-high/external-low, unqualified/silent inserted external source and shared-engine reprime tests                                                                    | F4 onward: physical insertion/removal, contact bounce, dead external source and no mixed-source intervals or hidden GNSS fallback                                    |
+| D3 source indication, debounce and no fallback           | 30 ms stability, transition invalidation, GNSS-high/external-low, silent or unqualified external selection and shared-engine reprime                                                                             | F4 onward: revision-specific route and mode, source transitions, dead external source and no mixed-source intervals                                                  |
 | Shared GNSS stream for the Pi                            | UBX/PMTK output setup/readback for RMC-only and GSA/GSV profiles, plus real-gpsd integration for both                                                                                                            | G: conditioned TX fan-out, Pi TX disconnected, baud, fresh TPV, SKY when enabled and passive gpsd `-n -b`. Verify chrony UTC/PPS second association.                 |
 | Compact metadata and startup/command behavior            | Required CFG/SCH, schema/config/eep/ref and structured replies retained; `emit meta` remains metadata-only; startup/replay/command regressions                                                                   | B1–B4: actual boot/open/replay recordings, command behavior and both host consumers; confirm compact reset output without missing ACK/config records                 |
 | Git identity, wrapper and CI artifacts                   | Known/unknown/dirty `build_id`, stable masks, boot/`emit startup`, wrapper profile flags, safe build paths, exact compiler command and manifest; CI retains toolchain/build/manifest reports                     | A5/B1: match loaded device identity to the reviewed clean source, manifest and binary hash; no installed revision is inferred from a compile                         |
@@ -262,12 +244,11 @@ source admission, so it is safe while a formatter or EEPROM transaction is live.
 
 ## Receiver and source behavior
 
-`ENABLE_GNSS_CONTROL=1` is the new default and reserves Nano D0/RX and D1/TX
-(`Serial1`) for the receiver. Set `ENABLE_GNSS_CONTROL=0` for historical-board or
-reconstruction builds that must retain the earlier UART arrangement. See
-[Config_Defines_Guide.md](Config_Defines_Guide.md#serialio-behavior). The firmware
-setting does not establish the wiring or voltage compatibility of a board; check
-the actual board revision and its hardware documentation before powering it.
+GNSS targets reserve Nano D0/RX and D1/TX (`Serial1`) for the receiver. Save the
+profile that matches the compiled target. Use `--gnss-target pps-only` where the
+Pi owns the receiver UART or the Nano has only a known pulse source. See
+[serial build controls](Config_Defines_Guide.md#serialio-behavior) and the
+[hardware companion](../Nano.Every/Nano_Every_Setup.md#hardware-companion).
 
 Receiver startup is a state machine, not a delay loop: identify, configure,
 acknowledge, read back, then monitor. Bounded polling and RX/TX budgets must
@@ -304,13 +285,10 @@ rediscovery.
 
 ### Shared receiver stream for the Pi
 
-For the A.8 receive-only Pi monitor arrangement, the Nano is the sole receiver
-configuration owner. The receiver TX stream fans out to the Nano control UART
-and the Pi GPS UART through the board's appropriate voltage domains. The Pi TX
-line must not drive the receiver RX line. Nano telemetry and commands remain
-on the separate USB stream; GNSS serial bytes are not forwarded over Nano USB.
-The Pi GPS PPS branch remains unswitched even when the Nano jack selects an
-external PPS source.
+When the Nano owns the receiver UART, split receiver TX to Nano RX and Pi RX
+with the correct signal levels. Leave Pi TX disconnected. The Nano sends
+capture data and commands over USB. The Pi receives raw GNSS PPS on its
+separate branch even when the Nano uses external PPS.
 
 All GNSS profiles request RMC once per second and verify the configured
 sentence rates. With GNSS diagnostics enabled, the receiver also sends GSA
@@ -338,8 +316,8 @@ reconfigure a receiver that the Nano owns, and do not let it probe Nano USB.
 The shared receiver stream can include UBX/PMTK configuration replies as well
 as NMEA; passive gpsd parsing must continue through those replies. Verify
 complete streamed SKY reports and TPV/HDOP on the board, rather than inferring
-compatibility from a serial port opening successfully. See the
-[A.8 commissioning variant](../Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant).
+compatibility from a serial port opening successfully. See
+[receive-only monitor commissioning](../Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant).
 
 Every GNSS target requires advancing valid RMC UTC date/time epochs matched
 to PPS to establish trusted receiver time. Duplicate or replayed epochs cannot
@@ -350,12 +328,13 @@ UTC alignment or PPS accuracy. An RMC second value of `60` is currently rejected
 a leap-second indication therefore temporarily removes eligibility until normal
 advancing timestamps resume.
 
-D3 reports the switched external PPS jack. After 30 ms at the same level, high
-selects GNSS and low selects external. Bounce invalidates selection until it
-settles. PPS presence cannot override an inserted plug. A dead external source
-therefore remains selected without valid PPS instead of selecting the internal
-GNSS signal. PPS without fresh qualifying receiver status is also insufficient
-to admit GNSS for disciplining.
+D3 reports the source mode to GNSS builds. After 30 ms at the same level, high
+means GNSS and low means external. During a transition the reference is
+ineligible. Route the intended PPS to A3 using the exact carrier guide. On
+Reviewed A.11 and B.1, JP12 routes PPS and JP13 sets the D3 mode. Move both as
+documented. On A.9, the jack can change the physical route without establishing
+the expected mode. A dead external route stays external. GNSS needs fresh
+qualifying receiver status as well as valid pulses to discipline.
 
 The existing `PpsEdgeFilter`/`PpsValidator` interval and continuity algorithm
 processes every selected PPS pulse regardless of receiver eligibility. It is
@@ -369,32 +348,31 @@ separate when interpreting status.
 
 ### Reference status interpretation
 
-`reference status` emits `STS,PROGRESS_UPDATE,ref,...`. The `eligible` field is
-source admission: stable jack selection together with fresh qualifying receiver
-status for GNSS, or operator assurance for external PPS. It does not incorporate
-captured PPS interval validity. `pps_health` is the boolean result of the same
-shared `PpsValidator` interval/continuity algorithm used for all sources; it
-continues to operate when receiver eligibility fails. The separate `pps` field
-is the discipliner's numeric `GpsStatus`: `0` NO_PPS, `1` ACQUIRING, `2` LOCKED,
-`3` HOLDOVER.
-Read these fields separately; `eligible=1` alone does not mean PPS health is
-valid or the discipliner is locked.
+`reference status` emits `STS,PROGRESS_UPDATE,ref,...`. Read three fields:
 
-An illustrative unconfigured GNSS response is:
+- `eligible` reports source admission based on stable D3 mode and either fresh
+  qualifying receiver status or operator assurance for external PPS.
+- `pps_health` reports the shared interval/continuity validator's result.
+- `pps` reports the discipliner's state (`0` NO_PPS, `1` ACQUIRING, `2` LOCKED,
+  `3` HOLDOVER).
+
+Fields from an illustrative unconfigured GNSS response:
 
 ```text
-STS,PROGRESS_UPDATE,ref,src=gnss,stable=1,model=unconfigured,baud=9600,cfg=0,err=1,bad=0,eligible=0,pps=0,pps_health=0,blocked=HIGH,external_ok=0
+STS,PROGRESS_UPDATE,ref,src=gnss,stable=1,...,cfg=0,err=1,...,eligible=0,pps=0,pps_health=0,...,v=2,ref_fail=0004,...
 ```
 
 `cfg` and `err` report receiver state and error enum values; `bad` counts rejected
 frames, `blocked` is the saved optical interpretation, and `external_ok` is the
 saved operator assurance. `err=255` means a runtime Serial1 routing conflict;
-discipline eligibility stays disabled in this case. A legacy
-`ENABLE_GNSS_CONTROL=0` build explicitly emits:
+discipline eligibility stays disabled in this case. A `pps-only` target or
+legacy build without GNSS control reports this status:
 
 ```text
 STS,PROGRESS_UPDATE,ref,enabled=0,mode=legacy_pps
 ```
+
+Those builds report discipline in `CPS.gps_status` and PPS diagnostics.
 
 `reference restart` retries receiver identification/configuration using the
 current saved settings and acknowledges with `STS,OK,reference,restart`. It
@@ -590,19 +568,10 @@ or Pi installation.
 
 ## Board acceptance on arrival
 
-Status: **remaining acceptance matrix operator-deferred**. The overnight
-capture review above is separate evidence; these A–J stages have not been
-completed as a full acceptance programme. This checklist covers workstreams
-1–9 and the shared Pi GNSS stream/compiler-option follow-up. Preparing it authorizes no
-upload, EEPROM alteration, Pi installation or merge. The powered firmware tests
-below are for a later bench session after the user authorizes loading the test
-firmware. Leave the working installation undisturbed.
-
-Run stages A–J in order; stage I uses a spare Nano and controlled fault
-fixtures. Each checkbox needs a dated result and evidence filename. Record
-`PASS`, `FAIL`, `BLOCKED` or `NOT TESTED`; a missing receiver or fixture remains
-untested. A deliberate scope exclusion needs its reason recorded and reviewed;
-it is not evidence that the omitted hardware/profile works.
+The A–J matrix remained open after the overnight review. Run it in order on
+the board and firmware under test. Stage I requires a spare Nano and controlled
+fault fixtures. For each check, record a dated `PASS`, `FAIL`, `BLOCKED` or
+`NOT TESTED`, the evidence filename and the reason for any excluded coverage.
 
 ### Bench record and equipment
 
@@ -654,7 +623,7 @@ a test within a later date range is not automatically a clean measurement.
   to Nano RX and Pi RX through the correct conditioning, only Nano TX drives
   receiver RX, and Pi TX is disconnected. Trace GNSS PPS to the unswitched Pi
   branch and the Nano's selected/conditioned PPS input. No 5 V signal may reach
-  Pi GPIO. Record JP4 and D3 routing for the actual revision.
+  Pi GPIO. Record the PPS route and D3 mode for the actual revision.
 - [ ] **A5 — Identify the exact candidate.** Retain binary hash, source SHA,
   build report and linked capture-check output using the
   [tested build flags](Development_and_Validation.md#nano-board-build).
@@ -795,11 +764,12 @@ status for the Pi. Profile 5 discovers the current receiver baud and migrates to
 38400. These rows describe firmware paths,
 not prior physical certification of the named modules.
 
-- [ ] **E1 — Profile 0 and wrong-profile behavior.** Confirm profile 0 cannot
-  admit GNSS, even with pulses present. Select a wrong receiver profile and
-  confirm failed identification (identity error or bounded timeout, as
-  appropriate) with acquisition/CLI still running. Select the correct profile
-  and use `reference restart` to retry; no reflash is required.
+- [ ] **E1 — Disabled or mismatched profile.** Confirm profile 0 cannot admit
+  GNSS on a GNSS-target build, even with pulses present. Save a profile that
+  differs from the compiled target and confirm it remains ineligible while
+  USB capture and CLI continue. Restore the matching profile. For the wrong
+  physical receiver, confirm failed identification or timeout where the driver
+  can distinguish it. To use a different model, build its target.
 - [ ] **E2 — Identification/configuration.** Capture receiver identity or PMTK
   family reply, selected baud, setup transactions, ACKs and readbacks. Expect
   `cfg=4,err=0` only on successful setup (`cfg=5` means failed). Do not accept a
@@ -843,19 +813,17 @@ classification and recovery with controlled pulses; do not develop a second
 per-receiver PPS-health algorithm or an absolute-accuracy benchmark against the
 oscillator being disciplined by those pulses.
 
-- [ ] **F1 — Qualification independently of pulses.** With valid fresh receiver
-  status, acquire/lock using good PPS, then disconnect PPS while status continues.
-  `eligible` can stay 1, but missing/bad pulses must prevent/lose lock through
-  the existing PPS engine. Conversely, keep good pulses running but stop the
-  qualifying UART status: status older than 2500 ms must remove GNSS admission
-  at the next service pass, while shared pulse-health processing continues.
+- [ ] **F1 — Pulse and receiver loss.** Acquire and lock, then disconnect PPS
+  while the receiver continues reporting. Check that the PPS engine loses pulse
+  health and lock, and that new RMC has no qualifying PPS association. Repeat
+  with good pulses and a stopped UART stream. Check stale receiver admission
+  after 2,500 ms and continued processing of the raw pulses.
 - [ ] **F2 — Status validation/recovery.** For u-blox test invalid UTC/pulse
   flags, non-advancing/replayed and malformed status, then valid advancing
   recovery; include survey status freshness in survey mode. NAV-PVT GPS time
   and TIM-TP UTC time must advance independently and remain fresh; do not
   require their time-of-week values to match across the leap-second offset.
-  For Adafruit require
-  two valid UTC RMC epochs exactly one second apart; test date rollover,
+  Confirm matched, advancing whole-second RMC on all GNSS targets. Test date rollover,
   invalid fix/date/time, duplicates, replay, bad checksum and second `60` using
   the fault fixture where natural events cannot be reproduced. Replays must not
   refresh eligibility. Resume a valid stream and confirm clean reacquisition.
@@ -865,23 +833,23 @@ oscillator being disciplined by those pulses.
   conditions equivalent, allow reprime, and compare `pps_health` classifications
   and acquisition/recovery with the baseline. No profile-specific health score
   or additional PPS evaluator is expected. Keep qualification failures distinct.
-- [ ] **F4 — Detect/debounce.** Scope D3 and selected PPS while inserting/
-  removing a plug, including contact bounce shorter than 30 ms. After 30 ms
+- [ ] **F4 — Detect/debounce.** Scope D3 and selected PPS while changing the
+  board's source control. Test contact bounce shorter than 30 ms. After 30 ms
   continuous HIGH select GNSS; after continuous LOW select external. During
   instability `stable=0,eligible=0`; old selection text may remain until stable.
   No mixed-source interval or false lock may survive the transition. Repeat
   during acquisition and after lock; fresh acquisition is expected after reprime.
-- [ ] **F5 — External assurance and dead plug.** With external selected, test
+- [ ] **F5 — External assurance and missing signal.** With external selected, test
   `externalPpsQualified=0` (no admission) and 1 (operator admission) using a
-  verified source. Missing/bad PPS must still prevent lock. Leave a dead plug
-  inserted while GNSS remains healthy: source must stay external, with no hidden
-  GNSS fallback. With assurance 1, `eligible=1,pps_health=0` is a legitimate
+  verified source. Missing/bad PPS must still prevent lock. With the external
+  signal absent and GNSS healthy, verify external remains selected. With
+  assurance 1, `eligible=1,pps_health=0` is a legitimate
   dead-source result once pulse health expires; `eligible` alone does not
   assert pulse presence.
-- [ ] **F6 — Physical routing.** Test all applicable JP4 positions, including
-  disconnected PPS, against the actual schematic. Neither receiver readiness
-  nor assurance may manufacture valid PPS/lock when that route is open. Confirm
-  Pi PPS remains the original GNSS signal through every Nano jack transition.
+- [ ] **F6 — Physical routing.** Test the configured PPS route, source-mode
+  indication and disconnected input against the actual schematic. Verify that
+  an open route loses pulse health and lock even when the source is eligible.
+  Check that the Pi continues receiving raw GNSS PPS through Nano source changes.
 - [ ] **F7 — Holdover timing.** Record saved `ppsStaleMs`, `ppsIsrStaleMs`,
   `ppsHoldoverMs`, `ppsAcquireMinMs` and lock counts. Test loss after lock,
   bounded holdover expiry and recovery using those settings (default acquisition
@@ -892,7 +860,7 @@ oscillator being disciplined by those pulses.
 
 ### G. Shared GNSS output and Pi Zero 2 W integration
 
-Use the [A.8 passive-monitor commissioning guide](../Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant)
+Use the [passive-monitor commissioning guide](../Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant)
 and [Pi acceptance checks](../Raspberry.Pi/HARDWARE_TESTS.md#a8-receive-only-gps-monitor-acceptance).
 Verify the installed Pi application revision separately from its checkout.
 This checklist does not install/update the Pi application or change its services.
@@ -1105,16 +1073,7 @@ Finish these cases before the restoration and final review in stage J.
 
 ## Merge and deployment gate
 
-Only close the nine workstreams after their software evidence and applicable
-physical acceptance are recorded; the operator-deferred PCB, other-receiver and
-dual-PPS checks remain open. The user separately authorised merging after the
-overnight capture-health gate passed. That gate has passed; integration checks
-and CI on the merge candidate are also required before completing the merge.
-Source integration does not flash the Nano or deploy the Pi application. The
-unresolved antenna-handling overread remains an accepted low-urgency edge case.
-
-If Pi application changes are later required, sync source through Git: commit,
-merge, then pull the merged revision on the Pi. Pulling source does not update
-the installed application. Verify the installed revision separately and report
-any installation or sudo blocker. Do not transfer application source or hotfix
-bundles directly to the Pi.
+Record software checks for the integration candidate and track physical
+acceptance separately. See the [Nano upload procedure](../Nano.Every/Nano_Every_Setup.md#upload-and-rollback)
+and [Pi deployment procedure](../Raspberry.Pi/INSTALL.md) for the corresponding
+installation and revision checks.

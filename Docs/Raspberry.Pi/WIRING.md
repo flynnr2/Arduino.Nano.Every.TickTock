@@ -1,73 +1,40 @@
 # Raspberry Pi Zero 2 W wiring schedule
 
-> **Wiring scope:** this schedule describes the discrete-buffer breadboard
-> arrangement, where the Pi owns the GPS UART. Its SN74AHCT125 pin numbers are
-> not A.9 carrier connector or jumper numbers.
->
-> For the published [A.9 carrier](../../Hardware/NanoEveryCarrier/README.md#nano-every-carrier-a9-earlier-reference), use
-> its [schematic](../../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Schematic-A9.pdf)
-> and [assembly and acceptance guide](../../Hardware/NanoEveryCarrier/A9/output/pdf/NanoEveryCarrier-Assembly-A9.pdf)
-> for carrier connections, level conditioning, power and shunt settings. Use only
-> the wiring/receiver-ownership arrangement supported by your selected firmware.
->
-> With Nano receiver-control firmware, use the
-> [receive-only GPS monitor arrangement](#a8-receive-only-gps-monitor-variant):
-> the Nano configures GNSS and Pi TX remains disconnected. The Pi receives raw
-> 3.3 V receiver TX and PPS, independently of Nano USB and PPS source selection.
+Choose the capture wiring before connecting the Pi.
 
-This schedule replaces the deprecated Uno receiver. The Nano Every continues to
-capture PPS and pendulum edges. The selected connection is now **USB serial at
-115200 baud**, using the Nano's USB connector and Arduino **Serial** interface.
-GPS PPS branches to the Nano through a 5 V buffer and directly to Pi GPIO17
-(physical pin 11) at 3.3 V; in the existing Pi-owned arrangement, GPS RX/TX go
-only to the Pi GPIO UART.
-The Pi logs to its own microSD card; the old SPI SD-card module is not needed.
+- **Discrete breadboard with Pi-owned GNSS UART.** Use the buffer and pin
+  schedules below. Build the Nano with `--gnss-target pps-only` so it captures
+  PPS and optical edges without controlling a GNSS receiver.
+  [Build and flash](../Nano.Every/Nano_Every_Setup.md)
+- **Carrier PCB with Nano-owned GNSS UART.** Use the exact
+  [carrier revision guide](../../Hardware/NanoEveryCarrier/README.md) for power,
+  input conditioning, connectors and shunts. If the Pi needs independent GNSS
+  time, use the [receive-only monitor](#nano-owned-gnss-receive-only-monitor)
+  below. The carrier already conditions the Nano inputs.
 
-**Receiver configuration required:** the current Nano firmware defaults to
-`DATA_SERIAL=Serial` and `CMD_SERIAL=Serial`, matching this USB wiring.
-Point Pi acquisition at the Nano's USB device, not `/dev/serial0`.
-Reserve `/dev/serial0` for gpsd. The application already reports read-only chrony
-and gpsd health; installing and configuring those OS services and accepting the
-physical system remain commissioning work. See [TIMEKEEPING.md](TIMEKEEPING.md).
-The Pi acquisition default remains `/dev/serial0`, so its configuration must be
-changed for this wiring; see [CONFIGURATION.md](CONFIGURATION.md).
+Both setups use **Nano USB serial at 115200 baud** for capture and commands.
+Set the Pi application's `serial_port` to the observed Nano USB device.
+Reserve `/dev/serial0` for gpsd if using GNSS timekeeping.
+[Configuration](CONFIGURATION.md) · [Pi timekeeping](TIMEKEEPING.md)
 
-**Physical pin numbers below are header positions, not GPIO numbers.** Identify
-pin 1 before connecting anything, using the official [40-pin header diagram](https://www.raspberrypi.com/documentation/computers/images/GPIO-Pinout-Diagram-2.png).
-An unsoldered Zero 2 W needs a suitable header fitted first. Wire with power off.
+Pi header numbers below are physical positions. Identify pin 1 on the
+[40-pin header diagram](https://www.raspberrypi.com/documentation/computers/images/GPIO-Pinout-Diagram-2.png)
+and wire with power off.
 
 ## Selected signal and supply arrangement
 
-**Use one SN74AHCT125 powered at 5 V for all three Nano capture inputs:**
-GPS PPS, the 16 MHz TCXO and the photogate. Each signal uses its own independent,
-non-inverting channel. The exact preferred pin schedule below is for the
-**SN74AHCT125N, 14-pin PDIP**; confirm the package suffix and top-view orientation.
-Single-gate SN74AHCT1G125 wiring is retained later as an alternative, not as
-additional stages to place in series with the quad buffer.
+For the breadboard, use one 5 V **SN74AHCT125N** (14-pin PDIP) with a separate
+non-inverting channel for PPS, TCXO and photogate. A single-gate SN74AHCT1G125 is
+an alternative per channel. Keep the existing LED current-limiting circuit
+separate from the photogate's blue detector output.
 
-- **Nano ↔ Pi over USB:** the boards' USB interfaces handle communications
-  without external RX/TX level converters. Nano firmware must use `Serial`.
-- **GPS RX/TX ↔ Pi GPIO UART:** direct connection is suitable for the documented
-  Adafruit GPS breakout. Cross GPS TX to Pi RX (pin 10), GPS RX to Pi TX (pin 8),
-  and share ground.
-- **GPS PPS → both boards:** branch the original 3.3 V output directly to
-  **Pi GPIO17, physical pin 11**, and to quad-buffer gate 1 input (IC pin 2).
-  Gate 1 output (IC pin 3) goes only to **Nano A3 / D17** at 5 V.
-  Never connect that 5 V output to the Pi.
-- **3.3 V TCXO → Nano D2 / PA0:** through quad-buffer gate 2 at 5 V.
-- **Photogate blue output → Nano D9 / PB0:** through quad-buffer gate 3 at 5 V.
-  Retain the existing resistors in the **red LED lead**; these limit emitter
-  current and do not condition the blue output.
-
-The supply domains are:
-
-- **3.3 V:** TCXO, OLED and environmental sensors. Pi GPIO signals are also
-  3.3 V; this does not mean the Pi's power input is 3.3 V.
-- **5 V:** Nano, AHCT buffer, OPB912W55Z detector, and Pi power input. The Nano
-  remains a 5 V board when powered through USB.
-- **GPS breakout:** VIN accepts 3.3 V or 5 V; TX and PPS remain 3.3 V signals.
-  The schedule uses clean capture-side 5 V to VIN. Leave its regulator-output
-  pin unconnected; do not join independent 3.3 V regulator outputs.
+- Connect the Nano to the Pi's **USB** data port through an OTG host adapter.
+- Connect GPS TX to Pi RX (pin 10) and GPS RX to Pi TX (pin 8) for this Pi-owned
+  arrangement. Share ground.
+- Branch raw 3.3 V GPS PPS to Pi GPIO17 (pin 11) and to the buffer. The translated
+  5 V PPS goes only to Nano A3 / D17.
+- Use independent buffer channels for the 3.3 V TCXO to Nano D2 / PA0 and for
+  the blue photogate output to Nano D9 / PB0.
 
 ### Preferred quad-buffer pin schedule: PPS, clock and photogate
 
@@ -227,11 +194,11 @@ UART translator connections. Pi pins 8 and 10 are now for the GPS instead.
 See the [Nano Every schematic](https://docs.arduino.cc/resources/schematics/ABX00028-schematics.pdf)
 and [Arduino serial mapping](https://github.com/arduino/ArduinoCore-megaavr/blob/master/variants/nona4809/pins_arduino.h).
 
-The USB cable also carries ground and nominal 5 V power to the Nano. The Nano
-remains a **5 V board**, including its capture inputs. Its 3.3 V pin is a
-regulator output, not a selector for 3.3 V GPIO operation. Our 16 MHz capture
-clock requires at least 4.5 V at the ATmega4809; do not attempt to run this
-assembly at 3.3 V ([processor speed grades, p. 5](https://ww1.microchip.com/downloads/en/DeviceDoc/ATmega4808-09-DataSheet-DS40002173C.pdf)).
+The USB cable also carries ground and nominal 5 V. Follow the carrier's power
+instructions if fitted. The Nano remains a **5 V board**, including its capture
+inputs, and its 3.3 V pin is a regulator output. The 16 MHz capture clock
+requires at least 4.5 V at the ATmega4809.
+[Processor speed grades, p. 5](https://ww1.microchip.com/downloads/en/DeviceDoc/ATmega4808-09-DataSheet-DS40002173C.pdf)
 
 ### Nano acquisition device and firmware
 
@@ -248,40 +215,27 @@ assembly at 3.3 V ([processor speed grades, p. 5](https://ww1.microchip.com/down
   the Nano unexpectedly. Avoid bootloader-touch operations during recording.
   Capture timestamps remain Nano-generated; USB arrival time is diagnostic only.
 
-## A8 receive only GPS monitor variant
+<a id="a8-receive-only-gps-monitor-variant"></a>
 
-This Nano-owned interface was introduced for A.8; on the published A.9 carrier,
-use its schematic and assembly guide linked above for connector, shunt and
-power settings. Receiver TX fans out to conditioned Nano RX and raw 3.3 V Pi RX
-(GPIO15, physical pin 10); only the Nano TX path drives receiver RX. Leave Pi
-GPIO14/TX (physical pin 8) disconnected from receiver RX, and never join
-Nano/Pi TX outputs. Verify the Pi RX path is limited to 3.3 V. This variant
-does not authorise direct 5 V Nano GPIO connections to the receiver or the Pi.
+## Nano-owned GNSS receive-only monitor
 
-For A.9, J5 uses a mapped receiver harness; pin 1 is selected VCC, not a fixed
-5 V pin. JP2 selects dedicated GNSS 3.3 V on 1–2 or current-limited 5 V on 2–3.
-Check the actual receiver breakout's supply specification and measured J5
-voltage before connection, including an Adafruit breakout. For an independently
-powered receiver remove JP2; follow the assembly guide's back-powering and
-isolation requirements. GNSS must not use the separate TCXO regulator rail.
+On B.1, Reviewed A.11 and A.9 the carrier's J2 exposes raw GNSS PPS and receiver
+TX for monitoring. Follow the
+[revision-specific guide](../../Hardware/NanoEveryCarrier/README.md) for the
+connector, power and shunt details.
 
-The Nano is the sole receiver configuration owner on `Serial1` (D0/RX, D1/TX).
-The Pi's `/dev/serial0` is a receive-only gpsd monitor with effective `-n -b`
-options, at the actual receiver baud selected by the Nano: normally 9600 or
-38400, or the actual discovery fallback rate in `reference status`. PMTK profile
-5 uses 38400. Nano capture records and commands continue over its separate
-115200-baud USB link, with no GNSS-byte forwarding over USB.
+- Share ground. Connect the verified 3.3 V GNSS TX signal to Pi RX (GPIO15,
+  pin 10) and raw GNSS PPS to Pi GPIO17 (pin 11).
+- Leave Pi TX (GPIO14, pin 8) and monitor power disconnected. The Nano alone
+  drives receiver RX through the carrier's conditioned `Serial1` path.
+- The Pi's PPS branch remains on raw GNSS PPS when the Nano selects external
+  PPS. Select the Nano source using the actual board's instructions.
+- Connect the Nano to the Pi separately over USB. Run gpsd in receive-only
+  mode (`-n -b`) on the GPS UART at the receiver baud shown by Nano
+  `reference status`. The Nano's USB connection remains at 115200 baud.
 
-The Nano requests RMC at 1 Hz, with GGA disabled. Builds with GNSS diagnostics
-also request GSA at 1 Hz and GSV every five seconds. Check passive parsing through UBX/PMTK
-configuration replies. The Pi GPS PPS branch is unswitched: insertion of a
-Nano external PPS plug must not replace the Pi's raw 3.3 V GNSS PPS reference
-on GPIO17 (physical pin 11). See
-[A8 timekeeping commissioning](TIMEKEEPING.md#a8-nano-owned-receiver-variant)
-and [hardware acceptance](HARDWARE_TESTS.md#a8-receive-only-gps-monitor-acceptance).
-
-The older Pi-owned GPS UART wiring in the next section remains the existing
-installation reference; do not combine its Pi TX connection with this variant.
+Follow the [timekeeping procedure](TIMEKEEPING.md#nano-owned-gnss-receiver)
+and [receive-only acceptance checks](HARDWARE_TESTS.md#receive-only-gnss-monitor-acceptance).
 
 ## GPS: serial to Pi, PPS to both boards
 
@@ -322,19 +276,10 @@ with both inputs connected. GPIO17 is dedicated to PPS and does not conflict
 with the UART or the shared I²C bus in this schedule. No fourth AHCT gate is
 needed for the Pi branch. Never feed Pi GPIO from the 5 V buffer output.
 
-The Pi uses NMEA to identify the UTC second and its own kernel PPS timestamp
-to locate the second boundary. Nano USB report arrival has variable delay and
-is not the Pi's precision time reference. In this older Pi-owned arrangement the Nano captures PPS and optical edges
-without NMEA parsing or clock-setting commands. The receiver-control variant
-above additionally parses receiver status for its own discipline eligibility;
-gpsd and chrony still handle Pi UTC.
-
-The selected [chrony timekeeping plan](TIMEKEEPING.md) prefers valid GPS/PPS,
-retains internet NTP for fallback and comparison, and marks loss of external
-time as holdover/unsynchronised. Pi UTC discipline does not itself attach an
-exact UTC timestamp to each Nano event. Reboot gaps remain accepted and are
-never reconstructed. The read-only chrony/gpsd status collectors are implemented;
-GPS/chrony OS setup and physical timekeeping validation remain commissioning work.
+The Pi uses NMEA for the UTC second and the kernel PPS timestamp for its
+boundary. Nano USB report arrival is a separate receipt coordinate.
+[Pi UTC, fallback and holdover](TIMEKEEPING.md) ·
+[Nano capture build and PPS-only setting](../Nano.Every/Nano_Every_Setup.md)
 
 ### Correct the PPS input level
 
@@ -536,13 +481,9 @@ recovery limits and hardware acceptance.
 
 ## Raspberry Pi OS configuration
 
-Install Raspberry Pi OS Lite and configure Wi-Fi, SSH and a user with Raspberry
-Pi Imager. See the application [README](../../Raspberry.Pi/README.md) for
-installation and service configuration. The following settings select the pins
-above on a Zero 2 W.
-
-Edit `/boot/firmware/config.txt` and add or reconcile this block, avoiding
-contradictory existing settings:
+Follow the [OS checklist](SETUP_CHECKLIST.md#enable-the-required-os-devices)
+for the GPIO UART, PPS input, USB and shared I²C bus. The main
+`/boot/firmware/config.txt` settings for this Zero 2 W are:
 
 ```ini
 [all]
@@ -553,65 +494,18 @@ dtparam=i2c_arm=on
 dtparam=i2c_arm_baudrate=400000
 ```
 
-The GPIO UART arrangement gives the GPS the header PL011 UART by disabling
-Bluetooth. Wi-Fi remains available. The PPS overlay timestamps rising edges
-on GPIO17; do not enable its `assert_falling_edge` option for this wiring.
-Remove any old OLED `dtoverlay=i2c-gpio,bus=3,...` entry when moving its
-wiring to bus 1; no software I²C overlay is needed. The overlay parameters
-are documented in the [official overlay reference](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README).
-
-Remove the serial console parameter, such as `console=serial0,115200` or
-`console=ttyAMA0,115200`, from `/boot/firmware/cmdline.txt`. Keep that file on
-**one line**, retain unrelated parameters, and retain `console=tty1` if present.
-In `sudo raspi-config`, the Serial Port answers should be **No** for a login
-shell and **Yes** for enabled serial hardware. Disable the Bluetooth UART
-service and any enabled serial login service for this port:
-
-```sh
-sudo systemctl disable --now hciuart.service
-sudo systemctl disable --now serial-getty@serial0.service serial-getty@ttyAMA0.service
-sudo reboot
-```
-
-Install and configure gpsd/chrony separately using the [timekeeping guide](TIMEKEEPING.md).
-
-A message that a service does not exist can be normal for an OS image that did
-not install it. After reboot, verify the device paths:
-
-```sh
-readlink -f /dev/serial0
-ls -l /dev/serial/by-id/
-ls -l /dev/i2c-1 /dev/pps0
-i2cdetect -l
-```
-
-Expect `/dev/serial0` to resolve to the PL011 device, normally `/dev/ttyAMA0`,
-for the GPS, a separate Nano USB serial device to appear, and `/dev/i2c-1`
-to exist for all three peripherals. Confirm `/dev/pps0` is the GPIO17 source, not another
-PPS device. The application account needs serial and I²C access (normally membership of `dialout` and `i2c`). No kernel sensor or
-OLED overlay is required: the application owns these devices through I²C.
-
-Only during bring-up, with peripheral workers stopped, probe the expected
-addresses; do not scan a live acquisition system routinely:
-
-```sh
-sudo i2cdetect -y 1 0x44 0x44
-sudo i2cdetect -y 1 0x76 0x77
-sudo i2cdetect -y 1 0x3c 0x3d
-```
-
-Record the responding addresses and set application configuration accordingly.
-An address response confirms neither the exact chip model nor measurement
-accuracy; verify the application readings as well.
+The checklist also covers disabling the serial login console and obsolete
+software I²C overlay, rebooting, verifying devices, and configuring gpsd and
+chrony separately. Use the [hardware checklist](HARDWARE_TESTS.md#2-os-and-peripheral-discovery)
+for commissioning-only peripheral scans.
 
 ## Power and reboots
 
-Power the Pi through **PWR IN**. The discussed [official 5.1 V / 2.5 A micro-USB
-supply](https://www.raspberrypi.com/products/micro-usb-power-supply/) is suitable for the planned load; verify rail voltage under load during
-bring-up. The Nano receives power through the Pi's USB data connection. Do not
-add a second independent 5 V feed to the Nano's 5 V pin alongside USB power.
-Any separately powered arrangement requires a reviewed power/USB isolation
-scheme; it is not the baseline wiring above.
+Power the Pi through **PWR IN** and verify voltage and current margin with the
+intended USB load. The breadboard here powers the Nano through its USB data
+connection. Use the carrier's documented power path when fitted and keep
+independent supply outputs isolated.
+[Pi micro-USB supply](https://www.raspberrypi.com/products/micro-usb-power-supply/)
 
 The Nano's capture-side rail supplies the PPS buffer and the existing modest
 capture loads, with appropriate regulation for the TCXO, LED current limiting

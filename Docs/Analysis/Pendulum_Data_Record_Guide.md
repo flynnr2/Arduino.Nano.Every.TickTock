@@ -1,8 +1,8 @@
 # Pendulum Data Record Guide
 
-Use the [wire contract](../Development/Protocol_Wire_Contract.md) for exact field order, schema
-IDs and parser requirements. Captured timestamps are the evidence for all timing
-calculations.
+See the [wire contract](../Development/Protocol_Wire_Contract.md) for exact
+serial fields, and the [measurement CSV headers](../Raspberry.Pi/DATA_FORMAT.md#measurement-csvs)
+for the recorder's column names.
 
 ## Pendulum timing terms
 
@@ -17,10 +17,10 @@ A 300-period mean uses 300 accepted period measurements (600 swings, about
 
 ## Record interpretation
 
-`CSW` contains five consecutive photogate edges on the shared TCB0 counter and
-cumulative drop counters. `CPS` contains each captured PPS boundary plus capture
-and GPS health context. `SCH` declares the field order. `CFG` identifies the
-protocol, nominal counter frequency, schemas and firmware version.
+`CSW` carries five photogate edges for one period and cumulative drop counters.
+`CPS` carries a PPS edge, PPS state, holdover age, drop count and, on supported
+builds, capture diagnostics. Both use the shared TCB0 counter. `SCH` declares
+field order. `CFG` identifies the protocol, counter frequency and firmware.
 
 The firmware maps capture events onto the shared counter and compensates the
 configured input-filter delay. These timestamps are free-running counter values.
@@ -31,8 +31,8 @@ The rod blocks the gate during edge1–edge2 and edge3–edge4. With exit timing
 the tick swing spans edge0–edge2, the tock swing spans edge2–edge4, and the
 period spans edge0–edge4. Calculate elapsed time by subtracting timestamps
 with unsigned counter wrap accounted for. The two swing durations add to the
-period. In receiver fields named `tick` and `tock` alone, each value is just
-the corresponding open-beam interval.
+period. In the Pi display fields `tick_open_us` and `tock_open_us`, each value
+is the corresponding open-beam interval, one component of a swing.
 
 The default offline analysis instead times each swing between successive
 blocked-passage midpoints. One period spans two such swings. The midpoint
@@ -57,7 +57,6 @@ timestamps. Preserve metadata and raw captures for later analysis.
 - PPS capture quality and oscillator frequency variation.
 - Environmental association studies with valid, time-aligned measurements.
 
-Use [Host_Parser_State_Machine.md](../Development/Host_Parser_State_Machine.md) for readiness and
-replay. Use [Clock_Swing_Analysis.md](Clock_Swing_Analysis.md) for current analysis
-settings. Robust outlier exclusion must be labelled, and environmental
-correlations alone do not establish causation.
+See [parser readiness and replay](../Development/Host_Parser_State_Machine.md)
+and [analysis settings](Clock_Swing_Analysis.md). Label any additional outlier
+exclusion. Treat environmental fits as associations.

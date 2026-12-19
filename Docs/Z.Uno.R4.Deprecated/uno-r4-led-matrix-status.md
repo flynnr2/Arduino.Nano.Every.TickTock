@@ -3,12 +3,12 @@
 > Deprecated Uno R4 reference. New receiver development targets
 > [Raspberry.Pi](../../Raspberry.Pi/README.md).
 
-> This page describes the **12x8 built-in LED matrix**. The separate external OLED is documented in `oled-display.md`.
+The built-in 12×8 LED matrix shows receiver health. See
+[External OLED display](oled-display.md) for the separate instrument screen.
 
 ## 1) Current 12x8 layout (latest)
 
-The matrix is now used as a **6-slot status panel** (not the older 4-quadrant view).
-Each slot is a **2x2 logical block**.
+The matrix has six 2×2 slots.
 
 - **Nano** slot origin: `(1,1)`
 - **SD** slot origin: `(5,1)`
@@ -60,7 +60,7 @@ When fault override is enabled (default), one fullscreen letter is shown for the
 
 | Letter | Meaning                    | Runtime condition that causes it                                                                                                                                                                     |
 | ------ | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **S**  | SD fault                   | SD health is `Missing` or `Fault`. `Mounted` is good; `Recovering` is degraded only.                                                                                                                 |
+| **S**  | SD fault                   | SD is missing or faulty, or a requested measurement stream is inactive after metadata is ready. Recovery or an inactive diagnostics-only stream is degraded.                                         |
 | **N**  | Nano / serial ingest fault | No latest swing/sample status, unknown age, or latest swing/sample age **≥ 10s**. Age `<5s` is good; `5–10s` is degraded.                                                                            |
 | **B**  | Backlog fault              | Backlog pressure persists long enough: queue depth **≥6**, Serial1 bytes **≥48**, or partial-line stale **≥1s**, asserted after **≥3s** pressure; clears only after stable low-pressure for **≥5s**. |
 | **P**  | PPS/GPS fault              | No latest PPS status, unknown PPS age, PPS age **≥5s**, or GPS status `NO_PPS`. `LOCKED` is good. Fresh `ACQUIRING`/`HOLDOVER` is degraded.                                                          |

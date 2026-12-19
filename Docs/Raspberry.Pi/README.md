@@ -1,17 +1,19 @@
 # Raspberry Pi receiver documentation
 
-Use the [receiver quick start](../../Raspberry.Pi/README.md) for a hardware-free
-demo or the first steps on a Raspberry Pi Zero 2 W. The
-[project documentation index](../README.md) covers the Nano firmware, wire
-protocol and analysis tools.
+The Pi records the Nano USB stream and serves the dashboard. You can try it with
+synthetic data before connecting hardware.
+[Receiver quick start](../../Raspberry.Pi/README.md) ·
+[Project documentation](../README.md)
 
 ## Setup and commissioning
 
-- [Raspberry Pi OS Lite setup checklist](SETUP_CHECKLIST.md)
-- [Wiring and voltage schedule](WIRING.md)
-- [Installation, updates and rollback](INSTALL.md)
-- [GPS/PPS UTC timekeeping with chrony](TIMEKEEPING.md)
-- [Hardware acceptance checks](HARDWARE_TESTS.md)
+1. Prepare Raspberry Pi OS Lite on a Zero 2 W. [OS checklist](SETUP_CHECKLIST.md)
+2. Choose breadboard or carrier wiring and build the matching Nano firmware.
+   [Pi wiring](WIRING.md) · [Nano setup](../Nano.Every/README.md)
+3. Install the prerequisites, prepare and activate the application, and select
+   the Nano’s USB device. [Installation and rollback](INSTALL.md)
+4. Commission gpsd and chrony if using GNSS for Pi time. [Timekeeping](TIMEKEEPING.md)
+5. Verify capture, peripherals and recording. [Hardware acceptance](HARDWARE_TESTS.md)
 
 ## Operation and troubleshooting
 

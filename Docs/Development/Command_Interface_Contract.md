@@ -161,16 +161,17 @@ separate `OK` acknowledgement. `eligible` is source/receiver admission for
 disciplining; `pps_health` is the existing shared interval/continuity validator's
 boolean result; `pps` is the existing discipliner `GpsStatus` (`0` NO_PPS,
 `1` ACQUIRING, `2` LOCKED, `3` HOLDOVER). These values do not establish absolute
-PPS accuracy. A legacy `ENABLE_GNSS_CONTROL=0` build reports
-`STS,PROGRESS_UPDATE,ref,enabled=0,mode=legacy_pps`.
+PPS accuracy. A `pps-only` target or legacy build without receiver control
+reports `STS,PROGRESS_UPDATE,ref,enabled=0,mode=legacy_pps`. Read its PPS state
+from `CPS.gps_status` or PPS diagnostic records.
 
 `reference restart` retries identification/configuration with current settings.
 It does not save settings to Nano EEPROM or receiver flash. When
 `CLI_ALLOW_MUTATIONS=1`, it acknowledges `STS,OK,reference,restart`; this means
 the retry was started, not that the receiver is ready. With
 `CLI_ALLOW_MUTATIONS=0`, it returns
-`STS,INVALID_PARAM,reference restart disabled by build policy`. The legacy build
-accepts the enabled restart action as a no-op and returns the same `OK` ack.
+`STS,INVALID_PARAM,reference restart disabled by build policy`. Targets without
+receiver control accept the enabled restart action as a no-op and return `OK`.
 
 Consult the [firmware settings and acceptance guide](Firmware_Updates.md) for
 source selection, status fields and the shared PPS health/discipline rules.

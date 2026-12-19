@@ -15,9 +15,19 @@
 - SD must be FAT32 and writable.
 - UNO opens the four-file capture set after validated CFG and both SCH declarations, then writes capture CSV headers.
 - Optional daily rollover and startup file policy are controlled via logging tunables.
-- Startup policy defaults to overwrite. `Append` retains the target; `Overwrite` replaces the explicitly selected startup target. `Archive and start fresh` now preserves existing measurement files in place and selects a new numeric filename. It does not copy large files into `ARCH` during acquisition.
-- PCPS, PCSW, UNO and STS travel as one set. Reaching 256 MiB in either measurement file, or 8 MiB combined in UNO/STS, closes all four and starts the next shared suffix, for example `PCPS0001.CSV`, `PCSW0001.CSV`, `UNO0001.CSV`, `STS0001.CSV`. The triggering record belongs to the new set. Completed sets, including diagnostics, are preserved; canonical diagnostics are not a recycling ring. Diagnostic traffic can therefore cause rollover earlier than the measurement-only size estimate.
-- Initial continuous canonical sets use `PCPS.CSV`, `PCSW.CSV`, `UNO.CSV`, `STS.CSV`. Daily sets use `PYYMMDD.CSV`, `SYYMMDD.CSV`, `UYYMMDD.CSV`, `TYYMMDD.CSV` respectively, with bounded fallback names before time sync. A day change moves all four to the new date. Size or fresh-start rotation uses a shared numeric suffix. All names fit FAT 8.3. A suffix occupied by any member, or by legacy `P0000001.CSV`/`S0000001.CSV`/`UNO1.CSV`/`STS1.CSV` names, is skipped for the whole set. Selection checks at most eight candidates per attempt and retries later if needed; wrapping after 9999 never permits overwriting an existing set. A cold Append start selects a fresh set when the target exists, even if it is intact; only a remount may resume the selected set after checking for incomplete, oversized or partial-tailed files. Startup overwrite replaces only the four selected base/date targets, not completed numbered sets.
+- Startup defaults to overwrite of the selected base or date set. At cold
+  startup, `Append` and `Archive and start fresh` select a new shared suffix
+  when the target exists. Existing sets are preserved in place. Remount may
+  resume an intact selected set after checking size and the final rows.
+- PCPS, PCSW, UNO and STS rotate together. The size limits are 256 MiB for each
+  measurement file and 8 MiB combined for UNO and STS. The triggering record
+  starts the next numbered set. Completed sets are preserved.
+- Continuous base names are `PCPS.CSV`, `PCSW.CSV`, `UNO.CSV`, `STS.CSV`.
+  Daily sets use `PYYMMDD.CSV`, `SYYMMDD.CSV`, `UYYMMDD.CSV`, `TYYMMDD.CSV`,
+  with fallback dates before time sync. Rotation uses a shared numeric suffix,
+  for example `PCPS0001.CSV`. A collision with any current or legacy member
+  reserves that suffix for the whole set. Selection tests eight candidates per
+  attempt and continues later if needed.
 - UNO and STS diagnostics each have a 64-record burst allowance replenished at one record per second. Suppressed events are counted. Fault counters remain in RAM even when diagnostic files are unavailable; the current firmware does not register `/json`.
 - A capture-set member that fails to open is retried within the same set while healthy members continue. A short write in any canonical member closes the entire set, preserving its partial tail; a paced retry starts a fresh four-file set. Records arriving during that pause cannot be stored. Card remount resumes the selected set unless a partial tail or size limit requires a fresh set. Partially written rows are never blindly retried; offline analysis must flag partial final rows.
 - Genuine card outages cannot be buffered indefinitely. Loss counters describe records not stored while recording is requested; available healthy streams continue where possible. Card recovery must preserve existing files.

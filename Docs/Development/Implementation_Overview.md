@@ -1,6 +1,7 @@
 # Implementation Overview
 
-Status: implementation overview. This document maps firmware responsibilities and source modules. It intentionally cross-links to specialised docs rather than duplicating full schemas, command tables, or config tables.
+This guide maps the firmware modules and data flow. Use the linked contracts
+for record layouts, commands and compile-time settings.
 
 Companion subsystem guides
 
@@ -33,6 +34,9 @@ estimate changes these timestamps. The wire layout is defined in
 
 - **`PpsValidator.*`** classifies full 32-bit PPS intervals as `OK`, `GAP`, `DUP`, or `HARD_GLITCH` and seeds/reseeds the reference interval.
 - **`FreqDiscipliner.*`** maintains fast/slow frequency estimates plus the `FREE_RUN`, `ACQUIRE`, `DISCIPLINED`, and `HOLDOVER` state machine.
+- **`TimingReference.*`** handles D3 source selection, receiver admission and
+  PPS UTC association on GNSS targets. **`GnssController.*`** configures the
+  compiled receiver and checks native status.
 
 ### Runtime control, telemetry, and persistence
 
@@ -75,11 +79,11 @@ Later, `periodAssemblerProcessEdges()` walks those edge events through a five-st
 
 The TCB2 ISR mirrors the IR path by capturing PPS edges, projecting them onto the TCB0 timeline, and pushing compact `PpsCapture` records into the PPS ring.
 
-In the main loop, `PendulumCore::process_pps()` then:
+In the main loop, `process_pps()` in `PendulumCore.cpp`:
 1. drains queued PPS captures from `PendulumCapture`
-2. preserves consecutive raw PPS captures for telemetry
+2. attempts to publish each raw capture while startup output is ready
 3. uses `PpsEdgeFilter` and `PpsValidator` to select plausible one-second intervals
-4. feeds accepted/anomalous observations into `FreqDiscipliner`
+4. applies source admission on GNSS targets and feeds observations into `FreqDiscipliner`
 5. updates operational PPS state, including `gps_status` and holdover age
 
 ## PPS Runtime Behavior
@@ -130,20 +134,19 @@ replay.observe("OK", True, 16_000_014, now_ms=1000)
 print(replay.state, replay.fast, replay.slow, replay.applied)
 ```
 
-Exact replay requires the actual validator class, validity, foreground
-`now_ms`, anomaly flag, reset events and effective tunables for each call.
-PCPS captures alone omit queue timing and timeout calls, so they cannot establish
-exact firmware-state parity. Call `reset(nominal_hz)` on runtime resets and
-update `config` when tunables change. This replay models the current Q16 firmware,
-not historical integer-only estimator output. Cross-language tests compare its
-public telemetry and state transitions against production C++.
+Use the actual validator class, validity, foreground `now_ms`, anomaly flag,
+reset events and effective tunables to replay the ordinary state path. PCPS
+captures omit queue timing and timeout calls. The Python helper models ordinary
+Q16 updates and transitions; it has no input for the GNSS next-edge holdover
+recovery signal. Call `reset(nominal_hz)` on runtime resets and update `config`
+when tunables change. Cross-language tests compare ordinary paths with C++.
 
 The shared TCB0 counter continues free-running. The host calibrates period
 measurements from captured PPS and optical edge timestamps.
 
 ## Period record assembly and output
 
-`PendulumCore::pendulumLoop()` processes commands, queued PPS captures and then
+`pendulumLoop()` processes commands, queued PPS captures and then
 IR edges. `PeriodAssembler` groups alternating IR edges into period records with five edge timestamps each.
 Consecutive periods share their terminal/initial edge. Each completed row contains
 six uint32 values (24 bytes): the sequence number and five timestamps.
@@ -161,12 +164,13 @@ The stream contains `CFG` and `STS` metadata, full `SCH` declarations, and
 ### Command surface
 
 `SerialParser` supports help, tunable reads/writes, `reset defaults`,
-`repair eeprom`, and metadata replay (`emit meta` / `emit startup`). The
+`repair eeprom`, `reference status|restart` and metadata replay
+(`emit meta` / `emit startup`). The
 [command contract](Command_Interface_Contract.md) owns the complete grammar,
 argument checks, replies and mutation policy.
 
-When `CLI_ALLOW_MUTATIONS=0`, `set`, `reset`, and `repair` return explicit
-invalid-param status; `help`, `get`, and `emit` remain available.
+`CLI_ALLOW_MUTATIONS=0` disables `set`, `reset`, `repair` and `reference restart`.
+Read-only commands and metadata replay remain available.
 
 ### Tunable handling
 
@@ -215,23 +219,18 @@ With the default `USE_EXTCLK_MAIN=1`, the early clock initialization performs a 
 
 ### Runtime tunables
 
-The PPS tunables cover:
-- `ppsFastShift`, `ppsSlowShift`
-- blend thresholds
-- lock/unlock thresholds and streak counts
-- holdover/stale timers (`ppsStaleMs` for queued PPS sample processing freshness, `ppsIsrStaleMs` for ISR-edge freshness)
-- PPS config re-emit delay
-- minimum acquire dwell
-
-The registry also retains the inactive `ppsMetrologyGraceMs` field for
-compatibility with saved EEPROM images.
+See [persistent optical and receiver settings](Firmware_Updates.md#persistent-settings)
+and the [PPS tunable reference](PPS_Discipliner_Guide.md#runtime-tunable-reference).
+The registry retains readable `ppsMetrologyGraceMs` for EEPROM compatibility.
 
 ### EEPROM config path
 
-`EEPROMConfig` serializes the tunables through the registry into two
-schema-versioned, CRC-protected slots. Loading selects the newest semantically
-valid record of the current schema. If neither slot is valid, startup uses
-compiled defaults; there is no automatic migration of older layouts.
+`EEPROMConfig` stores tunables in two schema-versioned, CRC-protected slots.
+Startup prefers the newest valid v7 record. When it finds an eligible v6 image,
+it loads the saved settings and attempts migration into the v7 slot at address
+128, preserving the original v6 records. Without valid settings it uses compiled
+defaults. See [EEPROM recovery](Firmware_Updates.md#eeprom-layout-and-recovery)
+for write protection and interrupted migration.
 
 `set` validates the candidate against the same semantic rules as EEPROM loading.
 `set` and `reset defaults` acknowledge success only after EEPROM readback verifies

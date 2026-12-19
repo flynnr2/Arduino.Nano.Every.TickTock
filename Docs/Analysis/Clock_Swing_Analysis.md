@@ -1,45 +1,47 @@
 # Clock and pendulum analysis
 
-The default report for completed audited daily runs is
-[`pendulum_analysis.review`](Pooled_Clock_Report.md). It pools verified recordings,
-keeps individual periods and swings available, and uses optical midpoint
-timing by default. Run `pendulum-analyze RUN`; open the generated report or its
-`Open report.command` launcher for recording selection and on-demand recalculation.
-
-`pendulum_analysis.suite` produces the underlying clock and period measurements
-from raw captures. It runs locally, without AI
-services, accounts, prompts or network access. It does not read UNO.CSV. It uses
-one PCPS timeline and an explicit PCSW event model, rather than the older
-canonical-v2 profiles and capture-investigation report contracts.
+Run `pendulum-analyze INPUT` to analyse raw PCPS and optional PCSW recordings.
+If `INPUT` contains `selection-audit.json`, the command selects the
+[pooled report](Pooled_Clock_Report.md) for a completed audited daily run. Use
+`python -m pendulum_analysis.suite` to select the raw-recording workflow explicitly.
 
 ## Run
 
+### Requirements
+
+- Python 3.9 or newer with `venv` and `pip`, plus a complete repository checkout.
+- The `pendulum-analysis` package. The install command brings in Matplotlib,
+  NumPy, pandas and SciPy. [Python package and version list](../../pyproject.toml)
+- A web browser and a PCPS recording. Add PCSW for pendulum analysis, or use
+  the synthetic sample below to try both.
+
+Run these commands from the repository root.
+
 ```sh
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install -e .
 pendulum-analyze examples/synthetic --out analysis_test/synthetic
-# Equivalent, without installing the command:
-python -m pendulum_analysis.suite examples/synthetic --out analysis_test/synthetic
 ```
 
-This checked-in example runs without private recordings. Open
-`analysis_test/synthetic/report.html`; its short synthetic span cannot establish
-long-term stability or environmental effects. For real data, replace
-`examples/synthetic` with your recording directory. See the [examples guide](../../examples/README.md)
-for current CSV format samples. `Data/67Days` referenced in
-historical investigations is local data, not part of a fresh checkout.
+In Windows PowerShell, use `python` to create the environment and
+`.\.venv\Scripts\Activate.ps1` to activate it.
 
-Without `--out`, output goes to the input directory's `analysis_suite/report.html`,
-with a Markdown version, CSV tables and `summary.json`. Charts are embedded in the HTML, so copying
-`report.html` alone preserves its figures and displayed tables. Long recordings
-load individual motion details from companion scripts in the `plots` folder;
-keep the complete report folder for interactive detail and CSV/JSON downloads.
-The Markdown report uses external PNGs. `--out PATH` selects a separate output directory.
+Open `analysis_test/synthetic/report.html` and check the recorded coverage.
+`summary.json` should contain `"complete": true`. The short synthetic sample
+checks the workflow. Use a longer recording to assess stability or environmental
+effects. See [sample CSVs](../../examples/README.md).
 
-The command supports `--nominal-hz` (default 16000000), `--nominal-period` (default
-2 seconds, also accepted as `--swing-period`), `--timing-reference` (default `midpoint`; optional `exit`),
-`--phase-origin` (default sequence origin 0), `--stale-seconds`
-(default 3600), and `--export-intervals` for complete gzip-compressed derived
-frames. Unknown/old flags fail; there is no legacy configuration translation.
+The default output is `analysis_suite/` under the input directory, or beside
+the input file. Open `report.html` and keep its companion files for interactive
+detail, CSV and JSON exports, and the Markdown report's PNGs. Use `--out PATH`
+to select another directory.
+
+Use `--nominal-hz` to override the measurement manifest's counter frequency.
+The fallback is 16 MHz. Other common options are `--nominal-period` (2 s by
+default), `--timing-reference midpoint|exit` (default `midpoint`),
+`--phase-origin` (default 0), `--stale-seconds` (default 3600), and
+`--export-intervals` for full derived CSV exports. Run `--help` for all options.
 
 ### Optical timing reference
 
@@ -49,14 +51,13 @@ The [record guide](Pendulum_Data_Record_Guide.md#pendulum-timing-terms)
 defines the units used in this report. Some stable file and option names
 use the historical word `swing` for the period analysis.
 
-Period and swing measurements use **optical entry/exit midpoint timing** by default.
-Each blocked passage's temporal centre is the mean of its rising entry and
-falling exit times. A period is the elapsed time between the corresponding
-centres, rather than between falling exits. This estimates passage through the
-optical sensor centre; it is **not a calibrated bottom-dead-centre (BDC) time**.
-Sensor position, flag geometry and acceleration can still affect the estimate.
+The default midpoint is the mean of the beam-block entry and exit timestamps.
+Electrical edge polarity depends on the optical configuration. Time a swing
+between successive midpoints and a period between corresponding midpoints two
+passages apart. This estimates passage through the optical centre. Physical
+bottom dead centre requires separate calibration of sensor position and geometry.
 
-Use `--timing-reference exit` for the original falling-exit reference. The
+Use `--timing-reference exit` for the original beam-exit reference. The
 selected reference feeds the main period, phase, variation and environmental
 analyses. Open and blocked durations retain their original acquisition-edge
 definitions. Both timing references remain available in the derived frame and
@@ -132,55 +133,21 @@ derived source intervals alongside reconstructed `swing_intervals.csv.gz`.
 Capture-quality events remain in original source coordinates. Source files are
 never modified.
 
-The default report includes PPS-calibrated time series, phase evolution and
-four dataset-local components: phase-15 distributions, signed phase
-contributions, period variation/stability, and velocity/amplitude. Variation pairs a rolling 15-period
-mean with trailing two-minute peak-to-peak range and local standard deviation,
-plus Allan/Hadamard stability. No fixed quiet hours or occupancy dates are used.
-Sections collapse individually and an expand/collapse-all button controls them.
-Temperature, humidity and pressure are shown separately and in a shared-population
-combined fit, with chronological holdouts. All CSV statistics remain available.
-`--period-pca` and `--period-spectra` add optional investigative sections.
-`--raw-phase-charts` and `--phase-polars` explicitly request the corresponding
-charts; `--diagnostics` alone does not enable them. `--no-pendulum-components`
-omits the four components. Existing invocations can continue to use the aliases
-`--swing-pca`, `--swing-spectra` and `--no-swing-components`. The standalone
-PPS analysis retains its contract.
-
-`--detail-start-hours H` adds a local calibrated view beginning at observed
-elapsed hour H; `--detail-duration-seconds S` sets its duration (default 90).
-`--autocorrelation` adds an optional persistence view of complete 15-period
-averages. Detail coordinates belong to each report's PCSW timeline; collection
-reports apply the same requested window separately to each assembled group.
-
-`--profile synchronome` is the default for every invocation; `--profile generic`
-disables the Synchronome optical-geometry acceptance guards. Their explicit
-settings are `--max-blocked-fraction` (default 0.20) and
-`--half-period-tolerance` (default 0.25).
-
 ## Rotated Pi recordings
 
-Pass a recording collection/session directory, an extracted web export, or
-`catalogue.json` to the same command. Completed contiguous segments with an
-identical contract and receiver session are assembled automatically, including
-gzip CSVs. Separate sessions and missing segments keep independent computation boundaries
-inside the shared report; unknown time gaps are not joined. Incompatible
-measurement contracts cannot be pooled; use the separate view to inspect them. Active,
-interrupted and expired segments are listed as exclusions. Source hashes and
-row mappings remain in each report summary. Temporary joined CSVs use disk on
-the analysis host, and the analysis itself still needs memory for each group.
-A single segment also accepts `PCPS.CSV.gz` with matching compressed siblings.
+Pass a recording collection, session directory, extracted web export or
+`catalogue.json` directly to the suite. It joins completed contiguous segments
+with the same receiver session and measurement contract, including gzip CSVs.
+Each segment must contain both PCPS and PCSW. A single recording can be PPS-only.
+Active, interrupted and expired segments appear as exclusions. The report
+preserves source hashes and row mappings. Assembly uses temporary disk space,
+and each assembled group must fit in the analysis computer's memory.
 
-This suite assembles inputs before calculating statistics. PCPS is required;
-PCSW supplies the period analysis.
-
-A receiver session is the Pi acquisition run/recovery identity, with an
-independent host monotonic origin. Service startup, serial disconnect/reconnect,
-changed or invalid metadata, capture sequence restart/reordering and receiver
-queue overflow can start new sessions. File rotation keeps the session identity.
-A session change does not necessarily mean that the Nano restarted, but the
-current assembly layer always separates sessions. `previous_session` records
-predecessor identity only; it does not certify counter continuity or event UTC.
+File rotation retains the session identity. Startup, serial loss, rejected
+metadata, sequence restarts or queue overflow can split it. The suite keeps
+separate sessions and missing segments as separate computation groups.
+`previous_session` identifies a predecessor only. Use separate mode to inspect
+groups with incompatible contracts.
 
 ### Mechanical adjustments are annotations
 
@@ -191,8 +158,9 @@ pairing, complete mechanical cycles and rolling windows continue through an
 adjustment. Actual resets, invalid captures, missing segments and unknown joins
 retain their normal boundaries and exclusions.
 
-Both commands accept `--operator-context FILE`. The optional JSON contains
-observations only; it cannot request a split, reset, exclusion or a closing time.
+Use `--operator-context FILE` for observations. Each event needs a time with an
+explicit timezone, a description and a boolean `approximate` flag. `kind` and
+`id` are optional descriptive text.
 For example, this deliberately synthetic observation is also supplied in
 [examples/operator-context.json](../../examples/operator-context.json):
 
@@ -210,11 +178,9 @@ For example, this deliberately synthetic observation is also supplied in
 }
 ```
 
-Replace the synthetic date and description with the operator's observation.
-Times require an explicit timezone and `approximate` must be a boolean. Optional
-`kind` and `id` fields are descriptive text. These labels are not independently
-verified Nano event UTC. Without audited receipt mapping, an observation stays
-as report text rather than being assigned to a row or elapsed-time coordinate.
+With audited receipt mapping, calendar plots mark observations at their receipt
+times. Otherwise they appear as report text. Receipt times do not establish the
+Nano event's UTC.
 
 ```sh
 pendulum-analyze examples/synthetic --out analysis_test/synthetic-context \
@@ -223,21 +189,10 @@ python -m pendulum_analysis.pps.historical_main examples/synthetic \
     --out analysis_test/pps --operator-context examples/operator-context.json
 ```
 
-Single, collection and combined summaries retain the normalized observations
-and their content/implementation hashes. Combined reports inherit and deduplicate
-child observations; the combined CLI also accepts `--operator-context FILE`.
-Their calendar plots mark observations only on supported receipt-time axes.
-Annotations do not change numerical exports or reconnect independent reports.
-Continuous source must be assembled before analysis, so a complete cycle crossing
-an adjustment is retained rather than reconstructed after a split.
-
-Label pre/post operating regimes when comparing rate, phase profiles or
-environmental effects. A whole-session environmental association spanning a
-changed rating setting is confounded by that intervention. Contextual comparisons
-may use cycles wholly within each regime; keep a cycle crossing the approximate
-marker in the primary continuous analysis. No case-closing time or exclusion
-duration is inferred. This offline metadata input does not enable a Pi logbook
-or alter acquisition settings.
+Combined reports inherit and deduplicate observations, and summaries retain
+their hashes. To compare periods before and after a known change in rating
+setting, use [explicit operating regimes](#explicit-operating-regimes-and-pooled-regressions).
+The primary continuous analysis keeps valid cycles crossing the marker.
 
 ### Combining valid datasets across breaks
 
@@ -249,53 +204,29 @@ Independent HTML reports are rendered only with `--detail-reports`.
 `collection_mode='separate'` as their compatibility default; pass `'combined'`
 explicitly for the shared workflow.
 
-The shared period panels include valid spot/component distributions, accepted
-mechanical phase profiles and signed contributions, complete-cycle populations,
-local rolling variation and stability, optical motion and adjacent pairs.
-Requested PCA uses a shared basis over accepted aligned complete cycles; requested
-spectra use valid local windows. Every local construction keeps its original
-run and epoch. Shared PPS panels include latency and timer-phase populations,
-status/quality, raw and diagnostic frequency distributions, local diagnostic
-traces and pooled gap-aware Allan support. Missing optional fields are disclosed.
-The four-panel capture overview also pools near/away-from-wrap latency,
-background shoulders, raw TCB0 edge-wrap phase versus latency and counter sample
-phase. It uses raw `edge_tcb0`, separately from `cap16` coverage. Full counts,
-per-epoch populations and display-tail exclusions are exported.
+Shared period panels cover phase, variation, stability, optical motion and
+environment. Individual phase distributions use matched complete cycles. Pooled
+phase distributions use eligible aligned spots. Requested PCA uses a common
+basis over aligned complete cycles. Spectra use eligible local windows.
 
-The combined PPS output opens [Acquisition System Diagnostics](#acquisition-system-diagnostics).
-Individual PPS epoch reports retain their capture timing, frequency and stability,
-and environment views and are available with `--detail-reports`.
+The combined PPS report opens [Acquisition System Diagnostics](#acquisition-system-diagnostics).
+It pools latency, timing, stability and coverage from separate epochs. The wrap
+comparison uses raw `edge_tcb0`, with `cap16` coverage reported separately.
+`--detail-reports` includes individual PPS and period reports.
 
-Period epoch and combined reports follow the same reading order: Overview,
-Phase pattern and contributions, Local variation and stability, Optical motion
-and paired response, Environment, then Calibration and supporting detail. All
-charts remain available. Overlapping views, long support tables, optional
-exploration and capture-clock comparisons are grouped in expandable sections.
-Individual phase-distribution charts use matched complete cycles; pooled phase
-distributions retain all eligible aligned spots. Their population labels remain
-distinct. Preferred environmental models show their matched holdout result even
-when a constant baseline predicts better.
+The default local-variation scale uses P1–P99 for signed deviations and zero
+to P98 for range and standard deviation, with 10% padding. Combined bounds
+include each epoch's limits. Small populations retain their full range. Crosses
+flag off-scale observations without excluding them. Full-range plots, interval
+statistics and exports retain their values.
 
-Local-variation views use display-only percentile scales: the central 98%
-(P1–P99) of signed mean deviations and zero to P98 for nonnegative range/SD,
-with 10% padding. Combined bounds take the union of each epoch's limits so a
-shorter epoch is not hidden by a longer one. Small populations retain their full
-range. Counted black Xs mark off-scale observations at their actual times;
-full-range companion plots and exact off-scale exports remain available.
-The interactive epoch view offers both 98% display and Full range, and all
-selected-window statistics and hover values retain the extremes.
+Filled stability markers indicate at least ten disjoint three-block spans.
+Open markers indicate smaller support. Pooled markers remain unconnected when
+contributing epochs can differ.
 
-Complete-cycle stability uses thicker curves and distinct Allan/Hadamard styles.
-Filled markers indicate at least ten disjoint three-block spans; white-centred
-open markers indicate fewer. This is a support flag, not a confidence interval.
-Pooled markers remain unconnected because the contributing epochs can change.
-
-Environmental fits show matched counts, full-fit RMSE and R² alongside their
-chronological holdout comparison. Local R² uses equally weighted matched hourly
-means within an epoch. Pooled R² is sample-weighted and measures variation
-within epoch/regime groups; between-group offsets do not count as explained
-variation. Constant responses and unsupported diagnostics are explicitly
-unavailable. Fit quality remains separate from predictive performance.
+Environmental tables separate fit RMSE and R² from chronological prediction
+scores. Local R² weights matched hourly means equally. Pooled R² weights samples
+and measures within-group variation after removing epoch/regime offsets.
 
 Computed local products live under `data/run-NNNN/` without an HTML report;
 `--detail-reports` instead retains `part-NNNN/` with its report. Keep the complete
@@ -549,21 +480,15 @@ The first period is excluded if any initial drop count is nonzero; later periods
 are checked for changes in cumulative counts. Duplicate or ambiguous events are
 also excluded. All components of a period use the same population.
 
-For Synchronome, a full period close to two seconds is insufficient evidence of
-a valid optical measurement. Either blocked component occupying over 20% of its
-own swing, or either swing departing more than 25% from nominal, flags suspected
-loss of optical clearance. Such records are excluded from **both raw and
-calibrated** timing, phase and jitter statistics. This catches severely
-distorted crossings during coast-down even before a row starts spanning two
-physical cycles. These conservative thresholds are configurable and reported;
-they are profile-specific validity guards, not a causal diagnosis. Normal rows
-after recovery become eligible again without changing their sequence phase.
-Every episode is retained in `swing_sensor_runs.csv`; event rows retain both
-swing durations and blocked fractions. All component durations are available in
-the complete frame with `--export-intervals`. The report plots up to eight
-optical-geometry episodes. The final 67-day recording
-episode is known from the operator to be coast-down with incomplete sensor
-clearance; recurring episodes receive the same validity checks.
+The default `--profile synchronome` excludes suspected optical-clearance loss
+from raw and calibrated results. It checks whether either blocked interval
+exceeds 20% of its swing (`--max-blocked-fraction`) or either swing differs
+from nominal by more than 25% (`--half-period-tolerance`). These are validity
+guards. Valid periods after recovery keep their original sequence phase.
+`--profile generic` skips the Synchronome-specific guards. See
+`swing_sensor_runs.csv` for episodes and interval exports for measured durations.
+In the archived 67-day recording, the operator identified its final episode as
+coast-down with incomplete optical clearance.
 
 ## The 15/30-bin mapping
 

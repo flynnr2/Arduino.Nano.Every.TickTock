@@ -1,34 +1,22 @@
 # Off-device recording backup
 
-The enriched Nano and environmental recordings are the golden copy. These tools
-never rewrite them, rejoin sensor readings, or expire source data. Backup includes
-the data and archive roots, frozen response references, consistent SQLite copies,
-installed application, OS configuration, boot files and operator PPS diagnostics.
-The same-card archive is not a disaster-recovery backup.
+Make an encrypted off-device copy of recordings, archive data, station
+configuration, installed software, boot files and diagnostics. The backup
+takes consistent online copies of SQLite databases, including the logbook and
+its audit trail. Keep both the restic repository and its key available for
+recovery.
 
-The operator logbook is stored in `data_dir/logbook.sqlite3`. The snapshot's
-existing recursive SQLite inventory includes it and its audit revisions once the
-database exists, using the same pinned online copy and integrity checks as the
-other databases. Raw WAL/SHM files are omitted because the consistent SQLite copy
-replaces them. Browser-local station preferences are separate; saved event
-attribution snapshots remain recoverable from the logbook database.
+For deployment, the [component plan](INSTALL.md#select-a-component-deployment)
+reports whether you need a full backup or specific scopes. Both the snapshot
+boundary and verification must be within the last hour. Verify restorability
+separately on spare hardware.
 
-Deployment backup requirements come from changed source owners in the shared
-[component registry](../../scripts/components.py), independently of which services
-restart. Compatible static/UI changes use `none`; registered state writers use
-`component` with fixed scopes; full activation, unknown changes and compatibility
-escalations use `full`. Both component and full evidence require snapshot and
-verification times within the last hour. Re-verifying old bytes does not renew
-the snapshot boundary. The daily full-backup schedule is unchanged.
-
-The current scopes illustrate two different data types: `logbook` protects the
-SQLite logbook and audit history; `configuration` protects the configuration JSON.
-A scoped backup is off-device recovery evidence for those sources. It does not
-establish schema compatibility or replace physical restore qualification.
+## Install the Pi backup helper
 
 After commit, merge and Git pull on the Pi, install the fixed backup commands:
 
 ```sh
+bash Raspberry.Pi/deploy/install-backup.sh --check
 sudo bash Raspberry.Pi/deploy/install-backup.sh --operator YOUR_SSH_ACCOUNT
 ```
 
@@ -44,11 +32,14 @@ pull does not update helpers. After a later helper installation, inspect it with
 cat /usr/local/lib/pendulum-backup/source-revision.txt
 ```
 
+## Full snapshot contents and boundary
+
 Full and component snapshot helpers share one exclusive host lock from admission
 through scratch cleanup. A second snapshot exits with status 75 before doing
 snapshot work, even when the first SSH client has already disconnected. For a full
 snapshot, the helper takes the shared application lock and then the shared storage
 maintenance lock. Archive cleanup waits for the full copy.
+
 Temporary SQLite copies use pinned read transactions, not raw live database/WAL
 copies. Each source connection is opened and pinned under its file owner's
 identity before the helper resumes privileged copying. This preserves application
@@ -84,7 +75,10 @@ of every OS file; physical spare-Pi validation remains separate.
 The Pi snapshot runs at the lowest CPU priority with idle I/O scheduling so
 recording and environmental sampling take precedence over bulk backup work.
 
-On the backup computer, install Python 3.11+ and restic, then run from the repository:
+## Capture and verify a full backup
+
+On the backup computer install Python 3.11+ and restic. From the repository
+root, run:
 
 ```sh
 python3 Raspberry.Pi/deploy/backup_client.py \

@@ -19,13 +19,13 @@ host or offline analysis.
 
 ## Record families
 
-| Tag   | Grammar                               | Purpose                                                |
-| ----- | ------------------------------------- | ------------------------------------------------------ |
-| `CFG` | `CFG,<key>=<value>(,<key>=<value>)*`  | Capture contract and firmware identity                 |
-| `STS` | `STS,<status_code>[,<payload...>]`    | Boot, status, command replies and optional diagnostics |
-| `SCH` | `SCH,<tag>,<schema_id>,<csv_fields>`  | Complete declaration of one capture record schema      |
-| `CSW` | `CSW,<nine unsigned integer values>`  | Five edges of a completed period and drop counters     |
-| `CPS` | `CPS,<eight unsigned integer values>` | One PPS capture and its health/capture context         |
+| Tag   | Grammar                                 | Purpose                                                |
+| ----- | --------------------------------------- | ------------------------------------------------------ |
+| `CFG` | `CFG,<key>=<value>(,<key>=<value>)*`    | Capture contract and firmware identity                 |
+| `STS` | `STS,<status_code>[,<payload...>]`      | Boot, status, command replies and optional diagnostics |
+| `SCH` | `SCH,<tag>,<schema_id>,<csv_fields>`    | Complete declaration of one capture record schema      |
+| `CSW` | `CSW,<nine unsigned integer values>`    | Five edges of a completed period and drop counters     |
+| `CPS` | `CPS,<five or eight unsigned integers>` | One PPS capture and its status; layout follows `SCH`   |
 
 `CFG` and both `SCH` declarations are emitted at startup, delayed metadata replay,
 optional automatic startup replay, and on demand. The commands `emit meta` and
@@ -135,7 +135,7 @@ system clock or the absolute phase accuracy of the GNSS receiver. See
 
 ## Estimated PPS UTC
 
-After the experimental five-match recovery restores discipline, the Nano emits
+After the five-match recovery restores discipline, the Nano emits
 an additive annotation for the single affected pulse. It carries its original
 sequence and edge tick, and the whole UTC second inferred from the verified
 pulse count.
@@ -323,8 +323,15 @@ File schemas and missing-value semantics are in the
 [laptop tool guide](../../tools/README.md) and [Pi recording format](../Raspberry.Pi/DATA_FORMAT.md).
 
 
-### Experimental versioned RMC recovery status
+<a name="experimental-versioned-rmc-recovery-status"></a>
 
-The bounded RMC reporting-recovery policy retains the canonical measurement schemas and the four existing PPS status values. Reference status (`REF_EVT`, `ref`) uses `v=2`. Its `8000` mask bit means a reporting hold; version 1 reserved that bit. The PPS diagnostic record itself remains `v=1` and adds `rv=2` to select the version 2 meaning of its embedded reference mask. Capture state `3` identifies a held estimate and remains excluded from strict qualified calibration.
+### Versioned RMC recovery status
 
-See [timing diagnostic versions](Timing_Diagnostics.md#experimental-rmc-recovery-diagnostics-reference-version-2) for the fractional-time parse outcomes and legacy mask interpretation, and [the recovery contract](RMC_PPS_Recovery.md) for admission, proof deadlines and next-edge recovery. These status additions do not change `PPS_UTC,1` or imply that a recorded interval has been backfilled or reclassified.
+`REF_EVT` and `ref` use `v=2` on GNSS targets. In this version, reference mask
+`8000` marks a reporting hold. `PPS_EVT` and `PPS_DIAG` remain `v=1`; `rv=2`
+selects version 2 meanings for their embedded reference mask. State `3` remains
+holdover and is excluded from strict qualified calibration.
+
+See [timing diagnostic versions](Timing_Diagnostics.md#rmc-recovery-diagnostics-reference-version-2)
+for legacy masks and [RMC recovery](RMC_PPS_Recovery.md) for admission, deadlines
+and next-edge recovery.
