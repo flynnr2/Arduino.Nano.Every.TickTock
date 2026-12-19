@@ -103,6 +103,8 @@ def early_recording_files(data,archive,open_directories):
 
 
 APPLICATION_ROOT = pathlib.Path('/opt/pendulum')
+SNAPSHOT_LOCK = pathlib.Path('/usr/local/lib/pendulum-backup/snapshot.lock')
+SNAPSHOT_BUSY_EXIT = 75
 REUSE_REQUEST_LIMIT = 16 * 1024 * 1024
 REUSE_ENTRY_LIMIT = 100000
 
@@ -171,6 +173,31 @@ def read_reuse_request(stream, *, transport_timeout=None):
         raise ValueError('Unsupported closed-recording reuse request')
     return validate_reuse(request['reuse'])
 
+
+
+@contextmanager
+def snapshot_admission():
+    """Admit one full or component stream before it can create scratch."""
+    directory = os.open(SNAPSHOT_LOCK.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(directory)
+        if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise RuntimeError('Backup helper directory must be owned by the helper user and not writable by others')
+        # Never truncate, replace, or unlink this inode. It is shared by both helpers.
+        fd = os.open(SNAPSHOT_LOCK.name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     0o600, dir_fd=directory)
+    finally:
+        os.close(directory)
+    with os.fdopen(fd, 'rb') as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise RuntimeError('Backup snapshot lock must be an owner-only regular file')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('Another backup snapshot is in progress on this host.', file=sys.stderr, flush=True)
+            raise SystemExit(SNAPSHOT_BUSY_EXIT) from None
+        yield
 
 
 @contextmanager
@@ -438,13 +465,12 @@ def stream_snapshot(data,archive,roots,output,tmp,baseline,open_recording_direct
         add_bytes('BACKUP-BASELINE.json',json.dumps(baseline,indent=2).encode(),'backup-metadata')
         manifest={'version':2 if reused else 1,'started_utc':baseline['started_utc'],'completed_utc':baseline['completed_utc'],'entries':entries}
         b=json.dumps(manifest,indent=2).encode();tar.addfile(info_for('BACKUP-MANIFEST.json',len(b)),io.BytesIO(b))
+    output.flush()
     log('Snapshot complete: '+str(len(entries))+' members; protected source files not modified.')
 
 
-def main():
-    if len(sys.argv)!=1: raise SystemExit('This snapshot command accepts no arguments')
+def capture_stream():
     reuse=read_reuse_request(sys.stdin.buffer,transport_timeout=15)
-    os.umask(0o077)
     # Recording and sensor writes take precedence over this bulk read workload.
     os.nice(19)
     subprocess.run(['/usr/bin/ionice', '-c', '3', '-p', str(os.getpid())], check=True)
@@ -488,7 +514,7 @@ def main():
                 directories.add(path.parent)
         return pid,directories
     with tempfile.TemporaryDirectory(prefix='pendulum-backup-',dir='/var/tmp') as tmp:
-        # Lock order is application then storage. Acquisition keeps running;
+        # Admission is already held. Lock application before storage;
         # installers cannot mutate releases/rollback while the full capture runs.
         with application_snapshot_lock():
             log('Application installation locked for shared backup read.')
@@ -496,6 +522,13 @@ def main():
                 fcntl.flock(lock,fcntl.LOCK_SH)
                 log('Storage retention locked; acquisition continues.')
                 stream_snapshot(data,archive,roots,sys.stdout.buffer,tmp,baseline,open_recording_directories,log,select_live_metadata,P('/var/lib/pendulum/config.json'),reuse=reuse)
+
+
+def main():
+    if len(sys.argv)!=1: raise SystemExit('This snapshot command accepts no arguments')
+    os.umask(0o077)
+    with snapshot_admission():
+        capture_stream()
 
 
 if __name__ == '__main__':

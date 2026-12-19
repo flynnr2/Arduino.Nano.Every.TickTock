@@ -58,6 +58,22 @@ module.exports=(async()=>{
  }
  Object.assign(state,freshCapture);await context.refreshStatus();
  assert.equal(nodes['freshness'].textContent,'Recent captures');assert.equal(nodes['window-period'].textContent,'2.000000 s');
+ Object.assign(state,{capture_stale:true,capture_state:'processing_backlog',healthy:false,
+  capture_processing_lag_seconds:13,last_enqueued_capture_age_seconds:.4});
+ await context.refreshStatus();
+ assert.equal(nodes['health'].textContent,'Acquisition processing delayed');
+ assert.match(nodes['notice'].textContent,/Recent capture candidates are queued.*13.0 seconds behind/);
+ assert.match(nodes['capture-age'].textContent,/Latest queued capture candidate: 0.4 s ago/);
+ assert.equal(nodes['window-period'].textContent,'Stale');
+ state.service_stale=true;
+ await context.refreshStatus();
+ assert.match(nodes['notice'].textContent,/reader is receiving recent capture candidates.*status is stale/);
+ Object.assign(state,freshCapture);
+ delete state.capture_state;
+ delete state.capture_processing_lag_seconds;
+ delete state.last_enqueued_capture_age_seconds;
+ await context.refreshStatus();
+
 
  assert.equal(nodes['backup-notice'].textContent,'No verified backup status available.');
  assert.equal(nodes['backup-status'].children.length,0);

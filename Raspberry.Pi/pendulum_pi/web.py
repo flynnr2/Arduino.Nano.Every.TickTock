@@ -244,8 +244,9 @@ def create_app(config_path: str | Path) -> Flask:
         result = {key: current[key] for key in ('updated_utc', 'source', 'environment',
                                                'measurement_environment', 'time_health',
                                                'measurement_time_health', 'measurement_observed_utc',
-                                               'connected', 'ready', 'capture_stale',
-                                               'last_capture_age_seconds') if key in current}
+                                               'connected', 'ready', 'capture_stale', 'capture_state',
+                                               'last_capture_age_seconds', 'capture_processing_lag_seconds')
+                          if key in current}
         result['measurement'] = {key: display[key] for key in
                                  ('available', 'stale', 'timebase', 'estimate_revision', 'window')
                                  if key in display}
@@ -394,6 +395,7 @@ def create_app(config_path: str | Path) -> Flask:
         data["healthy"] = bool(fresh and not data.get("stopped")
                                and data.get("connected") and data.get("ready")
                                and not data.get("capture_stale", True)
+                               and data.get("capture_state") != "processing_backlog"
                                and not data.get("config_error") and not logging.get("error")
                                and (not recording_expected or logging.get("active")))
         return jsonify(data)

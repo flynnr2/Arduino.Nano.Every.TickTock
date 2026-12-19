@@ -44,22 +44,28 @@ class Reader(threading.Thread):
         self.generation = 0
         self.received_bytes = self.dropped_bytes = self.dropped_events = 0
         self.last_capture_received = None
+        self.last_capture_enqueued = None
         self.last_received = None
         self.last_connect = None
 
     def post(self, kind, raw=b'', fragment=False, command_id='', detail=''):
         event = Input(kind, raw, time.monotonic(), time.time(), self.generation,
                       fragment, command_id, detail)
+        candidate = kind == 'line' and not fragment and raw.startswith((b'CSW,', b'CPS,'))
         if kind == 'line':
             self.received_bytes += len(raw)
             self.last_received = event.mono
-            if not fragment and raw.startswith((b'CSW,', b'CPS,')):
+            if candidate:
                 self.last_capture_received = event.mono
         try:
             self.events.put_nowait(event)
         except queue.Full:
             self.dropped_events += 1
             self.dropped_bytes += len(raw)
+        else:
+            if candidate:
+                with self._connection_lock:
+                    self.last_capture_enqueued = event.mono
 
     def run(self):
         try:
@@ -82,6 +88,7 @@ class Reader(threading.Thread):
             self.connected = True
             self.error = None
             self.last_connect = time.monotonic()
+            self.last_capture_received = self.last_capture_enqueued = None
         self.post('connected')
 
     def closed(self):
@@ -214,8 +221,10 @@ class Reader(threading.Thread):
     def snapshot(self):
         with self._connection_lock:
             connected, error, generation = self.connected, self.error, self.generation
+            last_capture_enqueued = self.last_capture_enqueued
         return {'connected': connected, 'error': error, 'generation': generation,
                 'received_bytes': self.received_bytes, 'dropped_events': self.dropped_events,
                 'dropped_bytes': self.dropped_bytes, 'queued': self.events.qsize(),
                 'capacity': self.settings.queue_capacity, 'last_received_monotonic': self.last_received,
-                'last_capture_candidate_monotonic': self.last_capture_received}
+                'last_capture_candidate_monotonic': self.last_capture_received,
+                'last_enqueued_capture_candidate_monotonic': last_capture_enqueued}

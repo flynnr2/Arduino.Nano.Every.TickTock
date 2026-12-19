@@ -40,11 +40,20 @@ Adjust existing installations through the dashboard or configuration file.
 
 Any rotation trigger advances the **entire set**, including `SUMMARY.CSV`.
 Checks happen between received events so raw evidence and its parsed capture
-stay together. An event and closing metadata/summary rows can slightly exceed
-the thresholds. A rotation does not restart the receiver session or reset its
-monotonic origin. A wall-clock correction does not itself trigger rotation.
+stay together. Rotation can wait up to two seconds of serial receipt time for
+pending PPS UTC labels. This delay and closing metadata or summary rows can
+slightly exceed the rotation thresholds. A rotation does not restart the receiver
+session or reset its monotonic origin. A wall-clock correction does not itself
+trigger rotation.
 
 ## Background maintenance and failure policy
+
+The recorder checks filesystem free space and total data-directory usage in a
+background thread every five seconds, with at most one scan running. It charges
+new writes against the last estimate while a scan is in progress. Recording
+pauses if the estimate reaches either configured limit or is a minute old. It
+resumes in a fresh segment once a recent scan shows enough headroom. Status
+reports the scan age, pending state, and last scan error.
 
 The separate `pendulum-storage` process handles completed segments. Segments
 with an unconsumed analysis journal are protected until the durable SQLite

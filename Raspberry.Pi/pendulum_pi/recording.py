@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import deque
+from concurrent.futures import Future
 import csv
 from datetime import datetime, timedelta, timezone
 import io
@@ -10,6 +11,8 @@ import math
 import os
 from pathlib import Path
 import shutil
+import stat
+from threading import Thread
 import time
 import uuid
 
@@ -32,6 +35,9 @@ HEADERS = {'PCSW.CSV': PCSW_FIELDS, 'PCPS.CSV': PCPS_FIELDS,
            'STS.CSV': STS_FIELDS, 'PI.CSV': DIAG_FIELDS, 'SUMMARY.CSV': SUMMARY_FIELDS}
 # Reserved for final summary/diagnostic rows and durable metadata when stopping.
 CLOSURE_RESERVE = 64 * 1024
+SPACE_CHECK_INTERVAL_S = 5.0
+SPACE_CHECK_MAX_AGE_S = 60.0
+SPACE_CHECK_STARTUP_WAIT_S = 1.0
 ANALYSIS_INPUT = 'ANALYSIS.jsonl'
 
 
@@ -43,6 +49,32 @@ def csv_line(values) -> bytes:
     stream = io.StringIO(newline='')
     csv.writer(stream, lineterminator='\n').writerow(values)
     return stream.getvalue().encode('utf-8')
+
+
+def _walk_error(error):
+    if not isinstance(error, FileNotFoundError):
+        raise error
+
+
+def _scan_space(path, result):
+    """One worker owns the traversal and publishes a complete observation."""
+    started = time.monotonic()
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        free = shutil.disk_usage(path).free
+        total = 0
+        for root, _, names in os.walk(path, followlinks=False, onerror=_walk_error):
+            for name in names:
+                try:
+                    info = os.stat(os.path.join(root, name), follow_symlinks=False)
+                except FileNotFoundError:
+                    # Retention can compress or remove a file while we walk.
+                    continue
+                if not stat.S_ISLNK(info.st_mode):
+                    total += info.st_size
+        result.set_result((free, total, time.monotonic() - started))
+    except Exception as error:
+        result.set_exception(error)
 
 
 class Recorder:
@@ -59,8 +91,10 @@ class Recorder:
         self.previous_session = None
         self.error = None
         self.last_attempt = float('-inf')
-        self.last_sync = self.last_space_check = 0.0
+        self.last_sync = 0.0
         self.byte_count = 0
+        self.manifest_bytes = 0
+        self.rotation_deadline = None
         self.files = {}
         self.pending_pps_utc = deque()
         self.written = {'CSW': 0, 'CPS': 0}
@@ -83,6 +117,9 @@ class Recorder:
         self.firmware_build = None
         self.reference_status = None
         self.last_space_duration = 0.0
+        self.space_requested = self.space_sampled = None
+        self.space_future = self.space_error = None
+        self.storage_written = self.space_written = 0
 
     @property
     def active(self):
@@ -90,6 +127,7 @@ class Recorder:
 
     @staged('start')
     def start(self, reason: str, contract: dict | None = None):
+        initial_session = not self.session
         self.close('new_session')
         self.origin = time.monotonic()
         previous = read_json(self.settings.data_dir / 'last_session.json', {})
@@ -103,6 +141,14 @@ class Recorder:
         self.summaries = MinuteSummaries()
         self.last_attempt = float('-inf')
         self.error = None
+        if initial_session and self.settings.logging_enabled:
+            # Before the initial reader starts, let the normal fast check open the
+            # first segment. A blocked scan or later recovery never holds up input.
+            self._request_space(time.monotonic())
+            try:
+                self.space_future.result(timeout=SPACE_CHECK_STARTUP_WAIT_S)
+            except OSError:
+                pass
         self.tick()
 
     def manifest(self, closed_reason: str | None = None):
@@ -140,38 +186,56 @@ class Recorder:
     @staged('_manifest')
     def _manifest(self, closed_reason=None):
         if self.path:
-            atomic_json(self.path / 'manifest.json', self.manifest(closed_reason), durable=True)
+            size = atomic_json(self.path / 'manifest.json', self.manifest(closed_reason), durable=True)
+            self._charge_storage(max(0, size - self.manifest_bytes))
+            self.manifest_bytes = size
 
-    @staged('_space')
-    def _space(self):
-        started = time.monotonic()
-        self.free_bytes = shutil.disk_usage(self.settings.data_dir).free
-        if self.free_bytes < self.settings.min_free_mb * 1024**2 + CLOSURE_RESERVE:
+    def _request_space(self, now):
+        self.space_requested = now
+        self.space_written = self.storage_written
+        self.space_future = Future()
+        worker = Thread(target=_scan_space, args=(self.settings.data_dir, self.space_future),
+                        name='recorder-space-check', daemon=True)
+        try:
+            worker.start()
+        except RuntimeError as error:
+            self.space_future.set_exception(OSError(str(error)))
+
+    def _poll_space(self, now):
+        if self.space_future is not None and self.space_future.done():
+            try:
+                free, total, self.last_space_duration = self.space_future.result()
+            except OSError as error:
+                self.space_error = str(error)
+            else:
+                # The traversal may see some of these bytes. Conservatively charge
+                # all writes since it started until the next check reconciles them.
+                growth = self.storage_written - self.space_written
+                self.free_bytes, self.data_bytes = max(0, free - growth), total + growth
+                self.space_sampled = self.space_requested
+                self.space_error = None
+            self.space_future = None
+        if (self.space_future is None and (self.space_requested is None
+                or now - self.space_requested >= SPACE_CHECK_INTERVAL_S)):
+            self._request_space(now)
+
+    def _require_space(self, now, payload_bytes=0):
+        if self.space_sampled is None or now - self.space_sampled >= SPACE_CHECK_MAX_AGE_S:
+            raise StorageLimit('disk-space check has no recent result; recording paused to preserve existing data')
+        if self.free_bytes - payload_bytes < self.settings.min_free_mb * 1024**2 + CLOSURE_RESERVE:
             raise StorageLimit('minimum free disk space reached; recording paused to preserve existing data')
-        total = 0
-        for root, directories, names in os.walk(self.settings.data_dir, followlinks=False):
-            directories[:] = [name for name in directories if not (Path(root) / name).is_symlink()]
-            for name in names:
-                path = Path(root) / name
-                try:
-                    if not path.is_symlink():
-                        total += path.stat().st_size
-                except FileNotFoundError:
-                    # The independent storage worker can complete a compression or deletion.
-                    pass
-        self.data_bytes = total
-        self.last_space_duration = time.monotonic() - started
-        if total + CLOSURE_RESERVE >= self.settings.storage_budget_mb * 1024**2:
+        if self.data_bytes + payload_bytes + CLOSURE_RESERVE >= self.settings.storage_budget_mb * 1024**2:
             raise StorageLimit('local data storage budget reached; recording paused to preserve unarchived data')
 
     @staged('_open')
     def _open(self):
-        self.settings.data_dir.mkdir(parents=True, exist_ok=True)
-        self._space()
+        self._require_space(time.monotonic())
         self.segment += 1
         self.path = self.settings.data_dir / self.session / f'segment-{self.segment:06d}'
         self.path.mkdir(parents=True, exist_ok=False)
         self.byte_count = 0
+        self.manifest_bytes = 0
+        self.rotation_deadline = None
         self.files = {name: {'bytes': 0, 'rows': 0} for name in (*HEADERS, 'RAW.jsonl', ANALYSIS_INPUT)}
         self.committed = {name: 0 for name in self.files}
         self.written_capture = self.committed_capture = None
@@ -191,22 +255,27 @@ class Recorder:
         self.handles['RAW.jsonl'] = (self.path / 'RAW.jsonl').open('xb', buffering=0)
         self.handles[ANALYSIS_INPUT] = (self.path / ANALYSIS_INPUT).open('xb', buffering=0)
         self._manifest()
-        atomic_json(self.settings.data_dir / 'last_session.json', {'session': self.session}, durable=True)
-        self.last_sync = self.last_space_check = time.monotonic()
+        self._charge_storage(atomic_json(self.settings.data_dir / 'last_session.json',
+                                        {'session': self.session}, durable=True))
+        self.last_sync = time.monotonic()
         self.event('session', 'start', self.reason,
                    'New segment. Reboot/disconnection gaps are not replayed. Nano capture continues independently.')
 
     def _write_exact(self, name, payload, *, row=True):
         with self.diagnostic_stage.operation('write:' + name):
             written = self.handles[name].write(payload)
+        self._charge_storage(written or 0)
         if written != len(payload):
             raise OSError(f'short write in {name}: {written}/{len(payload)} bytes')
         self.byte_count += written
-        self.data_bytes += written
-        if self.free_bytes is not None:
-            self.free_bytes -= written
         self.files[name]['bytes'] += written
         self.files[name]['rows'] += bool(row)
+
+    def _charge_storage(self, size):
+        self.storage_written += size
+        self.data_bytes += size
+        if self.free_bytes is not None:
+            self.free_bytes -= size
 
     def _fail(self, error):
         self.unrecorded += len(self.pending_pps_utc)
@@ -228,20 +297,34 @@ class Recorder:
                 or any(info['bytes'] >= self.settings.file_bytes for info in self.files.values())
                 or time.monotonic() - self.segment_started_mono >= self.settings.segment_seconds)
 
-    def tick(self):
+    def _rotation_due(self, input_mono):
+        if not self._at_limit():
+            self.rotation_deadline = None
+            return False
+        if not self.pending_pps_utc:
+            return True
+        if self.rotation_deadline is None:
+            self.rotation_deadline = self.pending_pps_utc[-1][0] + PPS_UTC_WAIT_S
+        return input_mono >= self.rotation_deadline
+
+    def tick(self, *, input_mono: float | None = None):
         """Run between input events, never between a raw line and its parsed capture.
 
-        Limits can be exceeded by one bounded input event and final summary/diagnostic
-        rows. This preserves event alignment across every file in the set.
+        Use input receipt time for UTC-label expiry so a queued label has the
+        same time to match as it does during live processing.
         """
         now = time.monotonic()
+        receipt_frontier = now if input_mono is None else input_mono
         if not self.settings.logging_enabled:
             if self.handles:
                 self.close('logging_disabled')
             return
         if not self.session:
             return
+        self._poll_space(now)
         if not self.handles:
+            if self.space_sampled is None and self.space_future is not None and not self.space_error:
+                return
             if now - self.last_attempt >= 5:
                 self.last_attempt = now
                 try:
@@ -250,17 +333,15 @@ class Recorder:
                     self._fail(error)
             return
         try:
-            if now - self.last_space_check >= 5:
-                self._space()
-                self.last_space_check = now
-            self._flush_pps_utc(now)
+            self._require_space(now)
+            self._flush_pps_utc(receipt_frontier)
             if not self.active:
                 return
             self._flush_diagnostic(now, periodic=True)
             if now - self.last_sync >= self.settings.flush_seconds:
                 self.sync()
                 self.last_sync = now
-            if self._at_limit():
+            if self._rotation_due(receipt_frontier):
                 if self.close('rotation'):
                     self._open()
         except StorageLimit as error:
@@ -275,10 +356,7 @@ class Recorder:
             self.unrecorded += not queued
             return False
         try:
-            if self.data_bytes + len(payload) + CLOSURE_RESERVE >= self.settings.storage_budget_mb * 1024**2:
-                raise StorageLimit('local data storage budget reached; recording paused to preserve unarchived data')
-            if self.free_bytes is not None and self.free_bytes - len(payload) < self.settings.min_free_mb * 1024**2 + CLOSURE_RESERVE:
-                raise StorageLimit('minimum free disk space reached; recording paused to preserve existing data')
+            self._require_space(time.monotonic(), len(payload))
             self._write_exact(name, payload)
             return True
         except StorageLimit as error:
@@ -521,4 +599,8 @@ class Recorder:
                 'committed_bytes': dict(self.committed),
                 'written_capture': self.written_capture, 'committed_capture': self.committed_capture,
                 'last_sync_duration_seconds': self.last_sync_duration,
-                'last_space_check_duration_seconds': self.last_space_duration}
+                'last_space_check_duration_seconds': self.last_space_duration,
+                'space_check_pending': self.space_future is not None,
+                'space_check_age_seconds': (None if self.space_sampled is None
+                                            else time.monotonic() - self.space_sampled),
+                'space_check_error': self.space_error}

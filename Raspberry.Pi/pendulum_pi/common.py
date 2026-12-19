@@ -23,7 +23,8 @@ def boot_id() -> str | None:
         return None
 
 
-def atomic_json(path: Path, data, *, durable: bool = False) -> None:
+def atomic_json(path: Path, data, *, durable: bool = False) -> int:
+    """Atomically replace a JSON file and return the published size in bytes."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=path.parent)
@@ -32,6 +33,7 @@ def atomic_json(path: Path, data, *, durable: bool = False) -> None:
             json.dump(data, stream, allow_nan=False, separators=(",", ":"))
             stream.write("\n")
             stream.flush()
+            size = stream.tell()
             if durable:
                 os.fsync(stream.fileno())
         os.replace(temporary, path)
@@ -41,6 +43,7 @@ def atomic_json(path: Path, data, *, durable: bool = False) -> None:
                 os.fsync(descriptor)
             finally:
                 os.close(descriptor)
+        return size
     finally:
         try:
             os.unlink(temporary)

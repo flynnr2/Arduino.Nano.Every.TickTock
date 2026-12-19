@@ -79,13 +79,15 @@ association does not establish an effect on the clock.
 
 The analysis service checks fresh acquisition status approximately every five
 seconds. After establishing a baseline it records an application restart when
-the boot identity changes or acquisition uptime falls, and a recording-gap
-annotation when acquisition reports stale captures, stopped acquisition or an
-unavailable recording. A fresh recovered status closes that detected interval.
-These are detection times, not reconstructed physical interruption times. Stale
-or missing status alone does not establish a gap; segment rotation alone does not
-establish a restart. Neither event claims that the pendulum stopped. Logbook
-failures are reported separately and do not stop capture.
+the boot identity changes or acquisition uptime falls. Missing captures,
+stopped acquisition and unavailable recording can open a recording-gap interval.
+Fresh accepted capture and recording health close the detected interval. When
+recent capture candidates are queued while acquisition processes older input,
+the logbook records an informational processing delay. Current receiver
+evidence can establish that observation during a stale acquisition heartbeat.
+Gap and restart decisions use fresh acquisition status. A confirmed gap stays
+open until capture recovery is observed. These annotations describe detection
+times and acquisition state. Capture continues independently of logbook health.
 
 Internal integrations can record idempotent source events; this release does not
 install a new Raspberry Shake or vibration sensor polling service.

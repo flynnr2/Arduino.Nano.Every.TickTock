@@ -189,6 +189,35 @@ def test_feed_timestamps_follow_accepted_records_and_reset_on_recovery(acquisiti
     assert app.snapshot()['last_swing_received_monotonic'] is None
 
 
+def test_acquisition_snapshot_reports_processing_frontier_and_pending_capture(acquisition, monkeypatch):
+    app = acquisition
+    clock = [time.monotonic()]
+    monkeypatch.setattr('pendulum_pi.service.time.monotonic', lambda: clock[0])
+    app.reader.opened()
+    app.process(app.reader.events.get_nowait())
+    ready(app)
+    app.process(event(SWING))
+    accepted = clock[0]
+    tick_inputs = []
+    monkeypatch.setattr(app.recorder, 'tick', lambda *, input_mono: tick_inputs.append(input_mono))
+    app.periodic(force=True, input_mono=accepted)
+
+    clock[0] += 12
+    app.reader.post('line', PPS)
+    snapshot = app.snapshot()
+    assert snapshot['capture_state'] == 'processing_backlog'
+    assert snapshot['capture_stale']
+    assert snapshot['capture_processing_lag_seconds'] == 12
+    assert snapshot['last_enqueued_capture_age_seconds'] == 0
+    assert snapshot['last_processed_input_monotonic'] == accepted
+
+    pending = app.reader.events.get_nowait()
+    app.process(pending)
+    app.periodic(force=True, input_mono=pending.mono)
+    assert tick_inputs == [accepted, pending.mono]
+    assert app.snapshot()['capture_state'] == 'recent'
+
+
 def test_repeated_disconnected_attempts_do_not_create_empty_sessions(acquisition):
     app = acquisition
     session = app.recorder.session
@@ -301,6 +330,8 @@ def test_short_write_abandons_segment_and_recovers_without_retrying_tail(setting
 
 def test_low_space_never_deletes_and_can_recover(settings,monkeypatch):
     import pendulum_pi.recording as recording
+    clock = [1000.0]
+    monkeypatch.setattr(recording.time, 'monotonic', lambda: clock[0])
     space=recording.shutil.disk_usage(settings.data_dir.parent)
     settings=replace(settings,min_free_mb=1)
     log=Recorder(settings)
@@ -308,6 +339,9 @@ def test_low_space_never_deletes_and_can_recover(settings,monkeypatch):
     log.start('test')
     assert not log.active and 'free disk' in log.error
     monkeypatch.setattr(recording.shutil,'disk_usage',lambda _: space)
+    clock[0] += recording.SPACE_CHECK_INTERVAL_S
+    log.tick()
+    log.space_future.result(timeout=5)
     log.last_attempt=float('-inf')
     log.tick()
     assert log.active

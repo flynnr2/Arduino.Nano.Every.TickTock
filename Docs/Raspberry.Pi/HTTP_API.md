@@ -96,6 +96,17 @@ is capture health. `logging.written_capture` and `logging.committed_capture`
 distinguish written from durable captures. `measurement_observed_utc` identifies
 the saved result time. Opening a page does not advance it.
 
+`capture_stale` and `last_capture_age_seconds` describe the last accepted
+capture at the acquisition snapshot. `capture_state` distinguishes `recent`,
+`no_recent_capture` and `processing_backlog`. A backlog requires live,
+queued capture candidates and a lagging processing frontier on the validated
+connection, with no newly reported receive queue drops. A fresh independent
+receiver snapshot for the same acquisition process and connection can also
+identify a backlog during a stale acquisition heartbeat. `last_enqueued_capture_age_seconds`
+and `capture_processing_lag_seconds` describe the receiver evidence and
+input processing delay. The saved measurement and recording health indicators
+retain their own freshness checks.
+
 The legacy-named `last_swing_received_monotonic` records receipt of a complete PCSW period record.
 It and `last_pps_received_monotonic` identify the
 latest accepted, nonduplicate CSW and CPS receipts in acquisition, independently
@@ -288,10 +299,14 @@ the existing event; conflicting reuse returns `409`. Internal source integration
 use stable source IDs and automatic provenance; the public create route cannot
 submit automatic event types or spoof an automatic source. No external seismic
 or vibration feed is installed by this release. The analysis service observes
-fresh acquisition status approximately every five seconds to record evidenced
-application restarts and detected recording-gap intervals, after its first
-baseline. Missing/stale status and recording rotation alone are insufficient
-evidence; these annotations do not establish pendulum stoppage.
+fresh acquisition status approximately every five seconds. After its first
+baseline it records evidenced application restarts, detected recording-gap
+intervals and an informational `processing-lag` event when delayed acquisition
+still has fresh capture candidates queued. A current receiver observation from
+the validated connection can also establish the informational event during a
+stale acquisition heartbeat. Gap detection uses capture loss, stopped
+acquisition and unavailable recording. The events document the
+observed acquisition state and detection time.
 
 `PATCH /api/logbook/events/<ident>` requires the current integer `revision`, a
 nonempty `correction_reason`, optional `editor` attribution, and the changed

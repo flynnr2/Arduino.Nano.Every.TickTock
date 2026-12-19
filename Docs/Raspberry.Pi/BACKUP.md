@@ -44,8 +44,11 @@ pull does not update helpers. After a later helper installation, inspect it with
 cat /usr/local/lib/pendulum-backup/source-revision.txt
 ```
 
-The full snapshot holds a shared storage maintenance lock for the full copy, so
-archive cleanup waits while capture runs.
+Full and component snapshot helpers share one exclusive host lock from admission
+through scratch cleanup. A second snapshot exits with status 75 before doing
+snapshot work, even when the first SSH client has already disconnected. For a full
+snapshot, the helper takes the shared application lock and then the shared storage
+maintenance lock. Archive cleanup waits for the full copy.
 Temporary SQLite copies use pinned read transactions, not raw live database/WAL
 copies. Each source connection is opened and pinned under its file owner's
 identity before the helper resumes privileged copying. This preserves application
@@ -205,10 +208,12 @@ and connection multiplexing, use the existing host authentication policy, and se
 keepalive every 15 seconds with at most three unanswered probes. A dead network
 connection therefore fails instead of holding the backup lock indefinitely once
 the Mac is awake and running. Connection setup has one attempt with a 10-second
-timeout. For SSH transport failures (exit 255), the client makes at most three
-capture attempts, waiting two then four seconds. Each attempt starts a fresh snapshot in a separate
-temporary file; failed partial streams are closed and discarded before retrying.
-Helper failures, corrupt archives, and verification failures are not retried.
+timeout. The client makes at most three capture attempts. SSH transport failures
+(status 255) wait two or four seconds before retrying. A Pi snapshot already in
+progress (status 75) waits 30 or 60 seconds to allow the earlier helper to finish
+cleanup. Each attempt uses a separate temporary file and discards failed partial
+streams before retrying. Other helper failures, corrupt archives, and verification
+failures are not retried.
 The destination lock covers all attempts and verification, and a failed capture
 does not replace or publish the previous verified receipt. Attempt diagnostics
 are retained in `DESTINATION/reports/*.capture.log`.

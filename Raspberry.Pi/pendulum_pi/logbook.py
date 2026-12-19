@@ -16,6 +16,8 @@ import sqlite3
 import time
 import uuid
 
+from .results import RECEIVER_STATUS_FRESH_SECONDS, elapsed
+
 TITLES = {
     'note': 'General observation', 'case-open': 'Case opened', 'case-close': 'Case closed',
     'check': 'Checked · all normal', 'winding': 'Winding', 'time-set': 'Time set',
@@ -23,6 +25,7 @@ TITLES = {
     'coa': 'COA / service', 'disruption': 'Disruption', 'reference': 'Reference period starts',
     'vibration': 'Vibration detected', 'earthquake': 'Earthquake association',
     'recording-gap': 'Recording gap', 'service-restart': 'Application restart',
+    'processing-lag': 'Acquisition processing delayed',
     'configuration-change': 'Configuration changed', 'measurement-anomaly': 'Measurement change',
 }
 MANUAL_TYPES = frozenset(list(TITLES)[:12])
@@ -515,8 +518,26 @@ def list_events(root, start=None, end=None, *, limit=500):
                 'followups': followups, 'latest_entry': latest}
 
 
+def _write_runtime_observation(root, state):
+    with _db(root, timeout=.1) as db:
+        db.execute("INSERT OR REPLACE INTO logbook_runtime VALUES ('acquisition',?)",
+                   (json.dumps(state, allow_nan=False),))
+
+
+def _runtime_lag_event(root, snapshot, at, source_key, receiver_mono):
+    return create_event(root, {
+        'type': 'processing-lag', 'occurred_at': at,
+        'notes': 'Recent serial capture candidates were queued while acquisition processed older input.',
+        'details': {'capture_state': 'processing_backlog',
+                    'capture_processing_lag_seconds': snapshot.get('capture_processing_lag_seconds'),
+                    'last_enqueued_capture_age_seconds': snapshot.get('last_enqueued_capture_age_seconds'),
+                    'receiver_observed_monotonic': receiver_mono}},
+        source='automatic', source_key=source_key,
+        observed={'device': 'pendulum-pi', 'observed_at': at}, timeout=.1)
+
+
 def observe_runtime(root, snapshot):
-    """Observe fresh acquisition health from a low-frequency analysis task.
+    """Observe acquisition and independent receiver health from the analysis task.
 
     A recording rotation alone is never called a restart. Boot identity or a
     decrease in acquisition-process uptime supplies the restart evidence.
@@ -525,29 +546,67 @@ def observe_runtime(root, snapshot):
     if not isinstance(snapshot, dict):
         return []
     mono, uptime = snapshot.get('updated_monotonic'), snapshot.get('uptime_seconds')
+    now = time.monotonic()
+    age = elapsed(now, mono)
+    if age is None:
+        return []
     try:
-        fresh = (type(mono) in (int, float) and type(uptime) in (int, float)
-                 and math.isfinite(mono) and math.isfinite(uptime)
-                 and uptime >= 0 and 0 <= time.monotonic() - mono <= 10)
         boot = _text(snapshot.get('boot_id'), 'boot identity', 128)
+        if not boot or type(uptime) not in (int, float) or not math.isfinite(uptime) or uptime < 0:
+            return []
         if snapshot.get('updated_utc') is None:
             return []
         at = utc(snapshot['updated_utc'])
     except (LogbookError, OverflowError):
         return []
-    if not fresh or not boot:
+    instance = f'{boot}:{mono-uptime:.1f}'
+    backlog = snapshot.get('capture_state') == 'processing_backlog'
+    # saved_status supplies this timestamp only for contemporaneous backlog
+    # evidence from a receiver matching the validated acquisition connection.
+    receiver_mono = snapshot.get('receiver_backlog_observed_monotonic')
+    receiver_age = elapsed(now, receiver_mono)
+    receiver_fresh = (backlog and not snapshot.get('stopped') and receiver_age is not None
+                      and receiver_age <= RECEIVER_STATUS_FRESH_SECONDS and receiver_mono >= mono)
+    fresh = age <= 10
+    if not fresh and not receiver_fresh:
         return []
-    logging = snapshot.get('logging') if isinstance(snapshot.get('logging'), dict) else {}
-    gap = bool(snapshot.get('capture_stale') or snapshot.get('stopped') or logging.get('error')
-               or logging.get('enabled') is True and logging.get('active') is False)
-    current = {'boot': boot, 'uptime': uptime, 'at': at, 'gap': gap,
-               'instance': f'{boot}:{mono-uptime:.1f}', 'gap_event': None}
     with _db(root, timeout=.1) as db:
         row = db.execute("SELECT document FROM logbook_runtime WHERE key='acquisition'").fetchone()
         previous = json.loads(row[0]) if row else None
+    previous_lag = bool(previous and previous.get(
+        'lag_instance', previous.get('instance') if previous.get('lag') else None) == instance)
+    if not fresh:
+        if not previous or previous_lag:
+            return []
+        event = _runtime_lag_event(root, snapshot, utc(),
+                                   'runtime-lag:' + instance + ':' + previous['at'], receiver_mono)
+        # Preserve the last acquisition observation and its open gap. The
+        # receiver can show a backlog while capture or storage health is unknown.
+        _write_runtime_observation(root, dict(previous, lag=True, lag_instance=instance))
+        return [event]
+    restarted = bool(previous and (previous['boot'] != boot or uptime + 1 < previous['uptime']))
+    logging = snapshot.get('logging') if isinstance(snapshot.get('logging'), dict) else {}
+    counters = snapshot.get('counters') if isinstance(snapshot.get('counters'), dict) else {}
+    transport = snapshot.get('transport') if isinstance(snapshot.get('transport'), dict) else {}
+    loss = {key: counters.get(key) for key in (
+        'swing_missing', 'pps_missing', 'storage_lost_CSW', 'storage_lost_CPS')}
+    loss['receiver_queue_drops'] = transport.get('dropped_events', counters.get('receiver_queue_drops'))
+    loss = {key: value for key, value in loss.items() if type(value) is int and value >= 0}
+    storage_unavailable = bool(logging.get('error') or
+                               logging.get('enabled') is True and logging.get('active') is False)
+    repeated = previous and not restarted and mono == previous.get('mono')
+    previous_loss = previous.get('loss', {}) if previous and not restarted else {}
+    increments = {key: value - previous_loss[key] for key, value in loss.items()
+                  if key in previous_loss and value > previous_loss[key]}
+    gap = bool(snapshot.get('stopped') or storage_unavailable or increments
+               or snapshot.get('capture_stale') and not backlog
+               or previous and previous['gap'] and (backlog or repeated))
+    lag = backlog and (not gap or previous_lag)
+    current = {'boot': boot, 'mono': mono, 'uptime': uptime, 'at': at, 'gap': gap, 'lag': lag,
+               'lag_instance': instance if lag else None,
+               'instance': instance, 'gap_event': None, 'loss': loss}
     produced = []
     if previous:
-        restarted = previous['boot'] != boot or uptime + 1 < previous['uptime']
         if restarted:
             produced.append(create_event(root, {
                 'type': 'service-restart', 'occurred_at': at,
@@ -556,15 +615,22 @@ def observe_runtime(root, snapshot):
                             'uptime_seconds': uptime}}, source='automatic',
                 source_key='runtime-restart:' + current['instance'],
                 observed={'device': 'pendulum-pi', 'observed_at': at}, timeout=.1))
-        # A process restart during an ongoing gap does not split that gap or
-        # abandon its opening event. The independent restart remains a marker.
+        if lag and not previous_lag:
+            produced.append(_runtime_lag_event(root, snapshot, at,
+                            'runtime-lag:' + instance + ':' + previous['at'],
+                            receiver_mono if receiver_fresh else None))
+        # A process restart or a backlog during an observed gap does not split
+        # the gap. Close it once acquisition confirms fresh captures again.
         if gap and not previous['gap']:
             event = create_event(root, {
                 'type': 'recording-gap', 'occurred_at': at,
-                'notes': 'Acquisition reports stale captures, stopped acquisition, or unavailable recording. Start is the detection time; physical clock state is unknown.',
+                'notes': 'Acquisition detected missing captures, stopped acquisition, or unavailable recording. Start is the detection time. Physical clock state is unknown.',
                 'details': {'capture_stale': bool(snapshot.get('capture_stale')),
+                            'capture_state': snapshot.get('capture_state'),
                             'acquisition_stopped': bool(snapshot.get('stopped')),
-                            'recording_error': str(logging.get('error') or '')[:1000]}},
+                            'recording_unavailable': storage_unavailable,
+                            'recording_error': str(logging.get('error') or '')[:1000],
+                            'loss_increments': increments}},
                 source='automatic', source_key='runtime-gap:' + current['instance'] + ':' + previous['at'],
                 observed={'device': 'pendulum-pi', 'observed_at': at}, timeout=.1)
             current['gap_event'] = event['id']
@@ -595,7 +661,5 @@ def observe_runtime(root, snapshot):
                         db.execute('INSERT INTO logbook_revisions VALUES (?,?,?)',
                                    (event['id'], event['revision'], encoded))
                         produced.append(event)
-    with _db(root, timeout=.1) as db:
-        db.execute("INSERT OR REPLACE INTO logbook_runtime VALUES ('acquisition',?)",
-                   (json.dumps(current, allow_nan=False),))
+    _write_runtime_observation(root, current)
     return produced

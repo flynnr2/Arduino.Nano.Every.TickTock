@@ -29,6 +29,34 @@ def elapsed(now, at):
         return None
 
 
+CAPTURE_FRESH_SECONDS = 10
+MIN_PROCESSING_BACKLOG_SECONDS = 1
+RECEIVER_STATUS_FRESH_SECONDS = 5
+
+
+def capture_processing_status(now, accepted, processed, transport, ready, known_drops):
+    """Classify stale measurements using independent, unprocessed receiver evidence."""
+    capture_age = elapsed(now, accepted)
+    candidate = transport.get('last_enqueued_capture_candidate_monotonic')
+    candidate_age = elapsed(now, candidate)
+    processing_lag = elapsed(candidate, processed) if candidate_age is not None else None
+    stale = capture_age is None or capture_age >= CAPTURE_FRESH_SECONDS
+    queued = transport.get('queued')
+    backlog = (stale and capture_age is not None and ready and transport.get('connected') is True
+               and candidate_age is not None and candidate_age < CAPTURE_FRESH_SECONDS
+               and processing_lag is not None and processing_lag >= MIN_PROCESSING_BACKLOG_SECONDS
+               and type(queued) is int and queued > 0
+               and type(known_drops) is int and transport.get('dropped_events') == known_drops)
+    return {
+        'capture_state': ('processing_backlog' if backlog else
+                          'no_recent_capture' if stale else 'recent'),
+        'capture_stale': stale,
+        'last_capture_age_seconds': capture_age,
+        'last_enqueued_capture_age_seconds': candidate_age,
+        'capture_processing_lag_seconds': processing_lag,
+    }
+
+
 def saved_status(settings, *, now=None):
     capture = read_mapping(settings.runtime_dir / 'status.json', {}) or {}
     capture = dict(capture)
@@ -41,13 +69,35 @@ def saved_status(settings, *, now=None):
         # Capture may rotate and analysis catch up between the two reads. Retry
         # capture once; persistent mismatches still mask the old measurements.
         capture = dict(read_mapping(settings.runtime_dir / 'status.json', {}) or {})
+    capture.pop('receiver_backlog_observed_monotonic', None)
     thingspeak = read_mapping(settings.runtime_dir / 'thingspeak' / 'status.json', {}) or {}
     # Producers can publish during these reads. Sample time afterwards so a
     # fresh publication cannot appear to be in the future; honour fixed cutoffs.
     now = time.monotonic() if now is None else now
     receiver_age = elapsed(now, receiver.get('updated_monotonic'))
-    if receiver.get('boot_id') == capture.get('boot_id') and receiver_age is not None and receiver_age <= 5:
+    capture_status_age = elapsed(now, capture.get('updated_monotonic'))
+    if (receiver.get('boot_id') == capture.get('boot_id') and receiver_age is not None
+            and receiver_age <= RECEIVER_STATUS_FRESH_SECONDS):
         capture['receiver'] = receiver
+        start = capture.get('acquisition_started_monotonic')
+        status_transport = capture.get('transport')
+        current_transport = receiver.get('transport')
+        if (capture_status_age is not None and receiver_age <= capture_status_age
+                and type(start) in (int, float) and receiver.get('acquisition_started_monotonic') == start
+                and not capture.get('stopped') and isinstance(status_transport, dict)
+                and isinstance(current_transport, dict)):
+            # Keep the last validated measurement age and service heartbeat
+            # independent of what the reader is currently able to receive.
+            ready = (capture.get('ready') is True
+                     and current_transport.get('generation') == status_transport.get('generation'))
+            state = capture_processing_status(
+                now, capture.get('last_accepted_capture_monotonic'),
+                capture.get('last_processed_input_monotonic'), current_transport, ready,
+                capture.get('handled_receiver_queue_drops'))
+            capture.update({key: state[key] for key in (
+                'capture_state', 'last_enqueued_capture_age_seconds', 'capture_processing_lag_seconds')})
+            if state['capture_state'] == 'processing_backlog':
+                capture['receiver_backlog_observed_monotonic'] = receiver['updated_monotonic']
     matching = (point.get('boot_id') == capture.get('boot_id') and
                 point.get('logging', {}).get('session') == capture.get('logging', {}).get('session'))
     age = elapsed(now, point.get('updated_monotonic')) if point else None

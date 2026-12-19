@@ -220,6 +220,7 @@ def capture(scopes, config_path=CONFIG, output=None, hostname=None, helper_revis
                 info.size = len(raw)
                 info.mode = 0o600
                 archive.addfile(info, io.BytesIO(raw))
+        output.flush()
         return metadata
 
 
@@ -442,7 +443,9 @@ def main(argv=None):
     if args.mode == 'stream':
         if set(value) != {'scopes'}:
             raise ValueError('Component stream accepts fixed scopes only')
-        capture(value['scopes'])
+        snapshot = _module('_component_backup_snapshot', HERE / 'backup_snapshot.py')
+        with snapshot.snapshot_admission():
+            capture(value['scopes'])
     else:
         publish_receipt(value)
         print('Verified off-device component receipt recorded.')

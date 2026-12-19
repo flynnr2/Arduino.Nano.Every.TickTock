@@ -23,6 +23,7 @@ from .gps_health import GPSHealthCollector
 from .time_health import UTCHealthCollector
 from .protocol import Contract, ContractChanged, ProtocolError, decode, decode_pps_utc, sequence_step
 from .recording import Recorder
+from .results import capture_processing_status
 from .timing_diagnostics import TimingDiagnostics, TRANSITIONS
 from .transport import Reader
 
@@ -77,7 +78,7 @@ class Acquisition:
         self.previous_drops = {}
         self.generation = 0
         self.last_queue_drops = 0
-        self.last_line_mono = self.last_capture_mono = None
+        self.last_line_mono = self.last_capture_mono = self.last_processed_input_mono = None
         self.last_swing_received_monotonic = self.last_pps_received_monotonic = None
         self.start_mono = time.monotonic()
         self.boot_id = boot_id()
@@ -100,6 +101,7 @@ class Acquisition:
         self.previous_seq.clear()
         self.previous_drops.clear()
         self.timing_diagnostics.clear()
+        self.last_capture_mono = None
         self.last_swing_received_monotonic = self.last_pps_received_monotonic = None
         self.commands.interrupted(reason)
         if new_session:
@@ -281,17 +283,20 @@ class Acquisition:
         environment = environment_snapshot(self.settings, source=self.reader.source)
         time_health = self.time_health.snapshot()
         gps_health = self.gps_health.snapshot()
-        now = time.monotonic()
         transport = self.reader.snapshot()
-        capture_age = now - self.last_capture_mono if self.last_capture_mono is not None else None
+        now = time.monotonic()
+        ready = self.contract.ready and self.generation == transport['generation'] and transport['connected']
         return {
             'version': __version__, 'updated_utc': utc_now(), 'updated_monotonic': now,
             'boot_id': self.boot_id,
             'source': self.reader.source, 'uptime_seconds': now - self.start_mono,
-            'connected': transport['connected'],
-            'ready': self.contract.ready and self.generation == transport['generation'] and transport['connected'],
-            'capture_stale': capture_age is None or capture_age >= 10,
-            'last_capture_age_seconds': capture_age, 'transport': transport,
+            'acquisition_started_monotonic': self.start_mono,
+            'connected': transport['connected'], 'ready': ready, 'transport': transport,
+            'last_accepted_capture_monotonic': self.last_capture_mono,
+            'last_processed_input_monotonic': self.last_processed_input_mono,
+            'handled_receiver_queue_drops': self.last_queue_drops,
+            **capture_processing_status(now, self.last_capture_mono, self.last_processed_input_mono,
+                                        transport, ready, self.last_queue_drops),
             'last_swing_received_monotonic': self.last_swing_received_monotonic,
             'last_pps_received_monotonic': self.last_pps_received_monotonic,
             'logging': self.recorder.snapshot(), 'counters': dict(self.counters),
@@ -309,9 +314,11 @@ class Acquisition:
         }
 
     @staged('periodic')
-    def periodic(self, force=False):
+    def periodic(self, force=False, *, input_mono=None):
+        if input_mono is not None:
+            self.last_processed_input_mono = input_mono
         now = time.monotonic()
-        self.recorder.tick()
+        self.recorder.tick(input_mono=input_mono)
         if now - self.last_periodic < 1 and not force:
             return
         self.last_periodic = now
@@ -339,6 +346,8 @@ class Acquisition:
             self.last_diagnostic = now
             self.recorder.event('health', 'snapshot', '', json.dumps({
                 'transport': snapshot['transport'], 'counters': snapshot['counters'],
+                'capture_state': snapshot['capture_state'],
+                'capture_processing_lag_seconds': snapshot['capture_processing_lag_seconds'],
                 'logging': snapshot['logging'], 'environment': snapshot['environment'],
                 'time_health': snapshot['time_health'],
                 'gps_health': snapshot['gps_health'],
@@ -357,10 +366,12 @@ class Acquisition:
                 # Optional evidence must never suppress the existing receiver health.
                 diagnostic_error = type(error).__name__
             try:
+                transport = self.reader.snapshot()
                 atomic_json(self.settings.runtime_dir / 'receiver.json',
                             {'boot_id': self.boot_id, 'updated_monotonic': time.monotonic(),
+                             'acquisition_started_monotonic': self.start_mono,
                              'diagnostic_schema': 1, 'diagnostic_error': diagnostic_error,
-                             'transport': self.reader.snapshot()})
+                             'transport': transport})
             except OSError:
                 pass
             self.stop.wait(1)
@@ -381,6 +392,7 @@ class Acquisition:
                 self.gps_health.start()
                 self.reader.start()
                 while not self.stop.is_set():
+                    idle_mono = time.monotonic()
                     try:
                         with self.diagnostic_stage.operation('queue_wait'):
                             event = self.reader.events.get(timeout=0.1)
@@ -389,9 +401,11 @@ class Acquisition:
                             if self.reader.error:
                                 raise RuntimeError(self.reader.error)
                             break
+                        # A producer may enqueue just as the wait times out.
+                        self.periodic(input_mono=idle_mono)
                     else:
                         self.process(event)
-                    self.periodic()
+                        self.periodic(input_mono=event.mono)
             finally:
                 self.stop.set()
                 self.reader.stop.set()

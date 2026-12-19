@@ -221,6 +221,7 @@ def test_static_dashboard_has_local_assets_and_security_headers(setup):
 
 @pytest.mark.parametrize("change,healthy", [
     ({"capture_stale": True}, False),
+    ({"capture_state": "processing_backlog"}, False),
     ({"capture_stale": False}, True),
     ({"config_error": "invalid configuration"}, False),
     ({"stopped": True}, False),

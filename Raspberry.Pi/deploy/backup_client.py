@@ -31,6 +31,9 @@ import tempfile
 import threading
 import time
 
+SNAPSHOT_BUSY_EXIT = 75
+SNAPSHOT_BUSY_BACKOFF_SECONDS = 30
+
 
 def ssh_command(host, helper, *, compression=False, verbose=False):
     """Use the same bounded, non-interactive transport for every fixed helper."""
@@ -42,7 +45,7 @@ def ssh_command(host, helper, *, compression=False, verbose=False):
 
 
 def capture(host, scopes, incoming, log, *, attempts=3, reuse=None, ssh_compression=True):
-    """Retry disconnected SSH streams from scratch, never appending tar bytes."""
+    """Retry transport loss or remote snapshot contention with fresh partial files."""
     helper = ('/usr/local/sbin/pendulum-component-backup-stream' if scopes else
               '/usr/local/sbin/pendulum-backup-stream')
     command = ssh_command(host, helper, compression=ssh_compression and not scopes, verbose=True)
@@ -52,7 +55,6 @@ def capture(host, scopes, incoming, log, *, attempts=3, reuse=None, ssh_compress
             with partial.open('xb') as out:
                 log.write(f'Capture attempt {attempt}/{attempts}\n')
                 log.flush()
-                # run waits for the previous SSH process to exit before retrying.
                 subprocess.run(command,
                                input=json.dumps({'scopes': scopes}).encode() if scopes else
                                      json.dumps({'version': 1, 'reuse': reuse}).encode() if reuse else b'',
@@ -60,15 +62,24 @@ def capture(host, scopes, incoming, log, *, attempts=3, reuse=None, ssh_compress
             partial.replace(incoming)
             return
         except subprocess.CalledProcessError as exc:
-            # SSH reserves 255 for transport/authentication failures. Helper
-            # failures and invalid/corrupt captures must not be hidden by retries.
-            if exc.returncode != 255 or attempt == attempts:
+            if exc.returncode == 255:
+                reason = 'SSH transport failed (255)'
+                delay = 2 * attempt
+            elif exc.returncode == SNAPSHOT_BUSY_EXIT:
+                # A disconnected client's helper may still be unwinding on the Pi.
+                reason = 'Pi snapshot already in progress (75)'
+                delay = SNAPSHOT_BUSY_BACKOFF_SECONDS * min(attempt, 2)
+            else:
                 raise
-            log.write(f'SSH transport failed (255); retrying in {attempt * 2} seconds.\n')
+            if attempt == attempts:
+                log.write(f'{reason}; retry limit reached.\n')
+                log.flush()
+                raise
+            log.write(f'{reason}; retrying in {delay} seconds.\n')
             log.flush()
         finally:
             partial.unlink(missing_ok=True)
-        time.sleep(attempt * 2)
+        time.sleep(delay)
 
 
 def digest(path):

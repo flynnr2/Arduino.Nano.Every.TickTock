@@ -1,4 +1,5 @@
 """Synthetic scoped backups preserve WAL data and cannot become full receipts."""
+from contextlib import nullcontext
 import importlib.util
 import io
 import json
@@ -214,6 +215,7 @@ def fixed_endpoint(monkeypatch):
     monkeypatch.setattr(engine.sys, 'platform', 'linux')
     monkeypatch.setattr(engine.os, 'geteuid', lambda: 0)
     monkeypatch.setattr(engine.os, 'umask', lambda mode: 0o022)
+    monkeypatch.setattr(engine, '_module', lambda *args: SimpleNamespace(snapshot_admission=nullcontext))
     monkeypatch.setattr(engine, 'capture', lambda scopes: calls.append(('capture', scopes)))
     monkeypatch.setattr(engine, 'publish_receipt', lambda value: calls.append(('receipt', value)))
     def stdin(value):

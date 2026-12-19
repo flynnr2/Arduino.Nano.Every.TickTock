@@ -3,10 +3,12 @@ import csv
 from dataclasses import replace
 import json
 from pathlib import Path
+import threading
 
 import pytest
 
 from pendulum_pi.config import Settings, load_settings, save_settings, update_settings
+import pendulum_pi.recording as recording
 from pendulum_pi.recording import CLOSURE_RESERVE, HEADERS, Recorder
 from pendulum_pi.summaries import MinuteSummaries, SUMMARY_FIELDS
 
@@ -21,7 +23,8 @@ def swing(seq=1, *, drop=0, base=0):
 
 
 def pps(seq, ticks, drops=0, gps=2):
-    return dict(seq=seq, edge_tcb0=ticks & 0xffffffff, drop_pps=drops, gps_status=gps)
+    return dict(seq=seq, edge_tcb0=ticks & 0xffffffff, drop_pps=drops,
+                gps_status=gps, holdover_age_ms=0)
 
 
 def rows(path):
@@ -43,7 +46,7 @@ def test_all_files_advance_together_at_each_limit(tmp_path, monkeypatch, limit):
     elif limit == 'individual':
         recorder.files['RAW.jsonl']['bytes'] = recorder.settings.file_bytes
     else:
-        clock[0] += recorder.settings.segment_seconds
+        recorder.segment_started_mono -= recorder.settings.segment_seconds
     # A threshold crossed by raw bytes must not detach the associated measurement.
     assert recorder.capture('CSW', swing(), {}, clock[0], 10000)
     assert recorder.path == old
@@ -108,7 +111,9 @@ def test_failed_fsync_never_marks_segment_closed(tmp_path, monkeypatch):
     assert 'sync failed' in recorder.error
 
 
-def test_hard_budget_preserves_closed_data_and_can_resume(tmp_path):
+def test_hard_budget_preserves_closed_data_and_can_resume(tmp_path, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(recording.time, 'monotonic', lambda: clock[0])
     settings = configuration(tmp_path, storage_budget_mb=1)
     recorder = Recorder(settings)
     recorder.start('test')
@@ -119,6 +124,9 @@ def test_hard_budget_preserves_closed_data_and_can_resume(tmp_path):
     assert 'budget' in recorder.error
     assert json.loads((old/'manifest.json').read_text())['closed_reason'] == 'storage_limit'
     # Actual usage is small: the next retry rescans it and resumes a fresh set.
+    clock[0] += recording.SPACE_CHECK_INTERVAL_S
+    recorder.tick()
+    recorder.space_future.result(timeout=5)
     recorder.last_attempt = float('-inf')
     recorder.tick()
     assert recorder.active and recorder.path != old
@@ -136,6 +144,97 @@ def test_existing_files_count_towards_budget_before_open(tmp_path):
     assert old.stat().st_size == 1024**2
 
 
+def test_slow_disk_scan_allows_capture_and_rotation(tmp_path, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(recording.time, 'monotonic', lambda: clock[0])
+    recorder = Recorder(configuration(tmp_path))
+    recorder.start('test', {'cfg': {'nhz': '16000000', 'pps_utc': 'rmc_v1'}})
+    old = recorder.path
+    foreground = threading.get_ident()
+    entered, release = threading.Event(), threading.Event()
+    original_walk = recording.os.walk
+
+    def slow_walk(*args, **kwargs):
+        assert threading.get_ident() != foreground
+        entered.set()
+        assert release.wait(5)
+        return original_walk(*args, **kwargs)
+
+    monkeypatch.setattr(recording.os, 'walk', slow_walk)
+    try:
+        clock[0] += recording.SPACE_CHECK_INTERVAL_S
+        recorder.tick()
+        assert entered.wait(5)
+        survey = recorder.space_future
+        assert recorder.snapshot()['space_check_pending']
+        received = clock[0]
+        assert recorder.raw(b'CSW,line\n', received, 10000)
+        assert recorder.capture('CSW', swing(), {}, received, 10000)
+        assert recorder.capture('CPS', pps(1, 16_000_000), {}, received, 10000)
+        recorder.byte_count = recorder.settings.segment_bytes
+
+        clock[0] += 10  # Simulate dequeueing a PPS line well after it was received.
+        recorder.tick(input_mono=received)
+        assert recorder.path == old and len(recorder.pending_pps_utc) == 1
+        recorder.label_pps_utc(1, 16_000_000, 0, received + .4)
+        recorder.tick(input_mono=received + .4)
+        assert recorder.path != old and recorder.active
+        assert rows(old/'PCSW.CSV')[0]['seq'] == '1'
+        assert rows(old/'PCPS.CSV')[0]['pps_utc'] == '2000-01-01T00:00:00Z'
+        assert recorder.space_future is survey and not survey.done()
+
+        growth = recorder.storage_written - recorder.space_written
+        assert growth > 0
+        release.set()
+        free, total, _ = survey.result(timeout=5)
+        recorder.tick(input_mono=received + .4)
+        assert recorder.free_bytes == free - growth
+        assert recorder.data_bytes == total + growth
+    finally:
+        release.set()
+        recorder.close()
+
+
+def test_stale_disk_scan_pauses_and_only_fresh_result_resumes(tmp_path, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(recording.time, 'monotonic', lambda: clock[0])
+    recorder = Recorder(configuration(tmp_path))
+    recorder.start('test')
+    old = recorder.path
+    entered, release = threading.Event(), threading.Event()
+    original_walk = recording.os.walk
+
+    def slow_walk(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return original_walk(*args, **kwargs)
+
+    monkeypatch.setattr(recording.os, 'walk', slow_walk)
+    try:
+        clock[0] += recording.SPACE_CHECK_INTERVAL_S
+        recorder.tick()
+        assert entered.wait(5)
+        stalled = recorder.space_future
+        clock[0] += recording.SPACE_CHECK_MAX_AGE_S
+        recorder.tick()
+        assert not recorder.active and 'no recent result' in recorder.error
+        assert json.loads((old/'manifest.json').read_text())['closed_reason'] == 'storage_limit'
+        assert recorder.space_future is stalled
+
+        release.set()
+        stalled.result(timeout=5)
+        clock[0] += recording.SPACE_CHECK_INTERVAL_S
+        recorder.tick()
+        assert not recorder.active
+        recorder.space_future.result(timeout=5)
+        clock[0] += recording.SPACE_CHECK_INTERVAL_S
+        recorder.tick()
+        assert recorder.active and recorder.path != old
+    finally:
+        release.set()
+        recorder.close()
+
+
 def test_identical_diagnostics_summarize_repeat_counts_and_preserve_changes(tmp_path, monkeypatch):
     import pendulum_pi.recording as module
     clock = [1000.0]
@@ -144,7 +243,10 @@ def test_identical_diagnostics_summarize_repeat_counts_and_preserve_changes(tmp_
     recorder.start('test')
     for _ in range(11):
         recorder.event('network', 'retry', 'waiting', 'No listener')
-    clock[0] += 61
+    clock[0] += 30
+    recorder.tick()
+    recorder.space_future.result(timeout=5)
+    clock[0] += 31
     recorder.tick()
     recorder.event('network', 'retry', 'waiting', 'No listener')
     recorder.event('network', 'retry', 'connected', 'Listener ready')

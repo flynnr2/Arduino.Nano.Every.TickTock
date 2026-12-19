@@ -49,17 +49,36 @@ function mutation(body) {return {method:'POST',headers:{'Content-Type':'applicat
 async function refreshStatus() {
  if(busyStatus) return;busyStatus=true;
  try {const state=await api('/api/status'); const stale=state.service_stale;
- byId('health').textContent=stale ? 'Acquisition unavailable' : state.healthy ? 'Acquisition healthy' : 'Needs attention';byId('health').className=`badge ${state.healthy ? 'good':'bad'}`;
  const logging=state.logging || {},display=state.display || {},environment=state.environment || {};
+ const backlog=state.capture_state==='processing_backlog' && !state.stopped && !state.config_error
+   && !logging.error && (!logging.enabled || logging.active);
+ byId('health').textContent=backlog ? 'Acquisition processing delayed' : stale ? 'Acquisition unavailable' : state.healthy ? 'Acquisition healthy' : 'Needs attention';
+ byId('health').className=`badge ${state.healthy && !backlog ? 'good':'bad'}`;
  const source=state.source || 'unknown',sourceName=source==='serial' ? 'Nano' : source==='demo' ? 'Demo generator' : source==='replay' ? 'Replay source' : 'Acquisition source';
  byId('source-notice').hidden=source==='serial';
  byId('source-notice').textContent=source==='demo' ? 'DEMONSTRATION — generated measurements and simulated environmental readings. No live Nano or sensors are being monitored.' : source==='replay' ? 'REPLAY — previously recorded serial data. This is not a live Nano acquisition.' : 'The acquisition source has not yet been identified.';
  const analysis=state.analysis||{};
- byId('notice').textContent=stale ? 'Acquisition status is stale. Readings below are the last received values.' : state.stopped ? 'The acquisition service has stopped.' : state.config_error ? `Configuration fault: ${state.config_error}` : logging.error ? `Recording fault: ${logging.error}` : !state.connected ? `Waiting for ${sourceName.toLowerCase()} connection.` : !state.ready ? `${sourceName} connected; waiting for validated metadata.` : state.capture_stale ? 'No recent capture records. Check the acquisition source; displayed measurements may be stale.' : logging.enabled && !logging.active ? 'Recording is enabled but no log is active. Check acquisition health.' : analysis.error ? `Capturing; analysis needs attention: ${analysis.error}` : analysis.service_stale ? 'Capturing; waiting for the analysis service.' : Number.isFinite(analysis.processing_lag_seconds)&&analysis.processing_lag_seconds>3 ? `Capturing; analysis ${number(analysis.processing_lag_seconds,1,' seconds behind')}. Saved history will catch up.` : `${sourceName} connected. Saved measurements refresh independently of capture health.`;
+ const backlogNotice=stale
+   ? 'The reader is receiving recent capture candidates. Acquisition status is stale, and saved readings may be delayed.'
+   : `Recent capture candidates are queued. Acquisition processing is ${number(state.capture_processing_lag_seconds,1,' seconds behind')}; saved readings may be delayed.`;
+ byId('notice').textContent=backlog ? backlogNotice
+   : stale ? 'Acquisition status is stale. Readings below are the last received values.'
+   : state.stopped ? 'The acquisition service has stopped.'
+   : state.config_error ? `Configuration fault: ${state.config_error}`
+   : logging.error ? `Recording fault: ${logging.error}`
+   : !state.connected ? `Waiting for ${sourceName.toLowerCase()} connection.`
+   : !state.ready ? `${sourceName} connected; waiting for validated metadata.`
+   : logging.enabled && !logging.active ? 'Recording is enabled but no log is active. Check acquisition health.'
+   : state.capture_stale ? 'No recent capture records. Check the acquisition source; displayed measurements may be stale.'
+   : analysis.error ? `Capturing; analysis needs attention: ${analysis.error}`
+   : analysis.service_stale ? 'Capturing; waiting for the analysis service.'
+   : Number.isFinite(analysis.processing_lag_seconds)&&analysis.processing_lag_seconds>3
+     ? `Capturing; analysis ${number(analysis.processing_lag_seconds,1,' seconds behind')}. Saved history will catch up.`
+     : `${sourceName} connected. Saved measurements refresh independently of capture health.`;
  latestState=state; renderLive(state); renderNanoSettings(state);
  const storage=state.storage || {};showDefinitions(byId('storage-status'),{'Local recordings':typeof storage.usage_bytes==='number' ? sizeText(storage.usage_bytes) : '—','Storage budget':typeof storage.budget_bytes==='number' ? sizeText(storage.budget_bytes) : '—','Free space':typeof storage.free_bytes==='number' ? sizeText(storage.free_bytes) : '—','Free-space reserve':typeof storage.reserve_bytes==='number' ? sizeText(storage.reserve_bytes) : '—','Sets awaiting archive':storage.unarchived_segments,'Sets awaiting maintenance':storage.pending_segments,'Oldest unarchived set':storage.oldest_unarchived_utc,'Estimated time until full':typeof storage.seconds_until_full_estimate==='number' ? `${(storage.seconds_until_full_estimate/86400).toFixed(1)} days` : 'Not enough data yet','Last maintenance':storage.updated_utc});byId('archive-notice').textContent=storage.stale ? 'Storage status is stale or unavailable. Check the storage service; archive progress is unknown.' : !storage.archive_configured ? 'Archive setup required: configure an archive destination on the Pi. Unarchived recordings are preserved; recording will stop if storage fills.' : storage.errors?.length ? `Storage maintenance needs attention: ${storage.errors.join('; ')}` : !storage.archive_available ? 'Archive destination is unavailable; completed recordings are waiting locally.' : 'Archive destination configured. Verification and backlog details appear below.';
  const backup=backupView(state.backup || {});byId('backup-notice').textContent=backup.notice;showDefinitions(byId('backup-status'),backup.details);
- showDefinitions(byId('counters'),flatten({analysis:state.analysis,thingspeak:state.thingspeak,receiver:state.receiver,source:state.source,connected:state.connected,metadata_ready:state.ready,capture_stale:state.capture_stale,last_capture_age_seconds:state.last_capture_age_seconds,snapshot_age_seconds:state.snapshot_age_seconds,config_error:state.config_error,logging,transport:state.transport,...(state.counters || {})}));showDefinitions(byId('environment'),flatten({...environment,oled:state.oled}));
+ showDefinitions(byId('counters'),flatten({analysis:state.analysis,thingspeak:state.thingspeak,receiver:state.receiver,source:state.source,connected:state.connected,metadata_ready:state.ready,capture_state:state.capture_state,capture_stale:state.capture_stale,last_capture_age_seconds:state.last_capture_age_seconds,capture_processing_lag_seconds:state.capture_processing_lag_seconds,last_enqueued_capture_age_seconds:state.last_enqueued_capture_age_seconds,snapshot_age_seconds:state.snapshot_age_seconds,config_error:state.config_error,logging,transport:state.transport,...(state.counters || {})}));showDefinitions(byId('environment'),flatten({...environment,oled:state.oled}));
  byId('latest').replaceChildren();for(const [name,item] of Object.entries({...state.latest,display})){const heading=document.createElement('h3'),data=document.createElement('dl');heading.textContent=name;showDefinitions(data,flatten(item));byId('latest').append(heading,data);}
  }catch(error){byId('health').textContent='Dashboard disconnected';byId('health').className='badge bad';byId('notice').textContent=`Unable to refresh: ${error.message}. Displayed values may be stale.`;byId('recording').textContent='Unknown';if(latestState){latestState={...latestState,service_stale:true};renderLive(latestState);renderNanoSettings(latestState);}}finally{busyStatus=false;}
 }
@@ -84,7 +103,8 @@ function renderSymmetry(name, horizon, available, stale) {
 }
 function renderLive(state) {
  const display=state.display || {}, env=state.environment || {}, logging=state.logging || {};
- const captureStale=Boolean(state.service_stale || state.stopped || state.capture_stale || state.connected===false || state.ready===false);
+ const backlog=state.capture_state==='processing_backlog';
+ const captureStale=Boolean(state.service_stale || state.stopped || state.capture_stale || backlog || state.connected===false || state.ready===false);
  const captureFresh=!captureStale && state.connected===true && state.ready===true && state.capture_stale===false;
  const stale=Boolean(captureStale || display.stale);
  const target=Object.hasOwn(display,'target_period_s') ? display.target_period_s : configuredTarget;
@@ -103,9 +123,11 @@ function renderLive(state) {
  window.observatoryCycle?.update(display.motion,stale,display.timebase,display.available);
  byId('recording').textContent=state.service_stale ? 'Unknown' : logging.error ? 'Fault' : logging.active ? 'Recording' : logging.enabled ? 'Not recording' : 'Paused';
  byId('session').textContent=logging.session || 'No recording session';
- byId('freshness').textContent=captureStale ? 'Stale / unavailable' : captureFresh ? 'Recent captures' : 'Waiting for capture status';
- byId('overview-freshness').textContent=stale ? 'Readings stale · check Health' : `Capture ${number(state.last_capture_age_seconds,1,' s ago')} · ${logging.active?'Recording':logging.enabled?'Recording unavailable':'Recording paused'} · ${display.timebase || 'Waiting for calibration'}`;
- byId('capture-age').textContent=state.service_stale ? 'Acquisition service unavailable' : `Last capture: ${number(state.last_capture_age_seconds,1,' s ago')}`;
+ byId('freshness').textContent=backlog ? 'Capture processing delayed' : captureStale ? 'Stale / unavailable' : captureFresh ? 'Recent captures' : 'Waiting for capture status';
+ byId('overview-freshness').textContent=backlog ? 'Capture processing delayed · check Health' : stale ? 'Readings stale · check Health' : `Capture ${number(state.last_capture_age_seconds,1,' s ago')} · ${logging.active?'Recording':logging.enabled?'Recording unavailable':'Recording paused'} · ${display.timebase || 'Waiting for calibration'}`;
+ byId('capture-age').textContent=backlog
+   ? `Latest queued capture candidate: ${number(state.last_enqueued_capture_age_seconds,1,' s ago')}`
+   : state.service_stale ? 'Acquisition service unavailable' : `Last capture: ${number(state.last_capture_age_seconds,1,' s ago')}`;
  const analysis=state.analysis||{};
  if(analysis.data_through_utc)byId('capture-age').textContent+=` · Saved results through ${new Date(analysis.data_through_utc).toLocaleTimeString()}${Number.isFinite(analysis.processing_lag_seconds)&&analysis.processing_lag_seconds>3?` · Analysis ${number(analysis.processing_lag_seconds,1,' s behind')}`:''}`;
  byId('timebase').textContent=stale ? 'Unavailable' : display.timebase==='PPS' ? 'PPS corrected' : display.timebase==='HOLDOVER' ? 'PPS holdover' : display.timebase==='NOMINAL' ? 'Nominal ticks' : 'Waiting';
