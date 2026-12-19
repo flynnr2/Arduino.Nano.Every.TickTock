@@ -34,35 +34,30 @@
 
 ### Documentation
 
-- Group guides under Nano Every, Raspberry Pi, Analysis and Development. Move
-  the A.9 quick start beside the board files and place archive directories last
-  in the documentation index.
+- Group guides under Nano Every, Raspberry Pi, Analysis and Development, with
+  archive directories last. Document Reviewed A.11 and the discrete breadboard.
 - Run the offline prepared response renderer at `tools/render_prepared_response.py`.
 - Move the Raspberry Pi guides to `Docs/Raspberry.Pi/` and keep the receiver
   quick start alongside its source.
-- Add Nano Every quick-start and full setup guides covering clone, dependencies,
-  IDE/CLI builds, profiles, flashing, receiver settings and the A.11 assembly
-  handoff; correct outdated IDE/GNSS instructions in the A.9 guide.
+- Add Nano Every quick-start and full setup guides covering checkout, dependencies,
+  IDE/CLI builds, profiles, flashing, receiver settings and A.11 assembly.
 - Explicitly disable ATMEGA328 register emulation and select 16 MHz in the Nano
   build wrapper, matching IDE **None (ATMEGA4809)**. The bare core FQBN defaults
   to emulation enabled. Set the frequency through `build.f_cpu`; stock megaAVR
   1.8.8 has no `clock` menu option.
-- Add an A.9 PCB quick-start guide covering the revised power inputs, GNSS supply
-  selection, jumper settings, sensor wiring and first laptop recording.
 - Clarify the backup progress-file location and include the synthetic operator
   context example in public snapshots so its documentation link resolves.
-- Document the optional IDE 16/20 MHz Clock menu through a local board override,
-  retaining 16 MHz as the supported instrument configuration.
+- Keep the optional Arduino IDE Clock menu override in the development guide.
 
 ### Public snapshot boundary
 
-- Include the frozen Reviewed A.11 hardware selection and matching assembly
-  guidance alongside the earlier A.9 reference, with public carrier checksums.
+- Include the frozen Reviewed A.11 hardware selection, matching assembly guide
+  and carrier checksums.
 - Select maintained helpers automatically from `scripts/`; collect tests on the
   isolated export and refuse validation-created files or changed exported bytes.
 - Make public installation and rollback instructions independent of private
   remotes and tags; preserve operator observations in the private workbench.
-- Distinguish breadboard wiring from the A.9 carrier, repair forecast navigation,
+- Distinguish breadboard wiring from the carrier PCB, repair forecast navigation,
   and publish the sensor mount's cited mechanical inputs and manufacturer link.
 
 - Keep exploratory analysis, recorded excerpts, reports, notes and plans in the

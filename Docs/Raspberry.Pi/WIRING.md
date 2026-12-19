@@ -6,8 +6,8 @@ Choose the capture wiring before connecting the Pi.
   schedules below. Build the Nano with `--gnss-target pps-only` so it captures
   PPS and optical edges without controlling a GNSS receiver.
   [Build and flash](../Nano.Every/Nano_Every_Setup.md)
-- **Carrier PCB with Nano-owned GNSS UART.** Use the exact
-  [carrier revision guide](../../Hardware/NanoEveryCarrier/README.md) for power,
+- **Reviewed A.11 carrier with Nano-owned GNSS UART.** Use the
+  [assembly guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md) for power,
   input conditioning, connectors and shunts. If the Pi needs independent GNSS
   time, use the [receive-only monitor](#nano-owned-gnss-receive-only-monitor)
   below. The carrier already conditions the Nano inputs.
@@ -219,17 +219,16 @@ requires at least 4.5 V at the ATmega4809.
 
 ## Nano-owned GNSS receive-only monitor
 
-On B.1, Reviewed A.11 and A.9 the carrier's J2 exposes raw GNSS PPS and receiver
-TX for monitoring. Follow the
-[revision-specific guide](../../Hardware/NanoEveryCarrier/README.md) for the
-connector, power and shunt details.
+On Reviewed A.11, J2 exposes raw GNSS PPS and receiver TX for monitoring. Use
+the [A.11 assembly guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
+for connector, power and shunt details.
 
 - Share ground. Connect the verified 3.3 V GNSS TX signal to Pi RX (GPIO15,
   pin 10) and raw GNSS PPS to Pi GPIO17 (pin 11).
 - Leave Pi TX (GPIO14, pin 8) and monitor power disconnected. The Nano alone
   drives receiver RX through the carrier's conditioned `Serial1` path.
 - The Pi's PPS branch remains on raw GNSS PPS when the Nano selects external
-  PPS. Select the Nano source using the actual board's instructions.
+  PPS. Select the Nano source with the A.11 shunts JP12 and JP13.
 - Connect the Nano to the Pi separately over USB. Run gpsd in receive-only
   mode (`-n -b`) on the GPS UART at the receiver baud shown by Nano
   `reference status`. The Nano's USB connection remains at 115200 baud.

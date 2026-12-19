@@ -1,14 +1,14 @@
 # Wiring Information
 
-This guide covers the **discrete breadboard**. For a PCB, use the
-[carrier revision's assembly guide](../../Hardware/NanoEveryCarrier/README.md)
+This guide covers the **discrete breadboard**. For the PCB, use the
+[Reviewed A.11 assembly guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
 for its connectors, conditioning, shunts and supply rails.
 
 The breadboard below gives the Pi control of the GPS UART. Build the Nano with
 [the `pps-only` target](Nano_Every_Setup.md#choose-a-build). The Nano validates
 PPS and disciplines frequency, while the Pi reads GPS data and runs gpsd and
 chrony. For Nano-controlled GNSS, follow the Pi's
-[receive-only GPS monitor wiring](../Raspberry.Pi/WIRING.md#a8-receive-only-gps-monitor-variant)
+[receive-only GPS monitor wiring](../Raspberry.Pi/WIRING.md#nano-owned-gnss-receive-only-monitor)
 and use a matching Nano receiver target and saved profile.
 
 ## Conceptual Signal Flow

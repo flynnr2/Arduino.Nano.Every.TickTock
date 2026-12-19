@@ -6,7 +6,7 @@ custom builds and troubleshooting.
 
 ## 1. Check the hardware first
 
-- **Carrier PCB.** Follow the [assembly guide for your revision](../../Hardware/NanoEveryCarrier/README.md).
+- **Reviewed A.11 carrier.** Follow the [assembly and commissioning guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md).
   The example below assumes the Nano controls a PPS-capable Adafruit Ultimate
   GPS V3 or compatible PMTK receiver and uses a high-when-blocked OPB912 sensor.
 - **Discrete breadboard.** Follow the [breadboard wiring guide](Wiring.md).

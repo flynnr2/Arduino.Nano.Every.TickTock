@@ -30,8 +30,8 @@ flowchart LR
 
 ## Capture pendulum data
 
-1. Start with the [breadboard wiring](Docs/Nano.Every/Wiring.md) or the assembly
-   guide for your [carrier PCB](Hardware/NanoEveryCarrier/README.md).
+1. Start with the [breadboard wiring](Docs/Nano.Every/Wiring.md) or the
+   [Reviewed A.11 carrier guide](Hardware/NanoEveryCarrier/README.md).
 2. Build and flash the firmware for your clock and receiver.
    [Nano setup](Docs/Nano.Every/Nano_Every_Setup.md)
 3. Record over USB. Check for PPS rows in `PCPS.CSV` and period capture rows in
@@ -69,7 +69,7 @@ rate, history, and receiver health on your local network.
 ## Further documentation
 
 [Documentation index](Docs/README.md) ·
-[Carrier designs and assembly](Hardware/README.md) ·
+[Hardware and assembly](Hardware/README.md) ·
 [Development and tests](Docs/Development/README.md) ·
 [Historical Uno R4 receiver](Docs/Z.Uno.R4.Deprecated/README.md) ·
 [MIT licence](LICENSE)

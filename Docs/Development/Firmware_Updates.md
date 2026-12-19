@@ -317,7 +317,7 @@ The shared receiver stream can include UBX/PMTK configuration replies as well
 as NMEA; passive gpsd parsing must continue through those replies. Verify
 complete streamed SKY reports and TPV/HDOP on the board, rather than inferring
 compatibility from a serial port opening successfully. See
-[receive-only monitor commissioning](../Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant).
+[receive-only monitor commissioning](../Raspberry.Pi/TIMEKEEPING.md#nano-owned-gnss-receiver).
 
 Every GNSS target requires advancing valid RMC UTC date/time epochs matched
 to PPS to establish trusted receiver time. Duplicate or replayed epochs cannot
@@ -330,11 +330,11 @@ advancing timestamps resume.
 
 D3 reports the source mode to GNSS builds. After 30 ms at the same level, high
 means GNSS and low means external. During a transition the reference is
-ineligible. Route the intended PPS to A3 using the exact carrier guide. On
-Reviewed A.11 and B.1, JP12 routes PPS and JP13 sets the D3 mode. Move both as
-documented. On A.9, the jack can change the physical route without establishing
-the expected mode. A dead external route stays external. GNSS needs fresh
-qualifying receiver status as well as valid pulses to discipline.
+ineligible. On Reviewed A.11, JP12 routes PPS to A3 and JP13 sets the D3 mode.
+Change them together as shown in the
+[A.11 shunt schedule](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md#connections-and-shunts).
+A dead external route stays external. GNSS needs fresh qualifying receiver
+status as well as valid pulses to discipline.
 
 The existing `PpsEdgeFilter`/`PpsValidator` interval and continuity algorithm
 processes every selected PPS pulse regardless of receiver eligibility. It is
@@ -860,8 +860,8 @@ oscillator being disciplined by those pulses.
 
 ### G. Shared GNSS output and Pi Zero 2 W integration
 
-Use the [passive-monitor commissioning guide](../Raspberry.Pi/TIMEKEEPING.md#a8-nano-owned-receiver-variant)
-and [Pi acceptance checks](../Raspberry.Pi/HARDWARE_TESTS.md#a8-receive-only-gps-monitor-acceptance).
+Use the [passive-monitor commissioning guide](../Raspberry.Pi/TIMEKEEPING.md#nano-owned-gnss-receiver)
+and [Pi acceptance checks](../Raspberry.Pi/HARDWARE_TESTS.md#receive-only-gnss-monitor-acceptance).
 Verify the installed Pi application revision separately from its checkout.
 This checklist does not install/update the Pi application or change its services.
 

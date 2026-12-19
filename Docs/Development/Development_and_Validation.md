@@ -172,6 +172,39 @@ arduino-cli compile --fqbn arduino:megaavr:nona4809:mode=off \
   `-DDATA_SERIAL=Serial1` and `-DCMD_SERIAL=Serial1` to the C++ flags.
   Managed GNSS uses `Serial1`. The current receiver uses USB `Serial`.
 
+### Optional IDE Clock menu
+
+For development builds, Arduino IDE can expose a Clock menu through
+[boards.local.txt](https://docs.arduino.cc/arduino-cli/platform-specification/#boardslocaltxt)
+in the installed megaAVR 1.8.8 platform directory.
+
+1. Enable verbose compilation in IDE preferences and locate the selected
+   platform directory containing `boards.txt`.
+2. Close the IDE. Add these settings to `boards.local.txt` beside `boards.txt`,
+   keeping any existing local entries.
+3. Restart the IDE and select **Arduino Nano Every**, **Registers emulation →
+   None (ATMEGA4809)** and **Clock → 16MHz**. Verify `F_CPU=16000000L` in the
+   verbose build output.
+4. Back up the override outside the package directory and check it again after
+   a core update.
+
+```text
+menu.clock=Clock
+nona4809.menu.clock.16internal=16MHz
+nona4809.menu.clock.16internal.build.f_cpu=16000000L
+nona4809.menu.clock.16internal.bootloader.OSCCFG=0x01
+nona4809.menu.clock.20internal=20MHz
+nona4809.menu.clock.20internal.build.f_cpu=20000000L
+nona4809.menu.clock.20internal.bootloader.OSCCFG=0x02
+```
+
+The menu sets the build frequency and the oscillator fuse used by the core’s
+upload recipe. The 20 MHz option is for experiments. Use 16 MHz with the
+instrument’s 16 MHz TCXO. Firmware still selects external D2 through
+`USE_EXTCLK_MAIN`. The local CLI accepts `clock=16internal` and
+`clock=20internal` with the override. The production wrapper selects 16 MHz
+and native registers.
+
 ## Deployment and hardware checks
 
 On the target Pi, run the prerequisites check before installing.

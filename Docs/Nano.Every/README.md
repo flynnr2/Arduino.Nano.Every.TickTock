@@ -7,14 +7,10 @@
 - [Discrete breadboard wiring](Wiring.md) for the buffered inputs and Pi-owned GNSS UART
 - [Laptop capture tool](../../tools/README.md)
 
-## Carrier PCBs
+## Reviewed A.11 carrier
 
-Use the assembly and power instructions for the revision printed on your board.
-
-- [B.1 project and assembly](../../Hardware/NanoEveryCarrier/B1/README.md)
-- [Reviewed A.11 assembly and checks](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
-- [A.9 setup and first recording](../../Hardware/NanoEveryCarrier/A9/Quick_Start_A9.md)
-- [Carrier revision index](../../Hardware/NanoEveryCarrier/README.md) for schematics and fabrication files
+- [Assembly and commissioning](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
+- [KiCad, schematic and fabrication files](../../Hardware/NanoEveryCarrier/README.md)
 
 ## After setup
 

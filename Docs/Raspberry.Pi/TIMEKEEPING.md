@@ -15,7 +15,7 @@ with the checks below.
 
 - **Pi-owned breadboard.** The GPS UART connects to the Pi alone. Build the
   Nano with `--gnss-target pps-only` for PPS and optical capture.
-- **Carrier with Nano-owned GNSS.** The Nano controls GNSS over `Serial1`.
+- **Reviewed A.11 with Nano-owned GNSS.** The Nano controls GNSS over `Serial1`.
   Connect the Pi as a [receive-only monitor](#nano-owned-gnss-receiver).
 - In either arrangement, wire raw 3.3 V GNSS PPS to Pi GPIO17 (physical pin 11)
   and follow the capture hardware's guide for the separate Nano branch. The Pi

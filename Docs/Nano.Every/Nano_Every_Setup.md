@@ -5,12 +5,8 @@ Use this guide for Arduino IDE, alternate builds, upload and rollback.
 
 ## Hardware companion
 
-Use the assembly instructions for the exact PCB revision. They cover power,
-connectors, shunts and first power-up.
-
-- **B.1 carrier** — [project and assembly guide](../../Hardware/NanoEveryCarrier/B1/README.md).
-- **Reviewed A.11 carrier** — [assembly and commissioning notes](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md).
-- **A.9 carrier** — [board setup and first recording](../../Hardware/NanoEveryCarrier/A9/Quick_Start_A9.md).
+- **Reviewed A.11 carrier** — The [assembly and commissioning guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
+  covers power, connectors, shunts and first power-up.
 - **Discrete breadboard** — [wiring and firmware selection](Wiring.md). Select
   `pps-only` for the wiring in which the Pi owns the GNSS UART.
 
@@ -54,8 +50,8 @@ select:
 
 The CLI wrapper selects `arduino:megaavr:nona4809:mode=off` and
 `build.f_cpu=16000000L`. The bare FQBN defaults to ATMEGA328 emulation on.
-Stock core 1.8.8 builds at 16 MHz and has no Clock menu. Firmware selects the
-external D2 clock at startup when `USE_EXTCLK_MAIN=1`.
+Stock core 1.8.8 builds at 16 MHz. Firmware selects the external D2 clock at
+startup when `USE_EXTCLK_MAIN=1`.
 
 ### Build in Arduino IDE with the receiver menu
 
@@ -124,59 +120,33 @@ and stack watermark. The stock core omits `BUF` reports, and missing UART
 integrity counters prevent fast reporting recovery. Identity reports unknown unless you separately inject
 `GIT_SHA` and `BUILD_DIRTY`; use the wrapper for reproducible identity stamping.
 The equivalent stock-core CLI compile is documented in the
-[development guide](../Development/Development_and_Validation.md#nano-board-build).
-
-### Optional IDE Clock menu
-
-Stock megaAVR 1.8.8 already builds this project at 16 MHz. To reproduce the
-development Clock menu, use Arduino's
-[boards.local.txt override mechanism](https://docs.arduino.cc/arduino-cli/platform-specification/#boardslocaltxt)
-alongside `boards.txt` in the core platform directory.
-
-1. Find the installed **megaAVR 1.8.8 platform directory** in verbose compilation
-   output, as described above. If your IDE already offers the Clock menu, the
-   customization is already present and you can keep it.
-2. Close the IDE. Create `boards.local.txt` alongside `boards.txt` with the
-   settings below. If a local override file already exists, preserve its contents
-   and add only the missing settings.
-3. Restart the IDE, select **Arduino Nano Every**, **Registers emulation → None
-   (ATMEGA4809)** and **Clock → 16MHz** for this project. Verify that the verbose
-   compiler command contains `F_CPU=16000000L`.
-4. Keep a copy of the override outside the installed package directory; package
-   removal or replacement may remove local files. Recheck it after a core update.
-
-```text
-menu.clock=Clock
-nona4809.menu.clock.16internal=16MHz
-nona4809.menu.clock.16internal.build.f_cpu=16000000L
-nona4809.menu.clock.16internal.bootloader.OSCCFG=0x01
-nona4809.menu.clock.20internal=20MHz
-nona4809.menu.clock.20internal.build.f_cpu=20000000L
-nona4809.menu.clock.20internal.bootloader.OSCCFG=0x02
-```
-
-These entries change both the build frequency and the oscillator fuse used by
-the core's Upload recipe. **Use 16MHz for the normal pendulum build and its
-16 MHz external TCXO.** The 20MHz entry reproduces the local IDE customization;
-it is not a validated configuration for this instrument. The menu does not
-select the external D2 clock: that remains the firmware's `USE_EXTCLK_MAIN`
-setting. Selecting the menu cannot make a 16 MHz external source run at 20 MHz.
-
-With the override, CLI recognizes `clock=16internal` and `clock=20internal`.
-The wrapper selects native registers and 16 MHz on either installation.
+[development guide](../Development/Development_and_Validation.md#custom-arduino-cli-build).
 
 ## Choose a build
 
-| Wrapper profile | Optical tick, optical tock and PPS latency output  |
-| --------------- | -------------------------------------------------- |
-| `production`    | 5 s summaries and every retained event             |
-| `spike-only`    | 5 s summaries and events at or above the threshold |
-| `capture-only`  | Latency trace and summary disabled                 |
+**Every build profile and receiver target sends PPS and swing measurements
+over USB**, including `capture-only` and `pps-only`.
+
+- `CSW` carries the optical timestamps for each completed pendulum period
+  (two swings).
+- `CPS` carries the PPS timestamp, sequence, reference state, holdover age and
+  drop count. `production` adds three raw timer fields. `spike-only` and
+  `capture-only` use the [compact PPS format](../Development/Protocol_Wire_Contract.md#pps-records).
+
+The table compares the extra **capture latency diagnostics**. Capture latency
+is the delay, in timer ticks, from a hardware edge capture to the firmware’s
+timer read. When enabled, `LTS` reports the edge count, latest, minimum and
+maximum delay, and spike count since the previous report. It gives those
+statistics separately for optical tick, optical tock and PPS. `LT` reports
+the delay for an individual edge.
+
+| Wrapper profile | Latency summary (`LTS`) | Per-edge latency trace (`LT`)        |
+| --------------- | ----------------------- | ------------------------------------ |
+| `production`    | Every 5 seconds         | Each retained optical or PPS edge    |
+| `spike-only`    | Every 5 seconds         | Retained edges at or above threshold |
+| `capture-only`  | Off                     | Off                                  |
 
 The wrapper also accepts `latency-trace` as an alias for `production`.
-Every-event builds retain the eight-field PPS record. The two reduced-output
-profiles use the compact PPS record, which requires a recorder with
-[`canonical_pps_v2` support](../Development/Protocol_Wire_Contract.md#pps-records).
 
 Compile from the repository root, keeping each build in its own directory:
 
