@@ -32,6 +32,13 @@ def payload(path, split):
     return json.loads(path.read_text().partition(split)[2].removesuffix(';\n'))
 
 
+def _verify_nullable_values(actual, expected, *, rtol=1e-5, atol=1e-8):
+    # Pandas leaves JSON columns containing only nulls as object arrays of None.
+    if actual.isna().all():
+        actual = actual.to_numpy(dtype=float)
+    np.testing.assert_allclose(actual, expected, rtol=rtol, atol=atol, equal_nan=True)
+
+
 def independent_timing(frame, acquisition, reference, hz, archived_reference='exit'):
     """Recompute timing from archived source owners, without the production projector.
 
@@ -171,7 +178,19 @@ def verify_phase_history_exports(root, scopes, history, timing_reference):
                 pd.testing.assert_frame_equal(pd.read_csv(export), expected, check_dtype=False, rtol=1e-12, atol=1e-9)
 
 
-def verify_motion_charts(root, scopes, motion):
+def _has_motion_timeline(intervals, receipt_epochs, path_mm, radius_mm):
+    if path_mm <= 0 or radius_mm <= 0:
+        return False
+    valid = intervals.calibrated_valid & intervals.full_pps_s.gt(0) & np.isfinite(intervals.full_pps_s)
+    for side in ('tick', 'tock'):
+        blocked = intervals[side+'_blocked_pps_s']
+        owners = intervals[side+'_source_row'] if side+'_source_row' in intervals else intervals.index.to_series()
+        if (valid & np.isfinite(blocked) & blocked.gt(0) & owners.map(receipt_epochs).notna()).any():
+            return True
+    return False
+
+
+def verify_motion_charts(root, scopes, motion, timeline_scopes):
     """Recompute plotted phase distributions from archived acquisition passages."""
     all_halves = pd.concat(motion, ignore_index=True)
     checked = 0
@@ -209,8 +228,12 @@ def verify_motion_charts(root, scopes, motion):
                 np.testing.assert_allclose(chart[actual], expected[expected_name], rtol=0, atol=1e-8)
             checked += 1
         timeline = 'assets/charts/'+scope+'/motion_over_time'
-        assert timeline+'.png' in general and timeline+'.csv' in general
-        assert (root/(timeline+'.png')).is_file() and (root/(timeline+'.csv')).is_file()
+        has_timeline = bool(timeline_scopes) if scope == 'all' else scope in timeline_scopes
+        for extension in ('.png', '.csv'):
+            assert (timeline+extension in general) == has_timeline
+            assert (root/(timeline+extension)).is_file() == has_timeline
+        if not has_timeline:
+            assert 'No calibrated optical passages are available in this view.' in general
         assert 'shared_swing_motion.png' not in general
         assert 'motion_time_series.png' not in general
         assert not (root/'assets/charts'/scope/'shared_swing_motion.png').exists()
@@ -658,6 +681,7 @@ def verify(root, source):
     totals = dict(rows=0, eligible=0, halves=0, events=0, chunks=0, contribution_cycles=0,
                   phase_history_bins=0, phase_history_weekly_bins=0)
     distribution, motion = [], []
+    timeline_scopes = set()
     diagnostic_cycles, diagnostic_rolling = [], []
     ref_start,ref_stop = [float(value) if isinstance(value, (int, float)) else pd.Timestamp(value).timestamp()
                          for value in manifest['reference']]
@@ -690,6 +714,8 @@ def verify(root, source):
         totals['contribution_cycles'] += verify_contributions(
             root, source, pid, scopes['scopes'][pid], intervals)
         receipts = pd.read_csv(source/'parts'/pid/'swing_input/PCSW_provenance.csv').set_index('source_row')
+        if _has_motion_timeline(intervals, receipts.selection_epoch, path_mm, radius_mm):
+            timeline_scopes.add(pid)
         diagnostic_intervals = intervals.copy()
         for name in ('utc_basis', 'source_segment', 'source_session', 'measurement_source_row'):
             if name in receipts:
@@ -714,7 +740,7 @@ def verify(root, source):
             assert np.array_equal(rows.valid,intervals.loc[rows.index,'calibrated_valid'])
             for field in ('tick_source_row', 'tock_source_row', 'tick_phase30', 'tock_phase30'):
                 if field in rows:
-                    np.testing.assert_allclose(rows[field], intervals.loc[rows.index, field], rtol=0, atol=0, equal_nan=True)
+                    _verify_nullable_values(rows[field], intervals.loc[rows.index, field], rtol=0, atol=0)
             if 'elapsed_s' in rows:
                 np.testing.assert_allclose(rows.elapsed_s, intervals.loc[rows.index, 'elapsed_cycles']/hz, rtol=0, atol=1e-6)
             if 'timing_reference' in rows:
@@ -729,19 +755,19 @@ def verify(root, source):
                             np.testing.assert_allclose(rows[field].to_numpy(float),
                                 1000*expected_frame.loc[rows.index, component+suffix], rtol=0, atol=1e-8, equal_nan=True)
             assert np.allclose(rows.utc,receipts.loc[rows.index,'selection_epoch'],rtol=0,atol=1e-6)
-            assert np.allclose(rows.full_period_ms,1000*intervals.loc[rows.index,'full_pps_s'],equal_nan=True)
-            assert np.allclose(rows.acquisition_full_ms,1000*original.loc[rows.index,'full_pps_s'],equal_nan=True)
+            _verify_nullable_values(rows.full_period_ms, 1000*intervals.loc[rows.index,'full_pps_s'])
+            _verify_nullable_values(rows.acquisition_full_ms, 1000*original.loc[rows.index,'full_pps_s'])
             usable = rows.loc[rows.valid & rows.impulse_aligned]
-            reference = (usable.tick_utc.between(ref_start,ref_stop,inclusive='left')
-                         & usable.tock_utc.between(ref_start,ref_stop,inclusive='left'))
-            if not compare:
-                reference[:] = True  # Display centring uses every selected half.
-            for side in ('tick','tock'):
-                source_rows = usable[side+'_source_row']
-                expected = (intervals.loc[usable.index,side+'_half_pps_s'].to_numpy()-usable.nominal_s/2)*1e6
-                assert np.allclose(usable[side+'_half_error_us'],expected,rtol=0,atol=1e-5)
-                assert np.allclose(usable[side+'_utc'],receipts.loc[source_rows,'selection_epoch'],rtol=0,atol=1e-6)
-                if len(usable):
+            if not usable.empty:
+                reference = (usable.tick_utc.between(ref_start,ref_stop,inclusive='left')
+                             & usable.tock_utc.between(ref_start,ref_stop,inclusive='left'))
+                if not compare:
+                    reference[:] = True  # Display centring uses every selected half.
+                for side in ('tick','tock'):
+                    source_rows = usable[side+'_source_row']
+                    expected = (intervals.loc[usable.index,side+'_half_pps_s'].to_numpy()-usable.nominal_s/2)*1e6
+                    assert np.allclose(usable[side+'_half_error_us'],expected,rtol=0,atol=1e-5)
+                    assert np.allclose(usable[side+'_utc'],receipts.loc[source_rows,'selection_epoch'],rtol=0,atol=1e-6)
                     distribution.append(pd.DataFrame(dict(part=pid,source_row=usable[side+'_source_row'],side=side,phase=usable[side+'_phase30'],error=expected,
                                                           reference=reference)))
                     blocked = original.loc[source_rows,side+'_blocked_pps_s'].to_numpy(dtype=float)
@@ -780,7 +806,7 @@ def verify(root, source):
             centre = baseline[phase] if compare else direction[phase % 2]
             expected = np.percentile(sample_phase.error - centre, [25,50,75])
             np.testing.assert_allclose(chart.loc[phase,['p25_us','median_us','p75_us']].astype(float),expected,rtol=0,atol=1e-5)
-    motion_charts = verify_motion_charts(root, scopes['scopes'], motion)
+    motion_charts = verify_motion_charts(root, scopes['scopes'], motion, timeline_scopes)
     distribution_panels = verify_distributions(root, scopes['scopes'], halves)
     diagnostic_totals = verify_diagnostic_exports(root, scopes['scopes'],
         pd.concat(diagnostic_cycles, ignore_index=True) if diagnostic_cycles else pd.DataFrame(),

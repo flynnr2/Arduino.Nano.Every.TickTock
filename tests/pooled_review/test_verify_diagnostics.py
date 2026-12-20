@@ -1,14 +1,44 @@
 """Independent archived-row checks reject internally consistent wrong products."""
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from pendulum_analysis.review.diagnostic_products import DiagnosticStore, scoped_products
 from pendulum_analysis.review.verify_review import (
-    independent_diagnostic_cycles, independent_diagnostic_frames, independent_diagnostic_rolling,
-    verify_diagnostic_exports, verify_diagnostic_inventory,
+    _has_motion_timeline, _verify_nullable_values, independent_diagnostic_cycles,
+    independent_diagnostic_frames, independent_diagnostic_rolling, verify_diagnostic_exports,
+    verify_diagnostic_inventory, verify_motion_charts,
 )
 from tests.test_pooled_swing import part
+
+
+def test_an_all_null_record_chunk_matches_unavailable_source_periods():
+    chunk = pd.DataFrame(json.loads('[[null, null], [null, null]]'),
+                         columns=['full_period_ms', 'acquisition_full_ms'])
+    for periods in (chunk.full_period_ms, chunk.acquisition_full_ms):
+        _verify_nullable_values(periods, [np.nan, np.nan])
+        with pytest.raises(AssertionError):
+            _verify_nullable_values(periods, [np.nan, 2000.0])
+    with pytest.raises(AssertionError):
+        _verify_nullable_values(pd.Series([2001.0]), [2000.0])
+
+
+def test_motion_timeline_depends_on_calibration_and_receipts_not_alignment(tmp_path):
+    intervals = pd.DataFrame(dict(calibrated_valid=[False], impulse_aligned=[False], full_pps_s=[2.0],
+                                  tick_blocked_pps_s=[0.01], tock_blocked_pps_s=[0.02]), index=[2])
+    receipts = pd.Series([100.0], index=[2])
+    assert not _has_motion_timeline(intervals, receipts, 1.0, 1000.0)
+    view = {'recording': dict(mechanical='', general='No calibrated optical passages are available in this view.')}
+    motion = [pd.DataFrame(columns=['part', 'speed_mm_s', 'amplitude_deg'])]
+    assert verify_motion_charts(tmp_path, view, motion, set()) == 0
+
+    intervals.loc[2, 'calibrated_valid'] = True
+    assert _has_motion_timeline(intervals, receipts, 1.0, 1000.0)
+    with pytest.raises(AssertionError):
+        verify_motion_charts(tmp_path, view, motion, {'recording'})
+    assert not _has_motion_timeline(intervals, receipts.rename(index={2: 3}), 1.0, 1000.0)
 
 
 def fixture():
