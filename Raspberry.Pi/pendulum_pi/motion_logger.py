@@ -1,10 +1,13 @@
 """Bounded SEN0405 accelerometer trial on the shared Pi I²C bus."""
 from __future__ import annotations
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import fcntl
 import os
 import struct
+from threading import Event
 import time
 
 from .i2c_bus import BusBusy, BusCoordinator, BusSuspended
@@ -16,6 +19,7 @@ DEFAULT_THRESHOLD_MG = 150.0
 POLL_SECONDS = 0.05
 SAMPLE_MS = 10
 MAX_READ_ERRORS = 8
+MAX_PENDING_BATCHES = 256
 
 WHO_AM_I = 0x0F
 LIS2DW12_ID = 0x44
@@ -126,7 +130,45 @@ def _idle_sensor(coordinator, address):
     raise OSError(f'Could not confirm that the accelerometer idled: {last_error}')
 
 
-def _record(coordinator, address, duration, recorder, stop):
+@contextmanager
+def _ordered_writer(recorder):
+    """Keep compression, clipping and durable writes off the FIFO poller."""
+    pending = deque()
+    failed = Event()
+
+    def write(rows, event):
+        if failed.is_set():
+            return
+        try:
+            if event is not None:
+                kind, stamp, fields = event
+                if kind == 'i2c_error':
+                    recorder.read_errors += 1
+                elif kind == 'fifo_overrun':
+                    recorder.fifo_overruns += 1
+                recorder.event(kind, stamp, **fields)
+            for row in rows:
+                recorder.sample(row)
+        except Exception:
+            failed.set()
+            raise
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='motion-writer') as executor:
+        def enqueue(rows=(), event=None):
+            while pending and pending[0].done():
+                pending.popleft().result()
+            if rows or event is not None:
+                if len(pending) >= MAX_PENDING_BATCHES:
+                    raise OSError('Motion write backlog exceeded; stopped recording')
+                pending.append(executor.submit(write, rows, event))
+
+        yield enqueue
+        # The sensor has stopped, so it is safe to wait for queued writes.
+        for future in pending:
+            future.result()
+
+
+def _record(coordinator, address, duration, enqueue, stop):
     started_ms = time.monotonic_ns() // 1_000_000
     epoch_start_ms = time.time_ns() // 1_000_000
     deadline_ms = started_ms + duration * 1000
@@ -165,26 +207,26 @@ def _record(coordinator, address, duration, recorder, stop):
                     sensor.bus.deinit()
                     sensor = None
                 if not isinstance(error, BusSuspended):
-                    recorder.read_errors += 1
                     consecutive_errors += 1
-                    recorder.event('i2c_error', time.time(), error=str(error))
+                    enqueue(event=('i2c_error', time.time(), {'error': str(error)}))
                     if consecutive_errors >= MAX_READ_ERRORS:
                         raise OSError('Repeated LIS2DW12 read or configuration failures') from error
 
-            # Disk I/O, compression and triggering run after releasing the bus.
+            event = None
             if overrun:
-                recorder.fifo_overruns += 1
                 if sequence:
                     sequence += 1  # At least one sample was lost, exact count unknown.
-                recorder.event('fifo_overrun', (epoch_start_ms + poll_ms - started_ms) / 1000,
-                               lost_samples_at_least=1)
+                event = ('fifo_overrun', (epoch_start_ms + poll_ms - started_ms) / 1000,
+                         {'lost_samples_at_least': 1})
+            rows = []
             for index, axes in enumerate(points):
                 age_ms = (len(points) - index - 1) * SAMPLE_MS
                 elapsed = max(last_elapsed + 1, poll_ms - started_ms - age_ms)
                 if sequence:  # Discard the first FIFO sample after every start.
-                    recorder.sample((epoch_start_ms + elapsed, generation, sequence + 1, elapsed, *axes))
+                    rows.append((epoch_start_ms + elapsed, generation, sequence + 1, elapsed, *axes))
                     last_elapsed = elapsed
                 sequence += 1
+            enqueue(rows, event)
 
             remaining = (deadline_ms - time.monotonic_ns() // 1_000_000) / 1000
             if remaining <= 0 or stop.wait(min(POLL_SECONDS, remaining)):
@@ -217,7 +259,8 @@ def record_motion(settings, output, address, duration, threshold, stop):
             recorder.event('start', time.time(), bus=settings.sensor_bus, address=address,
                            model='LIS2DW12', sample_rate_hz=100, full_scale_g=2,
                            threshold_mg=threshold, duration_seconds=duration)
-            _record(BusCoordinator(settings.sensor_bus), address, duration, recorder, stop)
+            with _ordered_writer(recorder) as enqueue:
+                _record(BusCoordinator(settings.sensor_bus), address, duration, enqueue, stop)
             if not recorder.samples:
                 raise OSError('The accelerometer produced no usable samples')
             recorder.event('stop', time.time(), samples=recorder.samples,
