@@ -5,12 +5,14 @@ from dataclasses import replace
 import csv
 import gzip
 import struct
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
 
 from pendulum_pi.config import Settings
 from pendulum_pi import motion_logger as motion
+from pendulum_pi import motion_recording as recording
 
 
 def test_motion_trial_reads_fifo_under_lock_and_reopens_after_recovery(tmp_path, monkeypatch):
@@ -117,3 +119,99 @@ def test_wrong_i2c_identity_fails_before_configuration():
 
     with pytest.raises(motion.UnexpectedDevice, match='got 0x33'):
         motion.LIS2DW12(Device(), 0x19).identify()
+
+
+def test_motion_trial_polls_during_minute_compression(tmp_path, monkeypatch):
+    class Coordinator:
+        number = 1
+
+        def refresh(self):
+            return {}
+
+        @contextmanager
+        def transaction(self):
+            yield 'stable'
+
+    clock_ms = 0
+    polls = 0
+    compression_started = Event()
+    next_poll = Event()
+
+    def read_fifo():
+        nonlocal polls
+        polls += 1
+        if polls == 3:
+            # The second poll crossed a UTC minute. The third poll must run
+            # while the previous minute's file is still waiting to be written.
+            assert compression_started.wait(2), 'minute write never started'
+            next_poll.set()
+        return clock_ms, False, [(1, 2, 3), (4, 5, 6)]
+
+    class Stop:
+        def is_set(self):
+            return False
+
+        def wait(self, seconds):
+            nonlocal clock_ms
+            clock_ms += round(seconds * 1000)
+            return polls == 3
+
+    write_chunk = recording._write_chunk
+
+    def slow_first_write(path, rows, max_bytes=None):
+        if path.name.endswith('-60.csv.gz'):
+            compression_started.set()
+            assert next_poll.wait(2), 'sensor polling stalled during minute write'
+        return write_chunk(path, rows, max_bytes)
+
+    sensor = SimpleNamespace(bus=SimpleNamespace(deinit=lambda: None), identify=lambda: None,
+                             start=lambda: None, idle=lambda: None, read_fifo=read_fifo)
+    monkeypatch.setattr(motion, 'time', SimpleNamespace(
+        monotonic_ns=lambda: clock_ms * 1_000_000,
+        time_ns=lambda: 119_950_000_000,
+        time=lambda: 119.95,
+    ))
+    monkeypatch.setattr(motion, 'BusCoordinator', lambda number: Coordinator())
+    monkeypatch.setattr(motion, '_open_sensor', lambda number, address: sensor)
+    monkeypatch.setattr(recording, '_write_chunk', slow_first_write)
+    runtime = tmp_path / 'run'
+    runtime.mkdir()
+    settings = replace(Settings(), runtime_dir=runtime, data_dir=tmp_path / 'data',
+                       archive_dir=tmp_path / 'archive')
+    output = tmp_path / 'trial'
+
+    result = motion.record_motion(settings, output, 0x19, 1, 150, Stop())
+
+    assert result == {'output': str(output), 'samples': 5, 'sequence_gaps': 0,
+                      'read_errors': 0, 'fifo_overruns': 0}
+    files = sorted(output.glob('raw-*.csv.gz'), key=lambda path: int(path.stem.split('-')[-1].split('.')[0]))
+    actual = []
+    for path in files:
+        with gzip.open(path, 'rt', newline='') as raw:
+            actual.append([(int(row['host_epoch_ms']), int(row['sequence']))
+                           for row in csv.DictReader(raw)])
+    assert actual == [[(119950, 2), (119990, 3)], [(120000, 4), (120040, 5), (120050, 6)]]
+
+
+def test_motion_writer_surfaces_a_disk_error_and_stops_writing_pending_batches():
+    first = (119950, 1, 2, 0, 1, 2, 3)
+    second = (120000, 1, 3, 50, 4, 5, 6)
+    failing_write = Event()
+    queued_second = Event()
+    written = []
+
+    def sample(row):
+        written.append(row)
+        if row == first:
+            failing_write.set()
+            assert queued_second.wait(2), 'second batch never queued'
+            raise OSError('test disk write failed')
+
+    with pytest.raises(OSError, match='test disk write failed'):
+        with motion._ordered_writer(SimpleNamespace(sample=sample)) as enqueue:
+            enqueue([first])
+            assert failing_write.wait(2), 'first write never started'
+            enqueue([second])
+            queued_second.set()
+
+    assert written == [first]
