@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import replace
 import json
+import math
 from pathlib import Path
 import secrets
 import signal
@@ -18,6 +19,12 @@ def main(argv=None):
     initialize = sub.add_parser('init', help='write a new local configuration; never overwrite an existing file')
     initialize.add_argument('--config', type=Path, default=Path('config.json'))
     initialize.add_argument('--lan', action='store_true', help='listen on all interfaces instead of localhost')
+    motion = sub.add_parser('record-motion', help='run a bounded SEN0405 accelerometer trial')
+    motion.add_argument('--config', type=Path, required=True)
+    motion.add_argument('--output', type=Path, required=True, help='new trial directory')
+    motion.add_argument('--duration-seconds', type=int, default=600)
+    motion.add_argument('--address', type=lambda value: int(value, 0), metavar='0x19')
+    motion.add_argument('--threshold-mg', type=float)
     for name in ('acquire', 'web', 'sensors', 'oled', 'storage', 'replay', 'demo', 'check-config', 'thingspeak', 'analyze', 'rebuild-history'):
         command = sub.add_parser(name)
         command.add_argument('--config', type=Path, required=True)
@@ -55,6 +62,24 @@ def main(argv=None):
                                         check_ready=args.check_ready))
     elif args.action == 'check-config':
         print(json.dumps(settings_to_dict(settings, redact=True), indent=2))
+    elif args.action == 'record-motion':
+        from .motion_logger import (DEFAULT_ADDRESS, DEFAULT_THRESHOLD_MG,
+                                    MAX_DURATION_SECONDS, record_motion)
+
+        if not 1 <= args.duration_seconds <= MAX_DURATION_SECONDS:
+            motion.error(f'--duration-seconds must be between 1 and {MAX_DURATION_SECONDS}')
+        threshold = DEFAULT_THRESHOLD_MG if args.threshold_mg is None else args.threshold_mg
+        if not math.isfinite(threshold) or threshold <= 0:
+            motion.error('--threshold-mg must be finite and positive')
+        address = DEFAULT_ADDRESS if args.address is None else args.address
+        stop = threading.Event()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda *_: stop.set())
+        try:
+            print(json.dumps(record_motion(settings, args.output, address, args.duration_seconds,
+                                           threshold, stop), indent=2))
+        except (OSError, ValueError) as error:
+            motion.exit(1, f'Motion trial failed: {error}\n')
     elif args.action == 'web':
         from .web import run_web
         run_web(settings, args.config)

@@ -1,0 +1,228 @@
+"""Bounded SEN0405 accelerometer trial on the shared Pi I²C bus."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import fcntl
+import os
+import struct
+import time
+
+from .i2c_bus import BusBusy, BusCoordinator, BusSuspended
+
+ADDRESSES = (0x18, 0x19)
+DEFAULT_ADDRESS = 0x19
+MAX_DURATION_SECONDS = 24 * 60 * 60
+DEFAULT_THRESHOLD_MG = 150.0
+POLL_SECONDS = 0.05
+SAMPLE_MS = 10
+MAX_READ_ERRORS = 8
+
+WHO_AM_I = 0x0F
+LIS2DW12_ID = 0x44
+CTRL1 = 0x20
+CTRL2 = 0x21
+CTRL6 = 0x25
+OUT_X_L = 0x28
+FIFO_CTRL = 0x2E
+FIFO_SAMPLES = 0x2F
+FIFO_OVERRUN = 0x40
+FIFO_LEVEL_MASK = 0x3F
+FIFO_CAPACITY = 32
+FIFO_FRAMES_PER_READ = 5
+
+
+class UnexpectedDevice(ValueError):
+    """The address responded with a different device identity."""
+
+
+class LIS2DW12:
+    def __init__(self, bus, address):
+        self.bus = bus
+        self.address = address
+
+    def _read(self, register, size=1):
+        data = bytearray(size)
+        self.bus.writeto_then_readfrom(self.address, bytes([register]), data)
+        return data
+
+    def _set(self, register, value):
+        self.bus.writeto(self.address, bytes([register, value]))
+        if self._read(register)[0] != value:
+            raise OSError(f'LIS2DW12 register 0x{register:02x} did not retain its setting')
+
+    def identify(self):
+        identity = self._read(WHO_AM_I)[0]
+        if identity != LIS2DW12_ID:
+            raise UnexpectedDevice(f'Expected LIS2DW12 at 0x{self.address:02x}, got 0x{identity:02x}')
+
+    def start(self):
+        # Match the Uno trial: ±2 g, low noise, 14-bit high performance,
+        # block data update, address increment and 100 Hz continuous FIFO.
+        self.idle()
+        self._set(CTRL2, 0x0C)
+        self._set(CTRL6, 0x04)
+        self._set(FIFO_CTRL, 0xC0)
+        self._set(CTRL1, 0x54)
+
+    def idle(self):
+        self._set(CTRL1, 0)
+        self._set(FIFO_CTRL, 0)
+
+    def read_fifo(self):
+        status = self._read(FIFO_SAMPLES)[0]
+        poll_ms = time.monotonic_ns() // 1_000_000
+        count = status & FIFO_LEVEL_MASK
+        if count > FIFO_CAPACITY:
+            raise OSError(f'LIS2DW12 reported an invalid FIFO level ({count})')
+        data = bytearray()
+        for offset in range(0, count, FIFO_FRAMES_PER_READ):
+            frames = min(count - offset, FIFO_FRAMES_PER_READ)
+            data.extend(self._read(OUT_X_L, 6 * frames))
+        # Each signed 14-bit value is left-justified in a 16-bit register pair.
+        points = [(x >> 2, y >> 2, z >> 2) for x, y, z in struct.iter_unpack('<hhh', data)]
+        return poll_ms, bool(status & FIFO_OVERRUN), points
+
+
+def _open_sensor(bus_number, address):
+    try:
+        from adafruit_extended_bus import ExtendedI2C
+    except ImportError as error:
+        raise OSError('The Pi hardware dependencies are required for a motion trial') from error
+
+    return LIS2DW12(ExtendedI2C(bus_number), address)
+
+
+@contextmanager
+def _sensor_owner(lock_path):
+    # Per-sensor ownership prevents a second trial from resetting this FIFO
+    # between polls. BusCoordinator separately arbitrates bus transactions.
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError('A motion trial already owns this I²C device') from error
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def _idle_sensor(coordinator, address):
+    last_error = 'bus stayed busy'
+    for _ in range(10):
+        sensor = None
+        try:
+            with coordinator.transaction():
+                sensor = _open_sensor(coordinator.number, address)
+                sensor.identify()
+                sensor.idle()
+                return
+        except (BusBusy, OSError) as error:
+            last_error = str(error) or 'bus stayed busy'
+        finally:
+            if sensor is not None:
+                sensor.bus.deinit()
+        time.sleep(POLL_SECONDS)
+    raise OSError(f'Could not confirm that the accelerometer idled: {last_error}')
+
+
+def _record(coordinator, address, duration, recorder, stop):
+    started_ms = time.monotonic_ns() // 1_000_000
+    epoch_start_ms = time.time_ns() // 1_000_000
+    deadline_ms = started_ms + duration * 1000
+    bus_generation = None
+    sensor = None
+    needs_idle = False
+    generation = 0
+    sequence = 0
+    last_elapsed = -1
+    consecutive_errors = 0
+    try:
+        while not stop.is_set():
+            points = ()
+            overrun = False
+            try:
+                if coordinator.refresh().get('blocked'):
+                    raise BusSuspended('I²C recovery has suspended the bus')
+                with coordinator.transaction() as current_generation:
+                    if sensor is not None and current_generation != bus_generation:
+                        sensor.bus.deinit()
+                        sensor = None
+                    if sensor is None:
+                        sensor = _open_sensor(coordinator.number, address)
+                        sensor.identify()
+                        needs_idle = True
+                        sensor.start()
+                        bus_generation = current_generation
+                        generation += 1
+                        sequence = 0
+                    poll_ms, overrun, points = sensor.read_fifo()
+                consecutive_errors = 0
+            except BusBusy:
+                pass
+            except OSError as error:
+                if sensor is not None:
+                    sensor.bus.deinit()
+                    sensor = None
+                if not isinstance(error, BusSuspended):
+                    recorder.read_errors += 1
+                    consecutive_errors += 1
+                    recorder.event('i2c_error', time.time(), error=str(error))
+                    if consecutive_errors >= MAX_READ_ERRORS:
+                        raise OSError('Repeated LIS2DW12 read or configuration failures') from error
+
+            # Disk I/O, compression and triggering run after releasing the bus.
+            if overrun:
+                recorder.fifo_overruns += 1
+                if sequence:
+                    sequence += 1  # At least one sample was lost, exact count unknown.
+                recorder.event('fifo_overrun', (epoch_start_ms + poll_ms - started_ms) / 1000,
+                               lost_samples_at_least=1)
+            for index, axes in enumerate(points):
+                age_ms = (len(points) - index - 1) * SAMPLE_MS
+                elapsed = max(last_elapsed + 1, poll_ms - started_ms - age_ms)
+                if sequence:  # Discard the first FIFO sample after every start.
+                    recorder.sample((epoch_start_ms + elapsed, generation, sequence + 1, elapsed, *axes))
+                    last_elapsed = elapsed
+                sequence += 1
+
+            remaining = (deadline_ms - time.monotonic_ns() // 1_000_000) / 1000
+            if remaining <= 0 or stop.wait(min(POLL_SECONDS, remaining)):
+                break
+    finally:
+        if sensor is not None:
+            sensor.bus.deinit()
+        if needs_idle:
+            _idle_sensor(coordinator, address)
+
+
+def record_motion(settings, output, address, duration, threshold, stop):
+    from .motion_recording import MotionRecording
+
+    if settings.sensor_bus != 1:
+        raise ValueError('The motion trial requires the coordinated sensor bus (I²C bus 1)')
+    if address not in ADDRESSES or address in {settings.sht4x_address, settings.bmp280_address}:
+        raise ValueError('Choose an unused SEN0405 address (0x18 or 0x19) on the sensor bus')
+    if settings.sensor_bus == settings.oled_bus and address == settings.oled_address:
+        raise ValueError('The SEN0405 address conflicts with the OLED on the sensor bus')
+    output = output.resolve()
+    for managed in (settings.data_dir, settings.archive_dir, settings.runtime_dir):
+        if managed is not None and output.is_relative_to(managed.resolve()):
+            raise ValueError('Choose a trial output directory outside the managed station directories')
+
+    lock = settings.runtime_dir / f'motion-i2c-{settings.sensor_bus}-{address:02x}.lock'
+    with _sensor_owner(lock):
+        output.mkdir(mode=0o700)
+        with MotionRecording(output, threshold) as recorder:
+            recorder.event('start', time.time(), bus=settings.sensor_bus, address=address,
+                           model='LIS2DW12', sample_rate_hz=100, full_scale_g=2,
+                           threshold_mg=threshold, duration_seconds=duration)
+            _record(BusCoordinator(settings.sensor_bus), address, duration, recorder, stop)
+            if not recorder.samples:
+                raise OSError('The accelerometer produced no usable samples')
+            recorder.event('stop', time.time(), samples=recorder.samples,
+                           sequence_gaps=recorder.sequence_gaps, read_errors=recorder.read_errors,
+                           fifo_overruns=recorder.fifo_overruns)
+            return {'output': str(output), 'samples': recorder.samples,
+                    'sequence_gaps': recorder.sequence_gaps, 'read_errors': recorder.read_errors,
+                    'fifo_overruns': recorder.fifo_overruns}
