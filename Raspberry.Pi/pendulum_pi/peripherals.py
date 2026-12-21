@@ -7,6 +7,9 @@ The shared bus-1 coordinator pauses all transfers for bounded clock recovery;
 per-device initialization retries and sample freshness remain independent.
 """
 
+from contextlib import contextmanager
+from copy import copy
+from functools import partial
 import math
 import sqlite3
 import threading
@@ -14,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 
 from .common import atomic_json, read_json, utc_now, notify_watchdog
-from .i2c_bus import BusCoordinator, BusBusy, BusSuspended
+from .i2c_bus import BusCoordinator, BusBusy, BusSuspended, CoordinatedI2C
 from .oled import ChangedPagesOLED, OledView, oled_lines
 
 BMP280_SETTLING_SECONDS = .1
@@ -28,10 +31,10 @@ def _close(bus):
             pass
 
 
-def _sensor_factory(name, settings):
+def _sensor_factory(name, settings, coordinator):
     from adafruit_extended_bus import ExtendedI2C
 
-    bus = ExtendedI2C(settings.sensor_bus)
+    bus = CoordinatedI2C(coordinator, partial(ExtendedI2C, settings.sensor_bus))
     try:
         if name == "sht4x":
             import adafruit_sht4x
@@ -48,15 +51,21 @@ def _sensor_factory(name, settings):
         raise
 
 
-def _oled_factory(settings):
+@contextmanager
+def _oled_writer(bus, address):
+    with bus.transaction() as adapter:
+        yield partial(adapter.writeto, address)
+
+
+def _oled_factory(settings, coordinator):
     from adafruit_extended_bus import ExtendedI2C
     import adafruit_ssd1306
 
-    bus = ExtendedI2C(settings.oled_bus)
+    bus = CoordinatedI2C(coordinator, partial(ExtendedI2C, settings.oled_bus))
     try:
         oled = adafruit_ssd1306.SSD1306_I2C(128, 64, bus, addr=settings.oled_address)
         oled.contrast(settings.oled_contrast)
-        return bus, ChangedPagesOLED(oled)
+        return bus, ChangedPagesOLED(oled, writer=partial(_oled_writer, bus, settings.oled_address))
     except Exception:
         _close(bus)
         raise
@@ -87,50 +96,54 @@ class SensorChannel:
         self.bus = self.sensor = None
         self.warming_up = False
 
-    def poll(self, settings, now, factory=None, clock=None):
-        if self.coordinator is None:
-            self.coordinator = BusCoordinator(settings.sensor_bus)
-        recovery = self.coordinator.refresh()
+    def _observe_recovery(self, recovery, now):
         if recovery.get('blocked'):
             self.close()
             self.ok, self.error = False, 'I2C bus recovery: ' + recovery.get('state', 'suspended')
-            return
-        if recovery.get('generation') != self.generation:
+            return False
+        generation = recovery.get('generation')
+        if generation != self.generation:
+            self.close()
+            self.generation = generation
             self.next_attempt = now
+        return True
+
+    def poll(self, settings, now, factory=None, clock=None):
+        if self.coordinator is None:
+            self.coordinator = BusCoordinator(settings.sensor_bus)
+        if not self._observe_recovery(self.coordinator.refresh(), now):
+            return
         if now < self.next_attempt:
             return
         factory = factory or _sensor_factory
         # Sample time is completion time, not start time of a slow transaction.
         clock = clock or time.monotonic
+        initialize = self.sensor is None
         try:
-            with self.coordinator.transaction() as generation:
-                if generation != self.generation:
-                    self.close()
-                    self.generation = generation
-                if self.sensor is None:
-                    self.bus, self.sensor = factory(self.name, settings)
-                    if self.name == "bmp280":
-                        # Start/discard a conversion, then release the bus while
-                        # it settles. Startup register contents never become a
-                        # measured value, timestamp or constant-pressure baseline.
-                        self.sensor.pressure
-                        self.warming_up = True
-                        self.ok, self.error = False, None
-                        self.pressure_reference = self.pressure_constant_since = None
-                        self.pressure_constant_suspect = False
-                        self.next_attempt = clock() + BMP280_SETTLING_SECONDS
-                        return
-                if self.name == "sht4x":
-                    temperature, humidity = map(float, self.sensor.measurements)
-                    if not (math.isfinite(temperature) and -40 <= temperature <= 125
-                            and math.isfinite(humidity) and 0 <= humidity <= 100):
-                        raise ValueError("SHT4x reading outside valid range")
-                    values = {"temperature_C": temperature, "humidity_pct": humidity}
-                else:
-                    pressure = float(self.sensor.pressure)
-                    if not math.isfinite(pressure) or not 300 <= pressure <= 1100:
-                        raise ValueError("BMP280 pressure outside 300..1100 hPa")
-                    values = {"pressure_hPa": pressure}
+            if initialize:
+                self.bus, self.sensor = factory(self.name, settings, self.coordinator)
+                self.generation = self.coordinator.status.get('generation')
+                if self.name == "bmp280":
+                    # Discard the first conversion and let the sensor settle.
+                    # The bus stays free between the driver's transfers.
+                    self.sensor.pressure
+                    self.warming_up = True
+                    self.ok, self.error = False, None
+                    self.pressure_reference = self.pressure_constant_since = None
+                    self.pressure_constant_suspect = False
+                    self.next_attempt = clock() + BMP280_SETTLING_SECONDS
+                    return
+            if self.name == "sht4x":
+                temperature, humidity = map(float, self.sensor.measurements)
+                if not (math.isfinite(temperature) and -40 <= temperature <= 125
+                        and math.isfinite(humidity) and 0 <= humidity <= 100):
+                    raise ValueError("SHT4x reading outside valid range")
+                values = {"temperature_C": temperature, "humidity_pct": humidity}
+            else:
+                pressure = float(self.sensor.pressure)
+                if not math.isfinite(pressure) or not 300 <= pressure <= 1100:
+                    raise ValueError("BMP280 pressure outside 300..1100 hPa")
+                values = {"pressure_hPa": pressure}
             finished = clock()
             if self.name == "bmp280":
                 pressure = values["pressure_hPa"]
@@ -146,16 +159,17 @@ class SensorChannel:
             self.ok, self.error, self.consecutive_failures = True, None, 0
             self.warming_up = False
             self.next_attempt = finished + settings.sensor_interval_seconds
-        except BusBusy:
-            return
+        except (BusBusy, BusSuspended):
+            if initialize:
+                self.close()
+            self._observe_recovery(self.coordinator.status, now)
         except Exception as exc:
             self.close()
             self.ok = False
             self.error = f"{type(exc).__name__}: {exc}"[:300]
             self.consecutive_failures = min(65535, self.consecutive_failures + 1)
             self.next_attempt = clock() + min(60, 2 ** min(6, self.consecutive_failures - 1))
-            if not isinstance(exc, BusSuspended):
-                self.coordinator.request_recovery()
+            self.coordinator.request_recovery()
 
     def health(self):
         health = {"ok": self.ok, "last_good_monotonic": self.last_good_monotonic,
@@ -257,20 +271,23 @@ def run_oled(settings, stop=None):
                 error = 'I2C bus recovery: ' + recovery.get('state', 'suspended')
             elif now >= next_attempt or recovery.get('generation') != generation:
                 try:
-                    with coordinator.transaction() as current_generation:
-                        if current_generation != generation:
-                            _close(bus)
-                            bus = oled = None
-                            generation = current_generation
-                        if oled is None:
-                            bus, oled = _oled_factory(settings)
-                        from .results import saved_status
-                        status = saved_status(settings)
-                        now = time.monotonic()
-                        if started is None:
-                            started = now
-                        oled.image(render_oled(view.lines(status, now, started)))
-                        oled.show()
+                    if recovery.get('generation') != generation:
+                        _close(bus)
+                        bus = oled = None
+                    if oled is None:
+                        bus, oled = _oled_factory(settings, coordinator)
+                        generation = bus.generation
+                    from .results import saved_status
+                    status = saved_status(settings)
+                    now = time.monotonic()
+                    frame_started = now if started is None else started
+                    # Keep rotation and alerts pending until the update succeeds.
+                    # OledView replaces its cached values, so a shallow copy suffices.
+                    frame_view = copy(view)
+                    image = render_oled(frame_view.lines(status, now, frame_started))
+                    oled.image(image)
+                    oled.show()
+                    view, started = frame_view, frame_started
                     last_good = time.monotonic()
                     error, failures = None, 0
                     next_attempt = last_good + 1

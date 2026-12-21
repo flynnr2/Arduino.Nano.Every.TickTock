@@ -4,6 +4,7 @@ import fcntl
 import os
 from pathlib import Path
 import socket
+import time
 
 from .common import read_json
 
@@ -74,3 +75,67 @@ class BusCoordinator:
                 sock.sendto(b'fault', str(RECOVERY_DIR / 'request.sock'))
         except OSError:
             self.status = dict(self.status, service_error='Recovery service is unavailable')
+
+
+class _InvalidatedBus(BusBusy):
+    """The current adapter must be closed and opened again after recovery."""
+
+
+class CoordinatedI2C:
+    """Keep Adafruit's local device lock separate from shared bus arbitration."""
+
+    def __init__(self, coordinator, open_bus):
+        self._coordinator = coordinator
+        # The recovery helper checks for open handles before unbinding. Only open
+        # a handle while its generation is protected by the shared lock.
+        with coordinator.transaction() as generation:
+            self._bus = open_bus()
+        self.generation = generation
+
+    @contextmanager
+    def transaction(self):
+        try:
+            with self._coordinator.transaction() as generation:
+                if generation != self.generation:
+                    raise _InvalidatedBus('I2C recovery changed the bus generation')
+                yield self._bus
+        except BusSuspended as exc:
+            # I2CDevice's constructor catches OSError to probe for missing chips.
+            # Recovery in progress must never be treated as a hardware fault.
+            raise _InvalidatedBus(str(exc)) from exc
+
+    def try_lock(self):
+        return self._bus.try_lock()
+
+    def unlock(self):
+        self._bus.unlock()
+
+    def deinit(self):
+        self._bus.deinit()
+
+    def _transfer(self, operation, *args, **kwargs):
+        deadline = None
+        while True:
+            try:
+                with self.transaction():
+                    return operation(*args, **kwargs)
+            except _InvalidatedBus:
+                raise
+            except BusBusy:
+                # A motion FIFO drain may briefly interrupt a chip conversion.
+                # Give that transfer room to finish without losing the conversion.
+                now = time.monotonic()
+                if deadline is None:
+                    deadline = now + .020
+                if now >= deadline:
+                    raise
+                time.sleep(min(.002, deadline - now))
+
+    def writeto(self, *args, **kwargs):
+        return self._transfer(self._bus.writeto, *args, **kwargs)
+
+    def readfrom_into(self, *args, **kwargs):
+        return self._transfer(self._bus.readfrom_into, *args, **kwargs)
+
+    def writeto_then_readfrom(self, *args, **kwargs):
+        return self._transfer(self._bus.writeto_then_readfrom, *args, **kwargs)

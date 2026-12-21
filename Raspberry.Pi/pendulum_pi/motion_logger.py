@@ -82,18 +82,16 @@ class LIS2DW12:
         for offset in range(0, count, FIFO_FRAMES_PER_READ):
             frames = min(count - offset, FIFO_FRAMES_PER_READ)
             data.extend(self._read(OUT_X_L, 6 * frames))
-        # Each signed 14-bit value is left-justified in a 16-bit register pair.
-        points = [(x >> 2, y >> 2, z >> 2) for x, y, z in struct.iter_unpack('<hhh', data)]
-        return poll_ms, bool(status & FIFO_OVERRUN), points
+        return poll_ms, bool(status & FIFO_OVERRUN), data
 
 
-def _open_sensor(bus_number, address):
+def _sensor_opener(bus_number, address):
     try:
         from adafruit_extended_bus import ExtendedI2C
     except ImportError as error:
         raise OSError('The Pi hardware dependencies are required for a motion trial') from error
 
-    return LIS2DW12(ExtendedI2C(bus_number), address)
+    return lambda: LIS2DW12(ExtendedI2C(bus_number), address)
 
 
 @contextmanager
@@ -111,13 +109,13 @@ def _sensor_owner(lock_path):
         os.close(descriptor)
 
 
-def _idle_sensor(coordinator, address):
+def _idle_sensor(coordinator, open_sensor):
     last_error = 'bus stayed busy'
     for _ in range(10):
         sensor = None
         try:
             with coordinator.transaction():
-                sensor = _open_sensor(coordinator.number, address)
+                sensor = open_sensor()
                 sensor.identify()
                 sensor.idle()
                 return
@@ -169,6 +167,7 @@ def _ordered_writer(recorder):
 
 
 def _record(coordinator, address, duration, enqueue, stop):
+    open_sensor = _sensor_opener(coordinator.number, address)
     started_ms = time.monotonic_ns() // 1_000_000
     epoch_start_ms = time.time_ns() // 1_000_000
     deadline_ms = started_ms + duration * 1000
@@ -179,29 +178,41 @@ def _record(coordinator, address, duration, enqueue, stop):
     sequence = 0
     last_elapsed = -1
     consecutive_errors = 0
+    next_poll_ms = started_ms
+    last_fifo_finished_ms = None
+    last_fifo_read_ms = None
+    bus_busy_polls = max_poll_lateness_ms = max_bus_prepare_ms = 0
     try:
         while not stop.is_set():
-            points = ()
-            overrun = False
+            poll_started_ms = time.monotonic_ns() // 1_000_000
+            max_poll_lateness_ms = max(max_poll_lateness_ms, poll_started_ms - next_poll_ms)
+            fifo_finished_ms = None
+            bus_acquired_ms = None
+            stale_sensor = None
+            restarted = False
             try:
-                if coordinator.refresh().get('blocked'):
-                    raise BusSuspended('I²C recovery has suspended the bus')
                 with coordinator.transaction() as current_generation:
+                    bus_acquired_ms = time.monotonic_ns() // 1_000_000
                     if sensor is not None and current_generation != bus_generation:
-                        sensor.bus.deinit()
-                        sensor = None
+                        stale_sensor, sensor = sensor, None
                     if sensor is None:
-                        sensor = _open_sensor(coordinator.number, address)
+                        sensor = open_sensor()
                         sensor.identify()
                         needs_idle = True
                         sensor.start()
                         bus_generation = current_generation
-                        generation += 1
-                        sequence = 0
-                    poll_ms, overrun, points = sensor.read_fifo()
+                        restarted = True
+                    fifo_started_ms = time.monotonic_ns() // 1_000_000
+                    poll_ms, overrun, data = sensor.read_fifo()
+                    fifo_finished_ms = time.monotonic_ns() // 1_000_000
                 consecutive_errors = 0
             except BusBusy:
-                pass
+                bus_busy_polls += 1
+                bus_acquired_ms = time.monotonic_ns() // 1_000_000
+                # Recovery needs our cached FD closed before it can unbind.
+                if sensor is not None and coordinator.refresh().get('blocked'):
+                    sensor.bus.deinit()
+                    sensor = None
             except OSError as error:
                 if sensor is not None:
                     sensor.bus.deinit()
@@ -211,13 +222,41 @@ def _record(coordinator, address, duration, enqueue, stop):
                     enqueue(event=('i2c_error', time.time(), {'error': str(error)}))
                     if consecutive_errors >= MAX_READ_ERRORS:
                         raise OSError('Repeated LIS2DW12 read or configuration failures') from error
+            finally:
+                if stale_sensor is not None:
+                    stale_sensor.bus.deinit()
 
+            if bus_acquired_ms is not None:
+                max_bus_prepare_ms = max(max_bus_prepare_ms, bus_acquired_ms - poll_started_ms)
+            if restarted:
+                generation += 1
+                sequence = 0
+                last_fifo_finished_ms = last_fifo_read_ms = None
             event = None
-            if overrun:
-                if sequence:
-                    sequence += 1  # At least one sample was lost, exact count unknown.
-                event = ('fifo_overrun', (epoch_start_ms + poll_ms - started_ms) / 1000,
-                         {'lost_samples_at_least': 1})
+            points = []
+            if fifo_finished_ms is not None:
+                # Each signed 14-bit value is left-justified in its register pair.
+                points = [(x >> 2, y >> 2, z >> 2) for x, y, z in struct.iter_unpack('<hhh', data)]
+                fifo_read_ms = fifo_finished_ms - fifo_started_ms
+                if overrun:
+                    if sequence:
+                        sequence += 1  # At least one sample was lost, exact count unknown.
+                    # Timing is measured on the poller and written by the ordered worker.
+                    event = ('fifo_overrun', (epoch_start_ms + poll_ms - started_ms) / 1000, {
+                        'generation': generation, 'lost_samples_at_least': 1,
+                        'fifo_level': len(points),
+                        'timing': {
+                            'since_previous_drain_ms': (fifo_finished_ms - last_fifo_finished_ms
+                                                        if last_fifo_finished_ms is not None else None),
+                            'bus_busy_polls': bus_busy_polls,
+                            'max_poll_lateness_ms': max_poll_lateness_ms,
+                            'max_bus_prepare_ms': max_bus_prepare_ms,
+                            'previous_fifo_read_ms': last_fifo_read_ms,
+                            'fifo_read_ms': fifo_read_ms,
+                        },
+                    })
+                last_fifo_finished_ms, last_fifo_read_ms = fifo_finished_ms, fifo_read_ms
+                bus_busy_polls = max_poll_lateness_ms = max_bus_prepare_ms = 0
             rows = []
             for index, axes in enumerate(points):
                 age_ms = (len(points) - index - 1) * SAMPLE_MS
@@ -228,14 +267,19 @@ def _record(coordinator, address, duration, enqueue, stop):
                 sequence += 1
             enqueue(rows, event)
 
-            remaining = (deadline_ms - time.monotonic_ns() // 1_000_000) / 1000
-            if remaining <= 0 or stop.wait(min(POLL_SECONDS, remaining)):
+            wait_started_ms = time.monotonic_ns() // 1_000_000
+            remaining = (deadline_ms - wait_started_ms) / 1000
+            if remaining <= 0:
+                break
+            wait_seconds = min(POLL_SECONDS, remaining)
+            next_poll_ms = wait_started_ms + round(wait_seconds * 1000)
+            if stop.wait(wait_seconds):
                 break
     finally:
         if sensor is not None:
             sensor.bus.deinit()
         if needs_idle:
-            _idle_sensor(coordinator, address)
+            _idle_sensor(coordinator, open_sensor)
 
 
 def record_motion(settings, output, address, duration, threshold, stop):

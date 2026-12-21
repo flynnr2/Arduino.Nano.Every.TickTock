@@ -198,11 +198,12 @@ class Recovery:
         self.state['clock_hz'] = getattr(self.backend, 'clock_hz', None)
         self.publish()
 
+    def due(self, requested, now):
+        return now >= self.state.get('next_check', 0) and (requested or self.state['state'] != 'idle')
+
     def step(self, requested=False):
         now = self.clock()
-        if now < self.state.get('next_check', 0):
-            return
-        if not requested and self.state['state'] == 'idle':
+        if not self.due(requested, now):
             return
         sda, scl = self.backend.levels()
         if sda and scl:
@@ -249,7 +250,7 @@ class Recovery:
         if not result['released'] and self.state['attempts'] >= 2:
             self.state.update(state='exhausted', next_check=self.clock() + 30)
         self.publish()
-        print(json.dumps({'i2c_recovery': self.state}), flush=True)
+        return True
 
 
 def run():
@@ -259,6 +260,7 @@ def run():
     recovery = Recovery(None)
     # Retry initialization without letting service restarts reset the budget.
     backend = None
+    started = False
     socket_path = RECOVERY_DIR / 'request.sock'
     socket_path.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as server:
@@ -275,15 +277,19 @@ def run():
             if stop.is_set():
                 break
             try:
-                with bus_lock(RECOVERY_DIR):
-                    if backend is None and time.monotonic() >= next_init:
-                        next_init = time.monotonic() + 30
-                        backend = PiBus1()
-                        recovery.backend = backend
-                        recovery.startup()
-                    if backend is not None:
-                        recovery.step(requested)
+                now = time.monotonic()
+                if backend is None and now >= next_init:
+                    backend = PiBus1()
+                    recovery.backend = backend
+                if backend is not None and (not started or recovery.due(requested, now)):
+                    with bus_lock(RECOVERY_DIR):
+                        if not started:
+                            recovery.startup()
+                            started = True
+                        recovered = recovery.step(requested)
                         requested = False
+                    if recovered:
+                        print(json.dumps({'i2c_recovery': recovery.state}), flush=True)
             except BusBusy:
                 pass
             except Exception as exc:
@@ -297,6 +303,7 @@ def run():
                 recovery.publish()
                 print(json.dumps({'i2c_recovery_error': recovery.state['error']}), flush=True)
                 backend = None
+                started = False
                 next_init = time.monotonic() + 30
             notify_watchdog()
     socket_path.unlink(missing_ok=True)

@@ -1,4 +1,5 @@
 """Peripheral failures and freshness tested without importing Pi hardware."""
+from contextlib import contextmanager
 from dataclasses import replace
 import json
 from types import SimpleNamespace
@@ -22,7 +23,7 @@ def test_sensors_fail_and_recover_independently_with_last_good_age():
     sht, bmp = SensorChannel("sht4x"), SensorChannel("bmp280")
     source = SimpleNamespace(measurements=(20, 45), pressure=1005)
     bus = Bus()
-    factory = lambda name, config: (bus, source)
+    factory = lambda *_: (bus, source)
     sht.poll(settings, 0, factory=factory, clock=lambda: 0)
     bmp.poll(settings, 0, factory=factory, clock=lambda: 0)
     source.measurements = (float("nan"), 45)
@@ -49,7 +50,7 @@ def test_sensor_retry_backoff_is_bounded_and_does_not_refresh_last_good():
     channel = SensorChannel("bmp280")
     calls = []
 
-    def factory(name, settings):
+    def factory(name, settings, coordinator):
         calls.append(name)
         raise OSError("device absent")
 
@@ -96,31 +97,19 @@ def test_pressure_constant_is_diagnostic_and_resets_after_movement():
 
 
 def test_bmp280_discards_startup_pressure_and_waits_without_publishing():
-    from contextlib import contextmanager
     from pendulum_pi.peripherals import BMP280_SETTLING_SECONDS
     channel = SensorChannel('bmp280')
     bus = Bus()
     reads = []
-    locked = False
-    class Coordinator:
-        status = {}
-        def refresh(self): return self.status
-        @contextmanager
-        def transaction(self):
-            nonlocal locked
-            locked = True
-            try: yield None
-            finally: locked = False
-    channel.coordinator = Coordinator()
+
     class Sensor:
         @property
         def pressure(self):
-            assert locked
             reads.append(1)
             return 350. if len(reads) == 1 else 1023.
     factory = lambda *_: (bus, Sensor())
     channel.poll(Settings(), 0, factory=factory, clock=lambda: 0)
-    assert len(reads) == 1 and not locked
+    assert len(reads) == 1
     assert channel.health()['warming_up'] and not channel.ok
     assert channel.values == {} and channel.last_good_monotonic is None
     assert channel.pressure_reference is None
@@ -129,7 +118,7 @@ def test_bmp280_discards_startup_pressure_and_waits_without_publishing():
     channel.poll(Settings(), BMP280_SETTLING_SECONDS, factory=factory, clock=lambda: .1)
     assert channel.values == {'pressure_hPa': 1023.}
     assert channel.last_good_monotonic == .1 and channel.ok
-    assert not channel.health()['warming_up'] and not locked
+    assert not channel.health()['warming_up']
     # Reinitialization after a driver error must also discard its first result.
     channel.close()
     channel.poll(Settings(), 1.1, factory=factory, clock=lambda: 1.1)
@@ -197,7 +186,7 @@ def test_workers_release_bus_and_publish_stop_state(tmp_path, monkeypatch):
 
     buses = []
 
-    def factory(name, settings):
+    def factory(name, settings, coordinator):
         bus = Bus()
         buses.append(bus)
         return bus, SimpleNamespace(measurements=(20, 40), pressure=1000)
@@ -225,18 +214,20 @@ def test_driver_factories_route_addresses_to_configured_buses(monkeypatch, setti
     def bus_factory(number):
         bus = Bus()
         bus.number = number
+        bus.writeto = lambda address, data: number
         return bus
 
     def sht_factory(bus, address):
-        calls.append(("sht4x", bus.number, address))
+        calls.append(("sht4x", bus.writeto(address, b""), address))
         return SimpleNamespace(mode=None)
 
     def bmp_factory(bus, address):
-        calls.append(("bmp280", bus.number, address))
+        calls.append(("bmp280", bus.writeto(address, b""), address))
         return SimpleNamespace()
 
     def oled_factory(width, height, bus, addr):
-        calls.append(("oled", bus.number, addr, width, height))
+        with bus.transaction() as adapter:
+            calls.append(("oled", adapter.number, addr, width, height))
         return SimpleNamespace(contrast=lambda value: calls.append(("contrast", value)))
 
     monkeypatch.setitem(sys.modules, "adafruit_extended_bus", SimpleNamespace(ExtendedI2C=bus_factory))
@@ -245,9 +236,9 @@ def test_driver_factories_route_addresses_to_configured_buses(monkeypatch, setti
     monkeypatch.setitem(sys.modules, "adafruit_bmp280", SimpleNamespace(Adafruit_BMP280_I2C=bmp_factory))
     monkeypatch.setitem(sys.modules, "adafruit_ssd1306", SimpleNamespace(SSD1306_I2C=oled_factory))
     validate(settings)
-    _, sht = module._sensor_factory("sht4x", settings)
-    module._sensor_factory("bmp280", settings)
-    module._oled_factory(settings)
+    _, sht = module._sensor_factory("sht4x", settings, module.BusCoordinator(sensor_bus))
+    module._sensor_factory("bmp280", settings, module.BusCoordinator(sensor_bus))
+    module._oled_factory(settings, module.BusCoordinator(oled_bus))
     assert sht.mode == 1
     assert calls == [("sht4x", sensor_bus, 0x44), ("bmp280", sensor_bus, 0x77),
                      ("oled", oled_bus, 0x3d, 128, 64), ("contrast", 128)]
@@ -269,7 +260,9 @@ def test_oled_retries_failure_and_recovers_without_serial(tmp_path, monkeypatch)
         def wait(self, seconds):
             clock[0] += seconds
 
-    def factory(settings):
+    bus.generation = None
+
+    def factory(settings, coordinator):
         calls.append(clock[0])
         if len(calls) == 1:
             raise OSError("OLED unplugged")
@@ -306,6 +299,7 @@ def test_oled_uses_time_after_status_read(tmp_path, monkeypatch):
     clock = [100.]
     frames = []
     bus = Bus()
+    bus.generation = None
 
     class Stop:
         stopped = False
@@ -319,9 +313,99 @@ def test_oled_uses_time_after_status_read(tmp_path, monkeypatch):
 
     monkeypatch.setattr(peripherals.time, 'monotonic', lambda: clock[0])
     monkeypatch.setattr(results, 'saved_status', publish)
-    monkeypatch.setattr(peripherals, '_oled_factory', lambda _: (
+    monkeypatch.setattr(peripherals, '_oled_factory', lambda *_: (
         bus, SimpleNamespace(image=frames.append, show=lambda: None)))
     monkeypatch.setattr(peripherals, 'render_oled', lambda lines: lines)
     run_oled(Settings(runtime_dir=tmp_path), Stop())
     assert frames and '! ACQUISITION STALE' not in frames[0]
     assert bus.closed
+
+
+def test_oled_prepares_frames_outside_bus_lock(tmp_path, monkeypatch):
+    from pendulum_pi import peripherals, results
+
+    clock = [0.]
+    operations = []
+    attempts = []
+    writes = []
+    locked = False
+    buses = []
+
+    class Stop:
+        def is_set(self):
+            return clock[0] >= 3
+
+        def wait(self, seconds):
+            clock[0] += seconds
+
+    def record(name):
+        assert not locked
+        operations.append((name, locked))
+
+    def read_status(settings):
+        record('status')
+        return {}
+
+    def render(lines):
+        record('render')
+        return clock[0] >= 2
+
+    class Adapter(Bus):
+        def __init__(self):
+            assert locked
+            buses.append(self)
+
+        def deinit(self):
+            assert not locked
+            super().deinit()
+
+        def writeto(self, address, data):
+            assert locked and address == 0x3c
+            writes.append((clock[0], data))
+
+    class Framebuffer(bytearray):
+        def __getitem__(self, key):
+            record('diff')
+            return super().__getitem__(key)
+
+    def factory(settings, coordinator):
+        record('initialize')
+        bus = peripherals.CoordinatedI2C(coordinator, Adapter)
+        buffer = Framebuffer(1025)
+
+        def pack(value):
+            record('pack')
+            buffer[1] = value
+
+        driver = SimpleNamespace(buffer=buffer, image=pack)
+        return bus, peripherals.ChangedPagesOLED(driver, clock=lambda: clock[0],
+                                                 writer=lambda: peripherals._oled_writer(bus, 0x3c))
+
+    def generation():
+        return 'first' if clock[0] < 2.5 else 'second'
+
+    @contextmanager
+    def transaction():
+        nonlocal locked
+        attempts.append(clock[0])
+        if clock[0] == 2:
+            raise peripherals.BusBusy()
+        locked = True
+        try:
+            yield generation()
+        finally:
+            locked = False
+
+    coordinator = SimpleNamespace(status={}, refresh=lambda: {'generation': generation()}, transaction=transaction)
+    monkeypatch.setattr(peripherals, 'BusCoordinator', lambda _: coordinator)
+    monkeypatch.setattr(peripherals.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(results, 'saved_status', read_status)
+    monkeypatch.setattr(peripherals, '_oled_factory', factory)
+    monkeypatch.setattr(peripherals, 'render_oled', render)
+    run_oled(Settings(runtime_dir=tmp_path), Stop())
+
+    frame = [(name, False) for name in ('status', 'render', 'pack', 'diff')]
+    assert operations == [('initialize', False), *frame, *frame, *frame, ('initialize', False), *frame]
+    assert attempts == [0, 0, 2, 2.5, 2.5]  # No lock for the unchanged frame at t=1.
+    assert [stamp for stamp, _ in writes] == [0] * 16 + [2.5] * 16
+    assert len(buses) == 2 and all(bus.closed for bus in buses)
