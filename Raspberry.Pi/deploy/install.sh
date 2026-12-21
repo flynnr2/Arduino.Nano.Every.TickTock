@@ -5,7 +5,7 @@ set -Eeuo pipefail
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SOURCE_DIR=$(cd -- "$SCRIPT_DIR/.." && pwd)
 source "$SCRIPT_DIR/thingspeak-setup.sh"
-SERVICES=(pendulum-i2c-recovery pendulum-acquire pendulum-analyze pendulum-sensors pendulum-oled pendulum-web pendulum-storage)
+SERVICES=(pendulum-i2c-recovery pendulum-acquire pendulum-analyze pendulum-sensors pendulum-motion pendulum-oled pendulum-web pendulum-storage)
 RETIRED_UNITS=(pendulum-views.service)
 THINGSPEAK_UNITS=(pendulum-thingspeak.timer pendulum-thingspeak.service)
 MANAGED_UNITS=("${SERVICES[@]/%/.service}" "${RETIRED_UNITS[@]}" "${THINGSPEAK_UNITS[@]}")
@@ -26,7 +26,8 @@ Build a fresh versioned environment without interrupting capture, then activate.
   at /var/lib/pendulum/backup-status.json (snapshot and verification both within the last hour).
 --skip-recovery-backup requires --activate and an explicit operator waiver;
   skips only the backup gate and records the waiver with the rollback baseline.
-Six application services plus the I2C helper run; historical workers stay off.
+The motion logger starts by default unless disabled in the station configuration.
+Historical workers stay off.
 --install-prerequisites explicitly installs OS build tools, then exits.
 --history-max-mb MIB explicitly selects a history budget, bounded to 8–4096 MiB.
 Existing recordings and configuration are preserved. No boot settings are edited.
@@ -56,7 +57,7 @@ ast.parse((root / 'pendulum_pi/__main__.py').read_text())
 for name in ('pyproject.toml', 'pendulum_analysis/air_density.py', 'pendulum_analysis/operator_context.py', 'scripts/components.py'):
     if not (root.parent / name).is_file():
         raise SystemExit(f'Missing shared runtime installation input: {name}; use the complete repository')
-for action in ('acquire', 'analyze', 'sensors', 'oled', 'web', 'storage'):
+for action in ('acquire', 'analyze', 'sensors', 'motion', 'oled', 'web', 'storage'):
     unit = root / 'deploy' / f'pendulum-{action}.service'
     config = ConfigParser(interpolation=None, strict=False)
     config.read(unit)
@@ -328,10 +329,11 @@ release = Path(sys.argv[1]); current = Path('/var/lib/pendulum/config.json')
 actual = hashlib.sha256(current.read_bytes()).hexdigest() if current.exists() else 'absent'
 if actual != (release / 'config-input.sha256').read_text():
     raise SystemExit('Configuration changed since preparation; prepare a new release before activating')
-validate(load_settings(release / 'config.json'))
+settings = validate(load_settings(release / 'config.json'))
+print('enabled' if settings.motion_enabled else 'disabled')
 PY
 }
-validate_candidate_settings
+validate_candidate_settings >/dev/null
 # A receipt certifies its recorded boundary, not all writes made since that time.
 check_recovery_backup() {
     if ((skip_recovery_backup)); then
@@ -389,7 +391,7 @@ rm -f -- "$analysis_override" "$ROOT/analysis-activation.json" "$ROOT/analysis-i
 # Capture the final configuration after its web writer has stopped. Refuse a
 # candidate prepared against different settings; rollback preserves the latest.
 [[ ! -f /var/lib/pendulum/config.json ]] || cp -p /var/lib/pendulum/config.json "$rollback/config.json"
-validate_candidate_settings
+motion_state=$(validate_candidate_settings)
 # No dependency installation or historical replay occurs inside this gap.
 if [[ $old_venv_kind == directory ]]; then mv -- "$ROOT/venv" "$old_venv"; baseline_moved=1; fi
 ln -s "$release/venv" "$ROOT/venv.next"
@@ -405,14 +407,22 @@ for unit in "${THINGSPEAK_UNITS[@]}"; do install -m 0644 -o root -g root "$relea
 systemctl disable "${RETIRED_UNITS[@]}" >/dev/null 2>&1 || true
 for unit in "${RETIRED_UNITS[@]}"; do rm -f "/etc/systemd/system/$unit"; done
 systemctl daemon-reload
-systemctl enable "${SERVICES[@]}"
-systemctl start "${SERVICES[@]}"
+start_services=()
+for service in "${SERVICES[@]}"; do
+    if [[ $service == pendulum-motion && $motion_state == disabled ]]; then
+        systemctl disable pendulum-motion.service
+    else
+        start_services+=("$service")
+    fi
+done
+systemctl enable "${start_services[@]}"
+systemctl start "${start_services[@]}"
 sleep 3
-for service in "${SERVICES[@]}"; do systemctl is-active --quiet "$service"; done
+for service in "${start_services[@]}"; do systemctl is-active --quiet "$service"; done
 cutover=0
 thingspeak_resume_after_upgrade
 printf '%s\n' "Installed release: $release_id" \
-    'Started six application services and the I2C recovery helper.' \
+    "Started station services (continuous motion logging: $motion_state)." \
     "Installed file/source/dependency record: $ROOT/installed-manifest.json" \
     "Preserved rollback baseline: $rollback" \
     'Verify fresh recording counters, environment samples and local dashboard separately.'

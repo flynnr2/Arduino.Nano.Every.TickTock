@@ -109,7 +109,7 @@ actual pulse count and STOP outcome. A released bus is not proof that a sensor
 responds or that its values are valid.
 
 ```sh
-systemctl status pendulum-i2c-recovery pendulum-sensors pendulum-oled
+systemctl status pendulum-i2c-recovery pendulum-sensors pendulum-motion pendulum-oled
 journalctl -u pendulum-i2c-recovery -n 30
 sudo cat /run/pendulum-i2c/status.json
 ```

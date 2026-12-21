@@ -181,6 +181,13 @@ COMPONENTS = {
         paths=(), requires=("web-assets",), python=("tests/raspberry_pi/test_motion.py",),
         dashboard=("tests/raspberry_pi/test_motion.cjs", "tests/raspberry_pi/test_charts.cjs"),
     ),
+    "pi-motion": dict(
+        paths=("Raspberry.Pi/pendulum_pi/motion_logger.py", "Raspberry.Pi/pendulum_pi/motion_recording.py",
+               "Raspberry.Pi/deploy/pendulum-motion.service"),
+        requires=("pi",), dashboard=(),
+        python=("tests/raspberry_pi/test_motion_logger.py", "tests/raspberry_pi/test_motion_recording.py",
+                "tests/raspberry_pi/test_i2c_deploy.py", "tests/raspberry_pi/test_installer.py"),
+    ),
     "pi-platform": dict(
         paths=(), requires=(), dashboard=(),
         python=("tests/raspberry_pi/test_backup_schedule.py", "tests/raspberry_pi/test_macos_backup_run.py"),
@@ -241,7 +248,7 @@ def validation_owners(path):
 
 
 # Bare systemd service names; the optional publisher may be absent or disabled.
-SERVICE_NAMES = ("i2c-recovery", "acquire", "analyze", "sensors", "oled", "web", "storage", "thingspeak")
+SERVICE_NAMES = ("i2c-recovery", "acquire", "analyze", "sensors", "motion", "oled", "web", "storage", "thingspeak")
 DEPLOYMENT_ROUTES = {
     "none": dict(targets=(), restarts=()),
     "web": dict(targets=("web",), restarts=("web",)),
@@ -260,6 +267,7 @@ for _name in ("pi-web", "pi-static", "pi-history", "logbook-ui"):
 for _name in ("logbook", "pi-runtime-context"):
     COMPONENTS[_name]["deployment"] = dict(services=("analyze", "web"), route="analysis-web")
 COMPONENTS["pi-runtime-density"]["deployment"] = dict(services=("analyze", "web"), route="full")
+COMPONENTS["pi-motion"]["deployment"] = dict(services=("motion",), route="full")
 COMPONENTS["pi-thingspeak"]["deployment"] = dict(services=("thingspeak",), route="full")
 COMPONENTS["pi-time-health"]["deployment"] = dict(
     services=("acquire", "analyze", "oled", "web", "thingspeak"), route="full")

@@ -61,6 +61,8 @@ def source_path(name):
         return name.split('/', 1)[1]
     if name == 'pi/pyproject.toml':
         return 'Raspberry.Pi/pyproject.toml'
+    if name == 'deployment/pendulum-motion.service':
+        return 'Raspberry.Pi/deploy/pendulum-motion.service'
     return None
 
 
@@ -158,7 +160,7 @@ def _changes(baseline, candidate):
                     continue
                 canonical = source_path('pi/' + relative)
             else:
-                canonical = None
+                canonical = source_path('deployment/' + name)
             if canonical is None:
                 blockers.add(f'Unclassified {section} input changed: {name}')
             elif any(entry is not None and not regular(entry) for entry in (left.get(name), right.get(name))):

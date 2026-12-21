@@ -1,0 +1,32 @@
+[Unit]
+Description=Pendulum continuous SEN0405 case-motion recording
+After=systemd-tmpfiles-setup.service pendulum-i2c-recovery.service time-sync.target
+Wants=pendulum-i2c-recovery.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=pendulum
+Group=pendulum
+SupplementaryGroups=i2c
+WorkingDirectory=/var/lib/pendulum
+StateDirectory=pendulum-motion/continuous
+StateDirectoryMode=0700
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONFAULTHANDLER=1
+ExecStart=/opt/pendulum/venv/bin/python -m pendulum_pi motion --config /var/lib/pendulum/config.json
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=30
+KillMode=control-group
+WatchdogSec=30
+NotifyAccess=main
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/pendulum /run/pendulum-i2c
+
+[Install]
+WantedBy=multi-user.target

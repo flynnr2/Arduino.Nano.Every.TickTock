@@ -15,7 +15,7 @@ def test_recovery_service_and_worker_coordination_permissions():
     assert service['WatchdogSec'] == '30' and service['NoNewPrivileges'] == 'true'
     assert set(service['ReadWritePaths'].split()) == {
         '/run/pendulum-i2c', '/sys/bus/platform/drivers/i2c-bcm2835'}
-    for name in ('sensors', 'oled'):
+    for name in ('sensors', 'oled', 'motion'):
         worker = ConfigParser(interpolation=None, strict=False)
         worker.read(DEPLOY / f'pendulum-{name}.service')
         assert worker['Service']['User'] == 'pendulum'
@@ -24,3 +24,18 @@ def test_recovery_service_and_worker_coordination_permissions():
     tmpfiles = (DEPLOY / 'pendulum.conf').read_text()
     assert 'd /run/pendulum-i2c 0750 root pendulum -' in tmpfiles
     assert 'f /run/pendulum-i2c/bus-1.lock 0660 root pendulum -' in tmpfiles
+
+
+def test_continuous_motion_unit_starts_at_boot_with_its_own_state_directory():
+    unit = ConfigParser(interpolation=None, strict=False)
+    unit.read(DEPLOY / 'pendulum-motion.service')
+    service = unit['Service']
+    assert unit['Install']['WantedBy'] == 'multi-user.target'
+    assert 'systemd-tmpfiles-setup.service' in unit['Unit']['After'].split()
+    assert service['SupplementaryGroups'] == 'i2c'
+    assert service['StateDirectory'] == 'pendulum-motion/continuous'
+    assert service['StateDirectoryMode'] == '0700'
+    assert service['ProtectSystem'] == 'strict'
+    assert set(service['ReadWritePaths'].split()) == {'/run/pendulum', '/run/pendulum-i2c'}
+    assert service['Restart'] == 'on-failure'
+    assert service['WatchdogSec'] == '30' and service['NotifyAccess'] == 'main'

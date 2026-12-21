@@ -43,6 +43,7 @@ def changed(path, *, section='source'):
     ('runtime/build/lib/pendulum_analysis/operator_context.py', 'pendulum_analysis/operator_context.py'),
     ('pi/pendulum_analysis/air_density.py', 'pendulum_analysis/air_density.py'),
     ('pi/pyproject.toml', 'Raspberry.Pi/pyproject.toml'),
+    ('deployment/pendulum-motion.service', 'Raspberry.Pi/deploy/pendulum-motion.service'),
     ('unclassified/input.py', None),
 ])
 def test_source_path(staged, canonical):
@@ -57,6 +58,7 @@ def test_source_path(staged, canonical):
     ('pi/pendulum_pi/logbook.py', 'analysis-web', ['analyze', 'web'], 'component'),
     ('runtime/pendulum_analysis/operator_context.py', 'analysis-web', ['analyze', 'web'], 'none'),
     ('pi/pendulum_pi/thingspeak.py', 'full', ['thingspeak'], 'full'),
+    ('pi/pendulum_pi/motion_logger.py', 'full', ['motion'], 'full'),
     ('pi/pendulum_pi/time_health.py', 'full', ['acquire', 'analyze', 'oled', 'web', 'thingspeak'], 'full'),
     ('pi/pendulum_pi/arbitrary_new_module.py', 'full', list(deployment.SERVICE_NAMES), 'full'),
 ])
@@ -146,6 +148,16 @@ def test_mixed_sources_union_runtime_ownership_without_validation_dependencies()
 ])
 def test_actual_source_or_installed_environment_change_is_counted(section, path):
     assert deployment.plan_deployment(*changed(path, section=section))['route'] == 'web'
+
+
+def test_packaged_motion_unit_requires_full_activation():
+    baseline = manifest()
+    candidate = manifest('b')
+    candidate['deployment']['pendulum-motion.service'] = entry()
+    plan = deployment.plan_deployment(baseline, candidate)
+    assert plan['route'] == 'full'
+    assert plan['affected_services'] == ['motion']
+    assert 'motion' in plan['restart_services']
 
 
 @pytest.mark.parametrize('field,value', [

@@ -1,4 +1,4 @@
-"""Bounded SEN0405 accelerometer trial on the shared Pi I²C bus."""
+"""SEN0405 accelerometer recording on the shared Pi I²C bus."""
 from __future__ import annotations
 
 from collections import deque
@@ -6,10 +6,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import fcntl
 import os
+from pathlib import Path
+import shutil
 import struct
 from threading import Event
 import time
 
+from .common import notify_watchdog
 from .i2c_bus import BusBusy, BusCoordinator, BusSuspended
 
 ADDRESSES = (0x18, 0x19)
@@ -20,6 +23,11 @@ POLL_SECONDS = 0.05
 SAMPLE_MS = 10
 MAX_READ_ERRORS = 8
 MAX_PENDING_BATCHES = 256
+CONTINUOUS_OUTPUT = Path('/var/lib/pendulum-motion/continuous')
+DEVICE_RETRY_SECONDS = 5
+WATCHDOG_INTERVAL_MS = 5000
+NO_SAMPLE_LIMIT_MS = 15_000
+CLOCK_STEP_LIMIT_MS = 1000
 
 WHO_AM_I = 0x0F
 LIS2DW12_ID = 0x44
@@ -170,7 +178,9 @@ def _record(coordinator, address, duration, enqueue, stop):
     open_sensor = _sensor_opener(coordinator.number, address)
     started_ms = time.monotonic_ns() // 1_000_000
     epoch_start_ms = time.time_ns() // 1_000_000
-    deadline_ms = started_ms + duration * 1000
+    continuous = duration is None
+    deadline_ms = None if continuous else started_ms + duration * 1000
+    health_check_ms = last_data_ms = started_ms
     bus_generation = None
     sensor = None
     needs_idle = False
@@ -213,14 +223,20 @@ def _record(coordinator, address, duration, enqueue, stop):
                 if sensor is not None and coordinator.refresh().get('blocked'):
                     sensor.bus.deinit()
                     sensor = None
-            except OSError as error:
+            except (OSError, UnexpectedDevice) as error:
                 if sensor is not None:
                     sensor.bus.deinit()
                     sensor = None
                 if not isinstance(error, BusSuspended):
+                    if isinstance(error, UnexpectedDevice) and not continuous:
+                        raise
                     consecutive_errors += 1
                     enqueue(event=('i2c_error', time.time(), {'error': str(error)}))
-                    if consecutive_errors >= MAX_READ_ERRORS:
+                    if continuous and consecutive_errors == 1:
+                        print(f'Motion sensor read or setup failed ({error})')
+                        if isinstance(error, OSError):
+                            coordinator.request_recovery()
+                    if not continuous and consecutive_errors >= MAX_READ_ERRORS:
                         raise OSError('Repeated LIS2DW12 read or configuration failures') from error
             finally:
                 if stale_sensor is not None:
@@ -232,6 +248,7 @@ def _record(coordinator, address, duration, enqueue, stop):
                 generation += 1
                 sequence = 0
                 last_fifo_finished_ms = last_fifo_read_ms = None
+                last_data_ms = poll_started_ms
             event = None
             points = []
             if fifo_finished_ms is not None:
@@ -268,10 +285,33 @@ def _record(coordinator, address, duration, enqueue, stop):
             enqueue(rows, event)
 
             wait_started_ms = time.monotonic_ns() // 1_000_000
-            remaining = (deadline_ms - wait_started_ms) / 1000
-            if remaining <= 0:
-                break
-            wait_seconds = min(POLL_SECONDS, remaining)
+            if continuous:
+                if rows:
+                    last_data_ms = wait_started_ms
+                if wait_started_ms >= health_check_ms:
+                    utc_ms = time.time_ns() // 1_000_000
+                    checked_ms = time.monotonic_ns() // 1_000_000
+                    # Bound the clock offset in case the scheduler paused us
+                    # between reading the monotonic and realtime clocks.
+                    offset = utc_ms - epoch_start_ms + started_ms
+                    change_min, change_max = offset - checked_ms, offset - wait_started_ms
+                    if change_min >= CLOCK_STEP_LIMIT_MS or change_max <= -CLOCK_STEP_LIMIT_MS:
+                        clock_change_ms = (change_min + change_max) // 2
+                        enqueue(event=('host_clock_step', utc_ms / 1000, {'change_ms': clock_change_ms}))
+                        raise OSError(f'Host UTC jumped by {clock_change_ms} ms during motion capture')
+                    if sensor is not None and wait_started_ms - last_data_ms >= NO_SAMPLE_LIMIT_MS:
+                        sensor.bus.deinit()
+                        sensor = None
+                        enqueue(event=('fifo_stalled', time.time(), {'without_samples_ms': wait_started_ms - last_data_ms}))
+                        print('No motion FIFO samples for 15 seconds. Reopening the accelerometer.')
+                    notify_watchdog()
+                    health_check_ms = wait_started_ms + WATCHDOG_INTERVAL_MS
+                wait_seconds = DEVICE_RETRY_SECONDS if consecutive_errors else POLL_SECONDS
+            else:
+                remaining = (deadline_ms - wait_started_ms) / 1000
+                if remaining <= 0:
+                    break
+                wait_seconds = min(POLL_SECONDS, remaining)
             next_poll_ms = wait_started_ms + round(wait_seconds * 1000)
             if stop.wait(wait_seconds):
                 break
@@ -283,29 +323,50 @@ def _record(coordinator, address, duration, enqueue, stop):
 
 
 def record_motion(settings, output, address, duration, threshold, stop):
+    return _capture_motion(settings, output, address, duration, threshold, stop)
+
+
+def run_motion(settings, stop, output=CONTINUOUS_OUTPUT):
+    if not settings.motion_enabled:
+        print('Motion logging is disabled in station settings.')
+        return None
+    return _capture_motion(settings, output, settings.motion_address, None, None, stop)
+
+
+def _capture_motion(settings, output, address, duration, threshold, stop):
     from .motion_recording import MotionRecording
 
+    continuous = duration is None
     if settings.sensor_bus != 1:
-        raise ValueError('The motion trial requires the coordinated sensor bus (I²C bus 1)')
+        raise ValueError('Motion logging requires the coordinated sensor bus (I²C bus 1)')
     if address not in ADDRESSES or address in {settings.sht4x_address, settings.bmp280_address}:
         raise ValueError('Choose an unused SEN0405 address (0x18 or 0x19) on the sensor bus')
     if settings.sensor_bus == settings.oled_bus and address == settings.oled_address:
         raise ValueError('The SEN0405 address conflicts with the OLED on the sensor bus')
     output = output.resolve()
     for managed in (settings.data_dir, settings.archive_dir, settings.runtime_dir):
-        if managed is not None and output.is_relative_to(managed.resolve()):
-            raise ValueError('Choose a trial output directory outside the managed station directories')
+        if managed is not None and (output.is_relative_to(managed.resolve())
+                                    or (continuous and managed.resolve().is_relative_to(output))):
+            raise ValueError('Choose a motion output directory outside the managed station directories')
 
     lock = settings.runtime_dir / f'motion-i2c-{settings.sensor_bus}-{address:02x}.lock'
     with _sensor_owner(lock):
-        output.mkdir(mode=0o700)
-        with MotionRecording(output, threshold) as recorder:
+        if continuous:
+            output.mkdir(mode=0o700, parents=True, exist_ok=True)
+            reserve_bytes = settings.min_free_mb * 1024**2
+            if shutil.disk_usage(output).free <= reserve_bytes:
+                raise OSError('Motion recording reached the station free-space reserve')
+            print(f'Recording 100 Hz motion to {output}')
+        else:
+            output.mkdir(mode=0o700)
+            reserve_bytes = None
+        with MotionRecording(output, threshold, daily=continuous, min_free_bytes=reserve_bytes) as recorder:
             recorder.event('start', time.time(), bus=settings.sensor_bus, address=address,
                            model='LIS2DW12', sample_rate_hz=100, full_scale_g=2,
                            threshold_mg=threshold, duration_seconds=duration)
             with _ordered_writer(recorder) as enqueue:
                 _record(BusCoordinator(settings.sensor_bus), address, duration, enqueue, stop)
-            if not recorder.samples:
+            if not recorder.samples and not continuous:
                 raise OSError('The accelerometer produced no usable samples')
             recorder.event('stop', time.time(), samples=recorder.samples,
                            sequence_gaps=recorder.sequence_gaps, read_errors=recorder.read_errors,

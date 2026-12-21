@@ -51,12 +51,14 @@ class Settings:
     sensor_stale_seconds: float = 10.0
     sensors_enabled: bool = True
     oled_enabled: bool = True
+    motion_enabled: bool = True
     sensor_bus: int = 1
     oled_bus: int = 1
     bmp280_address: int = 0x77
     sht4x_address: int = 0x44
     oled_address: int = 0x3D
     oled_contrast: int = 128
+    motion_address: int = 0x19
 
 
 def settings_to_dict(settings: Settings, redact: bool = False) -> dict:
@@ -85,6 +87,7 @@ def validate(settings: Settings) -> Settings:
         "sensor_bus": (0, 255), "oled_bus": (0, 255),
         "bmp280_address": (0x76, 0x77), "sht4x_address": (0x44, 0x46),
         "oled_address": (0x3C, 0x3D), "oled_contrast": (0, 255),
+        "motion_address": (0x18, 0x19),
     }
     floats = {"flush_seconds", "sensor_interval_seconds", "sensor_stale_seconds", "segment_seconds", "storage_interval_seconds"}
     for key, (lo, hi) in ranges.items():
@@ -92,7 +95,8 @@ def validate(settings: Settings) -> Settings:
         kinds = (int, float) if key in floats else (int,)
         if type(value) not in kinds or not math.isfinite(value) or not lo <= value <= hi:
             raise ValueError(f"{key} must be {'a number' if key in floats else 'an integer'} between {lo} and {hi}")
-    for key in ("logging_enabled", "sensors_enabled", "oled_enabled", "compression_enabled", "replay_expiry_enabled"):
+    for key in ("logging_enabled", "sensors_enabled", "oled_enabled", "motion_enabled",
+                "compression_enabled", "replay_expiry_enabled"):
         if type(getattr(settings, key)) is not bool:
             raise ValueError(f"{key} must be true or false")
     if settings.target_period_s is not None:

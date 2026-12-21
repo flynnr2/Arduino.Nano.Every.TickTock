@@ -25,7 +25,8 @@ def main(argv=None):
     motion.add_argument('--duration-seconds', type=int, default=600)
     motion.add_argument('--address', type=lambda value: int(value, 0), metavar='0x19')
     motion.add_argument('--threshold-mg', type=float)
-    for name in ('acquire', 'web', 'sensors', 'oled', 'storage', 'replay', 'demo', 'check-config', 'thingspeak', 'analyze', 'rebuild-history'):
+    for name in ('acquire', 'web', 'sensors', 'oled', 'motion', 'storage', 'replay', 'demo',
+                 'check-config', 'thingspeak', 'analyze', 'rebuild-history'):
         command = sub.add_parser(name)
         command.add_argument('--config', type=Path, required=True)
         if name == 'thingspeak':
@@ -65,6 +66,18 @@ def main(argv=None):
                                         check_ready=args.check_ready))
     elif args.action == 'check-config':
         print(json.dumps(settings_to_dict(settings, redact=True), indent=2))
+    elif args.action == 'motion':
+        from .motion_logger import run_motion
+
+        stop = threading.Event()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda *_: stop.set())
+        try:
+            result = run_motion(settings, stop)
+        except (OSError, ValueError) as error:
+            raise SystemExit(f'Motion recording stopped ({error})') from error
+        if result is not None:
+            print(json.dumps(result))
     elif args.action == 'record-motion':
         from .motion_logger import (DEFAULT_ADDRESS, DEFAULT_THRESHOLD_MG,
                                     MAX_DURATION_SECONDS, record_motion)
