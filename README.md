@@ -10,8 +10,8 @@ Pendulum Observatory measures a clock pendulum’s rate and stability.
    - The optical crossings by the pendulum using a sensor
    - A pulse-per-second (PPS) reference
 
-2. Record the data over USB on a computer or a Raspberry Pi. The Pi also
-   provides a web dashboard.
+2. Data can be recorded over USB on a computer or a Raspberry Pi. The Pi also
+   provides a web dashboard and other features.
 
 3. Captured data can be further investigated with an offline analysis suite
 
@@ -31,6 +31,9 @@ Notes
 | 16 Mhz ECS raw err     | 73,090        | 890.063 ns/s      | 54.688 ns/s     |
 | 16 Mhz ECS pps adj err | 73,090        | 1.125 ns/s        | 43.625 ns/s     |
 
+## Getting Started
+
+0. [How it works](#how-it-works)
 1. [Capture pendulum data](#capture-pendulum-data)
 2. [Analyse data offline](#analyse-data-offline)
 3. [Set up a headless Pi](#set-up-a-headless-pi)
