@@ -7,9 +7,15 @@ USB recording.
 ## Check the hardware
 
 Follow the [A.11 Carrier guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
-or [breadboard wiring](Wiring.md). The standard firmware needs a **16 MHz clock
-on D2/PA0 at boot**. For a bare Nano, see the
-[internal-clock bench build](../Development/Development_and_Validation.md#custom-arduino-cli-build).
+or [breadboard wiring](Wiring.md). The standard firmware needs an **external
+16 MHz clock on D2/PA0 at boot**. The A.11 Carrier already supplies this clock.
+
+If your bench setup has no external 16 MHz clock on D2/PA0, follow the
+[custom Arduino CLI build](../Development/Development_and_Validation.md#custom-arduino-cli-build)
+and use `-DUSE_EXTCLK_MAIN=0` to select the Nano Every’s onboard oscillator.
+Reserve this configuration for bench testing. The onboard oscillator lacks the
+accuracy and stability needed for pendulum measurements. See the benchmarks in
+the [project README](../../README.md).
 
 Choose the target by how the receiver is wired.
 
