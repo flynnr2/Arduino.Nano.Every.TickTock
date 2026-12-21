@@ -96,9 +96,40 @@ The index-based rings reserve one slot to distinguish full from empty.
 | UBX TX frame buffer                      | 64 bytes   | 64 frame bytes          |
 | NMEA RX sentence buffer                  | 128 bytes  | 127 stored characters   |
 
-Full capacity records the maximum observed occupancy. For a loss diagnosis,
-read it alongside the capture and transport drop counters and the UART error
-fields. [Wire layout](Protocol_Wire_Contract.md#buffer-diagnostics).
+See the [`BUF` wire layout](Protocol_Wire_Contract.md#buffer-diagnostics) for
+the counter and peak fields.
+
+### USB transmit occupancy and capture loss
+
+`63/63` for USART3 `tx_peak` means all 63 usable slots in the Nano's software
+transmit ring to the USB bridge were occupied at least once since boot. The
+serial writer queues a record in chunks as space becomes available. A record
+longer than the ring can fill it during normal transmission. The peak stays at
+63 after the ring drains and gives neither the frequency nor the duration of
+full-queue events. An incomplete write can occur if transmission makes no
+progress before the writer's timeout. [Serial writer](../../Nano.Every/src/SerialParser.cpp)
+
+To check for actual loss over a recorded interval:
+
+1. Check `seq` independently in `PCPS.CSV` and `PCSW.CSV`, including across file
+   rotations within a continuous session. Allow for counter wrap and identify
+   restart boundaries. An unexplained forward gap means expected records are
+   absent from that saved stream. Compare timing using the capture ticks when
+   host receipt times are delayed or batched.
+2. Compare `drop_pps` in `PCPS.CSV` and `drop_ir` and `drop_swing` in `PCSW.CSV`
+   with their values before the interval. An increase records discarded PPS
+   captures, IR edges or completed periods respectively. The `BUF` UART error
+   counters cover receive-side events. To trace a gap, compare the captured wire
+   data in `RAW.jsonl` with the accepted CSV rows and the `PI.CSV` receiver and
+   storage diagnostics. [Pi recording format](../Raspberry.Pi/DATA_FORMAT.md#measurement-csvs)
+3. If [`serial_diag`](Config_Defines_Guide.md#enable_periodic_serial_diag_sts-default-0)
+   was enabled, check for increases in `required_drop` and `swing_transport_drop`.
+   Check `tx_partial` alongside `tx_partial_completed`, which counts short
+   writes that finished within the same write attempt.
+
+In the 18–19 December 2026 Synchronome recording, USB transmit reached `63/63`
+while PPS and swing sequences remained consecutive and capture drop totals
+held steady.
 
 ## Measured flash and SRAM tradeoffs
 

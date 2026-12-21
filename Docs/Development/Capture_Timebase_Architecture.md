@@ -97,6 +97,45 @@ interrupts enabled, after a short atomic queue-index snapshot. The capture queue
 [host and board checks](Development_and_Validation.md) cover the reconstruction
 and build paths.
 
+### PPS latency rails in the acquisition report
+
+The **ISR Latency Near Wrap** chart on the **PPS ISR & oscillator** tab pools
+eligible `PCPS` captures from the report's selected history. The x-axis is
+the signed phase of the reconstructed PPS edge relative to the nearest TCB0
+wrap. The y-axis is the recorded `latency16`, the elapsed TCB2 ticks from the
+hardware edge latch to the ISR's counter sample. Colour gives the number of
+captures at each phase and latency. [Report input](../../pendulum_analysis/diagnostic_presentation.py) ·
+[Plot coordinates](../../pendulum_analysis/diagnostic_plots.py)
+
+The long bands around 60 and 80 cycles in the December 2026 Synchronome
+report come from recordings with different baseline latencies. Each of the
+following baselines appears on both sides of wrap, away from the overflow
+transition.
+
+| Baseline (cycles) | Recordings                                                 |
+| ----------------- | ---------------------------------------------------------- |
+| 59                | Early November through the morning of 17 November          |
+| 63                | Evening of 17 November to the 9 December update            |
+| 79                | 9 December update (`f056d467bf9e`) through 20 December     |
+| 60                | 16–17 December capture-only (`8d691837bb4d`, flags `0060`) |
+
+On 9 December, two bench runs on the same Nano measured a PPS median of 63
+cycles on `46724fb4f5eb` and 79 cycles on `344af02d9378` after UART and buffer
+diagnostics were added. The compiled TCB2 ISR saved six more registers, set up
+a stack frame and stored two capture-register bytes before the timed counter
+read. The measured increase was 16 cycles, or 1 µs at 16 MHz. Build options
+also matter. The every-event trace build of `8d691837bb4d` (flags `0078`) ran at
+79 cycles. The 18 December hardware swap used the same `99bd3e404583` image on
+both sides and retained the 79-cycle baseline. As later recordings accumulated,
+the 79-cycle band became more visible in the pooled chart.
+
+Close to wrap, a pending TCB0 overflow selects the second counter pair. This
+added 19 cycles in the measured builds, for example 63 to 82 or 79 to 98. A
+79-cycle point near wrap can also be the reread of a 60-cycle capture. To
+compare baseline latency, group by recording and build flags and check each
+side outside the transition. The firmware subtracts the measured `latency16`
+when reconstructing the PPS edge. [TCB2 ISR and counter read](../../Nano.Every/src/PendulumCapture.cpp)
+
 ## 5) Relationship to the runtime clock
 
 `USE_ARDUINO_TIMEBASE` selects the source for `PlatformTime` deadlines and delays.
