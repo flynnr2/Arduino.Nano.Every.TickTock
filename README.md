@@ -4,10 +4,32 @@
 <a name="what-is-this"></a>
 <a name="why-does-it-exist"></a>
 
-Pendulum Observatory measures a clock pendulum’s rate and stability. An Arduino
-Nano Every timestamps optical crossings and a pulse-per-second (PPS) reference
-on one timer. Record over USB on a computer or run a Raspberry Pi recorder and
-dashboard.
+Pendulum Observatory measures a clock pendulum’s rate and stability.
+1. An Arduino Nano Every with an external oscillator (see notes) uses a single timeline to timestamp
+
+   - The optical crossings by the pendulum using a sensor
+   - A pulse-per-second (PPS) reference
+
+2. Record the data over USB on a computer or a Raspberry Pi. The Pi also
+   provides a web dashboard.
+
+3. Captured data can be further investigated with an offline analysis suite
+
+Notes
+- Pendulum Observatory relies on some specific features of the Arduino Nano Every
+
+  - It can latch edges from the sensor and PPS in hardware, minimizing latency
+  - A higher quality external oscillator on pin D2 (EXTCLK) can replace the onboard oscillator (INTCLK)
+
+- Using the Arduino Nano Every with its onboard oscillator is very much **NOT** recommended as it is neither accurate nor stable; sample benchmarking of the onboard oscillator vs. a 16 Mhz ECS-TXO-5032-160-TR as EXTCLK shown in the table below
+
+
+| Oscillator Metric      | Obvservations | Avg. time error   | Std dev         |
+| :--------------------- | ------------: | ----------------: | --------------: |
+| Onboard raw err        | 83,111        | 942.176 µs/s      | 216.454 µs/s    |
+| Onboard pps adj err    | 83,111        | -3.704 µs/s       | 129.282 µs/s    |
+| 16 Mhz ECS raw err     | 73,090        | 890.063 ns/s      | 54.688 ns/s     |
+| 16 Mhz ECS pps adj err | 73,090        | 1.125 ns/s        | 43.625 ns/s     |
 
 1. [Capture pendulum data](#capture-pendulum-data)
 2. [Analyse data offline](#analyse-data-offline)
@@ -32,15 +54,16 @@ flowchart LR
 ## Capture pendulum data
 
 1. Start with the [breadboard wiring](Docs/Nano.Every/Wiring.md) or the
-   [Reviewed A.11 carrier guide](Hardware/NanoEveryCarrier/README.md).
+   [A.11 carrier guide](Hardware/NanoEveryCarrier/README.md).
 2. Build and flash the firmware for your clock and receiver.
    [Nano setup](Docs/Nano.Every/Nano_Every_Setup.md)
-3. Record over USB. Check for PPS rows in `PCPS.CSV` and period capture rows in
-   `PCSW.CSV`. [First recording](tools/README.md)
+3. For a computer recording, follow the [first recording guide](tools/README.md).
+   Check for PPS rows in `PCPS.CSV` and period capture rows in `PCSW.CSV`.
+   To record on a Pi, follow the [headless Pi setup](#set-up-a-headless-pi).
 
 ## Analyse data offline
 
-Generate an HTML report from a USB recording or a
+Generate an HTML report from a computer recording or a
 [Pi measurement export](Docs/Raspberry.Pi/STORAGE.md#summaries-and-analysis).
 To try the built-in example, run these commands from the repository root with
 Python 3.9 or newer.
@@ -58,9 +81,9 @@ to create the environment and `.\.venv\Scripts\Activate.ps1` to activate it.
 [Analysis guides](Docs/Analysis/README.md)
 
 ## Set up a headless Pi
+(**under development**)
 
-Use a Raspberry Pi Zero 2 W to record continuously and view the clock’s live
-rate, history, and receiver health on your local network.
+Use a Raspberry Pi Zero 2 W to record continuously and view the clock’s live rate, history, and receiver health on your local network.
 
 - [Install and commission the Pi receiver](Docs/Raspberry.Pi/README.md)
 - [Try the demo](Raspberry.Pi/README.md#try-it-on-the-mac-without-hardware)
