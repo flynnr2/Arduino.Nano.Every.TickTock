@@ -242,6 +242,48 @@ def test_retired_consumed_segment_does_not_block_new_captures(rig):
         worker.close()
 
 
+def test_restart_continues_analysis_after_verified_replay_expiry(rig, tmp_path, monkeypatch):
+    from pendulum_pi import replay_retention
+
+    archive = tmp_path/'archive'
+    archive.mkdir()
+    settings = replace(rig.settings, archive_dir=archive, replay_expiry_enabled=True)
+    captures(rig, 0, 5)
+    original = rig.recorder.path
+    identity = original.relative_to(settings.data_dir)
+    rig.recorder.close()
+    worker = Analysis(settings)
+    try:
+        catch_up(worker)
+        assert worker.latest['CPS']['seq'] == 4
+    finally:
+        worker.close()
+
+    receipt = tmp_path/'backup-status.json'
+    now = time.time() + 8 * 86400
+    replay = archive/'.replay'/identity/(ANALYSIS_INPUT+'.gz')
+    assert not maintain_storage(settings, now=now, backup_status_path=receipt)['errors']
+    assert replay.is_file()
+    with sqlite3.connect(settings.data_dir/'observatory-history.sqlite3') as db:
+        token = db.execute('SELECT token FROM analysis_retirement_batch').fetchone()[0]
+    monkeypatch.setattr(replay_retention, '_backup_token', lambda _path: token)
+    assert not maintain_storage(settings, now=now, backup_status_path=receipt)['errors']
+    assert not replay.exists()
+    assert (archive/identity/'PCPS.CSV.gz').is_file()
+
+    rig.recorder.start('service_start_serial')
+    captures(rig, 5, 10)
+    rig.recorder.sync()
+    worker = Analysis(settings)
+    try:
+        assert worker.latest['CPS']['seq'] == 4
+        catch_up(worker)
+        assert worker.latest['CPS']['seq'] == 9
+        assert worker.result['updated_monotonic'] == 1009.
+    finally:
+        worker.close()
+
+
 def test_sensor_as_of_join_uses_pre_capture_reading(rig, monkeypatch):
     from pendulum_pi import sensor_history
     monkeypatch.setattr(sensor_history, 'boot_id', lambda: 'test-boot')

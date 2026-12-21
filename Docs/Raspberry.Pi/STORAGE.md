@@ -26,6 +26,8 @@ defaults. API request and download contracts are in [HTTP_API.md](HTTP_API.md).
 | `measurement_retention_days` | 90      | Target local retention after segment closure  |
 | `diagnostic_retention_days`  | 14      | Target for raw, status and Pi diagnostics     |
 | `summary_retention_days`     | 1825    | Target for minute summaries                   |
+| `replay_retention_days`      | 7       | Minimum age for replay archive expiry         |
+| `replay_expiry_enabled`      | false   | Enable after live and restore verification    |
 | `storage_interval_seconds`   | 60      | Maintenance interval                          |
 | `compression_enabled`        | true    | Compress completed recording files            |
 | `archive_dir`                | null    | Existing destination folder; setup required   |
@@ -52,10 +54,9 @@ pauses if the estimate reaches either configured limit or is a minute old. It
 resumes in a fresh segment once a recent scan shows enough headroom. Status
 reports the scan age, pending state, and last scan error.
 
-The separate `pendulum-storage` process handles completed segments. Segments
-with an unconsumed analysis journal are protected until the durable SQLite
-cursor acknowledges the committed frontier. `ANALYSIS.jsonl` follows measurement retention. The storage service handles
-only segments with a successful close.
+The separate `pendulum-storage` process handles successfully closed segments.
+Segments with an unconsumed analysis journal are protected until the durable
+SQLite cursor acknowledges the committed frontier.
 Compression uses a temporary file, verifies decompressed content against the
 original hash, and publishes the gzip file before deleting the original.
 Metadata retains session identity, original file sizes/counts and checksums.
@@ -72,7 +73,7 @@ retain the original segment identity even after measurements expire. After the
 summary horizon and expiry of every local file, verified archive copies retain
 the identity and the empty local set can be removed from the catalogue.
 
-Local expiry requires a verified full archive. If no archive is configured, a
+Local expiry requires verified archive packages. If no archive is configured, a
 destination is unavailable or verification fails, unarchived source files are
 preserved. Under storage pressure, eligible archived diagnostics are removed
 first, then measurements. Summaries expire only at their own age limit. Retention periods are targets, not
@@ -125,7 +126,27 @@ Arrange ownership so the `pendulum` service account can write there. Ensure the
 recordings folder exists **only on the mounted filesystem**, so a missing mount
 cannot redirect archive writes onto the SD card. Restart `pendulum-storage`
 after configuring the destination and inspect archive status in the dashboard.
-The destination keeps complete segment sets; local expiry does not prune it.
+The destination keeps the Nano streams, diagnostics, summaries and original
+segment manifest under `<session>/<segment>/`. New replay journals have their
+own archive under `.replay/<session>/<segment>/`. The two packages use the same
+segment identity and separate verified inventories. Existing combined archives
+remain readable.
+
+### Replay archive retention
+
+Keep `replay_expiry_enabled` false while verifying live catch-up and a full backup
+restore with both archive packages. After verification, set it to true. Set
+`replay_retention_days` to a higher value to keep exact replay inputs longer.
+Seven days is measured from segment closure. The storage worker waits beyond
+that age if the analysis checkpoint or the required backup proof is unavailable.
+
+The storage worker submits a batch only after checking the split archives and
+the durable analysis cursor. A verified full backup must restore that batch,
+its analysis offsets, and its archived replay payloads before its receipt can
+approve expiry. Then storage records retirement durably and removes the replay
+payload. The Nano data, saved analysis state, and evidence of replay expiry
+remain available. Expiry applies to split replay packages. Existing combined
+archives and earlier off-device snapshots retain their original inventories.
 
 For local development, run maintenance alongside demo/acquisition and web:
 

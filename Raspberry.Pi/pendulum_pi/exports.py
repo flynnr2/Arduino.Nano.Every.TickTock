@@ -51,11 +51,15 @@ def date_range(start, end):
     return first, last
 
 
-def secure_open(root: Path, value: str):
+def secure_open(root: Path, value: str, *, replay_archive=False):
     """Open only regular files beneath real directories, never follow symlinks."""
     parts = value.split('/')
     if not 1 <= len(parts) <= 4 or any(not COMPONENT.fullmatch(p) or p in {'.', '..'} for p in parts):
         raise ExportError('Invalid recording path', 409)
+    if replay_archive:
+        if len(parts) != 3:
+            raise ExportError('Invalid replay archive path', 409)
+        parts.insert(0, '.replay')
     directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for part in parts[:-1]:

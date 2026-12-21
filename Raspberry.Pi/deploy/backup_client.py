@@ -516,30 +516,126 @@ def component_engine():
     return sys.modules[name]
 
 
-def verify_journal_cursor(path, offset):
-    """Check a durable line ending and read compressed journals through their trailer."""
+def verify_journal_cursor(path, offset, *, frontier=0):
+    """Check durable line endings and read compressed journals through their trailer."""
     if type(offset) is not int or offset < 0:
         raise ValueError('Invalid analysis replay cursor')
-    boundary = b''
+    boundaries = dict.fromkeys({offset, frontier} - {0})
     if path.suffix == '.gz':
         length = 0
         with gzip.open(path, 'rb') as stream:
             for block in iter(lambda: stream.read(1024 * 1024), b''):
                 end = length + len(block)
-                if length < offset <= end:
-                    position = offset - length - 1
-                    boundary = block[position:position + 1]
+                for position in boundaries:
+                    if length < position <= end:
+                        boundaries[position] = block[position - length - 1:position - length]
                 length = end
     else:
         length = path.stat().st_size
-        if 0 < offset <= length:
-            with path.open('rb') as stream:
-                stream.seek(offset - 1)
-                boundary = stream.read(1)
+        with path.open('rb') as stream:
+            for position in boundaries:
+                if position <= length:
+                    stream.seek(position - 1)
+                    boundaries[position] = stream.read(1)
     if offset > length:
         raise ValueError('Replay cursor exceeds protected journal prefix')
-    if offset and boundary != b'\n':
-        raise ValueError('Replay cursor is not a complete journal line boundary')
+    if frontier > length:
+        raise ValueError('Recorded durable frontier exceeds protected journal prefix')
+    if any(boundary != b'\n' for boundary in boundaries.values()):
+        raise ValueError('Replay cursor or frontier is not a complete journal line boundary')
+    return length
+
+
+ANALYSIS_JOURNAL = 'ANALYSIS.jsonl'
+
+
+def journal_family(recording):
+    files = recording.get('files', {})
+    committed = recording.get('committed_bytes', {})
+    if (recording.get('analysis_input_version') is not None or
+            ANALYSIS_JOURNAL in files or ANALYSIS_JOURNAL in committed):
+        return ANALYSIS_JOURNAL
+    # Historical model cursors explicitly name RAW in the recording inventory.
+    if recording.get('format_version') == 2 and 'RAW.jsonl' in files:
+        return 'RAW.jsonl'
+    return None
+
+
+def verify_replay_package(target, directory, listed, rel, payload):
+    proof_path = directory / 'archive.json'
+    relative = proof_path.relative_to(target)
+    if relative.as_posix() not in listed:
+        raise ValueError('Replay archive has no preserved package manifest: ' + rel)
+    proof = json.loads(member(target, relative).read_text())
+    files = proof.get('files', {}) if isinstance(proof, dict) else {}
+    if (not isinstance(files, dict) or len(files) != 1 or proof.get('format_version') != 2
+            or proof.get('kind') != 'replay' or proof.get('id') != rel):
+        raise ValueError('Invalid replay archive package manifest: ' + rel)
+    name, record = next(iter(files.items()))
+    if (name not in (ANALYSIS_JOURNAL, ANALYSIS_JOURNAL + '.gz') or not isinstance(record, dict)
+            or type(record.get('bytes')) is not int or record['bytes'] < 0
+            or not isinstance(record.get('sha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', record['sha256'])):
+        raise ValueError('Invalid replay archive member declaration: ' + rel)
+    if payload is not None:
+        item = listed[payload.relative_to(target).as_posix()]
+        if payload.name != name or item['bytes'] != record['bytes'] or item['sha256'] != record['sha256']:
+            raise ValueError('Replay archive member differs from its package manifest: ' + rel)
+
+
+def verify_replay_cursor(target, roots, listed, recordings, rel, offset, retired_offset=None, *, pending=False):
+    if not isinstance(rel, str) or type(offset) is not int or offset < 0:
+        raise ValueError('Invalid analysis replay cursor')
+    part = Path(rel)
+    if not part.parts or part.is_absolute() or '..' in part.parts or part.as_posix() != rel:
+        raise ValueError('Invalid analysis replay cursor')
+    families = [journal_family(recording) for recording in recordings]
+    if len(set(families) - {None}) > 1:
+        raise ValueError('Conflicting preserved journal declarations')
+    legacy = bool(families) and all(family == 'RAW.jsonl' for family in families)
+    family = 'RAW.jsonl' if legacy else ANALYSIS_JOURNAL
+    split_archive = roots[1] / '.replay' / part
+    directories = [root / part for root in roots]
+    if pending:
+        directories = [split_archive]
+    elif ANALYSIS_JOURNAL in families:
+        directories.insert(0, split_archive)
+    candidates = [directory / name for directory in directories for name in (family, family + '.gz')]
+    available = next((member(target, path.relative_to(target)) for path in candidates
+                      if path.relative_to(target).as_posix() in listed), None)
+    frontier = 0
+    fully_consumed = bool(recordings) and offset > 0
+    for recording in recordings:
+        committed = recording.get('committed_bytes', {}).get(family)
+        declared = recording.get('files', {}).get(family, {}).get('bytes')
+        for length, label in ((committed, 'recorded durable frontier'),
+                              (declared, 'declared journal length')):
+            if length is not None:
+                if type(length) is not int or length < 0:
+                    raise ValueError('Invalid ' + label)
+                if offset > length:
+                    raise ValueError('Replay cursor exceeds ' + label)
+        if not legacy and committed is not None:
+            frontier = max(frontier, committed)
+        fully_consumed = (fully_consumed and recording.get('analysis_input_version') == 1
+                          and bool(recording.get('closed_utc')) and offset == committed == declared)
+
+    archived_manifest = (roots[1] / part / 'manifest.json').relative_to(target).as_posix()
+    if pending:
+        if available is None or not fully_consumed or archived_manifest not in listed:
+            raise ValueError('Retirement candidate has no complete split archive: ' + rel)
+    if available is not None:
+        split = available.parent == split_archive
+        if split:
+            verify_replay_package(target, split_archive, listed, rel, available)
+        length = verify_journal_cursor(available, offset, frontier=frontier)
+        if pending and length != offset:
+            raise ValueError('Retirement candidate journal length differs from its frontier: ' + rel)
+        return legacy, False, split
+    if (type(retired_offset) is int and retired_offset == offset and fully_consumed
+            and archived_manifest in listed):
+        verify_replay_package(target, split_archive, listed, rel, None)
+        return False, True, False
+    raise ValueError('Replay cursor has no preserved journal: ' + rel)
 
 
 def verify(target, expected_scopes=None):
@@ -582,8 +678,19 @@ def verify(target, expected_scopes=None):
     data = source_root(target,baseline['data_root'])
     archive = source_root(target,baseline['archive_root'])
     listed={e['path']:e for e in manifest['entries'] if e['kind']!='symlink'}
+    roots = (data, archive)
+    recordings_by_path = {}
+    for root in dict.fromkeys(roots):
+        for path in root.glob('*/segment-*/manifest.json'):
+            relative = path.relative_to(target)
+            if relative.as_posix() in listed:
+                rel = path.parent.relative_to(root).as_posix()
+                recording = json.loads(member(target, relative).read_text())
+                recordings_by_path.setdefault(rel, []).append(recording)
     databases = []
-    offsets = legacy_offsets = 0
+    checked_paths = set()
+    replay_retirement_token = None
+    offsets = legacy_offsets = retired_offsets = split_packages = 0
     for path in data.rglob('*.sqlite3'):
         if path.is_symlink():
             raise ValueError('Restored database must not be a symbolic link')
@@ -591,49 +698,49 @@ def verify(target, expected_scopes=None):
             if db.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
                 raise ValueError('Restored database failed integrity check')
             tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            retired = {}
+            pending = {}
+            if path == data / 'observatory-history.sqlite3':
+                if 'analysis_retired' in tables:
+                    retired = dict(db.execute('SELECT path,offset FROM analysis_retired'))
+                if 'analysis_retirement_pending' in tables:
+                    pending = dict(db.execute('SELECT path,offset FROM analysis_retirement_pending'))
+                if pending:
+                    if 'analysis_retirement_batch' not in tables:
+                        raise ValueError('Retirement batch token is missing')
+                    batch = db.execute('SELECT id,token FROM analysis_retirement_batch').fetchall()
+                    if (len(batch) != 1 or batch[0][0] != 1 or not isinstance(batch[0][1], str)
+                            or not re.fullmatch(r'[0-9a-f]{32}', batch[0][1])):
+                        raise ValueError('Invalid retirement batch token')
+                    replay_retirement_token = batch[0][1]
+            if (retired or pending) and ('analysis_state' not in tables or not db.execute(
+                    'SELECT 1 FROM analysis_state WHERE id=1').fetchone()):
+                raise ValueError('Saved analysis state is missing for replay retirement')
             if 'analysis_offsets' in tables:
                 for rel, offset in db.execute('SELECT path,offset FROM analysis_offsets'):
-                    part = Path(rel)
-                    if part.is_absolute() or '..' in part.parts or offset < 0:
-                        raise ValueError('Invalid analysis replay cursor')
-                    metadata_paths = [root / part / 'manifest.json' for root in (data, archive)]
-                    recordings = [json.loads(member(target,p.relative_to(target)).read_text())
-                                  for p in metadata_paths if p.relative_to(target).as_posix() in listed]
-                    # Historical model cursors predate the enriched ANALYSIS
-                    # journal. Their recorded format explicitly names RAW;
-                    # never substitute RAW for a missing declared ANALYSIS file.
-                    families=[]
-                    for recording in recordings:
-                        modern=(recording.get('analysis_input_version') is not None or
-                                'ANALYSIS.jsonl' in recording.get('files', {}) or
-                                'ANALYSIS.jsonl' in recording.get('committed_bytes', {}))
-                        families.append('ANALYSIS.jsonl' if modern else 'RAW.jsonl' if
-                                        recording.get('format_version')==2 and
-                                        'RAW.jsonl' in recording.get('files',{}) else None)
-                    if len(set(families)-{None})>1:
-                        raise ValueError('Conflicting preserved journal declarations')
-                    legacy=bool(families) and all(f=='RAW.jsonl' for f in families)
-                    family = 'RAW.jsonl' if legacy else 'ANALYSIS.jsonl'
-                    candidates = [root / part / name for root in (data, archive)
-                                  for name in (family, family + '.gz')]
-                    available = next((member(target,p.relative_to(target)) for p in candidates
-                                      if p.relative_to(target).as_posix() in listed),None)
-                    if available is None:
-                        raise ValueError('Replay cursor has no preserved journal: ' + rel)
-                    verify_journal_cursor(available, offset)
-                    for recording in recordings:
-                        committed=recording.get('committed_bytes',{}).get(family)
-                        declared=recording.get('files',{}).get(family,{}).get('bytes')
-                        for frontier,label in ((committed,'recorded durable frontier'),
-                                               (declared,'declared journal length')):
-                            if frontier is not None:
-                                if type(frontier) is not int or frontier<0:
-                                    raise ValueError('Invalid '+label)
-                                if offset>frontier:
-                                    raise ValueError('Replay cursor exceeds '+label)
+                    is_pending = rel in pending
+                    if is_pending:
+                        pending_offset = pending.pop(rel)
+                        if type(pending_offset) is not int or pending_offset != offset or rel in retired:
+                            raise ValueError('Retirement candidate differs from saved analysis progress')
+                    legacy, expired, split = verify_replay_cursor(
+                        target, roots, listed, recordings_by_path.get(rel, ()), rel, offset,
+                        retired.get(rel), pending=is_pending)
+                    checked_paths.add(rel)
                     offsets += 1
                     legacy_offsets += int(legacy)
+                    retired_offsets += int(expired)
+                    split_packages += int(split)
+            if pending:
+                raise ValueError('Retirement candidate has no saved analysis progress')
             databases.append(path.relative_to(target).as_posix())
+    # A journal with no saved cursor still needs its committed input for replay.
+    for rel in recordings_by_path.keys() - checked_paths:
+        recordings = recordings_by_path[rel]
+        if any(recording.get('committed_bytes', {}).get(ANALYSIS_JOURNAL, 0) != 0
+               for recording in recordings):
+            _, _, split = verify_replay_cursor(target, roots, listed, recordings, rel, 0)
+            split_packages += int(split)
     # Decode representative original enriched rows; no joins or enrichment rerun.
     samples = []
     for family in ('PCSW.CSV', 'PCPS.CSV'):
@@ -661,10 +768,13 @@ def verify(target, expected_scopes=None):
         raise ValueError('No enriched measurements could be decoded')
     result = dict(verified_files=files, verified_bytes=size, manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest(),
                 databases=databases, analysis_offsets_verified=offsets,
-                legacy_raw_offsets_verified=legacy_offsets,
+                legacy_raw_offsets_verified=legacy_offsets, analysis_retired_offsets_verified=retired_offsets,
+                split_replay_packages_verified=split_packages,
                 enriched_samples=samples, hostname=baseline.get('hostname') or baseline.get('uname',{}).get('stdout','').split()[1],
                 snapshot_boundary_utc=baseline.get('snapshot_boundary_utc',manifest['started_utc']),
                 recovery_check='hashes+sqlite+enriched-records+analysis-offsets')
+    if replay_retirement_token is not None:
+        result['replay_retirement_token'] = replay_retirement_token
     result['pi_phase_seconds'] = baseline.get('phase_seconds', {})
     result['reused_closed_bytes'] = baseline.get('reused_closed_bytes', 0)
     result['reused_closed_files'] = baseline.get('reused_closed_files', 0)

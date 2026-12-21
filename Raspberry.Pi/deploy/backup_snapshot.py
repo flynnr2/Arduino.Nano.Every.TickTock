@@ -77,6 +77,15 @@ def early_recording_files(data,archive,open_directories):
     FD inactivity alone is never an immutability declaration.
     """
     selected={}
+    if archive.is_symlink(): raise RuntimeError('Unexpected recording root symlink')
+    replay_root=archive/'.replay'
+    if replay_root.is_symlink(): raise RuntimeError('Unexpected replay archive root symlink')
+    def select(member):
+        if member.is_symlink(): raise RuntimeError('Unexpected closed evidence symlink')
+        if member.exists():
+            info=member.lstat()
+            if not stat.S_ISREG(info.st_mode): raise RuntimeError('Unexpected closed evidence type')
+            selected[member]=fingerprint(info)
     for root in sorted({data,archive}):
         for path,raw in recording_manifests(root).items():
             manifest=json.loads(raw)
@@ -92,12 +101,23 @@ def early_recording_files(data,archive,open_directories):
                 if name in {'RAW.jsonl','ANALYSIS.jsonl','PCPS.CSV','PCSW.CSV','PI.CSV','SUMMARY.CSV','STS.CSV'}:
                     names.update((name,name+'.gz'))
             for name in sorted(names):
-                member=path.parent/name
-                if member.is_symlink(): raise RuntimeError('Unexpected closed evidence symlink')
-                if member.exists():
-                    info=member.lstat()
-                    if not stat.S_ISREG(info.st_mode): raise RuntimeError('Unexpected closed evidence type')
-                    selected[member]=fingerprint(info)
+                select(path.parent/name)
+            if 'ANALYSIS.jsonl' not in files: continue
+            identity=path.parent.relative_to(root)
+            replay=replay_root/identity
+            acknowledgement=replay/'archive.json'
+            if any(p.is_symlink() for p in (replay.parent,replay,acknowledgement)):
+                raise RuntimeError('Unexpected replay archive symlink')
+            if not acknowledgement.exists(): continue
+            if not stat.S_ISREG(acknowledgement.lstat().st_mode):
+                raise RuntimeError('Unexpected replay archive acknowledgement type')
+            metadata=json.loads(acknowledgement.read_bytes())
+            members=metadata.get('files') if isinstance(metadata,dict) else None
+            if (not isinstance(members,dict) or metadata.get('format_version')!=2
+                    or metadata.get('kind')!='replay' or metadata.get('id')!=identity.as_posix()
+                    or len(members)!=1 or not members.keys() <= {'ANALYSIS.jsonl','ANALYSIS.jsonl.gz'}):
+                raise RuntimeError('Invalid replay archive acknowledgement: '+str(acknowledgement))
+            select(replay/next(iter(members)))
     return selected
 
 

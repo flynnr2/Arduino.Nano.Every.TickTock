@@ -333,6 +333,30 @@ def test_incremental_reuse_hashes_current_closed_bytes_and_declares_complete_log
     assert all(value >= 0 for value in baseline['phase_seconds'].values())
 
 
+def test_split_archive_journal_is_reusable_and_acknowledgement_is_captured(tmp_path):
+    import gzip
+    data = tmp_path/'data'; data.mkdir()
+    archive = tmp_path/'archive'
+    closed = segment(archive, 1, b'closed replay input\n', closed=True)
+    identity = closed.relative_to(archive)
+    replay = archive/'.replay'/identity
+    replay.mkdir(parents=True)
+    source = replay/'ANALYSIS.jsonl.gz'
+    local = closed/'ANALYSIS.jsonl'
+    source.write_bytes(gzip.compress(local.read_bytes()))
+    local.unlink()
+    hint = reuse_hint(source)
+    name = source.as_posix().lstrip('/')
+    acknowledgement = replay/'archive.json'
+    raw = json.dumps(dict(format_version=2, kind='replay', id=identity.as_posix(),
+                          files={source.name: hint[name]})).encode()
+    acknowledgement.write_bytes(raw)
+    baseline, restored = incremental_run(tmp_path, data, archive, hint)
+    assert baseline['reused_closed_files'] == 1
+    assert json.loads(restored['BACKUP-REUSE.json'])['entries'] == [dict(path=name, **hint[name])]
+    assert restored[acknowledgement.as_posix().lstrip('/')] == raw
+
+
 @pytest.mark.parametrize('wrong', ['hash', 'size'])
 def test_wrong_reuse_hint_falls_back_to_complete_source_payload(tmp_path, wrong):
     data = tmp_path / 'data'; archive = tmp_path / 'archive'; archive.mkdir()

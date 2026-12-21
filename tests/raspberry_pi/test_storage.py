@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import fcntl
 import json
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -95,8 +96,14 @@ def test_verified_archive_and_separate_retention_preserve_identity(tmp_path):
     lifecycle = state(directory)
     assert lifecycle['archive']['verified']
     destination = config.archive_dir / lifecycle['id']
+    replay = config.archive_dir / '.replay' / lifecycle['id']
+    assert json.loads((destination / 'archive.json').read_text())['kind'] == 'nano'
+    assert json.loads((replay / 'archive.json').read_text())['kind'] == 'replay'
+    assert not (destination / 'ANALYSIS.jsonl.gz').exists()
+    assert not (replay / 'manifest.json').exists()
     for name in storage.DATA_FILES:
-        assert (destination / (name + '.gz')).exists()
+        package = replay if name in storage.REPLAY_FILES else destination
+        assert (package / (name + '.gz')).exists()
         assert (directory / (name + '.gz')).exists() == (name not in storage.DIAGNOSTICS)
         assert lifecycle['files'][name]['expired'] == (name in storage.DIAGNOSTICS)
     assert json.loads((directory / 'manifest.json').read_text()) == manifest
@@ -341,9 +348,12 @@ def test_worker_singleton_and_reload_stop(tmp_path, monkeypatch):
 
     calls = []
     monkeypatch.setattr(storage, 'load_settings', lambda path: config)
-    monkeypatch.setattr(storage, 'maintain_storage', lambda current: calls.append(current))
+    def maintain(current, *, backup_status_path):
+        calls.append((current, backup_status_path))
+
+    monkeypatch.setattr(storage, 'maintain_storage', maintain)
     storage.run_storage(config, tmp_path / 'settings.json', Stop())
-    assert calls == [config]
+    assert calls == [(config, tmp_path / 'backup-status.json')]
 
 
 def test_growth_estimates_wait_for_meaningful_history(tmp_path):
@@ -373,7 +383,8 @@ def test_fully_expired_tombstones_leave_catalogue_but_identity_remains_archived(
     assert json.loads((config.data_dir / 'catalogue.json').read_text())['segments'] == []
     assert (config.archive_dir / 'session-abc/segment-000001/manifest.json').exists()
     assert all((config.archive_dir / 'session-abc/segment-000001' / (name + '.gz')).exists()
-               for name in storage.DATA_FILES)
+               for name in storage.DATA_FILES - storage.REPLAY_FILES)
+    assert (config.archive_dir / '.replay/session-abc/segment-000001/ANALYSIS.jsonl.gz').exists()
 
 
 def test_corrupt_archive_preserves_tombstones_and_remaining_local_copies(tmp_path):
@@ -446,3 +457,133 @@ def test_malformed_lifecycle_is_isolated_from_healthy_backlog(tmp_path):
     assert any('lifecycle structure' in error for error in status['errors'])
     assert (broken / 'PCSW.CSV').exists()
     assert (healthy / 'PCSW.CSV.gz').exists()
+
+
+def approve_analysis_input(config, directory, manifest):
+    limit = manifest['files']['ANALYSIS.jsonl']['bytes']
+    manifest.update(analysis_input_version=1, committed_bytes={'ANALYSIS.jsonl': limit})
+    (directory / 'manifest.json').write_text(json.dumps(manifest))
+    identity = directory.relative_to(config.data_dir).as_posix()
+    with sqlite3.connect(config.data_dir / 'observatory-history.sqlite3') as db:
+        db.execute('CREATE TABLE analysis_offsets (path TEXT PRIMARY KEY, offset INTEGER NOT NULL)')
+        db.execute('INSERT INTO analysis_offsets VALUES (?,?)', (identity, limit))
+        db.execute('CREATE TABLE analysis_state (id INTEGER PRIMARY KEY)')
+        db.execute('INSERT INTO analysis_state VALUES (1)')
+    return identity
+
+
+def test_replay_expiry_requires_verified_batch_and_resumes_after_unlink_failure(tmp_path, monkeypatch):
+    from pendulum_pi import replay_retention
+
+    config = archive_settings(tmp_path, replay_expiry_enabled=True)
+    directory, manifest = segment(config, age=8)
+    identity = approve_analysis_input(config, directory, manifest)
+    receipt_path = tmp_path / 'backup-status.json'
+    replay = config.archive_dir / '.replay' / identity
+    nano = config.archive_dir / identity
+    replay_file = replay / 'ANALYSIS.jsonl.gz'
+    local_file = directory / replay_file.name
+
+    status = storage.maintain_storage(config, now=NOW, backup_status_path=receipt_path)
+    assert not status['errors']
+    assert status['replay_expiry_pending_segments'] == 1
+    assert local_file.exists() and replay_file.exists()
+    with sqlite3.connect(config.data_dir / 'observatory-history.sqlite3') as db:
+        token = db.execute('SELECT token FROM analysis_retirement_batch').fetchone()[0]
+    monkeypatch.setattr(replay_retention, '_backup_token', lambda path: token)
+    unlink = Path.unlink
+
+    def fail_archived_journal(path, *args, **kwargs):
+        if path == replay_file:
+            raise OSError('simulated archive unlink interruption')
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'unlink', fail_archived_journal)
+        status = storage.maintain_storage(config, now=NOW, backup_status_path=receipt_path)
+        assert status['errors']
+        assert not local_file.exists() and replay_file.exists()
+    monkeypatch.setattr(replay_retention, '_backup_token', lambda path: None)
+    status = storage.maintain_storage(config, now=NOW, backup_status_path=receipt_path)
+    assert not status['errors']
+    assert status['replay_expired_segments'] == 1
+    assert not replay_file.exists()
+    assert (replay / 'archive.json').exists()
+    assert json.loads((nano / 'manifest.json').read_text()) == manifest
+    assert (nano / 'PCSW.CSV.gz').exists()
+    assert not storage.maintain_storage(config, now=NOW + 2000 * 86400,
+                                        backup_status_path=receipt_path)['errors']
+    assert not directory.exists()
+
+
+def test_legacy_archive_is_verified_without_mutation(tmp_path):
+    config = archive_settings(tmp_path, replay_expiry_enabled=True)
+    directory, manifest = segment(config, age=8)
+    identity = approve_analysis_input(config, directory, manifest)
+    storage._compress(config.data_dir, directory, storage._new_state(config.data_dir, directory, manifest), config)
+    destination = config.archive_dir / identity
+    destination.mkdir(parents=True)
+    expected = storage._archive_expected(directory, state(directory))
+    for name in expected:
+        (destination / name).write_bytes((directory / name).read_bytes())
+    (destination / 'archive.json').write_text(json.dumps({
+        'format_version': 1, 'id': identity, 'files': expected}))
+    before = {path.name: path.read_bytes() for path in destination.iterdir()}
+    status = storage.maintain_storage(config, now=NOW + 2000 * 86400,
+                                      backup_status_path=tmp_path / 'backup-status.json')
+    assert not status['errors']
+    assert not directory.exists()
+    assert not (config.archive_dir / '.replay').exists()
+    assert before == {path.name: path.read_bytes() for path in destination.iterdir()}
+
+
+def test_second_archive_publication_retries_without_changing_nano_package(tmp_path, monkeypatch):
+    config = archive_settings(tmp_path, compression_enabled=False)
+    directory, _ = segment(config)
+    identity = directory.relative_to(config.data_dir)
+    nano = config.archive_dir / identity
+    replay = config.archive_dir / '.replay' / identity
+    publish = storage._publish_archive
+
+    def fail_replay(destination, *args):
+        if destination == replay:
+            raise OSError('simulated replay publication interruption')
+        publish(destination, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, '_publish_archive', fail_replay)
+        assert storage.maintain_storage(config, now=NOW)['errors']
+        assert not state(directory)['archive']['verified']
+        assert not replay.exists()
+    before = {path.name: path.read_bytes() for path in nano.iterdir()}
+    config.compression_enabled = True
+    assert not storage.maintain_storage(config, now=NOW)['errors']
+    assert state(directory)['archive']['verified']
+    assert (replay / 'ANALYSIS.jsonl').exists()
+    assert before == {path.name: path.read_bytes() for path in nano.iterdir()}
+
+
+def test_archive_only_replay_can_expire_after_local_segment_retired(tmp_path, monkeypatch):
+    from pendulum_pi import replay_retention
+
+    config = archive_settings(tmp_path)
+    directory, manifest = segment(config, age=2000)
+    identity = approve_analysis_input(config, directory, manifest)
+    assert not storage.maintain_storage(config, now=NOW)['errors']
+    assert not directory.exists()
+    replay = config.archive_dir / '.replay' / identity
+    nano = config.archive_dir / identity
+    original_archive = {path.name: path.read_bytes() for path in nano.iterdir()}
+    config.replay_expiry_enabled = True
+    receipt_path = tmp_path / 'backup-status.json'
+    status = storage.maintain_storage(config, now=NOW, backup_status_path=receipt_path)
+    assert not status['errors']
+    assert status['replay_expiry_pending_segments'] == 1
+    with sqlite3.connect(config.data_dir / 'observatory-history.sqlite3') as db:
+        token = db.execute('SELECT token FROM analysis_retirement_batch').fetchone()[0]
+    monkeypatch.setattr(replay_retention, '_backup_token', lambda path: token)
+    status = storage.maintain_storage(config, now=NOW, backup_status_path=receipt_path)
+    assert not status['errors']
+    assert status['replay_expired_segments'] == 1
+    assert {path.name for path in replay.iterdir()} == {'archive.json'}
+    assert {path.name: path.read_bytes() for path in nano.iterdir()} == original_archive

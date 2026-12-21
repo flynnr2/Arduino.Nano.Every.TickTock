@@ -107,6 +107,134 @@ def test_legacy_cursor_before_eof_and_unclosed_manifest_are_preserved(tmp_path):
     assert backup.verify(tmp_path)['legacy_raw_offsets_verified']==1
 
 
+def split_replay_fixture(root, *, cursor=6):
+    segment = fixture(root, offset=cursor)
+    rel = 'session/segment-000001'
+    archive = root / 'var/lib/archive'
+    nano = archive / rel
+    nano.mkdir(parents=True)
+    replay = archive / '.replay' / rel
+    replay.mkdir(parents=True)
+    recording = {'format_version': 2, 'analysis_input_version': 1,
+                 'closed_utc': '2026-11-07T00:00:00Z',
+                 'committed_bytes': {'ANALYSIS.jsonl': 6},
+                 'files': {'ANALYSIS.jsonl': {'bytes': 6}}}
+    (nano / 'manifest.json').write_text(json.dumps(recording))
+    source = segment / 'ANALYSIS.jsonl'
+    compressed = gzip.compress(source.read_bytes())
+    source.unlink()
+    journal = replay / 'ANALYSIS.jsonl.gz'
+    journal.write_bytes(compressed)
+    package = {'format_version': 2, 'kind': 'replay', 'id': rel,
+               'files': {journal.name: {'bytes': len(compressed), 'sha256': hashlib.sha256(compressed).hexdigest()}}}
+    (replay / 'archive.json').write_text(json.dumps(package))
+    db_path = segment.parents[1] / 'observatory-history.sqlite3'
+    with sqlite3.connect(db_path) as db:
+        db.execute('CREATE TABLE analysis_state (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)')
+        db.execute("INSERT INTO analysis_state VALUES (1, '{}')")
+    return nano, journal, db_path, rel
+
+
+def test_restore_accepts_split_replay_package(tmp_path):
+    split_replay_fixture(tmp_path)
+    seal(tmp_path)
+    result = backup.verify(tmp_path)
+    assert result['analysis_offsets_verified'] == 1
+    assert result['analysis_retired_offsets_verified'] == 0
+    assert result['split_replay_packages_verified'] == 1
+    assert 'replay_retirement_token' not in result
+
+
+def test_restore_checks_split_archive_even_with_a_retained_local_copy(tmp_path):
+    _, journal, db_path, rel = split_replay_fixture(tmp_path)
+    (db_path.parent / rel / 'ANALYSIS.jsonl').write_bytes(gzip.decompress(journal.read_bytes()))
+    seal(tmp_path)
+    assert backup.verify(tmp_path)['split_replay_packages_verified'] == 1
+
+    receipt = journal.with_name('archive.json')
+    package = json.loads(receipt.read_text())
+    package['files'][journal.name]['sha256'] = '0' * 64
+    receipt.write_text(json.dumps(package))
+    seal(tmp_path)
+    with pytest.raises(ValueError, match='differs from its package manifest'):
+        backup.verify(tmp_path)
+
+
+@pytest.mark.parametrize('cursor', [0, 3])
+def test_restore_checks_committed_split_bytes_beyond_cursor(tmp_path, cursor):
+    _, journal, db_path, _ = split_replay_fixture(tmp_path, cursor=cursor)
+    if cursor == 0:
+        with sqlite3.connect(db_path) as db:
+            db.execute('DELETE FROM analysis_offsets')
+    compressed = gzip.compress(b'{}\n')
+    journal.write_bytes(compressed)
+    receipt = journal.with_name('archive.json')
+    package = json.loads(receipt.read_text())
+    package['files'][journal.name] = {'bytes': len(compressed), 'sha256': hashlib.sha256(compressed).hexdigest()}
+    receipt.write_text(json.dumps(package))
+    seal(tmp_path)
+    with pytest.raises(ValueError, match='durable frontier exceeds protected journal'):
+        backup.verify(tmp_path)
+
+
+@pytest.mark.parametrize('case', ['valid', 'no-marker', 'incomplete', 'open', 'legacy', 'wrong-offset'])
+def test_restore_only_waives_missing_journal_for_explicit_completed_modern_expiry(tmp_path, case):
+    nano, journal, db_path, rel = split_replay_fixture(tmp_path, cursor=3 if case == 'incomplete' else 6)
+    journal.unlink()
+    manifest = nano / 'manifest.json'
+    record = json.loads(manifest.read_text())
+    if case == 'open':
+        record.pop('closed_utc')
+    if case == 'legacy':
+        record.pop('analysis_input_version')
+        record['committed_bytes'] = {'RAW.jsonl': 6}
+        record['files'] = {'RAW.jsonl': {'bytes': 6}}
+    manifest.write_text(json.dumps(record))
+    with sqlite3.connect(db_path) as db:
+        db.execute('CREATE TABLE analysis_retired(path TEXT PRIMARY KEY, offset INTEGER NOT NULL)')
+        if case != 'no-marker':
+            db.execute('INSERT INTO analysis_retired VALUES (?, ?)', (rel, 3 if case in ('incomplete', 'wrong-offset') else 6))
+    seal(tmp_path)
+    if case == 'valid':
+        result = backup.verify(tmp_path)
+        assert result['analysis_offsets_verified'] == result['analysis_retired_offsets_verified'] == 1
+        assert 'replay_retirement_token' not in result
+    else:
+        with pytest.raises(ValueError, match='no preserved journal'):
+            backup.verify(tmp_path)
+
+
+@pytest.mark.parametrize('fault', [None, 'missing-payload', 'bad-token', 'offset', 'orphan', 'archived-hash', 'retired', 'missing-state'])
+def test_restore_only_proves_a_fully_verified_frozen_retirement_batch(tmp_path, fault):
+    _, journal, db_path, rel = split_replay_fixture(tmp_path)
+    token = 'abcdef01' * 4
+    if fault == 'missing-payload':
+        journal.unlink()
+    if fault == 'archived-hash':
+        receipt = journal.with_name('archive.json')
+        package = json.loads(receipt.read_text())
+        package['files'][journal.name]['sha256'] = '0' * 64
+        receipt.write_text(json.dumps(package))
+    with sqlite3.connect(db_path) as db:
+        db.execute('CREATE TABLE analysis_retirement_batch (id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL)')
+        db.execute('INSERT INTO analysis_retirement_batch VALUES (1, ?)', (token.upper() if fault == 'bad-token' else token,))
+        db.execute('CREATE TABLE analysis_retirement_pending(path TEXT PRIMARY KEY, offset INTEGER NOT NULL)')
+        db.execute('INSERT INTO analysis_retirement_pending VALUES (?, ?)', (rel, 3 if fault == 'offset' else 6))
+        if fault == 'orphan':
+            db.execute('INSERT INTO analysis_retirement_pending VALUES (?, 6)', ('session/segment-000002',))
+        if fault == 'missing-state':
+            db.execute('DELETE FROM analysis_state')
+        if fault == 'retired':
+            db.execute('CREATE TABLE analysis_retired(path TEXT PRIMARY KEY, offset INTEGER NOT NULL)')
+            db.execute('INSERT INTO analysis_retired VALUES (?, 6)', (rel,))
+    seal(tmp_path)
+    if fault is None:
+        assert backup.verify(tmp_path)['replay_retirement_token'] == token
+    else:
+        with pytest.raises(ValueError, match='Retirement|retirement|package manifest'):
+            backup.verify(tmp_path)
+
+
 @pytest.mark.parametrize('kind',['traversal','symlink-parent'])
 def test_archive_cannot_write_outside_new_restore(tmp_path,kind):
     path=tmp_path/'bad.tar'

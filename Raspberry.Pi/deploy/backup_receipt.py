@@ -23,6 +23,10 @@ if (not isinstance(value,dict) or value.get('state')!='verified'
         or not re.fullmatch('[a-f0-9]{8,64}',str(value.get('snapshot_id','')))
         or not re.fullmatch('[a-f0-9]{64}',str(value.get('manifest_sha256','')))):
     raise SystemExit('Invalid backup verification receipt')
+if 'replay_retirement_token' in value:
+    token = value['replay_retirement_token']
+    if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):
+        raise SystemExit('Invalid replay retirement token')
 now=datetime.now(timezone.utc)
 verified=datetime.fromisoformat(value['verified_utc'])
 boundary=datetime.fromisoformat(value['snapshot_boundary_utc'])
