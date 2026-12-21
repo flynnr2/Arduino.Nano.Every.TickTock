@@ -22,7 +22,7 @@ MASK = 0xffffffff
 
 
 @pytest.fixture
-def rig(tmp_path):
+def rig(tmp_path, monkeypatch):
     settings = Settings(data_dir=tmp_path/'data', runtime_dir=tmp_path/'run',
                         min_free_mb=0, forecast_cycle_length=15, target_period_s=2)
     acquisition = Acquisition(settings)
@@ -32,8 +32,18 @@ def rig(tmp_path):
     from pendulum_pi.protocol import SCHEMAS
     rows = [b'CFG,pv=3,nhz=16000000,cst=CSW,css=canonical_swing_v2,cpt=CPS,cps=canonical_pps_v1,fw=test\n']
     rows += [(','.join(['SCH', tag, ident, *fields])+'\n').encode() for tag, (ident, fields) in SCHEMAS.items()]
-    for raw in rows:
-        acquisition.process(Input('line', raw, 1000., 1_800_000_000., 1))
+    event = acquisition.recorder.event
+
+    def startup_event(*args, **kwargs):
+        kwargs.setdefault('received_mono', 999.)
+        return event(*args, **kwargs)
+
+    # The startup diagnostic and captures must use the same synthetic clock.
+    # A host-uptime timestamp here could sort after a later recorded setting.
+    with monkeypatch.context() as startup:
+        startup.setattr(acquisition.recorder, 'event', startup_event)
+        for raw in rows:
+            acquisition.process(Input('line', raw, 1000., 1_800_000_000., 1))
     yield acquisition
     acquisition.recorder.close()
 

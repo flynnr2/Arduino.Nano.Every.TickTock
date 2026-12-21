@@ -28,8 +28,7 @@ def old_history(settings):
 @pytest.mark.parametrize('raw_only', [False, True])
 def test_rebuild_replaces_old_results_and_replays_captures(rig, raw_only):
     if raw_only:
-        # Use the captures' synthetic clock so this change follows the initial
-        # configuration even when the runner's uptime is below 1000 seconds.
+        # This change follows the startup diagnostic on the fixture's clock.
         rig.recorder.event('display', 'configuration', msg='{"target_period_s":3}',
                            received_mono=1000.)
     captures(rig, 0, 650)
