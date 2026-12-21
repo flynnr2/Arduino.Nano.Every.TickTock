@@ -5,7 +5,13 @@ import gzip
 import hashlib
 import fcntl
 import json
+import os
+import selectors
+import signal
 import sqlite3
+import subprocess
+import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -348,12 +354,98 @@ def test_worker_singleton_and_reload_stop(tmp_path, monkeypatch):
 
     calls = []
     monkeypatch.setattr(storage, 'load_settings', lambda path: config)
-    def maintain(current, *, backup_status_path):
-        calls.append((current, backup_status_path))
+    def maintain(current, *, backup_status_path, stop):
+        calls.append((current, backup_status_path, stop))
 
     monkeypatch.setattr(storage, 'maintain_storage', maintain)
-    storage.run_storage(config, tmp_path / 'settings.json', Stop())
-    assert calls == [(config, tmp_path / 'backup-status.json')]
+    stop = Stop()
+    storage.run_storage(config, tmp_path / 'settings.json', stop)
+    assert calls == [(config, tmp_path / 'backup-status.json', stop)]
+
+
+def test_sigterm_exits_while_export_holds_shared_lock(tmp_path):
+    config = settings(tmp_path)
+    config_path = tmp_path / 'settings.json'
+    config_path.write_text(json.dumps({
+        'data_dir': str(config.data_dir), 'runtime_dir': str(config.runtime_dir),
+    }))
+    # Announce the actual lock attempt so the signal cannot race CLI startup.
+    script = '''
+import fcntl
+import os
+import sys
+from pendulum_pi.__main__ import main
+
+flock = fcntl.flock
+lock = os.stat(sys.argv[1])
+identity = (lock.st_dev, lock.st_ino)
+
+def announce(fd, mode):
+    info = os.fstat(fd)
+    if (info.st_dev, info.st_ino) == identity:
+        print('waiting for storage lock', flush=True)
+    return flock(fd, mode)
+
+fcntl.flock = announce
+main(['storage', '--config', sys.argv[2]])
+'''
+    env = dict(os.environ, PYTHONPATH=str(Path(storage.__file__).resolve().parents[1]))
+    with storage.storage_lock(config.data_dir, exclusive=False):
+        process = subprocess.Popen(
+            [sys.executable, '-c', script, str(config.data_dir / '.storage.lock'), str(config_path)],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                assert selector.select(timeout=5), 'worker did not attempt the storage lock'
+                assert process.stdout.readline().strip() == b'waiting for storage lock'
+            process.send_signal(signal.SIGTERM)
+            _, stderr = process.communicate(timeout=3)
+            assert process.returncode == 0, stderr.decode()
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.communicate()
+    assert not (config.runtime_dir / 'storage.json').exists()
+    assert not (config.data_dir / 'catalogue.json').exists()
+
+
+@pytest.mark.parametrize('compression', [True, False], ids=['compression', 'archive-copy'])
+def test_stop_during_copy_preserves_original_and_retries(tmp_path, monkeypatch, compression):
+    config = archive_settings(tmp_path, compression_enabled=compression)
+    storage.maintain_storage(config, now=NOW)
+    catalogue = config.data_dir / 'catalogue.json'
+    status = config.runtime_dir / 'storage.json'
+    before = (catalogue.read_bytes(), status.read_bytes())
+    payload = b'first record\n' * storage.CHUNK
+    directory, _ = segment(config, payload={'ANALYSIS.jsonl': payload})
+    stop = threading.Event()
+    chunks = storage._chunks
+
+    def interrupt_copy(reader, current_stop):
+        for data in chunks(reader, current_stop):
+            if Path(reader.name) == directory / 'ANALYSIS.jsonl' and (
+                    any(directory.glob('.compress-*')) or
+                    any(config.archive_dir.rglob('.segment-*.incoming-*'))):
+                stop.set()
+            yield data
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, '_chunks', interrupt_copy)
+        patch.setattr(storage, 'load_settings', lambda path: config)
+        storage.run_storage(config, tmp_path / 'settings.json', stop)
+
+    assert stop.is_set()
+    assert (catalogue.read_bytes(), status.read_bytes()) == before
+    assert (directory / 'ANALYSIS.jsonl').read_bytes() == payload
+    assert not list(directory.glob('.compress-*'))
+    assert not list(config.archive_dir.rglob('.segment-*.incoming-*'))
+    assert not storage.maintain_storage(config, now=NOW)['errors']
+    assert state(directory)['archive']['verified']
+    replay = config.archive_dir / '.replay' / directory.relative_to(config.data_dir) / 'ANALYSIS.jsonl'
+    archived = gzip.decompress(replay.with_suffix('.jsonl.gz').read_bytes()) if compression else replay.read_bytes()
+    assert archived == payload
 
 
 def test_growth_estimates_wait_for_meaningful_history(tmp_path):
@@ -405,11 +497,11 @@ def test_retirement_rename_crash_is_recovered(tmp_path, monkeypatch):
     finish = storage._finish_retired
     failed = []
 
-    def fail_once(path, archive):
+    def fail_once(path, archive, **kwargs):
         if not failed:
             failed.append(True)
             raise OSError('power lost after retirement rename')
-        finish(path, archive)
+        finish(path, archive, **kwargs)
 
     monkeypatch.setattr(storage, '_finish_retired', fail_once)
     assert storage.maintain_storage(config, now=NOW)['errors']
@@ -547,10 +639,10 @@ def test_second_archive_publication_retries_without_changing_nano_package(tmp_pa
     replay = config.archive_dir / '.replay' / identity
     publish = storage._publish_archive
 
-    def fail_replay(destination, *args):
+    def fail_replay(destination, *args, **kwargs):
         if destination == replay:
             raise OSError('simulated replay publication interruption')
-        publish(destination, *args)
+        publish(destination, *args, **kwargs)
 
     with monkeypatch.context() as patch:
         patch.setattr(storage, '_publish_archive', fail_replay)
