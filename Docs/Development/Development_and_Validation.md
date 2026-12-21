@@ -196,11 +196,16 @@ arduino-cli compile --fqbn arduino:megaavr:nona4809:mode=off \
   --build-path build/custom-nano Nano.Every
 ```
 
-- The default build requires an external clock at D2/PA0 at the configured
-  frequency. For a bare Nano bench build, append `-DUSE_EXTCLK_MAIN=0` to the
-  C++ flags here or in the [stock-core IDE recipe](#compiling-entirely-in-the-ide-with-the-stock-core).
-  Keep the core clock and `MAIN_CLOCK_HZ` equal to `F_CPU`. The external build
-  expects a driven D2 at boot.
+- The default build requires an external clock on D2/PA0 at boot. The clock
+  must match `F_CPU`, which is 16 MHz in the example above. The A.11 Carrier
+  supplies this 16 MHz clock.
+- If your bench setup has no external 16 MHz clock on D2/PA0, append
+  `-DUSE_EXTCLK_MAIN=0` to the C++ flags here or in the
+  [stock-core IDE recipe](#compiling-entirely-in-the-ide-with-the-stock-core)
+  to select the onboard oscillator. Keep the core clock and `MAIN_CLOCK_HZ`
+  equal to `F_CPU`. Reserve this configuration for bench testing because the
+  onboard oscillator lacks the accuracy and stability needed for pendulum
+  measurements. See the benchmarks in the [project README](../../README.md).
 - For the deprecated Uno UART connection, append `-DENABLE_GNSS_CONTROL=0`,
   `-DDATA_SERIAL=Serial1` and `-DCMD_SERIAL=Serial1` to the C++ flags.
   Managed GNSS uses `Serial1`. The current receiver uses USB `Serial`.
