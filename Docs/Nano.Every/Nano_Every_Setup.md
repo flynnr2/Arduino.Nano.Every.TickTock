@@ -10,7 +10,7 @@ the stock megaAVR core with UART buffer diagnostics disabled.
 
 Wire the [A.11 Carrier](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
 or [breadboard](Wiring.md). The standard build needs a **16 MHz clock on D2/PA0 at
-boot**. Use a Micro-USB data cable.
+boot**. The A.11 Carrier already supplies this clock. Use a Micro-USB data cable.
 
 1. In Arduino IDE 2, open **Boards Manager** and install **Arduino megaAVR
    Boards by Arduino**, version **1.8.8**.
@@ -49,8 +49,12 @@ nona4809.menu.pendulum_gnss.zed-f9t.build.gnss_target=4
 
 <a id="internal-clock-and-other-custom-builds"></a>
 
-For a bare Nano bench build, append `-DUSE_EXTCLK_MAIN=0` to the
-`nona4809.compiler.cpp.extra_flags` line before saving.
+If your bench setup has no external 16 MHz clock on D2/PA0, append
+`-DUSE_EXTCLK_MAIN=0` to the `nona4809.compiler.cpp.extra_flags` line before
+saving. This selects the Nano Every’s onboard oscillator. Reserve this
+configuration for bench testing. The onboard oscillator lacks the accuracy and
+stability needed for pendulum measurements. See the benchmarks in the
+[project README](../../README.md).
 
 ## Build and upload
 
