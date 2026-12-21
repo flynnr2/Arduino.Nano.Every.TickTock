@@ -547,6 +547,7 @@ def verify_journal_cursor(path, offset, *, frontier=0):
 
 
 ANALYSIS_JOURNAL = 'ANALYSIS.jsonl'
+NANO_FILES = {'RAW.jsonl', 'PCPS.CSV', 'PCSW.CSV', 'PI.CSV', 'SUMMARY.CSV', 'STS.CSV'}
 
 
 def journal_family(recording):
@@ -561,25 +562,53 @@ def journal_family(recording):
     return None
 
 
-def verify_replay_package(target, directory, listed, rel, payload):
+def archive_package_files(target, directory, listed, rel, kind):
     proof_path = directory / 'archive.json'
     relative = proof_path.relative_to(target)
     if relative.as_posix() not in listed:
-        raise ValueError('Replay archive has no preserved package manifest: ' + rel)
+        raise ValueError(kind.capitalize() + ' archive has no preserved package manifest: ' + rel)
     proof = json.loads(member(target, relative).read_text())
-    files = proof.get('files', {}) if isinstance(proof, dict) else {}
-    if (not isinstance(files, dict) or len(files) != 1 or proof.get('format_version') != 2
-            or proof.get('kind') != 'replay' or proof.get('id') != rel):
+    files = proof.get('files') if isinstance(proof, dict) else None
+    if (not isinstance(files, dict) or proof.get('format_version') != 2
+            or proof.get('kind') != kind or proof.get('id') != rel):
+        raise ValueError('Invalid ' + kind + ' archive package manifest: ' + rel)
+    return files
+
+
+def verify_archive_member(target, directory, listed, rel, name, record, *, optional=False):
+    if (not isinstance(record, dict) or type(record.get('bytes')) is not int or record['bytes'] < 0
+            or not isinstance(record.get('sha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', record['sha256'])):
+        raise ValueError('Invalid archive member declaration: ' + rel)
+    path = directory / name
+    item = listed.get(path.relative_to(target).as_posix())
+    if item is None and optional and not (path.exists() or path.is_symlink()):
+        return
+    if item is None or item['bytes'] != record['bytes'] or item['sha256'] != record['sha256']:
+        raise ValueError('Archive member differs from its package manifest: ' + rel)
+
+
+def verify_nano_package(target, directory, listed, rel):
+    files = archive_package_files(target, directory, listed, rel, 'nano')
+    allowed = NANO_FILES | {name + '.gz' for name in NANO_FILES} | {'manifest.json'}
+    logical = {name.removesuffix('.gz') for name in files}
+    if ('manifest.json' not in files or not files.keys() <= allowed or len(logical) != len(files)
+            or {path.name for path in directory.iterdir()} != set(files) | {'archive.json'}):
+        raise ValueError('Invalid Nano archive package members: ' + rel)
+    for name, record in files.items():
+        verify_archive_member(target, directory, listed, rel, name, record)
+
+
+def verify_replay_package(target, directory, listed, rel, payload):
+    files = archive_package_files(target, directory, listed, rel, 'replay')
+    if len(files) != 1:
         raise ValueError('Invalid replay archive package manifest: ' + rel)
     name, record = next(iter(files.items()))
-    if (name not in (ANALYSIS_JOURNAL, ANALYSIS_JOURNAL + '.gz') or not isinstance(record, dict)
-            or type(record.get('bytes')) is not int or record['bytes'] < 0
-            or not isinstance(record.get('sha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', record['sha256'])):
+    if name not in (ANALYSIS_JOURNAL, ANALYSIS_JOURNAL + '.gz'):
         raise ValueError('Invalid replay archive member declaration: ' + rel)
-    if payload is not None:
-        item = listed[payload.relative_to(target).as_posix()]
-        if payload.name != name or item['bytes'] != record['bytes'] or item['sha256'] != record['sha256']:
-            raise ValueError('Replay archive member differs from its package manifest: ' + rel)
+    actual = {path.name for path in directory.iterdir()} - {'archive.json'}
+    if actual != ({payload.name} if payload is not None else set()) or (payload is not None and payload.name != name):
+        raise ValueError('Replay archive member differs from its package manifest: ' + rel)
+    verify_archive_member(target, directory, listed, rel, name, record, optional=payload is None)
 
 
 def verify_replay_cursor(target, roots, listed, recordings, rel, offset, retired_offset=None, *, pending=False):
@@ -594,11 +623,10 @@ def verify_replay_cursor(target, roots, listed, recordings, rel, offset, retired
     legacy = bool(families) and all(family == 'RAW.jsonl' for family in families)
     family = 'RAW.jsonl' if legacy else ANALYSIS_JOURNAL
     split_archive = roots[1] / '.replay' / part
-    directories = [root / part for root in roots]
-    if pending:
-        directories = [split_archive]
-    elif ANALYSIS_JOURNAL in families:
-        directories.insert(0, split_archive)
+    if legacy:
+        directories = [] if pending else [root / part for root in roots]
+    else:
+        directories = [split_archive] if pending else [split_archive, roots[0] / part]
     candidates = [directory / name for directory in directories for name in (family, family + '.gz')]
     available = next((member(target, path.relative_to(target)) for path in candidates
                       if path.relative_to(target).as_posix() in listed), None)
@@ -638,15 +666,8 @@ def verify_replay_cursor(target, roots, listed, recordings, rel, offset, retired
     raise ValueError('Replay cursor has no preserved journal: ' + rel)
 
 
-def verify(target, expected_scopes=None):
-    """Verify either explicit format; [] means the caller requires a full backup."""
-    marker = target / 'COMPONENT-BACKUP.json'
-    if marker.exists() or marker.is_symlink():
-        if expected_scopes == []:
-            raise ValueError('Component archive cannot satisfy a full backup request')
-        return component_engine().verify_restored(target, expected_scopes=expected_scopes)
-    if expected_scopes:
-        raise ValueError('Component backup request requires a component archive')
+def verify_full_inventory(target):
+    """Verify an extracted full backup's inventory and file bytes."""
     manifest_path = member(target, 'BACKUP-MANIFEST.json')
     manifest_bytes = manifest_path.read_bytes()
     manifest = json.loads(manifest_bytes)
@@ -674,11 +695,27 @@ def verify(target, expected_scopes=None):
                     if path.is_file() or path.is_symlink()}
     if actual_paths != listed_paths | {'BACKUP-MANIFEST.json'}:
         raise ValueError('Restored file inventory differs from manifest')
+    return manifest, manifest_bytes, files, size
+
+
+def verify(target, expected_scopes=None):
+    """Verify either explicit format; [] means the caller requires a full backup."""
+    marker = target / 'COMPONENT-BACKUP.json'
+    if marker.exists() or marker.is_symlink():
+        if expected_scopes == []:
+            raise ValueError('Component archive cannot satisfy a full backup request')
+        return component_engine().verify_restored(target, expected_scopes=expected_scopes)
+    if expected_scopes:
+        raise ValueError('Component backup request requires a component archive')
+    manifest, manifest_bytes, files, size = verify_full_inventory(target)
     baseline = json.loads(member(target, 'BACKUP-BASELINE.json').read_text())
     data = source_root(target,baseline['data_root'])
     archive = source_root(target,baseline['archive_root'])
     listed={e['path']:e for e in manifest['entries'] if e['kind']!='symlink'}
     roots = (data, archive)
+    for directory in archive.glob('*/segment-*'):
+        rel = directory.relative_to(archive).as_posix()
+        verify_nano_package(target, directory, listed, rel)
     recordings_by_path = {}
     for root in dict.fromkeys(roots):
         for path in root.glob('*/segment-*/manifest.json'):

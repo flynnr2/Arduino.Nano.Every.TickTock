@@ -418,3 +418,26 @@ Restore into a new empty directory; never extract over the live recordings.
 Symlinks in the installation/OS snapshot belong to that Pi; do not execute the
 restored environment on the backup computer. Data analysis uses an independent
 computer environment and separate derived-output locations.
+
+### Convert a combined archive offline
+
+Extract an older snapshot into a private isolated directory. From a current
+project checkout, run the converter with a new output directory.
+
+```sh
+PYTHONPATH=Raspberry.Pi python3 Raspberry.Pi/deploy/migrate-replay-archives.py \
+  --restored-tree /NEW/ISOLATED/PATH/restored \
+  --output-dir /NEW/ISOLATED/PATH/converted
+```
+
+The converter checks the restored inventory, copies the data into v2 Nano and
+replay packages, and verifies the resulting backup tree. It records the original
+backup manifest hash and converted segment inventories in
+`BACKUP-REPLAY-CONVERSION.json`. Keep the original snapshot and extracted tree
+as recovery evidence. A converted tree still carries the application version
+captured in the old snapshot. Install a current split-archive release before
+starting Pi services against the converted data.
+
+For a standalone copy of a restored archive directory, pass `--archive-root`
+in place of `--restored-tree`. This mode verifies the packages and preserves the
+original segment manifests and member bytes.

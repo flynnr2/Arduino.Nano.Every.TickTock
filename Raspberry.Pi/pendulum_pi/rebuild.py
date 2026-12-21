@@ -30,46 +30,77 @@ from .recording import ANALYSIS_INPUT
 from .storage import storage_lock
 
 
+def archive_inventory(root, identity, kind):
+    replay = kind == 'replay'
+    with secure_open(root, identity+'/archive.json', replay_archive=replay) as stream:
+        metadata = json.load(stream)
+    inventory = metadata.get('files') if isinstance(metadata, dict) else None
+    if isinstance(metadata, dict) and metadata.get('format_version') == 1:
+        raise ValueError(f'Combined archive requires offline conversion: {identity}')
+    if (not isinstance(inventory, dict) or metadata.get('format_version') != 2
+            or metadata.get('kind') != kind or metadata.get('id') != identity):
+        raise ValueError(f'Invalid {kind} archive acknowledgement for {identity}')
+    journals = {ANALYSIS_INPUT, ANALYSIS_INPUT+'.gz'}
+    if (replay and (len(inventory) != 1 or not inventory.keys() <= journals)
+            or not replay and ('manifest.json' not in inventory or inventory.keys() & journals)):
+        raise ValueError(f'Invalid {kind} archive inventory for {identity}')
+    return inventory
+
+
+def archive_member_spec(inventory, identity, name):
+    spec = inventory.get(name)
+    if (not isinstance(spec, dict) or type(spec.get('bytes')) is not int or spec['bytes'] < 0
+            or not isinstance(spec.get('sha256'), str) or len(spec['sha256']) != 64):
+        raise ValueError(f'Invalid archive member declaration for {identity}/{name}')
+    return spec
+
+
+def verify_archive_stream(raw, spec, identity, name, kind):
+    checksum = hashlib.sha256()
+    while chunk := raw.read(1024**2):
+        checksum.update(chunk)
+    if raw.tell() != spec['bytes'] or checksum.hexdigest() != spec['sha256']:
+        raise ValueError(f'{kind.capitalize()} archive checksum/size mismatch for {identity}/{name}')
+    raw.seek(0)
+
+
+def source_manifest(root, identity, *, archived):
+    name = 'manifest.json'
+    with secure_open(root, identity+'/'+name) as stream:
+        if archived:
+            inventory = archive_inventory(root, identity, 'nano')
+            verify_archive_stream(stream, archive_member_spec(inventory, identity, name), identity, name, 'nano')
+        return json.load(stream)
+
+
 @contextmanager
 def member(roots, identity, logical):
     """Prefer a retained local file; otherwise read its immutable archive copy."""
+    names = (logical, logical+'.gz')
     with ExitStack() as stack:
-        for root in roots:
-            for name in (logical, logical+'.gz'):
+        for name in names:
+            try:
+                raw = stack.enter_context(secure_open(roots[0], identity+'/'+name))
+            except FileNotFoundError:
+                continue
+            yield stack.enter_context(gzip.GzipFile(fileobj=raw)) if name.endswith('.gz') else raw
+            return
+        replay = logical == ANALYSIS_INPUT
+        kind = 'replay' if replay else 'nano'
+        for root in roots[1:]:
+            try:
+                inventory = archive_inventory(root, identity, kind)
+            except FileNotFoundError:
+                continue
+            for name in names:
+                if name not in inventory:
+                    continue
+                spec = archive_member_spec(inventory, identity, name)
                 try:
-                    raw = secure_open(root, identity+'/'+name)
+                    raw = stack.enter_context(secure_open(root, identity+'/'+name, replay_archive=replay))
                 except FileNotFoundError:
                     continue
-                stack.enter_context(raw)
-                yield stack.enter_context(gzip.GzipFile(fileobj=raw)) if name.endswith('.gz') else raw
-                return
-        if logical == ANALYSIS_INPUT:
-            for root in roots[1:]:
-                try:
-                    with secure_open(root, identity+'/archive.json', replay_archive=True) as stream:
-                        metadata = json.load(stream)
-                except FileNotFoundError:
-                    continue
-                inventory = metadata.get('files') if isinstance(metadata, dict) else None
-                if (not isinstance(inventory, dict) or metadata.get('format_version') != 2
-                        or metadata.get('kind') != 'replay'
-                        or metadata.get('id') != identity or len(inventory) != 1
-                        or not inventory.keys() <= {logical, logical+'.gz'}):
-                    raise ValueError(f'Invalid replay archive acknowledgement for {identity}')
-                name, spec = next(iter(inventory.items()))
-                if not isinstance(spec, dict) or type(spec.get('bytes')) is not int:
-                    raise ValueError(f'Invalid replay archive member declaration for {identity}/{name}')
-                try:
-                    raw = secure_open(root, identity+'/'+name, replay_archive=True)
-                except FileNotFoundError:
-                    continue
-                stack.enter_context(raw)
-                checksum = hashlib.sha256()
-                while chunk := raw.read(1024**2):
-                    checksum.update(chunk)
-                if raw.tell() != spec.get('bytes') or checksum.hexdigest() != spec.get('sha256'):
-                    raise ValueError(f'Replay archive checksum/size mismatch for {identity}/{name}')
-                raw.seek(0)
+                verify_archive_stream(raw, spec, identity, name, kind)
                 yield stack.enter_context(gzip.GzipFile(fileobj=raw)) if name.endswith('.gz') else raw
                 return
         raise FileNotFoundError(f'No retained or archived {logical} for {identity}')
@@ -77,13 +108,12 @@ def member(roots, identity, logical):
 
 def segments(roots):
     manifests = {}
-    for root in roots:
+    for index, root in enumerate(roots):
         for path in root.glob('*/segment-*/manifest.json'):
             identity = path.parent.relative_to(root).as_posix()
             if identity in manifests:
                 continue
-            with secure_open(root, identity+'/manifest.json') as stream:
-                info = json.load(stream)
+            info = source_manifest(root, identity, archived=index > 0)
             if info.get('error') or info.get('closed_reason') in ('failed', 'error', 'write_error'):
                 continue
             manifests[identity] = info

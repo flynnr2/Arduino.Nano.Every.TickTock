@@ -516,7 +516,7 @@ def test_replay_expiry_requires_verified_batch_and_resumes_after_unlink_failure(
     assert not directory.exists()
 
 
-def test_legacy_archive_is_verified_without_mutation(tmp_path):
+def test_combined_archive_is_rejected_without_mutation(tmp_path):
     config = archive_settings(tmp_path, replay_expiry_enabled=True)
     directory, manifest = segment(config, age=8)
     identity = approve_analysis_input(config, directory, manifest)
@@ -531,8 +531,10 @@ def test_legacy_archive_is_verified_without_mutation(tmp_path):
     before = {path.name: path.read_bytes() for path in destination.iterdir()}
     status = storage.maintain_storage(config, now=NOW + 2000 * 86400,
                                       backup_status_path=tmp_path / 'backup-status.json')
-    assert not status['errors']
-    assert not directory.exists()
+    assert any('expected a version 2 nano archive' in error for error in status['errors'])
+    assert status['blocked']
+    assert not state(directory)['archive']['verified']
+    assert all((directory / (name + '.gz')).exists() for name in storage.DATA_FILES)
     assert not (config.archive_dir / '.replay').exists()
     assert before == {path.name: path.read_bytes() for path in destination.iterdir()}
 

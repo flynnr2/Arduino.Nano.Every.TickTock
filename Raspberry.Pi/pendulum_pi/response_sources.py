@@ -19,7 +19,7 @@ import tempfile
 from .exports import secure_open
 from .measurement_csv import format_receipt, recorded_wire_columns, recorded_wire_values
 from .protocol import CPS_FIELDS, CPS_V2_FIELDS, CSW_FIELDS, decode, ProtocolError
-from .rebuild import committed_lines
+from .rebuild import archive_inventory, archive_member_spec, committed_lines, source_manifest
 from .storage import storage_lock
 
 FIELDS = {'CPS': CPS_FIELDS, 'CSW': CSW_FIELDS}
@@ -50,12 +50,11 @@ def digest(value):
 
 def discover(roots):
     found = {}
-    for root in roots:
+    for index, root in enumerate(roots):
         for path in root.glob('*/segment-*/manifest.json'):
             identity = path.parent.relative_to(root).as_posix()
             if identity not in found:
-                with secure_open(root, identity+'/manifest.json') as stream:
-                    found[identity] = json.load(stream)
+                found[identity] = source_manifest(root, identity, archived=index > 0)
     sessions = {}
     for identity, info in found.items():
         sessions.setdefault(info['session'], []).append((identity, info))
@@ -80,25 +79,27 @@ def descriptors(roots, identity, info, catalogue):
     result = {}
     for logical in (*FILES.values(), 'RAW.jsonl'):
         expected = catalogue.get(identity, {}).get('files', {}).get(logical, {})
-        for root in roots:
-            archive = {}
-            try:
-                with secure_open(root, identity+'/archive.json') as stream:
-                    archive = json.load(stream).get('files', {})
-            except FileNotFoundError:
-                pass
+        for index, root in enumerate(roots):
+            archive = None
+            if index:
+                try:
+                    archive = archive_inventory(root, identity, 'nano')
+                except FileNotFoundError:
+                    continue
             for name in (logical, logical+'.gz'):
+                if archive is not None and name not in archive:
+                    continue
                 try:
                     with secure_open(root, identity+'/'+name) as stream:
                         stat = __import__('os').fstat(stream.fileno())
                 except FileNotFoundError:
                     continue
                 compressed = name.endswith('.gz')
-                archived = archive.get(name, {})
-                # Catalogue is keyed by logical filename; archive acknowledgement
-                # hashes the physical member. Never compare a .gz hash to raw bytes.
                 use_catalogue = bool(expected) and bool(expected.get('compressed')) == compressed
-                physical = expected if use_catalogue else archived
+                if archive is not None:
+                    physical = archive_member_spec(archive, identity, name)
+                else:
+                    physical = expected if use_catalogue else {}
                 result[logical] = dict(root=str(root), name=name, compressed=compressed,
                     size=stat.st_size, fingerprint=[stat.st_size, stat.st_mtime_ns, stat.st_ino],
                     limit=(info.get('committed_bytes') or {}).get(logical, (info.get('files') or {}).get(logical, {}).get('bytes')),
@@ -121,7 +122,7 @@ def snapshot(identity, spec):
         physical = hashlib.sha256()
         while block := raw.read(1024**2):
             physical.update(block)
-        if spec['sha256'] and (physical.hexdigest() != spec['sha256'] or spec['size'] != spec['expected_size']):
+        if spec['sha256'] and (physical.hexdigest() != spec['sha256'] or raw.tell() != spec['expected_size']):
             raise ValueError('Closed capture hash/size mismatch: '+identity+'/'+spec['name'])
         raw.seek(0)
         stream = gzip.GzipFile(fileobj=raw) if spec['compressed'] else raw

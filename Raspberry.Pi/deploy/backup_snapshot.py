@@ -69,6 +69,24 @@ def recording_manifests(root):
     return result
 
 
+NANO_FILES = {'RAW.jsonl', 'PCPS.CSV', 'PCSW.CSV', 'PI.CSV', 'SUMMARY.CSV', 'STS.CSV'}
+ANALYSIS_JOURNAL = 'ANALYSIS.jsonl'
+
+
+def archive_package_files(directory, identity, kind):
+    acknowledgement = directory / 'archive.json'
+    if any(p.is_symlink() for p in (directory.parent, directory, acknowledgement)):
+        raise RuntimeError('Unexpected ' + kind + ' archive symlink')
+    if not acknowledgement.is_file():
+        raise RuntimeError('Missing ' + kind + ' archive acknowledgement: ' + str(acknowledgement))
+    metadata = json.loads(acknowledgement.read_bytes())
+    members = metadata.get('files') if isinstance(metadata, dict) else None
+    if (not isinstance(members, dict) or metadata.get('format_version') != 2
+            or metadata.get('kind') != kind or metadata.get('id') != identity.as_posix()):
+        raise RuntimeError('Invalid ' + kind + ' archive acknowledgement: ' + str(acknowledgement))
+    return members
+
+
 def early_recording_files(data,archive,open_directories):
     """Only explicit closed-publication evidence can precede the live boundary.
 
@@ -86,38 +104,38 @@ def early_recording_files(data,archive,open_directories):
             info=member.lstat()
             if not stat.S_ISREG(info.st_mode): raise RuntimeError('Unexpected closed evidence type')
             selected[member]=fingerprint(info)
-    for root in sorted({data,archive}):
-        for path,raw in recording_manifests(root).items():
-            manifest=json.loads(raw)
-            if not manifest.get('closed_utc') or path.parent in open_directories: continue
-            files=manifest.get('files')
-            # Historical format-1 manifests have no file inventory. Preserve
-            # their entire segments late instead of guessing early membership.
-            if not isinstance(files,dict): continue
-            names={'manifest.json'}
-            for name in files:
-                if not isinstance(name,str) or '/' in name or name in ('.','..'):
-                    raise RuntimeError('Invalid closed evidence name')
-                if name in {'RAW.jsonl','ANALYSIS.jsonl','PCPS.CSV','PCSW.CSV','PI.CSV','SUMMARY.CSV','STS.CSV'}:
-                    names.update((name,name+'.gz'))
-            for name in sorted(names):
-                select(path.parent/name)
-            if 'ANALYSIS.jsonl' not in files: continue
-            identity=path.parent.relative_to(root)
-            replay=replay_root/identity
-            acknowledgement=replay/'archive.json'
-            if any(p.is_symlink() for p in (replay.parent,replay,acknowledgement)):
-                raise RuntimeError('Unexpected replay archive symlink')
-            if not acknowledgement.exists(): continue
-            if not stat.S_ISREG(acknowledgement.lstat().st_mode):
-                raise RuntimeError('Unexpected replay archive acknowledgement type')
-            metadata=json.loads(acknowledgement.read_bytes())
-            members=metadata.get('files') if isinstance(metadata,dict) else None
-            if (not isinstance(members,dict) or metadata.get('format_version')!=2
-                    or metadata.get('kind')!='replay' or metadata.get('id')!=identity.as_posix()
-                    or len(members)!=1 or not members.keys() <= {'ANALYSIS.jsonl','ANALYSIS.jsonl.gz'}):
-                raise RuntimeError('Invalid replay archive acknowledgement: '+str(acknowledgement))
-            select(replay/next(iter(members)))
+    for path, raw in recording_manifests(data).items():
+        manifest = json.loads(raw)
+        if not manifest.get('closed_utc') or path.parent in open_directories:
+            continue
+        files = manifest.get('files')
+        # Historical local recordings without an inventory are copied late.
+        if not isinstance(files, dict):
+            continue
+        select(path)
+        for name in files:
+            if not isinstance(name, str) or '/' in name or name in ('.', '..'):
+                raise RuntimeError('Invalid closed evidence name')
+            if name in NANO_FILES | {ANALYSIS_JOURNAL}:
+                select(path.parent / name)
+                select(path.parent / (name + '.gz'))
+    allowed_nano = NANO_FILES | {name + '.gz' for name in NANO_FILES} | {'manifest.json'}
+    for directory in sorted(archive.glob('*/segment-*')):
+        identity = directory.relative_to(archive)
+        members = archive_package_files(directory, identity, 'nano')
+        logical = {name.removesuffix('.gz') for name in members}
+        if ('manifest.json' not in members or not members.keys() <= allowed_nano or len(logical) != len(members)
+                or {path.name for path in directory.iterdir()} != set(members) | {'archive.json'}):
+            raise RuntimeError('Invalid Nano archive package members: ' + str(directory))
+        for name in members:
+            select(directory / name)
+    for directory in sorted(replay_root.glob('*/segment-*')):
+        identity = directory.relative_to(replay_root)
+        members = archive_package_files(directory, identity, 'replay')
+        if (len(members) != 1 or not members.keys() <= {ANALYSIS_JOURNAL, ANALYSIS_JOURNAL + '.gz'}
+                or not {path.name for path in directory.iterdir()} <= set(members) | {'archive.json'}):
+            raise RuntimeError('Invalid replay archive package members: ' + str(directory))
+        select(directory / next(iter(members)))
     return selected
 
 

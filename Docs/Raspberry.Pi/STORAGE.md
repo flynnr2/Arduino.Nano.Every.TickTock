@@ -129,8 +129,9 @@ after configuring the destination and inspect archive status in the dashboard.
 The destination keeps the Nano streams, diagnostics, summaries and original
 segment manifest under `<session>/<segment>/`. New replay journals have their
 own archive under `.replay/<session>/<segment>/`. The two packages use the same
-segment identity and separate verified inventories. Existing combined archives
-remain readable.
+segment identity and separate verified inventories. The live archive uses v2
+packages. Convert restored combined archives [offline](BACKUP.md#convert-a-combined-archive-offline)
+before placing them in a live archive.
 
 ### Replay archive retention
 
@@ -145,24 +146,8 @@ the durable analysis cursor. A verified full backup must restore that batch,
 its analysis offsets, and its archived replay payloads before its receipt can
 approve expiry. Then storage records retirement durably and removes the replay
 payload. The Nano data, saved analysis state, and evidence of replay expiry
-remain available. Expiry applies to split replay packages. Existing combined
-archives and earlier off-device snapshots retain their original inventories.
-
-### Convert legacy archives
-
-Run `Raspberry.Pi/deploy/migrate-replay-archives.py` with the Pi's installed
-Python environment. Use `inventory` to list combined archives, then `stage`
-with a private `--work-dir` and one or more segment `--id` values or `--all`.
-The work directory must be on the archive filesystem, outside the live data,
-archive and runtime directories. Staging checks the original inventories and
-copies and verifies the split packages without publishing them.
-
-Restore a sample of the staged packages from encrypted backup and compare the
-recovered member hashes with the originals. Record the verified segment IDs,
-inventory SHA-256 and authenticated readback in `restore-verification.json`
-inside the work directory before `apply`. Apply preserves the catalogue paths
-and retains the original combined packages under `nano/` in the work directory.
-Keep that directory through review and recovery verification.
+remain available. Expiry applies to replay packages inside the live archive.
+Rollback originals belong in their separate migration work directories.
 
 For local development, run maintenance alongside demo/acquisition and web:
 
