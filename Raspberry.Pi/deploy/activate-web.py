@@ -25,6 +25,7 @@ CONFIG = Path('/var/lib/pendulum/config.json')
 UNITS = Path('/etc/systemd/system')
 WEB = 'pendulum-web.service'
 STORAGE = 'pendulum-storage.service'
+MOTION = 'pendulum-motion.service'
 DROPIN = '90-pendulum-web-release.conf'
 PRODUCERS = tuple('pendulum-' + name + '.service' for name in
                   ('i2c-recovery', 'acquire', 'analyze', 'sensors', 'oled', 'storage'))
@@ -161,10 +162,17 @@ def stable_unit_properties(properties):
     return '\n'.join(lines)
 
 
-def snapshot():
+def producer_units(baseline_release):
+    """Include continuous motion when the full installer has provisioned it."""
+    if (baseline_release / 'deployment' / MOTION).is_file():
+        return (*PRODUCERS, MOTION)
+    return PRODUCERS
+
+
+def snapshot(baseline_release):
     return {unit: stable_unit_properties(systemctl(
                 'show', unit, '--property=MainPID,InvocationID,ActiveState,ExecMainStartTimestampMonotonic,ExecStart'))
-            for unit in PRODUCERS}
+            for unit in producer_units(baseline_release)}
 
 
 def trusted_storage_path(path, *, directory=False):
@@ -329,7 +337,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
     storage_before = storage_override_snapshot(baseline_release)
     # Require known unit bytes. The only producer override allowed is the
     # established archive write grant; no command/environment changes are allowed.
-    for unit in (*PRODUCERS, WEB):
+    for unit in (*producer_units(baseline_release), WEB):
         if (UNITS / unit).is_symlink() or (UNITS / unit).read_bytes() != (baseline_release / 'deployment' / unit).read_bytes():
             raise ValueError(f'Installed unit differs from producer baseline: {unit}')
         drops = systemctl('show', unit, '--property=DropInPaths', '--value').split()
@@ -346,7 +354,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
             expected = storage_before['dropins']
         if drops != expected:
             raise ValueError(f'Loaded service has unexpected drop-ins: {unit}')
-    before = snapshot()
+    before = snapshot(baseline_release)
     for unit in ('pendulum-acquire.service', 'pendulum-analyze.service', 'pendulum-sensors.service', 'pendulum-storage.service'):
         systemctl('is-active', '--quiet', unit)
     systemctl('is-active', '--quiet', WEB)
@@ -355,7 +363,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
     subprocess.run(['runuser', '-u', 'pendulum', '--', str(release / 'venv/bin/python'), '-I', '-c',
                     'import pendulum_pi.web, pendulum_pi.history; from pendulum_pi.config import load_settings, validate; '
                     f'validate(load_settings({str(CONFIG)!r}))'], check=True)
-    if (digest(CONFIG) != config_hash or snapshot() != before or analysis_state() != analysis_before or
+    if (digest(CONFIG) != config_hash or snapshot(baseline_release) != before or analysis_state() != analysis_before or
             storage_override_snapshot(baseline_release) != storage_before):
         raise ValueError('Configuration or producer service identity changed during preflight')
     if check_only:
@@ -386,7 +394,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
         if systemctl('show', WEB, '--property=MainPID,InvocationID') != web_identity:
             raise ValueError('Web service restarted during its activation check')
         web_ready(release)
-        if (snapshot() != before or digest(CONFIG) != config_hash or analysis_state() != analysis_before or
+        if (snapshot(baseline_release) != before or digest(CONFIG) != config_hash or analysis_state() != analysis_before or
                 storage_override_snapshot(baseline_release) != storage_before):
             raise ValueError('Producer service identity or configuration changed during web activation')
         verify(baseline_release)

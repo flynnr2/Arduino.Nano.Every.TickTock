@@ -225,6 +225,15 @@ def test_check_is_read_only(installation):
     assert not any(call[0] in {'restart', 'daemon-reload'} for call in commands)
 
 
+def test_web_activation_preserves_continuous_motion_when_installed(installation):
+    _, baseline, candidate, units, _, commands = installation
+    for target in (baseline / 'deployment', units):
+        (target / module.MOTION).write_text('synthetic motion unit\n')
+    module.activate(candidate, 'b' * 40)
+    assert module.MOTION in module.snapshot(baseline)
+    assert all(module.MOTION not in call[1:] for call in commands if call[0] != 'show')
+
+
 def execution_descriptor(*, recorded=True, path='/synthetic/python', argv='/synthetic/python -m synthetic', ignore_errors='no'):
     history = ('start_time=[Sun 2026-11-01 00:00:00 GMT] ; stop_time=[n/a] ; pid=123 ; code=(null) ; status=0/0'
                if recorded else 'start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0')

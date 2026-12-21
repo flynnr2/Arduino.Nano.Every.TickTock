@@ -254,7 +254,9 @@ for later activations and is rejected for preparation or check-only commands.
 Activation rechecks file hashes, dependency consistency, the recovery receipt
 (unless explicitly waived) and configuration before stopping services. It then switches the stable
 `/opt/pendulum/venv` symlink to the prepared environment, installs the matching
-units and starts six application services plus the helper. The retired
+units and starts the station services including the I²C recovery helper.
+[Continuous motion logging](MOTION_LOGGER.md) starts by default when enabled.
+The retired
 `pendulum-views` unit is stopped and disabled. No dependency build or historical
 replay runs inside the recording gap. Optional ThingSpeak resumes only when it
 was enabled and its existing key receipt remains valid. No reboot is required.
@@ -548,9 +550,9 @@ Keep that terminal open and browse to `http://127.0.0.1:8080/`. An authenticated
 
 ```sh
 systemctl status pendulum-acquire pendulum-analyze pendulum-sensors \
-  pendulum-oled pendulum-web pendulum-storage pendulum-i2c-recovery --no-pager
+  pendulum-motion pendulum-oled pendulum-web pendulum-storage pendulum-i2c-recovery --no-pager
 journalctl -u pendulum-acquire -u pendulum-analyze -u pendulum-sensors \
-  -u pendulum-oled -u pendulum-web -u pendulum-storage \
+  -u pendulum-motion -u pendulum-oled -u pendulum-web -u pendulum-storage \
   -u pendulum-i2c-recovery -n 100 --no-pager
 ```
 

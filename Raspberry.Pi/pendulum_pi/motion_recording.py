@@ -3,12 +3,14 @@
 from collections import deque
 from contextlib import ExitStack
 import csv
+from datetime import date, timedelta
 import gzip
 import io
 import json
 import math
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import time
 
@@ -34,7 +36,16 @@ def _sync(stream) -> None:
     os.fsync(stream.fileno())
 
 
-def _write_chunk(path: Path, rows: list[Sample], max_bytes: int | None = None) -> int | None:
+def _sync_directory(path: Path) -> None:
+    directory = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def _write_chunk(path: Path, rows: list[Sample], max_bytes: int | None = None, *,
+                 min_free_bytes: int | None = None) -> int | None:
     with io.StringIO(newline='') as source:
         writer = csv.writer(source)
         writer.writerow(RAW_FIELDS)
@@ -42,6 +53,8 @@ def _write_chunk(path: Path, rows: list[Sample], max_bytes: int | None = None) -
         blob = gzip.compress(source.getvalue().encode('utf-8'), compresslevel=3, mtime=0)
     if max_bytes is not None and len(blob) > max_bytes:
         return None
+    if min_free_bytes is not None and shutil.disk_usage(path.parent).free < min_free_bytes + len(blob):
+        raise OSError('Motion recording would consume the station free-space reserve')
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f'.{path.name}.', delete=False) as target:
         temporary = Path(target.name)
         try:
@@ -49,24 +62,26 @@ def _write_chunk(path: Path, rows: list[Sample], max_bytes: int | None = None) -
             _sync(target)
             target.close()
             temporary.replace(path)
-            directory = os.open(path.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+            _sync_directory(path.parent)
         finally:
             temporary.unlink(missing_ok=True)
     return len(blob)
 
 
 class MotionRecording:
-    """Record a bounded capture in an exclusive, newly created output directory."""
+    """Write a trial directory or roll a continuous recording into UTC days."""
 
-    def __init__(self, output: Path, threshold_mg: float = 150):
-        if not math.isfinite(threshold_mg) or threshold_mg <= 0:
+    def __init__(self, output: Path, threshold_mg: float | None = 150, *,
+                 daily: bool = False, min_free_bytes: int | None = None):
+        if threshold_mg is not None and (not math.isfinite(threshold_mg) or threshold_mg <= 0):
             raise ValueError('Motion threshold must be positive and finite')
         self.output = output
         self.threshold_mg = threshold_mg
+        self._root = output
+        self._daily = daily
+        self._day: int | None = None
+        self._min_free_bytes = min_free_bytes
+        self._streams = ExitStack()
         self.session = f'{int(time.time())}-{os.getpid()}'
         self.samples = 0
         self.sequence_gaps = 0
@@ -88,16 +103,35 @@ class MotionRecording:
         self._trigger_peak = 0.0
 
     def __enter__(self) -> 'MotionRecording':
-        with ExitStack() as streams:
-            self._events = streams.enter_context((self.output / 'events.jsonl').open('x', encoding='utf-8'))
-            self._summaries = streams.enter_context(
-                (self.output / 'minute-summary.csv').open('x', encoding='utf-8', newline='')
-            )
-            self._summary_writer = csv.writer(self._summaries)
-            self._summary_writer.writerow(SUMMARY_FIELDS)
-            self._summaries.flush()
-            self._streams = streams.pop_all()
+        if self._daily:
+            self._open_day(int(time.time()) // 86400)
+        else:
+            self._open_output(self.output)
         return self
+
+    def _open_day(self, day: int) -> None:
+        utc_date = date(1970, 1, 1) + timedelta(days=day)
+        directory = self._root / utc_date.isoformat()
+        directory.mkdir(mode=0o700, exist_ok=True)
+        output = Path(tempfile.mkdtemp(prefix=f'session-{self.session}-', dir=directory))
+        _sync_directory(directory)
+        _sync_directory(self._root)
+        self._open_output(output)
+        self._day = day
+
+    def _open_output(self, output: Path) -> None:
+        with ExitStack() as streams:
+            events = streams.enter_context((output / 'events.jsonl').open('x', encoding='utf-8'))
+            summaries = streams.enter_context(
+                (output / 'minute-summary.csv').open('x', encoding='utf-8', newline='')
+            )
+            summary_writer = csv.writer(summaries)
+            summary_writer.writerow(SUMMARY_FIELDS)
+            summaries.flush()
+            self._streams.close()
+            self.output = output
+            self._events, self._summaries, self._summary_writer = events, summaries, summary_writer
+            self._streams = streams.pop_all()
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
         with self._streams:
@@ -124,6 +158,14 @@ class MotionRecording:
             raise ValueError('Motion sample moved backwards across a UTC minute')
         if minute != self._minute:
             self._flush_minute(now)
+            day = minute // 86400
+            if self._daily and day != self._day:
+                # A FIFO event can be written before older samples from that
+                # drain. Day boundaries follow the raw samples, not event time.
+                self._finish_clip(now)
+                self._pending.clear()
+                _sync(self._events)
+                self._open_day(day)
             self._minute = minute
         if generation != self._generation or self._last_sequence is None:
             self._finish_clip(now)
@@ -142,7 +184,10 @@ class MotionRecording:
         self.samples += 1
         self.sequence_gaps += missing
         self._minute_gaps += missing
-        self._detect(row, now)
+        if self.threshold_mg is None:
+            self._last_elapsed = elapsed
+        else:
+            self._detect(row, now)
 
     def _detect(self, row: Sample, now: float) -> None:
         elapsed = row[3]
@@ -209,7 +254,10 @@ class MotionRecording:
             return
         count = len(self._rows)
         target = self.output / f'raw-{self.session}-{self._minute}.csv.gz'
-        size = _write_chunk(target, self._rows)
+        if self._min_free_bytes is None:
+            size = _write_chunk(target, self._rows)
+        else:
+            size = _write_chunk(target, self._rows, min_free_bytes=self._min_free_bytes)
         self.event('raw_trial_chunk', now, file=target.name, minute_epoch=self._minute,
                    samples=count, compressed_bytes=size)
 

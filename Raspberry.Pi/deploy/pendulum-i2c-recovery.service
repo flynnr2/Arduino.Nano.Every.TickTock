@@ -1,7 +1,7 @@
 [Unit]
 Description=Pendulum bounded I2C bus recovery (Pi Zero 2 W)
 After=systemd-tmpfiles-setup.service
-Before=pendulum-sensors.service pendulum-oled.service
+Before=pendulum-sensors.service pendulum-motion.service pendulum-oled.service
 StartLimitIntervalSec=0
 
 [Service]

@@ -24,7 +24,7 @@ synthetic data before connecting hardware.
 - [Off-device recording backup](BACKUP.md)
 - [Optional ThingSpeak clock diary](THINGSPEAK.md)
 - [Shared I²C bus recovery](I2C_RECOVERY.md)
-- [SEN0405 motion logger trial](MOTION_LOGGER.md)
+- [SEN0405 motion logging](MOTION_LOGGER.md)
 - [Reboot diagnostics](REBOOT_DIAGNOSTICS.md)
 
 ## Reference

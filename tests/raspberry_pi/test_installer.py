@@ -15,7 +15,7 @@ def test_installer_check_remains_read_only():
     assert 'No changes made.' in result.stdout
 
 
-def run_cutover(tmp_path, fail_start):
+def run_cutover(tmp_path, fail_start, motion_enabled):
     """Run the installer cutover and its exit handler against temporary paths."""
     source = SCRIPT.read_text()
     declarations = source[source.index('SERVICES=('):source.index('\nROOT=')]
@@ -45,7 +45,16 @@ systemctl() {
                 pendulum-i2c-recovery.service) printf '%s\n' enabled-runtime ;;
                 *) printf '%s\n' disabled ;;
             esac ;;
-        show) printf '%s\n' loaded ;;
+        is-active)
+            if [[ ${@: -1} == pendulum-motion.service && ! -f etc/systemd/system/pendulum-motion.service ]]; then
+                return 3
+            fi ;;
+        show)
+            if [[ $2 == pendulum-motion.service && ! -f etc/systemd/system/pendulum-motion.service ]]; then
+                printf '%s\n' not-found
+            else
+                printf '%s\n' loaded
+            fi ;;
         start)
             if ((FAIL_START && !failed_start)); then
                 failed_start=1
@@ -55,7 +64,7 @@ systemctl() {
 }
 systemd-tmpfiles() { :; }
 runuser() { return 99; }
-validate_candidate_settings() { :; }
+validate_candidate_settings() { printf '%s\n' "$MOTION_STATE"; }
 sleep() { :; }
 install() {
     if [[ $1 == -m && $3 == -o && $5 == -g ]]; then
@@ -78,13 +87,18 @@ trap cleanup EXIT
     return subprocess.run(
         ['bash', '-c', prelude + shell],
         env=dict(os.environ, HOST_ROOT=str(tmp_path), HOST_PYTHON=sys.executable,
-                 DEPLOY=str(DEPLOY), FAIL_START=str(int(fail_start))),
+                 DEPLOY=str(DEPLOY), FAIL_START=str(int(fail_start)),
+                 MOTION_STATE='enabled' if motion_enabled else 'disabled'),
         cwd=tmp_path, capture_output=True, text=True,
     )
 
 
-@pytest.mark.parametrize('fail_start', [False, True], ids=['success', 'rollback'])
-def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fail_start):
+@pytest.mark.parametrize('fail_start,motion_enabled', [
+    pytest.param(False, True, id='success'),
+    pytest.param(False, False, id='motion-disabled'),
+    pytest.param(True, True, id='rollback'),
+])
+def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fail_start, motion_enabled):
     root = tmp_path / 'opt'
     baseline = root / 'releases/baseline'
     candidate = root / 'releases/candidate'
@@ -119,7 +133,7 @@ def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fai
     recovery = units / 'pendulum-i2c-recovery.service'
     recovery.write_text('synthetic previous recovery unit\n')
 
-    result = run_cutover(tmp_path, fail_start)
+    result = run_cutover(tmp_path, fail_start, motion_enabled)
 
     assert result.returncode == (23 if fail_start else 0), result.stderr
     active = baseline if fail_start else candidate
@@ -144,9 +158,16 @@ def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fai
 
     commands = [line.split() for line in (tmp_path / 'systemctl.log').read_text().splitlines()]
     assert any(call[0] == 'stop' and recovery.name in call[1:] for call in commands)
+    motion = units / 'pendulum-motion.service'
     for action in ('enable', 'start'):
         assert any(call[0] == action and recovery.stem in call[1:] for call in commands)
+        assert any(call[0] == action and motion.stem in call[1:] for call in commands) == motion_enabled
     expected_recovery = rollback / 'units' / recovery.name if fail_start else DEPLOY / recovery.name
     assert recovery.read_bytes() == expected_recovery.read_bytes()
     if fail_start:
+        assert not motion.exists()
         assert 'Previous installation restored.' in result.stderr
+    else:
+        assert motion.read_bytes() == (DEPLOY / motion.name).read_bytes()
+        assert (['is-active', '--quiet', motion.stem] in commands) == motion_enabled
+        assert (['disable', motion.name] in commands) == (not motion_enabled)

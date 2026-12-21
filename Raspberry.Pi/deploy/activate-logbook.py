@@ -32,8 +32,6 @@ WEB, STORAGE, DROPIN, ID = web.WEB, web.STORAGE, web.DROPIN, web.ID
 ANALYSIS = 'pendulum-analyze.service'
 ANALYSIS_DROPIN = '90-pendulum-analysis-release.conf'
 TARGETS = (ANALYSIS, WEB)
-PROTECTED = tuple(unit for unit in web.PRODUCERS if unit != ANALYSIS)
-PRODUCERS = web.PRODUCERS
 systemctl, digest, atomic_bytes = web.systemctl, web.digest, web.atomic_bytes
 _activation_started = 0.0
 
@@ -161,10 +159,10 @@ def dropin_text(release, service=WEB):
             f'ExecStart={release}/venv/bin/python -I -m pendulum_pi analyze --config {CONFIG}\n')
 
 
-def snapshot():
+def snapshot(baseline_release):
     return {unit: web.stable_unit_properties(systemctl(
         'show', unit, '--property=MainPID,InvocationID,ActiveState,ExecMainStartTimestampMonotonic,ExecStart'))
-        for unit in PROTECTED}
+        for unit in web.producer_units(baseline_release) if unit != ANALYSIS}
 
 
 def storage_override_snapshot(baseline_release):
@@ -438,17 +436,17 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
     receipt = backup_receipt() if recovery_check is None else None
     recovery = recovery_check() if recovery_check is not None else None
     capture_before = capture_snapshot()
-    before = snapshot()
+    before = snapshot(baseline_release)
     storage_before = storage_override_snapshot(baseline_release)
     prior = {service: prior_state(service, baseline) for service in TARGETS}
     pointers_before = {name: (ROOT / name).read_bytes() for name in ('source-revision.txt', 'requirements-installed.txt')}
     def unchanged():
-        return (digest(CONFIG) == config_hash and snapshot() == before and
+        return (digest(CONFIG) == config_hash and snapshot(baseline_release) == before and
                 storage_override_snapshot(baseline_release) == storage_before and
                 (ROOT / 'venv').resolve(strict=True) == baseline_release / 'venv' and
                 (ROOT / 'installed-manifest.json').resolve(strict=True) == baseline_path and
                 all((ROOT / name).read_bytes() == value for name, value in pointers_before.items()))
-    for unit in (*PRODUCERS, WEB):
+    for unit in (*web.producer_units(baseline_release), WEB):
         installed = UNITS / unit
         if installed.is_symlink() or installed.read_bytes() != (baseline_release / 'deployment' / unit).read_bytes():
             raise ValueError('Installed unit differs from producer baseline: ' + unit)
@@ -458,7 +456,9 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
             expected = storage_before['dropins']
         if drops != expected or systemctl('show', unit, '--property=NeedDaemonReload', '--value') != 'no':
             raise ValueError('Loaded service has unexpected drop-ins or pending changes: ' + unit)
-        systemctl('is-active', '--quiet', unit)
+        # The motion worker can be inactive when station settings opt out.
+        if unit != web.MOTION:
+            systemctl('is-active', '--quiet', unit)
     subprocess.run([str(release / 'venv/bin/python'), '-I', '-m', 'pip', 'check'], check=True)
     subprocess.run(['runuser', '-u', 'pendulum', '--', str(release / 'venv/bin/python'), '-I', '-c',
                     'import pendulum_pi.web, pendulum_pi.analysis, pendulum_pi.logbook; '

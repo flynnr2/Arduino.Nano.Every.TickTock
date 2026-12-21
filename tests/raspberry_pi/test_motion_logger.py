@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 import csv
 import gzip
+import json
 import struct
 from threading import Event
 from types import SimpleNamespace
@@ -125,6 +126,86 @@ def test_wrong_i2c_identity_fails_before_configuration():
 
     with pytest.raises(motion.UnexpectedDevice, match='got 0x33'):
         motion.LIS2DW12(Device(), 0x19).identify()
+
+
+@pytest.mark.parametrize('clock_steps', [False, True])
+def test_continuous_logger_retries_and_preserves_chunks_on_exit(tmp_path, monkeypatch, clock_steps):
+    elapsed_ms = wall_step = opens = reads = 0
+    epoch_ms = 1_798_000_000_000
+    watchdog = []
+    recovery_requests = []
+
+    def epoch():
+        return epoch_ms + elapsed_ms + wall_step
+
+    class Coordinator:
+        number = 1
+
+        @contextmanager
+        def transaction(self):
+            yield 'stable'
+
+        def request_recovery(self):
+            recovery_requests.append(elapsed_ms)
+
+    class Stop:
+        def is_set(self):
+            return not clock_steps and reads == 3
+
+        def wait(self, seconds):
+            nonlocal elapsed_ms, wall_step
+            elapsed_ms += round(seconds * 1000)
+            if reads == 3 and clock_steps:
+                wall_step = 2000
+                elapsed_ms += 5000
+            return self.is_set()
+
+    def read_fifo():
+        nonlocal reads
+        reads += 1
+        return elapsed_ms, False, struct.pack('<hhh', 4, 8, 12) * 2
+
+    sensor = SimpleNamespace(bus=SimpleNamespace(deinit=lambda: None), identify=lambda: None,
+                             start=lambda: None, idle=lambda: None, read_fifo=read_fifo)
+
+    def open_sensor():
+        nonlocal opens
+        opens += 1
+        if opens == 1:
+            raise OSError('sensor unavailable during startup')
+        return sensor
+
+    monkeypatch.setattr(motion, 'BusCoordinator', lambda _: Coordinator())
+    monkeypatch.setattr(motion, '_sensor_opener', lambda *_: open_sensor)
+    monkeypatch.setattr(motion, 'notify_watchdog', lambda: watchdog.append(elapsed_ms))
+    monkeypatch.setattr(motion, 'time', SimpleNamespace(
+        monotonic_ns=lambda: elapsed_ms * 1_000_000, time_ns=lambda: epoch() * 1_000_000,
+        time=lambda: epoch() / 1000,
+    ))
+    monkeypatch.setattr(recording, 'time', SimpleNamespace(time=lambda: epoch() / 1000))
+    runtime = tmp_path / 'run'
+    runtime.mkdir()
+    output = tmp_path / 'continuous'
+    settings = replace(Settings(), runtime_dir=runtime, data_dir=tmp_path / 'data',
+                       min_free_mb=0, motion_address=0x18)
+
+    if clock_steps:
+        with pytest.raises(OSError, match='Host UTC jumped by 2000 ms'):
+            motion.run_motion(settings, Stop(), output)
+    else:
+        result = motion.run_motion(settings, Stop(), output)
+        assert result['samples'] == 5 and result['read_errors'] == 1
+
+    assert recovery_requests == [0] and watchdog[:2] == [0, 5000]
+    raw, = output.rglob('raw-*.csv.gz')
+    with gzip.open(raw, 'rt', newline='') as stream:
+        samples = list(csv.DictReader(stream))
+    assert len(samples) == (7 if clock_steps else 5)
+    assert [int(sample['sequence']) for sample in samples] == list(range(2, len(samples) + 2))
+    events = [json.loads(line) for line in raw.with_name('events.jsonl').read_text().splitlines()]
+    assert events[0]['address'] == 0x18 and events[0]['sample_rate_hz'] == 100
+    assert events[0]['duration_seconds'] is None
+    assert sum(event['kind'] == 'host_clock_step' for event in events) == int(clock_steps)
 
 
 def test_fifo_overrun_records_poll_delay_contention_and_read_timing(monkeypatch):

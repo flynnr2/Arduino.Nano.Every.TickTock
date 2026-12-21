@@ -1,17 +1,48 @@
-# SEN0405 motion logger trial
+# SEN0405 motion logging
 
-The optional logger samples the SEN0405 three-axis accelerometer alongside
-normal clock capture. It uses the station's sensor bus (bus 1) and the
-shared I²C recovery lock. The Synchronome installation was identified as an
-LIS2DW12 on bus 1 at address `0x19`, with a `WHO_AM_I` value of `0x44`.
-The logger verifies that identity before configuring the sensor. It defaults
-to `0x19` and also accepts `--address 0x18` for the alternate address.
+The Pi installer enables the motion logger at boot. It samples the SEN0405
+three-axis accelerometer at 100 Hz alongside optical clock capture, using
+the shared bus-1 I²C recovery lock. It checks the LIS2DW12 identity before
+configuring the device and retries if the sensor is temporarily unavailable.
+The `motion_address` setting defaults to decimal 25 (`0x19`).
+Use decimal 24 (`0x18`) for the alternate address. Set `motion_enabled`
+to `false` to opt out on an installation without a motion sensor.
+
+## Continuous recordings
+
+The service stores private recordings under
+`/var/lib/pendulum-motion/continuous`. Each UTC day contains a separate
+session directory for each process that recorded during that day. Crossing
+midnight switches directories without restarting the sensor. A restart
+creates a new session and preserves the earlier gzip chunks. A graceful stop
+also writes the final partial minute.
+
+Use the gzip chunks to review individual samples, `minute-summary.csv` for
+RMS and peaks, and `events.jsonl` for device errors and FIFO overrun timings.
+Continuous mode saves all samples and skips duplicate threshold clips. The
+summary's error and overrun totals count from the process's start, including
+any earlier days in that process.
+
+The logger suspends writes if they would consume the station's
+`min_free_mb` reserve. The service retries when space is available, and
+existing chunks are kept for operator-managed archiving. The 24-hour
+Synchronome trial produced roughly 106 MiB of raw gzip chunks, about 38 GiB
+per year at the same rate. Motion data has its own directory outside the
+optical recording archive, dashboard, and routine station backup.
+
+Check the service and list recent summaries on the Pi.
+
+```sh
+systemctl status pendulum-motion.service
+sudo -u pendulum find /var/lib/pendulum-motion/continuous -name minute-summary.csv | sort | tail
+```
 
 ## Start a trial
 
 On the Pi, run the command below using a deployed revision that includes
 `record-motion`. Run as the `pendulum` service account so the logger can
-access the sensor and the shared lock. The output path must be new, with an
+access the sensor and the shared lock. Stop the continuous service first to
+release the accelerometer for the trial. The output path must be new, with an
 existing parent, and outside the station's managed data, archive and runtime
 directories. This example creates a private parent in `/var/tmp` and records
 for two minutes.
@@ -32,7 +63,7 @@ open event clip. For a first run, check that summaries appeared, that
 complete UTC minute contains roughly 6,000 samples. The first and last minutes
 may be partial. Check the normal dashboard for fresh environmental readings
 and continued clock capture. Keep the trial directory private and manage its
-retention separately. The station archive and dashboard do not ingest it.
+retention separately. Start the continuous service again after the trial.
 
 ## Files and timing
 
@@ -49,7 +80,7 @@ FIFO setup. Each axis is recorded as a signed 14-bit count at
   `clips_saved_total`. RMS and peak use the deviations from that minute's
   per-axis means. The last three columns are cumulative within the trial.
 - `event-<session>-<generation>-<first_trigger_ms>.csv.gz` contains threshold
-  clips in the same sample format. The default threshold is 150 mg of
+  trial clips in the same sample format. The default threshold is 150 mg of
   acceleration relative to a moving baseline. Override it with
   `--threshold-mg`. Clips retain up to ten seconds of context before the first
   trigger, close after ten quiet seconds or a 60-second trigger interval, and
@@ -65,3 +96,5 @@ from the monotonic time of each FIFO poll, spacing its samples at the nominal
 calibration. `generation` and `sequence` identify sensor restarts and ordering
 within each generation. A FIFO overrun indicates at least one missing sample.
 The logged overruns and sequence gaps cannot determine the full number lost.
+If the Pi's realtime clock steps by at least one second during continuous
+logging, the service logs the change and restarts with a fresh UTC anchor.
