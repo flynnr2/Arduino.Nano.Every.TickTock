@@ -248,7 +248,7 @@ GNSS targets reserve Nano D0/RX and D1/TX (`Serial1`) for the receiver. Save the
 profile that matches the compiled target. Use `--gnss-target pps-only` where the
 Pi owns the receiver UART or the Nano has only a known pulse source. See
 [serial build controls](Config_Defines_Guide.md#serialio-behavior) and the
-[hardware companion](../Nano.Every/Nano_Every_Setup.md#hardware-companion).
+[Nano wiring and receiver choice](../Nano.Every/Nano_Every_Quick_Start.md#check-the-hardware).
 
 Receiver startup is a state machine, not a delay loop: identify, configure,
 acknowledge, read back, then monitor. Bounded polling and RX/TX budgets must
@@ -1071,9 +1071,35 @@ Finish these cases before the restoration and final review in stage J.
   user review. Acceptance does not itself merge `main`, program another Nano or
   deploy the Pi; those remain separate later actions.
 
+## Upload and rollback
+
+Before updating an existing instrument, capture `emit startup`,
+`reference status` and the current saved settings. Keep the previous known-good
+HEX, manifest and receiver settings. Opening the USB port, uploading or power
+cycling can interrupt recording. Record the maintenance boundary, stop
+acquisition and close any other process using the port.
+
+To upload a new image use the [CLI procedure](../Nano.Every/Nano_Every_Quick_Start.md#upload-the-firmware)
+or the [IDE procedure](../Nano.Every/Nano_Every_Setup.md#build-and-upload).
+For an existing verified image, check the board's power and clock, identify
+the port with `arduino-cli board list` and substitute the port and saved HEX
+path below.
+
+```sh
+arduino-cli upload --fqbn arduino:megaavr:nona4809:mode=off --port YOUR_PORT --input-file /absolute/path/to/image.hex --verify --verbose Nano.Every
+```
+
+Retain the verification output. Reconnect at 115200 baud, request
+`emit startup` and verify the expected identity, receiver settings and
+`reference status`. Follow the [post-upload checks](../Nano.Every/Nano_Every_Quick_Start.md#check-the-nano-and-make-a-trial-recording)
+and start a new recording. Saved settings can outlive a firmware update.
+Avoid routine `reset defaults`, which overwrites them. For rollback, check
+EEPROM schema compatibility and receiver RAM/baud as well as the uploaded
+image. Follow the [EEPROM layout and recovery procedure](#eeprom-layout-and-recovery).
+
 ## Merge and deployment gate
 
 Record software checks for the integration candidate and track physical
-acceptance separately. See the [Nano upload procedure](../Nano.Every/Nano_Every_Setup.md#upload-and-rollback)
+acceptance separately. See the [Nano upload procedure](#upload-and-rollback)
 and [Pi deployment procedure](../Raspberry.Pi/INSTALL.md) for the corresponding
 installation and revision checks.

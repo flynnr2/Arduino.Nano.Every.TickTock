@@ -4,8 +4,8 @@ These notes apply to the 18 November 2026 Reviewed A.11 prototype. Use the
 matching [illustrated guide](Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf),
 [component placement drawing](Reviewed/output/pdf/NanoEveryCarrier-Assembly-Drawing-A11.pdf)
 and [schematic](Reviewed/output/pdf/NanoEveryCarrier-Schematic-A11.pdf).
-This is the companion for the detailed commissioning checks on page 8 of the
-illustrated guide.
+Use the [printable bench checklist](Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf#page=9)
+for first power-up, wiring and shunt setup.
 
 ## Fabrication and assembly
 
@@ -52,65 +52,127 @@ Power the carrier through the Nano Every’s own Micro-USB data cable. The Nano�
 free of other power feeds. Unplug USB and switch off separately powered
 equipment before connecting leads, inserting the Nano or moving shunts.
 
-| Connector | Connections                                                                                                                                 |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| J1        | 1 LED+, 2 LED ground, 3 detector supply, 4 detector output, 5 detector ground. Verify the actual lead and series resistance.                |
-| J2        | 1 ground, 2 raw GNSS PPS, 3 GNSS TX. Monitor only.                                                                                          |
-| J3        | TRS sleeve ground, ring optical input, tip optional power through JP3. J1 detector output is selected when J3 is empty.                     |
-| J4        | TRS sleeve ground, ring conditioned external PPS, tip optional power through JP4. The input is grounded when J4 is empty.                   |
-| J5        | 1 selected receiver power, 2 ground, 3 receiver PPS, 4 receiver TX, 5 receiver RX. Use nominal 3.3 V UART logic with either supply setting. |
+### Identify and wire the connectors
 
-| Header      | Starting position | Use                                                                                                                                    |
-| ----------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| JP2         | 1–2               | 3.3 V to J5. Use 2–3 for the USB-derived 5 V branch. Remove for a separately powered receiver.                                         |
-| JP3 / JP4   | Fitted / open     | Enable J3 / J4 tip supply only for a compatible load.                                                                                  |
-| JP5 / JP6   | Fitted / open     | Optical / external PPS pull-up to `5V_CAPTURE`. Open for an already pulled-up lead or a 3.3 V output that cannot tolerate the pull-up. |
-| JP7         | Open              | Keeps the onboard 150 Ω resistor in series with the J1 LED. Bridge only for a lead whose own series resistor has been verified.        |
-| JP8         | 1–2               | Enables receiver UART. Fit 2–3 to disable it.                                                                                          |
-| JP9 / JP10  | Both 2–3          | Buffered PPS. Move both to 1–2 for direct-path comparison after verifying Nano input thresholds.                                       |
-| JP11        | Open              | Optional pull-down on raw GNSS PPS. Check receiver startup before fitting.                                                             |
-| JP12 / JP13 | 1–2 / open        | GNSS PPS. To select external PPS, move JP12 to 2–3 and bridge JP13. Change both together.                                              |
+View the carrier from the component side with the Nano’s USB end at the arrow.
+The [board locator](Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf#page=2)
+marks the square pin-1 pad on J1, J2 and J5 and identifies the sleeves of J3 and
+J4. Verify harness continuity against PCB pin numbers before connecting.
+See the [wiring diagrams](Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf#page=5)
+for the terminal and TRS plug orientation.
+
+| Connector               | Pinout and switching                                                                                                                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| J1 optical sensor       | 1 LED+ (out), 2 LED ground, 3 USB-derived 5 V detector supply out, 4 signal in from detector, 5 detector ground.                                                                                  |
+| J2 receive-only monitor | 1 ground, 2 raw receiver PPS out, 3 receiver TX out.                                                                                                                                              |
+| J3 optical TRS          | Sleeve ground, ring optical signal in, tip optional USB-derived 5 V power out via JP3 (fitted as delivered). An empty J3 selects J1. Inserting a plug selects the ring and leaves J1 powered.     |
+| J4 external PPS TRS     | Sleeve ground, ring external PPS in (conditioned on the carrier), tip optional USB-derived 5 V power out via JP4 (open as delivered). The jack grounds the input when empty.                      |
+| J5 GNSS receiver        | 1 receiver supply out (JP2), 2 ground, 3 PPS from receiver, 4 TX from receiver, 5 RX to receiver.                                                                                                 |
+
+- **J1 optical lead.** The documented OPB912W55Z lead uses red, black, white,
+  blue and green on pins 1–5 respectively. Verify the actual lead and its series
+  resistor (145.5 Ω measured on the documented lead). For a bare LED, leave
+  JP7 open to use the onboard 150 Ω resistor. Check for 4.75–5.25 V across
+  detector pins 3 and 5 under load.
+- **J2 monitor.** Share ground and use compatible inputs only. Leave the
+  monitor’s TX and power disconnected. J2 continues to carry raw receiver PPS
+  when the Nano selects J4.
+- **J3/J4 TRS leads.** Power down both ends before inserting or removing a TRS
+  plug. Contacts can bridge during insertion. For separately powered equipment,
+  open the corresponding tip shunt and wire ring and sleeve only. At the
+  loaded ring, including overshoot and undershoot, keep the signal within
+  0–5.25 V, with LOW ≤0.4 V, HIGH ≥2.2 V and edges preferably ≤1 µs.
+  Use a clean positive pulse at J4. Capture uses its rising edge.
+- **J5 receiver.** Verify the selected supply at pin 1 before connecting the
+  receiver. Use nominal 3.3 V PPS and UART logic with either supply setting. Use a
+  suitable level shifter for a 1.8 V interface.
+
+### Set the shunts with power off
+
+Use the square pad in the board locator to identify pin 1. Bridge the named
+pair with one shunt per three-pin header. A shunt parked on just one pin leaves
+the header electrically open.
+
+| Header | As delivered | Function and alternate setting                                                                                                                  |
+| ------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| JP2    | 1–2          | J5 pin 1 gets 3.3 V. Use 2–3 for the current-limited USB-derived 5 V branch. Remove JP2 for a separately powered receiver.                      |
+| JP3    | Bridged      | Enables J3 tip power. Open for a separately powered optical accessory.                                                                          |
+| JP4    | Open         | Bridge only to power a compatible accessory through the J4 tip.                                                                                 |
+| JP5    | Bridged      | Adds a 10 kΩ optical pull-up to `5V_CAPTURE`. Open for a 3.3 V push-pull or already pulled-up lead unless 5 V pull-up tolerance is established. |
+| JP6    | Open         | Adds a 10 kΩ external PPS pull-up to `5V_CAPTURE` when bridged. The JP5 compatibility rule also applies here.                                   |
+| JP7    | Open         | Keeps the onboard 150 Ω LED resistor in series. Bridge only for a verified resistor-equipped lead.                                              |
+| JP8    | 1–2          | Enables the receiver UART. Set 2–3 to disable it.                                                                                               |
+| JP9    | 2–3          | Routes buffered PPS to Nano A3. Move to 1–2 only with JP10 for direct-path comparison after verifying Nano input thresholds.                    |
+| JP10   | 2–3          | Connects the selected PPS signal to the buffer input. Keep paired with JP9 in either position.                                                  |
+| JP11   | Open         | Optional 10 kΩ pull-down on raw receiver PPS. Check receiver startup before bridging.                                                           |
+| JP12   | 1–2          | Routes receiver PPS to Nano A3. Set 2–3 for J4. Removing the shunt opens the PPS path.                                                          |
+| JP13   | Open         | Nano D3 HIGH identifies GNSS mode. Bridging sets D3 LOW for external PPS. Change with JP12.                                                     |
 
 The [accessories list](Reviewed/output/assembly/Carrier-A11-Accessories.csv)
-specifies seven fitted shunts and four spares, with one spare parked on JP11
-pin 2 only. JP12 routes the PPS to Nano A3 and JP13 changes the mode read on
-Nano D3. In external mode an empty J4 leaves the input idle. Independently powered
-TRS accessories need ground and signal with their tip-supply shunt open. Verify
-overshoot and thresholds at the input under load. The J3/J4 inputs are intended
-for 0–5.25 V signals with LOW ≤0.4 V and HIGH ≥2.2 V.
+specifies seven bridging shunts, one spare parked on JP11 pin 2 and three
+loose spares. See the [shunt diagrams](Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf#page=6)
+for the paired PPS settings. Plugging in J4 does not change the selected source.
+
+**Receiver powered separately or switched off.** Remove JP2 for separate
+receiver power. The Nano powers the UART translator independently. Before
+running with receiver VCC off, power down both ends and set JP8 to 2–3 or
+disconnect J5 pin 5 (receiver RX). Check PPS, UART and J2 for back-power when
+either end is off.
+
+### Two bench setups
+
+Use the verified J1 optical lead with J3 empty and keep both JP9 and JP10 at
+2–3 for these examples. Check the Nano and carrier power and clock with J1–J5
+unplugged, then connect each load with power off as described below.
+
+- **J1 optical with J5 GNSS.** Set JP12 to 1–2 and leave JP13 open. Select
+  receiver power on JP2. Use 1–2 only for a receiver that accepts 3.3 V, or
+  2–3 for one compatible with the USB-derived 5 V branch. Set JP8 to 1–2 for
+  receiver UART. Use the matching firmware target and saved receiver profile.
+  Verify D3 HIGH and receiver PPS at Nano A3 (TP7).
+- **J1 optical with external PPS on J4.** Leave J5 unconnected. Wire sleeve
+  to source ground and ring to the positive PPS signal. Leave the tip
+  unconnected and JP4 and JP6 open. Set JP12 to 2–3 and bridge JP13. Verify D3
+  LOW and one capture per J4 rising edge. An empty J4 stays idle. Use `pps-only`
+  for this standalone setup. On GNSS builds, [qualify the source before setting
+  `externalPpsQualified`](../../../Docs/Development/Firmware_Updates.md#persistent-settings).
 
 ## First-article checks
 
-1. **Start without accessories.** With power off, inspect orientation and
-   joints, confirm TP8 has no short to ground and check A1 VIN isolation.
-   Measure USB current and Nano-side VBUS at first power. Check attach inrush,
-   sustained pre-configuration current and USB enumeration separately. On
-   standard USB 2.0 the allowance before configuration is 100 mA, apart from
-   attach inrush. Compare the running load against the configured USB device
-   allowance, the host or hub budget and the measured voltage margin.
-2. **Add and qualify intended loads.** Connect loads one at a time with power
-   off. Record input current and rail minima during cold and warm starts,
-   GNSS acquisition, logging and suspend if applicable. Verify at least 4.5 V
-   at the Nano MCU and U1/U3/U6 for 16 MHz operation, with rated voltage and
-   ripple limits respected. At the actual optical detector, aim for
-   4.75–5.25 V, measure emitter current and verify blocked and clear logic.
-   The branch current limits do not determine the USB allowance. Measure J5
-   at the receiver, both TRS tip states and regulator temperature at the worst
-   expected load. With USB removed, separately powered accessories must leave
-   the carrier off. Check for back-power through PPS, UART and monitor paths.
-3. **Verify the external clock.** Check 3.3 V ±2% at TP9 and the 16 MHz clock
-   at TP1 and TP2 before the firmware selects it. Use a low-capacitance probe
-   and record amplitude, duty cycle and stability. Provisional TCXO ripple goals
-   are ≤1 mV RMS from 10 Hz to 100 kHz and ≤10 mV peak-to-peak for transients.
+1. **Qualify unloaded power.** Leave J1–J5 unplugged. With power off, inspect
+   orientation and joints, confirm TP8 has no short to ground and check
+   A1 pin 30 (VIN) isolation.
+   Use a qualified data port or current-limited 5 V bench source. Measure USB
+   current, Nano-side VBUS and TP8 at first power. Check attach inrush,
+   sustained pre-configuration current and USB enumeration separately.
+   Standard USB 2.0 allows 100 mA before configuration, apart from attach
+   inrush. Check unloaded operation before adding accessories.
+2. **Verify the external clock.** Check 3.3 V ±2% at TP9 and 16 MHz at TP1
+   (TCXO output) and TP2 (Nano D2). Use a low-capacitance probe and record
+   amplitude, duty cycle and stability. Provisional TCXO ripple goals are
+   ≤1 mV RMS from 10 Hz to 100 kHz and ≤10 mV peak-to-peak for transients.
    Check TCXO rail collapse on USB removal. If U7 output stays above its input,
    check reverse current against the regulator’s 15 mA short-duration limit.
+3. **Add and qualify intended loads.** Connect loads one at a time with power
+   off. Record input current and rail minima during cold and warm starts,
+   GNSS acquisition, logging and suspend if applicable. Maintain at least
+   4.5 V at TP8 and the Nano MCU, and 4.5–5.5 V at U1/U3/U6. Respect the rated
+   voltage and ripple limits. Measure emitter current and verify blocked and
+   clear logic at the detector. Measure J5 at the receiver, both TRS tip states
+   and regulator temperature at the worst expected load.
+   The provisional branch ceilings are 75 mA combined for both TRS tips and
+   200 mA for the receiver plus antenna. Qualify the total against the Nano’s
+   actual configured USB allowance, host or hub budget and loaded voltage and
+   temperature. With USB removed, separately powered accessories must leave
+   the carrier off. See the [rail measurements](Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf#page=7).
 4. **Verify capture and recovery.** Exercise J1/J3 switching, optical polarity,
    GNSS UART and both paired PPS modes. Verify one capture per reference edge,
    missing-pulse and reacquisition behavior, and PPS source metadata from
    the identified firmware build. Run concurrent optical, PPS and USB capture
    with the intended accessories. Unplug and reconnect USB to verify that the
-   logger records the discontinuity and resumes after a cold start.
+   logger records the discontinuity and resumes after a cold start. See the
+   [signal checks and troubleshooting](Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf#page=8).
 
 Record the installed board, Nano and firmware revisions, shunts, cable, host,
-accessory loads, measured limits and results. The [firmware setup guide](../../../Docs/Nano.Every/Nano_Every_Setup.md)
-covers building and identifying the binary.
+accessory loads, measured limits and results. The [Nano Quick Start](../../../Docs/Nano.Every/Nano_Every_Quick_Start.md)
+covers building, flashing and making a trial recording.

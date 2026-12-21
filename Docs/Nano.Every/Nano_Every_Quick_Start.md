@@ -1,151 +1,94 @@
 # Nano Every firmware quick start
 
-Build and flash the Nano Every, then make a short USB recording. See the
-[full setup guide](Nano_Every_Setup.md) for Arduino IDE, other receivers,
-custom builds and troubleshooting.
+Build and upload a production image, then make a short USB recording.
+[Prefer Arduino IDE?](Nano_Every_Setup.md)
 
-## 1. Check the hardware first
+## Check the hardware
 
-- **Reviewed A.11 carrier.** Follow the [assembly and commissioning guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md).
-  The example below assumes the Nano controls a PPS-capable Adafruit Ultimate
-  GPS V3 or compatible PMTK receiver and uses a high-when-blocked OPB912 sensor.
-- **Discrete breadboard.** Follow the [breadboard wiring guide](Wiring.md).
-  When the Pi owns the GNSS UART, build the Nano for `pps-only`.
+Follow the [Reviewed A.11 carrier guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
+or [breadboard wiring](Wiring.md). The standard firmware needs a **16 MHz clock
+on D2/PA0 at boot**. For a bare Nano, see the
+[internal-clock bench build](../Development/Development_and_Validation.md#custom-arduino-cli-build).
 
-Both builds below require a **16 MHz clock on D2/PA0 at boot**. For a Nano
-without that source, use the [internal-clock build](Nano_Every_Setup.md#internal-clock-and-other-custom-builds).
-You can build before connecting hardware. Use a Micro-USB data cable for upload
-and recording.
+Choose the target by how the receiver is wired.
 
-## 2. Install the build tools
+- **Nano controls an Adafruit Ultimate GPS V3 or compatible PMTK receiver.**
+  Use `adafruit`, the example below.
+- **Pi controls the receiver UART, or the Nano receives PPS alone.** Use
+  `pps-only`. On the carrier, route the intended PPS source to A3.
+- **Nano controls another supported receiver.** Find its
+  [target and saved profile](Nano_Every_Setup.md#choose-a-build).
 
-- **Build and upload** — [Git](https://git-scm.com/downloads),
-  [Python 3.9 or newer](https://www.python.org/downloads/),
-  [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/) and Arduino
-  megaAVR Boards **1.8.8**. Install the board package in step 3. It supplies
-  the Arduino and EEPROM libraries, compiler and upload tools. The sketch
-  supplies the GNSS drivers. Together they cover all firmware libraries.
-- **Check the Nano over USB** — Use Arduino IDE 2’s Serial Monitor or another
-  serial terminal that supports 115200 baud and newline-terminated commands.
-- **Record on a computer** — Install `pyserial` in the Python environment in
-  [step 7](#7-make-a-short-trial-recording).
+## Build the firmware
 
-On Windows, use `python` wherever this guide says `python3`.
-
-## 3. Clone and install the board package
+Install [Git](https://git-scm.com/downloads), [Python 3.9+](https://www.python.org/downloads/)
+and [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation/). On Windows,
+use `python` in place of `python3`. If you already cloned the project, start
+in its root and skip the first two commands.
 
 ```sh
 git clone https://github.com/flynnr2/Arduino.Nano.Every.TickTock.git
 cd Arduino.Nano.Every.TickTock
 arduino-cli core update-index
 arduino-cli core install arduino:megaavr@1.8.8
-```
-
-Run the remaining commands from the repository root. If you already have the
-checkout, use it and install the pinned core if needed.
-
-## 4. Compile production
-
-```sh
 python3 tools/build_nano.py --gnss-target adafruit --build-path build/nano-every
 ```
 
-Replace `adafruit` with `pps-only` for the Pi-owned breadboard arrangement.
-For other receivers, see [supported targets](Nano_Every_Setup.md#choose-a-build).
-The wrapper selects native ATmega4809 registers and 16 MHz, stamps the Git
-identity, and prepares the diagnostic UART core. Keep `Nano.Every.ino.hex` and
-`nano-build-manifest.json`. Check that the manifest reports `status: succeeded`
-and the intended `gnss_target` before uploading.
+Replace `adafruit` with your chosen target. In `build/nano-every`, check that
+`nano-build-manifest.json` has `status: succeeded` and the intended
+`gnss_target`. Keep the manifest with `Nano.Every.ino.hex`.
 
-## 5. Upload the binary you just built
+## Upload the firmware
 
-On an existing instrument, [record the current identity and settings](Nano_Every_Setup.md#upload-and-rollback)
-before uploading. Uploading restarts the Nano and interrupts capture. Close
-Serial Monitor, the recorder and any other program using the port.
+Uploading restarts the Nano and interrupts capture. For an existing instrument,
+[save the current firmware and settings](../Development/Firmware_Updates.md#upload-and-rollback)
+first. Close any serial monitor, recorder or other process using the port.
 
-Connect the intended Nano and list ports:
-
-```sh
-arduino-cli board list
-```
-
-Replace `YOUR_PORT` with the Nano's listed port, such as `/dev/cu.usbmodem101`,
-`/dev/ttyACM0` or `COM5`, then run this single-line command:
+Connect the Nano with a Micro-USB data cable. Run `arduino-cli board list` and
+replace `YOUR_PORT` with the Nano's port (for example, `/dev/ttyACM0` or `COM5`).
 
 ```sh
 arduino-cli upload --fqbn arduino:megaavr:nona4809:mode=off --port YOUR_PORT --input-dir build/nano-every --verify --verbose Nano.Every
 ```
 
-Check the upload verification output. Use this command to load the wrapper-built
-image. The IDE Upload button builds a new image.
+Check that verification succeeds. This command uploads the image from the build
+directory. The IDE's Upload button compiles its own image.
 
-## 6. Check identity and select the receiver
+## Check the Nano and make a trial recording
 
-Open Arduino IDE Serial Monitor (or another serial terminal) on that port at
-**115200 baud**, with **Newline** line ending. Opening the port may reset the
-Nano. Send one command at a time:
+1. In Serial Monitor or another serial terminal, select **115200 baud** and
+   **Newline**. Send `emit startup` and check `build_id` for the receiver target.
+   For a wrapper build, also match the Git stamp, dirty flag and capabilities
+   to the manifest.
+2. Send `get opticalBlockedHigh` and check it against your sensor. The
+   documented OPB912 wiring uses `1`. On `pps-only`, send
+   `set opticalBlockedHigh 1` if needed and check for `STS,OK,set,...`.
+   `reference status` reports `enabled=0,mode=legacy_pps` for this target.
+   Continue to the recording below.
+3. For the **Adafruit/OPB912** example, read `get receiverTimingMode`,
+   `get receiverProfile` and `get externalPpsQualified`. Apply only the
+   settings that differ, in the order below. Wait for `STS,OK,set,...` after
+   each `set`, which saves immediately. Then send `reference restart`.
 
-```text
-emit startup
-get opticalBlockedHigh
-get receiverProfile
-get receiverTimingMode
-get externalPpsQualified
-reference status
-```
+   ```text
+   set receiverTimingMode 0
+   set receiverProfile 5
+   set opticalBlockedHigh 1
+   set externalPpsQualified 0
+   reference restart
+   ```
 
-Compare the `build_id` Git stamp, dirty flag, target and capabilities with the
-manifest. With `pps-only`, skip the receiver settings below. For the documented
-OPB912 breadboard wiring, if `get opticalBlockedHigh` reports `0`, send
-`set opticalBlockedHigh 1` and check the `STS,OK,set,...` reply. Record with PPS
-present and the pendulum moving. In `PCPS.CSV`,
-`pps_state_before=2` indicates locked frequency discipline before that capture.
-The reference status line reports
-`enabled=0,mode=legacy_pps` because Nano receiver control is disabled.
-
-For the Adafruit/OPB912 recipe above, inspect the existing values first, then
-change only values that differ, in this order:
-
-```text
-set receiverTimingMode 0
-set receiverProfile 5
-set opticalBlockedHigh 1
-set externalPpsQualified 0
-reference restart
-```
-
-Wait for `STS,OK,set,...` after each change. A successful `set` saves immediately.
-A fresh Nano starts with `receiverProfile=0` (none). Profile 5 uses 38400 baud
-on Serial1, while USB stays at 115200 baud.
-
-After the receiver acquires a fix, use `reference status` again. Look for
-`src=gnss`, `cfg=4` (ready), `err=0`, `eligible=1` and `pps_health=1`. The `pps`
-field moves from `1` (acquiring) to `2` (locked) after the acquisition dwell.
-Use the [reference status guide](../Development/Firmware_Updates.md#reference-status-interpretation)
-to interpret the fields. Confirm absolute UTC association separately during
-commissioning.
-
-## 7. Make a short trial recording
-
-Close Serial Monitor. For an optional laptop recording, install `pyserial` in a
-virtual environment and start the recorder:
-
-```sh
-python3 -m venv build/capture-venv
-```
-
-Activate it with `source build/capture-venv/bin/activate` on macOS/Linux, or
-`.\build\capture-venv\Scripts\Activate.ps1` in Windows PowerShell. Then:
-
-```sh
-python -m pip install pyserial
-python tools/nano_capture.py --out workbench/recordings/my-first-recording
-```
-
-If auto-detection finds zero or multiple Nano ports, run
-`python tools/nano_capture.py --list-ports` and add `--port YOUR_PORT`.
-With PPS present and the pendulum moving, check for rows in `PCPS.CSV` and
-`PCSW.CSV` and raw data in `wire_raw.log`. Stop with Ctrl+C. Check sequences,
-resets and drop counters before starting a longer run in a new directory.
-See the [capture guide](../../tools/README.md) for port selection or the
-[Pi guide](../../Raspberry.Pi/README.md) for continuous recording.
+   For another managed receiver, use `set receiverProfile N` with its
+   [matching profile number](Nano_Every_Setup.md#choose-a-build). After the
+   receiver is ready, check `reference status`. For the Adafruit example look
+   for `src=gnss`, `cfg=4`, `err=0`, `eligible=1` and `pps_health=1`.
+   The `pps` field reaches `2` (locked) after acquisition. See
+   [reference status and UTC checks](../Development/Firmware_Updates.md#reference-status-interpretation)
+   for commissioning.
+4. Close the serial terminal and follow the
+   [USB recorder quick start](../../tools/README.md#quick-start). With PPS
+   present and the pendulum moving, check for rows in `PCPS.CSV` (PPS) and
+   `PCSW.CSV` (complete periods). A fresh USB connection can reset the Nano.
+   Let it regain lock, then confirm `pps_state_before=2` in PPS rows and check
+   sequence continuity and drop counters. For continuous recording, see the
+   [Raspberry Pi setup](../Raspberry.Pi/README.md).

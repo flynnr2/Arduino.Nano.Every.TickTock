@@ -20,7 +20,7 @@
 1. Follow the [OS checklist](SETUP_CHECKLIST.md), with GNSS timekeeping in
    step 4 below. Choose the
    [wiring](WIRING.md) and
-   [build and flash the Nano](../Nano.Every/Nano_Every_Setup.md). For a first
+   [build and flash the Nano](../Nano.Every/Nano_Every_Quick_Start.md). For a first
    installation, leave the Pi’s GNSS UART leads disconnected until step 4.
 2. [Clone through Git](#get-committed-source-through-git), check the installer,
    then [prepare a release](#prepare-without-interrupting-capture).

@@ -109,7 +109,7 @@ outside the repository.
 
 For first installation, see the
 [Nano quick start](../Nano.Every/Nano_Every_Quick_Start.md) and
-[setup guide](../Nano.Every/Nano_Every_Setup.md). The production wrapper requires
+[Arduino IDE guide](../Nano.Every/Nano_Every_Setup.md). The production wrapper requires
 Arduino CLI and megaAVR Boards 1.8.8.
 
 ```sh
@@ -147,6 +147,37 @@ exact build. On 9 December 2026, the three legacy forensic families fit
 individually on `capture-only`. Combining them took 50,491 bytes against a
 49,152-byte flash limit. Use current build output when changing those options.
 
+### Wrapper build profiles
+
+Every profile sends PPS and swing measurements over USB. The profile controls
+capture latency diagnostics. `LTS` summarizes the delay between hardware capture
+and the timer read by event type. `LT` reports the delay for an individual edge.
+
+| Wrapper profile | Latency summary (`LTS`) | Per-edge latency trace (`LT`)        |
+| --------------- | ----------------------- | ------------------------------------ |
+| `production`    | Every 5 seconds         | Each retained optical or PPS edge    |
+| `spike-only`    | Every 5 seconds         | Retained edges at or above threshold |
+| `capture-only`  | Off                     | Off                                  |
+
+`latency-trace` is an alias for `production`. The `spike-only` and `capture-only`
+profiles use the [compact PPS format](Protocol_Wire_Contract.md#pps-records).
+Choose the [receiver target](../Nano.Every/Nano_Every_Setup.md#choose-a-build)
+separately from the telemetry profile. Use disposable, Git-ignored directories
+such as `build/nano-production` and `build/nano-spike-only` for separate images.
+
+```sh
+python3 tools/build_nano.py --gnss-target adafruit --profile spike-only --build-path build/nano-spike-only
+```
+
+The manifest records the exact command. Use `--dry-run` to inspect it before
+building. Specialized builds can use `--no-buffer-diagnostics` or
+`--no-stack-canary`. On managed GNSS targets,
+`--pps-utc-window-ms MIN MAX` sets the RMC arrival window. The default
+40–850 ms comes from Adafruit at 38400 baud. Measure the window on the intended
+receiver, baud and mode. Check the [diagnostics inventory](Config_Defines_Guide.md#diagnostic-inventory-by-build-profile)
+when selecting flags. Static SRAM remainder alone does not establish stack
+headroom.
+
 ### Custom Arduino CLI build
 
 The stock megaAVR 1.8.8 core offers **Registers emulation → None (ATMEGA4809)**
@@ -165,12 +196,56 @@ arduino-cli compile --fqbn arduino:megaavr:nona4809:mode=off \
   --build-path build/custom-nano Nano.Every
 ```
 
-- The default build needs an external clock at D2/PA0 at the configured
-  frequency. For the internal clock, append `-DUSE_EXTCLK_MAIN=0` to the C++
-  flags.
+- The default build requires an external clock at D2/PA0 at the configured
+  frequency. For a bare Nano bench build, append `-DUSE_EXTCLK_MAIN=0` to the
+  C++ flags here or in the [stock-core IDE recipe](#compiling-entirely-in-the-ide-with-the-stock-core).
+  Keep the core clock and `MAIN_CLOCK_HZ` equal to `F_CPU`. The external build
+  expects a driven D2 at boot.
 - For the deprecated Uno UART connection, append `-DENABLE_GNSS_CONTROL=0`,
   `-DDATA_SERIAL=Serial1` and `-DCMD_SERIAL=Serial1` to the C++ flags.
   Managed GNSS uses `Serial1`. The current receiver uses USB `Serial`.
+
+### Compiling entirely in the IDE with the stock core
+
+This is a **custom build with buffer diagnostics disabled**. Ordinary Verify
+or Upload with unmodified default settings fails to link because the default
+firmware requires the diagnostic UART core. For normal IDE builds, install the
+[Pendulum Nano Every board](../Nano.Every/Nano_Every_Setup.md).
+
+For a stock-core IDE build, use Arduino's
+[platform.local.txt override mechanism](https://docs.arduino.cc/arduino-cli/platform-specification/#platformlocaltxt):
+
+1. Enable verbose compilation in IDE preferences. Locate the selected megaAVR
+   **1.8.8 platform directory** in the output. It contains `platform.txt` and
+   `boards.txt`. Select **Arduino Nano Every** and **Registers emulation → None
+   (ATMEGA4809)**.
+2. With the IDE closed, create `platform.local.txt` alongside `platform.txt`,
+   containing the four properties below. Preserve any existing local overrides
+   before changing them; do not edit `platform.txt` itself.
+3. Restart the IDE, select the board options from step 1 and Verify. Check the
+   verbose command lines contain these flags, `F_CPU=16000000L` and no
+   `AVR_NANO_4809_328MODE` definition. Check both flash and SRAM fit.
+4. Upload using the ordinary IDE Upload button only if this custom build is
+   the intended image. Record the source revision, local properties and resulting
+   binary. Direct IDE builds do not automatically receive a Git identity stamp.
+5. Restore/remove your local override file when finished and restart the IDE.
+   These platform properties affect other builds using this installed core and
+   may be lost when the package is replaced.
+
+```text
+build.f_cpu=16000000L
+compiler.cpp.extra_flags=-Os -ffunction-sections -fdata-sections -flto -mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once -DENABLE_BUFFER_DIAGNOSTICS=0
+compiler.c.extra_flags=-Os -ffunction-sections -fdata-sections -flto -mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once -DENABLE_BUFFER_DIAGNOSTICS=0
+compiler.c.elf.extra_flags=-Wl,--gc-sections -Wl,--relax -flto
+```
+
+This uses the Adafruit source default and retains latency, UTC association
+and stack watermark. The stock core omits `BUF` reports, and missing UART
+integrity counters prevent fast reporting recovery. The source identity reports
+unknown unless you supply `GIT_SHA` and `BUILD_DIRTY`. Use the wrapper for
+reproducible identity stamping.
+The equivalent stock-core CLI compile is documented in the
+[custom Arduino CLI build](#custom-arduino-cli-build).
 
 ### Optional IDE Clock menu
 

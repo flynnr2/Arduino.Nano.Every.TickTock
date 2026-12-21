@@ -9,30 +9,38 @@ capture inputs; see [wiring](../Docs/Nano.Every/Wiring.md).
 
 ## Quick start
 
-Run from the repository root:
+From the repository root, create a virtual environment for the recorder.
 
-```bash
-python3 -m pip install pyserial
-python3 tools/nano_capture.py --out ./my-recording
+```sh
+python3 -m venv build/capture-venv
 ```
 
-On Windows use `python` in place of `python3`. The tool automatically selects a
-single confidently identified Nano Every using USB port metadata. If there are
-no matches or multiple matches, it lists the ports and exits; select one with
-`--port`. It does not open other ports or send detection probes.
+Activate it with `source build/capture-venv/bin/activate` on macOS/Linux or
+`.\build\capture-venv\Scripts\Activate.ps1` in Windows PowerShell. Install
+`pyserial` and record into a fresh directory under the Git-ignored `workbench/`.
 
 ```bash
-python3 tools/nano_capture.py --list-ports
-python3 tools/nano_capture.py --port /dev/cu.usbmodem1234 --out ./my-recording
+python -m pip install pyserial
+python tools/nano_capture.py --out workbench/recordings/my-first-recording
+```
+
+On Windows use `python` in place of `python3` to create the environment. The tool
+uses USB port metadata to select a single confidently identified Nano Every. If
+there are zero or multiple matches, it lists the ports and exits. Select one
+with `--port`.
+
+```bash
+python tools/nano_capture.py --list-ports
+python tools/nano_capture.py --port /dev/cu.usbmodem1234 --out workbench/recordings/my-first-recording
 ```
 
 Examples for other hosts (replace the port with the one listed on your machine):
 
 ```bash
 # Linux
-python3 tools/nano_capture.py --port /dev/ttyACM0 --out ./my-recording
+python tools/nano_capture.py --port /dev/ttyACM0 --out workbench/recordings/my-first-recording
 # Windows
-python tools/nano_capture.py --port COM5 --out ./my-recording
+python tools/nano_capture.py --port COM5 --out workbench/recordings/my-first-recording
 ```
 
 Stop with **Ctrl+C**. The tool reports its selected port, metadata readiness and

@@ -5,7 +5,7 @@ Choose the capture wiring before connecting the Pi.
 - **Discrete breadboard with Pi-owned GNSS UART.** Use the buffer and pin
   schedules below. Build the Nano with `--gnss-target pps-only` so it captures
   PPS and optical edges without controlling a GNSS receiver.
-  [Build and flash](../Nano.Every/Nano_Every_Setup.md)
+  [Build and flash](../Nano.Every/Nano_Every_Quick_Start.md)
 - **Reviewed A.11 carrier with Nano-owned GNSS UART.** Use the
   [assembly guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md) for power,
   input conditioning, connectors and shunts. If the Pi needs independent GNSS
@@ -278,7 +278,7 @@ needed for the Pi branch. Never feed Pi GPIO from the 5 V buffer output.
 The Pi uses NMEA for the UTC second and the kernel PPS timestamp for its
 boundary. Nano USB report arrival is a separate receipt coordinate.
 [Pi UTC, fallback and holdover](TIMEKEEPING.md) ·
-[Nano capture build and PPS-only setting](../Nano.Every/Nano_Every_Setup.md)
+[Nano capture build and PPS-only setting](../Nano.Every/Nano_Every_Quick_Start.md#check-the-hardware)
 
 ### Correct the PPS input level
 

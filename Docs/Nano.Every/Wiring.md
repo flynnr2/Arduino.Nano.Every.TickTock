@@ -49,7 +49,7 @@ physical header pins, buffer enables and decoupling. Apply the
 Power the specified 16 MHz TCXO at 3.3 V. Route its output through a 5 V AHCT
 gate to D2; the TCXO's guaranteed HIGH is below the Nano's guaranteed threshold
 at 5 V. The normal firmware needs this clock at boot. For a bare Nano, use
-the [internal-clock build](Nano_Every_Setup.md#internal-clock-and-other-custom-builds).
+the [internal-clock build](../Development/Development_and_Validation.md#custom-arduino-cli-build).
 
 See the [TCXO wiring schedule](../Raspberry.Pi/WIRING.md#tcxo-33-v-oscillator-through-a-5-v-clock-buffer)
 for oscillator pads, buffer pinouts and layout checks.

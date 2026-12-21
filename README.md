@@ -21,7 +21,7 @@ Notes
   - It can latch edges from the sensor and PPS in hardware, minimizing latency
   - A higher quality external oscillator on pin D2 (EXTCLK) can replace the onboard oscillator (INTCLK)
 
-- Using the Arduino Nano Every with its onboard oscillator is very much **NOT** recommended as it is neither accurate nor stable; sample benchmarking of the onboard oscillator vs. a 16 Mhz ECS-TXO-5032-160-TR as EXTCLK shown in the table below
+- Using the Arduino Nano Every with its onboard oscillator is very much **NOT** recommended as it is neither accurate nor stable; sample benchmarking of the onboard oscillator vs. a 16 Mhz ECS-TXO-5032-160-TR shown in the table below
 
 
 | Oscillator Metric      | Obvservations | Avg. time error   | Std dev         |
@@ -59,7 +59,7 @@ flowchart LR
 1. Start with the [breadboard wiring](Docs/Nano.Every/Wiring.md) or the
    [A.11 carrier guide](Hardware/NanoEveryCarrier/README.md).
 2. Build and flash the firmware for your clock and receiver.
-   [Nano setup](Docs/Nano.Every/Nano_Every_Setup.md)
+   [Nano Quick Start](Docs/Nano.Every/Nano_Every_Quick_Start.md)
 3. For a computer recording, follow the [first recording guide](tools/README.md).
    Check for PPS rows in `PCPS.CSV` and period capture rows in `PCSW.CSV`.
    To record on a Pi, follow the [headless Pi setup](#set-up-a-headless-pi).
