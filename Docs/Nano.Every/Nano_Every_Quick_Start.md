@@ -1,11 +1,12 @@
 # Nano Every firmware quick start
 
-Build and upload a production image, then make a short USB recording.
+Build and upload the firmware with the stock Arduino core, then make a short
+USB recording.
 [Prefer Arduino IDE?](Nano_Every_Setup.md)
 
 ## Check the hardware
 
-Follow the [Reviewed A.11 carrier guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
+Follow the [A.11 Carrier guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
 or [breadboard wiring](Wiring.md). The standard firmware needs a **16 MHz clock
 on D2/PA0 at boot**. For a bare Nano, see the
 [internal-clock bench build](../Development/Development_and_Validation.md#custom-arduino-cli-build).
@@ -31,7 +32,7 @@ git clone https://github.com/flynnr2/Arduino.Nano.Every.TickTock.git
 cd Arduino.Nano.Every.TickTock
 arduino-cli core update-index
 arduino-cli core install arduino:megaavr@1.8.8
-python3 tools/build_nano.py --gnss-target adafruit --build-path build/nano-every
+python3 tools/build_nano.py --gnss-target adafruit --no-buffer-diagnostics --build-path build/nano-every
 ```
 
 Replace `adafruit` with your chosen target. In `build/nano-every`, check that
@@ -57,35 +58,11 @@ directory. The IDE's Upload button compiles its own image.
 ## Check the Nano and make a trial recording
 
 1. In Serial Monitor or another serial terminal, select **115200 baud** and
-   **Newline**. Send `emit startup` and check `build_id` for the receiver target.
-   For a wrapper build, also match the Git stamp, dirty flag and capabilities
-   to the manifest.
-2. Send `get opticalBlockedHigh` and check it against your sensor. The
-   documented OPB912 wiring uses `1`. On `pps-only`, send
-   `set opticalBlockedHigh 1` if needed and check for `STS,OK,set,...`.
-   `reference status` reports `enabled=0,mode=legacy_pps` for this target.
-   Continue to the recording below.
-3. For the **Adafruit/OPB912** example, read `get receiverTimingMode`,
-   `get receiverProfile` and `get externalPpsQualified`. Apply only the
-   settings that differ, in the order below. Wait for `STS,OK,set,...` after
-   each `set`, which saves immediately. Then send `reference restart`.
-
-   ```text
-   set receiverTimingMode 0
-   set receiverProfile 5
-   set opticalBlockedHigh 1
-   set externalPpsQualified 0
-   reference restart
-   ```
-
-   For another managed receiver, use `set receiverProfile N` with its
-   [matching profile number](Nano_Every_Setup.md#choose-a-build). After the
-   receiver is ready, check `reference status`. For the Adafruit example look
-   for `src=gnss`, `cfg=4`, `err=0`, `eligible=1` and `pps_health=1`.
-   The `pps` field reaches `2` (locked) after acquisition. See
-   [reference status and UTC checks](../Development/Firmware_Updates.md#reference-status-interpretation)
-   for commissioning.
-4. Close the serial terminal and follow the
+   **Newline**. Send `emit startup` and match the Git stamp, dirty flag,
+   receiver target, and capabilities in `build_id` to the manifest.
+2. In the same terminal, follow steps 2–4 of the
+   [receiver setup and live capture checks](Nano_Every_Setup.md#check-capture-in-serial-monitor).
+   Then close it and follow the
    [USB recorder quick start](../../tools/README.md#quick-start). With PPS
    present and the pendulum moving, check for rows in `PCPS.CSV` (PPS) and
    `PCSW.CSV` (complete periods). A fresh USB connection can reset the Nano.

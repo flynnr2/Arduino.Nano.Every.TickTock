@@ -3,11 +3,13 @@
 ## Set up and record
 
 - [Quick start](Nano_Every_Quick_Start.md) to build and upload with Arduino CLI and make a first USB recording
-- [Arduino IDE](Nano_Every_Setup.md) to build and upload with the Pendulum Nano Every board menu
+- [Arduino IDE](Nano_Every_Setup.md) to build, upload, and check live capture in Serial Monitor
 - [Discrete breadboard wiring](Wiring.md) for the buffered inputs and Pi-owned GNSS UART
 - [Laptop capture tool](../../tools/README.md)
 
-## Reviewed A.11 carrier
+<a id="reviewed-a11-carrier"></a>
+
+## A.11 Carrier
 
 - [Assembly and commissioning](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
 - [KiCad, schematic and fabrication files](../../Hardware/NanoEveryCarrier/README.md)

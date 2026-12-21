@@ -8,7 +8,7 @@ synthetic data before connecting hardware.
 ## Setup and commissioning
 
 1. Prepare Raspberry Pi OS Lite on a Zero 2 W. [OS checklist](SETUP_CHECKLIST.md)
-2. Choose breadboard or Reviewed A.11 wiring and build the matching Nano firmware.
+2. Choose breadboard or A.11 Carrier wiring and build the matching Nano firmware.
    [Pi wiring](WIRING.md) · [Nano setup](../Nano.Every/README.md)
 3. Install the prerequisites, prepare and activate the application, and select
    the Nano’s USB device. [Installation and rollback](INSTALL.md)

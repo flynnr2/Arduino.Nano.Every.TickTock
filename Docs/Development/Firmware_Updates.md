@@ -330,7 +330,7 @@ advancing timestamps resume.
 
 D3 reports the source mode to GNSS builds. After 30 ms at the same level, high
 means GNSS and low means external. During a transition the reference is
-ineligible. On Reviewed A.11, JP12 routes PPS to A3 and JP13 sets the D3 mode.
+ineligible. On the A.11 Carrier, JP12 routes PPS to A3 and JP13 sets the D3 mode.
 Change them together as shown in the
 [A.11 shunt schedule](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md#connections-and-shunts).
 A dead external route stays external. GNSS needs fresh qualifying receiver
@@ -1091,7 +1091,7 @@ arduino-cli upload --fqbn arduino:megaavr:nona4809:mode=off --port YOUR_PORT --i
 
 Retain the verification output. Reconnect at 115200 baud, request
 `emit startup` and verify the expected identity, receiver settings and
-`reference status`. Follow the [post-upload checks](../Nano.Every/Nano_Every_Quick_Start.md#check-the-nano-and-make-a-trial-recording)
+`reference status`. Follow the [live capture checks](../Nano.Every/Nano_Every_Setup.md#check-capture-in-serial-monitor)
 and start a new recording. Saved settings can outlive a firmware update.
 Avoid routine `reset defaults`, which overwrites them. For rollback, check
 EEPROM schema compatibility and receiver RAM/baud as well as the uploaded

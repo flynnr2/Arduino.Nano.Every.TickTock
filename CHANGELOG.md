@@ -35,7 +35,7 @@
 ### Documentation
 
 - Group guides under Nano Every, Raspberry Pi, Analysis and Development, with
-  archive directories last. Document Reviewed A.11 and the discrete breadboard.
+  archive directories last. Document the A.11 Carrier and the discrete breadboard.
 - Run the offline prepared response renderer at `tools/render_prepared_response.py`.
 - Move the Raspberry Pi guides to `Docs/Raspberry.Pi/` and keep the receiver
   quick start alongside its source.
@@ -51,8 +51,8 @@
 
 ### Public snapshot boundary
 
-- Include the frozen Reviewed A.11 hardware selection, matching assembly guide
-  and carrier checksums.
+- Include the frozen hardware selection for the A.11 Carrier, its assembly
+  guide and carrier checksums.
 - Select maintained helpers automatically from `scripts/`; collect tests on the
   isolated export and refuse validation-created files or changed exported bytes.
 - Make public installation and rollback instructions independent of private

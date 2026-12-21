@@ -319,9 +319,11 @@ on `build_id`; retired mask bits are not reused.
 - Whenever `Config.h` changes, re-verify this guide's defaults, allowed ranges,
   and formulas.
 
-### Reviewed A.11 carrier UART allocation
+<a id="reviewed-a11-carrier-uart-allocation"></a>
 
-Reviewed A.11 uses U5 to connect `Serial1` (D0/RX and D1/TX) to the GNSS
+### A.11 Carrier UART allocation
+
+The A.11 Carrier uses U5 to connect `Serial1` (D0/RX and D1/TX) to the GNSS
 receiver. With a managed GNSS firmware target, reserve `Serial1` for receiver
 configuration and status. Keep `DATA_SERIAL` and `CMD_SERIAL` on USB `Serial`.
 See the [A.11 assembly guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md#connections-and-shunts).

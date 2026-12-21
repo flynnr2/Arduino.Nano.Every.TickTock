@@ -9,7 +9,7 @@ instructions.
 | Topic                              | Owner                                                                                                                             |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | Nano setup, flashing and wiring    | [Nano Every guides](../Nano.Every/README.md)                                                                                      |
-| Carrier assembly and power         | [Reviewed A.11 carrier guide](../../Hardware/NanoEveryCarrier/README.md)                                                          |
+| Carrier assembly and power         | [A.11 Carrier guide](../../Hardware/NanoEveryCarrier/README.md)                                                                   |
 | Nano serial records and CFG keys   | [Wire contract](Protocol_Wire_Contract.md)                                                                                        |
 | Host readiness and parser recovery | [Host parser](Host_Parser_State_Machine.md)                                                                                       |
 | Nano runtime commands              | [Command interface](Command_Interface_Contract.md)                                                                                |

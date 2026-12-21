@@ -1,6 +1,8 @@
-# Nano Every carrier A.11 (Reviewed)
+<a id="nano-every-carrier-a11-reviewed"></a>
 
-Use the **18 November 2026 Reviewed edition**. The Nano's Micro-USB data cable
+# A.11 Carrier
+
+Use the **18 November 2026** A.11 Carrier files. The Nano's Micro-USB data cable
 supplies power and carries measurements. Follow the
 [assembly and commissioning notes](A11/A11_Assembly.md) and
 [illustrated assembly guide](A11/Reviewed/output/pdf/NanoEveryCarrier-Assembly-Guide-A11.pdf)
@@ -25,13 +27,13 @@ footprints and models. Some models show nominal envelopes. See the
 - [SMD positions](A11/Reviewed/output/assembly/Carrier-A11-SMD-positions.csv)
 - [Gerbers, drills and electrical test netlist](A11/Reviewed/output/NanoEveryCarrier-A11-Gerbers.zip)
 
-The Reviewed design passed schematic and PCB rules checks, including schematic
+The A.11 Carrier design passed schematic and PCB rules checks, including schematic
 parity. Use the commissioning sequence to check connector fit, USB startup and
 running margins, and capture with the intended host, cable, sensor and receiver.
 
 ## Verify the carrier files
 
-The [public checksums](Public_Carrier_Files.sha256) cover the Reviewed A.11
+The [public checksums](Public_Carrier_Files.sha256) cover the A.11 Carrier
 project and fabrication files. Run this command from the repository root.
 
 ```sh

@@ -1,6 +1,6 @@
 # Project documentation
 
-- [Nano Every](Nano.Every/README.md) for breadboard and Reviewed A.11 setup,
+- [Nano Every](Nano.Every/README.md) for breadboard and A.11 Carrier setup,
   firmware and a first USB recording.
 - [Raspberry Pi](Raspberry.Pi/README.md) for installation, continuous recording
   and the dashboard.
@@ -9,7 +9,7 @@
 
 ## Hardware and development
 
-- [Reviewed A.11 carrier and assembly](../Hardware/NanoEveryCarrier/README.md)
+- [A.11 Carrier and assembly](../Hardware/NanoEveryCarrier/README.md)
 - [Optical sensor mount](../Hardware/OpticalSensorMount/README.md)
 - [Development](Development/README.md) for architecture, interfaces and tests
 - [Project overview and quick starts](../README.md)

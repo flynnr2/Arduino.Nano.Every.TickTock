@@ -207,45 +207,20 @@ arduino-cli compile --fqbn arduino:megaavr:nona4809:mode=off \
 
 ### Compiling entirely in the IDE with the stock core
 
-This is a **custom build with buffer diagnostics disabled**. Ordinary Verify
-or Upload with unmodified default settings fails to link because the default
-firmware requires the diagnostic UART core. For normal IDE builds, install the
-[Pendulum Nano Every board](../Nano.Every/Nano_Every_Setup.md).
+Follow the [Arduino IDE guide](../Nano.Every/Nano_Every_Setup.md#compiling-entirely-in-the-ide-with-the-stock-core)
+for the Nano Every settings and GNSS receiver menu. This build uses the stock
+core and disables UART buffer diagnostics. Use the
+[custom Arduino CLI build](#custom-arduino-cli-build) for equivalent command-line
+settings.
 
-For a stock-core IDE build, use Arduino's
-[platform.local.txt override mechanism](https://docs.arduino.cc/arduino-cli/platform-specification/#platformlocaltxt):
+### Expert builds with UART diagnostics
 
-1. Enable verbose compilation in IDE preferences. Locate the selected megaAVR
-   **1.8.8 platform directory** in the output. It contains `platform.txt` and
-   `boards.txt`. Select **Arduino Nano Every** and **Registers emulation → None
-   (ATMEGA4809)**.
-2. With the IDE closed, create `platform.local.txt` alongside `platform.txt`,
-   containing the four properties below. Preserve any existing local overrides
-   before changing them; do not edit `platform.txt` itself.
-3. Restart the IDE, select the board options from step 1 and Verify. Check the
-   verbose command lines contain these flags, `F_CPU=16000000L` and no
-   `AVR_NANO_4809_328MODE` definition. Check both flash and SRAM fit.
-4. Upload using the ordinary IDE Upload button only if this custom build is
-   the intended image. Record the source revision, local properties and resulting
-   binary. Direct IDE builds do not automatically receive a Git identity stamp.
-5. Restore/remove your local override file when finished and restart the IDE.
-   These platform properties affect other builds using this installed core and
-   may be lost when the package is replaced.
-
-```text
-build.f_cpu=16000000L
-compiler.cpp.extra_flags=-Os -ffunction-sections -fdata-sections -flto -mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once -DENABLE_BUFFER_DIAGNOSTICS=0
-compiler.c.extra_flags=-Os -ffunction-sections -fdata-sections -flto -mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once -DENABLE_BUFFER_DIAGNOSTICS=0
-compiler.c.elf.extra_flags=-Wl,--gc-sections -Wl,--relax -flto
-```
-
-This uses the Adafruit source default and retains latency, UTC association
-and stack watermark. The stock core omits `BUF` reports, and missing UART
-integrity counters prevent fast reporting recovery. The source identity reports
-unknown unless you supply `GIT_SHA` and `BUILD_DIRTY`. Use the wrapper for
-reproducible identity stamping.
-The equivalent stock-core CLI compile is documented in the
-[custom Arduino CLI build](#custom-arduino-cli-build).
+Use the [developer wrapper build](#nano-board-build) when investigating UART
+errors, buffer pressure or receiver recovery. The wrapper enables these
+diagnostics by default and generates a checked local copy of the pinned core
+with instrumentation. This enables UART counters and `BUF` telemetry. It is
+independent of the capture-latency profile, including every-event tracing.
+The first-run guides use the stock core with UART buffer diagnostics disabled.
 
 ### Optional IDE Clock menu
 

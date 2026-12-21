@@ -10,7 +10,7 @@ Pendulum Observatory measures a clock pendulum’s rate and stability.
    - The optical crossings by the pendulum using a sensor
    - A pulse-per-second (PPS) reference
 
-2. Data can be recorded over USB on a computer or a Raspberry Pi. The Pi also
+2. Data can be recorded over USB on a computer or by a Raspberry Pi. The Pi also
    provides a web dashboard and other features.
 
 3. Captured data can be further investigated with an offline analysis suite
@@ -57,7 +57,7 @@ flowchart LR
 ## Capture pendulum data
 
 1. Start with the [breadboard wiring](Docs/Nano.Every/Wiring.md) or the
-   [A.11 carrier guide](Hardware/NanoEveryCarrier/README.md).
+   [A.11 Carrier guide](Hardware/NanoEveryCarrier/README.md).
 2. Build and flash the firmware for your clock and receiver.
    [Nano Quick Start](Docs/Nano.Every/Nano_Every_Quick_Start.md)
 3. For a computer recording, follow the [first recording guide](tools/README.md).

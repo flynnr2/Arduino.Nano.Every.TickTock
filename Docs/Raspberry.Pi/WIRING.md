@@ -6,7 +6,7 @@ Choose the capture wiring before connecting the Pi.
   schedules below. Build the Nano with `--gnss-target pps-only` so it captures
   PPS and optical edges without controlling a GNSS receiver.
   [Build and flash](../Nano.Every/Nano_Every_Quick_Start.md)
-- **Reviewed A.11 carrier with Nano-owned GNSS UART.** Use the
+- **A.11 Carrier with Nano-owned GNSS UART.** Use the
   [assembly guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md) for power,
   input conditioning, connectors and shunts. If the Pi needs independent GNSS
   time, use the [receive-only monitor](#nano-owned-gnss-receive-only-monitor)
@@ -219,7 +219,7 @@ requires at least 4.5 V at the ATmega4809.
 
 ## Nano-owned GNSS receive-only monitor
 
-On Reviewed A.11, J2 exposes raw GNSS PPS and receiver TX for monitoring. Use
+On the A.11 Carrier, J2 exposes raw GNSS PPS and receiver TX for monitoring. Use
 the [A.11 assembly guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
 for connector, power and shunt details.
 

@@ -1,7 +1,7 @@
 # Wiring Information
 
 This guide covers the **discrete breadboard**. For the PCB, use the
-[Reviewed A.11 assembly guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
+[A.11 Carrier assembly guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md)
 for its connectors, conditioning, shunts and supply rails.
 
 The breadboard below gives the Pi control of the GPS UART. Build the Nano with

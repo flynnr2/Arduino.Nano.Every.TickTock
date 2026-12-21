@@ -1,5 +1,5 @@
 // Arduino UNO R4 WiFi bench fixture. Power the Uno through USB-C.
-// Reviewed A.11 carrier: D6 -> J1 pin 4, Uno GND -> J1 pin 5.
+// A.11 Carrier: D6 -> J1 pin 4, Uno GND -> J1 pin 5.
 // Leave J3 empty and JP5 open. Disconnect and insulate the photogate's
 // blue signal wire before connecting D6.
 //

@@ -5,8 +5,8 @@ Every carrier for bench testing.
 
 Open [OpticalPendulumSimulator.ino](OpticalPendulumSimulator.ino) in the
 Arduino IDE, select **Arduino UNO R4 WiFi**, and upload the sketch. With
-both boards powered off, leave J3 empty and JP5 open on the Reviewed A.11
-carrier. Disconnect and insulate the photogate's blue signal wire, then
+both boards powered off, leave J3 empty and JP5 open on the A.11 Carrier.
+Disconnect and insulate the photogate's blue signal wire, then
 connect **D6 to J1 pin 4** and **Uno GND to J1 pin 5**. The photogate's other
 four wires can stay connected if it needs to stay powered. Power each board
 through its own USB port. For other revisions, check the
