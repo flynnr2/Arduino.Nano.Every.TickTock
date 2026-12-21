@@ -135,21 +135,48 @@ def test_faults_rotate_and_header_is_highlighted():
     assert render_oled(first).size == (128, 64)
 
 
-def test_body_throttle_transitions_and_configuration_changes():
+def test_body_uses_one_snapshot_per_rotation_slot():
     view = OledView()
     data = status()
-    first = view.lines(data, 0, 0)
-    data['display']['rows'][0] = 'changed'
-    assert view.lines(data, 1, 0)[1] == first[1]
-    assert view.lines(data, 2, 0)[1] == 'changed'
-    data['updated_monotonic'] = 30
-    assert view.lines(data, 30, 0)[1] == 'T:20.0C RH:45.0%'
+
+    def body_at(now):
+        data['updated_monotonic'] = now
+        return view.lines(data, now, 0)[1:7]
+
+    first_rating = body_at(1)
+    data['display']['rows'][0] = 'new rating'
+    assert body_at(14.9) == first_rating
+    next_rating = body_at(15)
+    assert next_rating[0] == 'new rating'
+    data['display']['rows'][0] = 'next cycle'
+    assert body_at(29.9) == next_rating
+
+    status_rows = body_at(30)
+    assert status_rows[0] == 'T:20.0C RH:45.0%'
     data['environment']['temperature_C'] = 21
-    assert view.lines(data, 31, 0)[1] == 'T:20.0C RH:45.0%'
     data['display']['forecast'].update(enabled=True, cycle_length=15)
-    assert view.lines(data, 31, 0)[6] == '300 periods FC:15'
-    data['updated_monotonic'] = 45
-    assert view.lines(data, 45, 0)[1] == 'TIMEBASE Hz'
+    assert body_at(44.9) == status_rows
+
+    timebase = body_at(45)
+    assert timebase[0] == 'TIMEBASE Hz'
+    data['display']['pps']['blended_hz'] = 16000030
+    assert body_at(59.9) == timebase
+    assert body_at(60)[0] == 'next cycle'
+    updated_status = body_at(90)
+    assert updated_status[0] == 'T:21.0C RH:45.0%'
+    assert updated_status[-1] == '300 periods FC:15'
+    assert body_at(105)[1] == 'EST   16000030.000000'
+
+
+@pytest.mark.parametrize('now', [0, 30, 45])
+def test_body_shows_acquisition_loss_and_recovery_inside_a_slot(now):
+    view, data = OledView(), status(now)
+    good = view.lines(data, now, 0)[1:7]
+    stale = view.lines(data, now + 5, 0)
+    assert stale[0] == '! ACQUISITION STALE'
+    assert stale[3] == 'No live measurements'
+    data['updated_monotonic'] = now + 6
+    assert view.lines(data, now + 6, 0)[1:7] == good
 
 
 def test_drop_warning_only_on_increase_expires_and_ignores_counter_reset():
@@ -223,23 +250,22 @@ def test_uno_font_geometry_and_timebase_full_width_fit():
     assert all(image.getpixel((x, y)) == 0 for x in (126, 127) for y in range(8))
 
 
-def test_periodic_ack_check_and_full_refresh_match_uno_cadence():
+def test_idle_frame_never_probes_or_redraws_and_next_change_is_partial():
     clock = [0]
     oled, device, driver = display()
     oled = ChangedPagesOLED(driver, clock=lambda: clock[0])
     oled.show()
     device.writes.clear()
-    clock[0] = 29
+    for elapsed in (30, 60, 600):
+        clock[0] = elapsed
+        oled.show()
+        assert device.writes == []
+    assert oled.pages_sent == 8 and oled.unchanged == 3 and oled.last_transfer == 0
+
+    driver.buffer[1] = 0x80
     oled.show()
-    assert device.writes == []
-    clock[0] = 30
-    oled.show()
-    assert device.writes == [b'\x00\xe3']
-    device.writes.clear()
-    clock[0] = 60
-    oled.show()
-    assert device.writes[0] == b'\x00\xe3'
-    assert len(device.writes) == 17 and oled.pages_sent == 16
+    assert device.writes == [b'\x00\x21\x00\x00\x22\x00\x00', b'\x40\x80']
+    assert oled.pages_sent == 9 and oled.last_transfer == 600
 
 
 def test_utc_header_holds_between_15_second_slots():

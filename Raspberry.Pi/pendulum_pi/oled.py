@@ -1,4 +1,5 @@
 """SSD1306 changed-page transfers and the Uno's three-screen presentation."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import math
 import time
@@ -12,11 +13,10 @@ class ChangedPagesOLED:
     The underlying SSD1306_I2C must use its default horizontal addressing mode.
     A failed write invalidates the cache. No operation changes the I2C speed.
     """
-    def __init__(self, driver, clock=time.monotonic):
+    def __init__(self, driver, clock=time.monotonic, writer=None):
         self.driver = driver
         self.clock = clock
-        self.last_full = clock()
-        self.next_probe = clock() + 30
+        self.writer = writer or self._driver_writer
         self.last_transfer = None
         self.unchanged = 0
         self.previous = None
@@ -26,44 +26,51 @@ class ChangedPagesOLED:
     def image(self, image):
         self.driver.image(image)
 
+    @contextmanager
+    def _driver_writer(self):
+        with self.driver.i2c_device as device:
+            yield device.write
+
     def show(self):
         frame = bytes(self.driver.buffer[1:])
         if len(frame) != 1024:
             raise ValueError('Expected a 128x64 SSD1306 I2C framebuffer')
-        now = self.clock()
-        full = self.previous is None or now - self.last_full >= 60
-        wrote = False
-        try:
-            if now >= self.next_probe:
-                # A harmless SSD1306 NOP checks ACK without a bus scan or an
-                # unsupported zero-length transaction on the BCM2835 driver.
-                with self.driver.i2c_device as device:
-                    device.write(b'\x00\xe3')
-                self.next_probe = now + 30
-            for page in range(8):
-                offset = page * 128
-                data = frame[offset:offset + 128]
-                old = None if full else self.previous[offset:offset + 128]
-                changed = [i for i in range(128) if old is None or old[i] != data[i]]
-                if not changed:
-                    continue
-                first, last = changed[0], changed[-1]
-                with self.driver.i2c_device as device:
-                    device.write(bytes((0x00, 0x21, first, last, 0x22, page, page)))
-                    device.write(b'\x40' + data[first:last + 1])
-                wrote = True
-                self.pages_sent += 1
-                self.bytes_sent += last - first + 1
-        except Exception:
-            self.previous = None
-            raise
-        self.previous = frame
-        if full:
-            self.last_full = now
-        if wrote:
-            self.last_transfer = self.clock()
-        else:
+        if frame == self.previous:
             self.unchanged += 1
+            return
+        spans = []
+        for page in range(8):
+            offset = page * 128
+            data = frame[offset:offset + 128]
+            old = None if self.previous is None else self.previous[offset:offset + 128]
+            if data == old:
+                continue
+            first, last = 0, 127
+            if old is not None:
+                while old[first] == data[first]:
+                    first += 1
+                while old[last] == data[last]:
+                    last -= 1
+            spans.append((bytes((0x00, 0x21, first, last, 0x22, page, page)),
+                          b'\x40' + data[first:last + 1]))
+        sent = 0
+        transferring = False
+        try:
+            with self.writer() as write:
+                transferring = True
+                for command, data in spans:
+                    write(command)
+                    write(data)
+                    sent += 1
+        except Exception:
+            if transferring:
+                self.previous = None
+            raise
+        finally:
+            self.pages_sent += sent
+            self.bytes_sent += sum(len(data) - 1 for _, data in spans[:sent])
+        self.previous = frame
+        self.last_transfer = self.clock()
 
 
 def number(value, places=1, suffix=''):
@@ -189,8 +196,7 @@ def body_rows(status, screen):
 class OledView:
     """Port of Display.cpp row retention, banners and OledScreenRotation."""
     def __init__(self):
-        self.key = self.body = None
-        self.next_body = 0
+        self.body_key = self.body = None
         self.counters = None
         self.drop_until = 0
         self.faults = ()
@@ -252,16 +258,13 @@ class OledView:
                 self.clock_text = utc.strftime('%Y-%m-%d %H:%M:%SZ') if utc else 'UTC: waiting for sync'
                 self.clock_slot = slot
             heading = self.clock_text
-        phase = (now - started) % 60
-        screen = 0 if phase < 30 else 1 if phase < 45 else 2
-        display = status.get('display') or {}
-        key = (screen, (display.get('window') or {}).get('window_periods'),
-               (display.get('forecast') or {}).get('cycle_length'),
-               (display.get('forecast') or {}).get('enabled'), fresh)
-        if key != self.key or now >= self.next_body:
+        # Rating occupies two 15-second slots. Each other screen gets one snapshot.
+        body_slot = int((now - started) // 15)
+        screen = (0, 0, 1, 2)[body_slot % 4]
+        body_key = (body_slot, fresh)
+        if body_key != self.body_key:
             self.body = body_rows(status, screen) if fresh else ['Check Pi services', '', 'No live measurements', '', '', '']
-            self.key = key
-            self.next_body = now + (10 if screen == 1 else 2)
+            self.body_key = body_key
         if changed or self.alert_refresh or now >= self.next_ticker:
             # Match the Uno: hold whole 21-character windows for four seconds,
             # then move to the next window/message. Never crawl one character.

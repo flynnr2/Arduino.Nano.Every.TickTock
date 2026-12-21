@@ -63,7 +63,12 @@ def test_motion_trial_reads_fifo_under_lock_and_reopens_after_recovery(tmp_path,
                 target[0] = self.registers[register]
 
         def deinit(self):
+            assert not coordinator.locked
             self.closed = True
+
+    def decode(format, data):
+        assert not coordinator.locked
+        return struct.iter_unpack(format, data)
 
     seconds = 0.0
     epoch_ns = 1_798_000_000_000_000_000
@@ -84,7 +89,8 @@ def test_motion_trial_reads_fifo_under_lock_and_reopens_after_recovery(tmp_path,
         time_ns=lambda: epoch_ns, time=lambda: epoch_ns / 1_000_000_000,
     ))
     monkeypatch.setattr(motion, 'BusCoordinator', lambda number: coordinator)
-    monkeypatch.setattr(motion, '_open_sensor', lambda number, address: motion.LIS2DW12(Bus(), address))
+    monkeypatch.setattr(motion, '_sensor_opener', lambda _, address: lambda: motion.LIS2DW12(Bus(), address))
+    monkeypatch.setattr(motion, 'struct', SimpleNamespace(iter_unpack=decode))
     runtime = tmp_path / 'run'
     runtime.mkdir()
     settings = replace(Settings(), runtime_dir=runtime, data_dir=tmp_path / 'data',
@@ -121,6 +127,76 @@ def test_wrong_i2c_identity_fails_before_configuration():
         motion.LIS2DW12(Device(), 0x19).identify()
 
 
+def test_fifo_overrun_records_poll_delay_contention_and_read_timing(monkeypatch):
+    clock_ms = 0
+    attempts = 0
+    reads = 0
+    batches = []
+
+    class Coordinator:
+        number = 1
+
+        def refresh(self):
+            nonlocal clock_ms
+            clock_ms += 2
+            return {}
+
+        @contextmanager
+        def transaction(self):
+            nonlocal attempts, clock_ms
+            attempts += 1
+            clock_ms += 3
+            if attempts in (2, 3):
+                raise motion.BusBusy()
+            yield 'stable'
+
+    class Stop:
+        def is_set(self):
+            return False
+
+        def wait(self, seconds):
+            nonlocal clock_ms
+            clock_ms += round(seconds * 1000)
+            if attempts == 1:
+                clock_ms += 250
+            return reads == 3
+
+    def read_fifo():
+        nonlocal clock_ms, reads
+        reads += 1
+        status_ms = clock_ms + 1
+        clock_ms += (4, 18, 2)[reads - 1]
+        # Use consecutive overrun flags to verify the diagnostics reset after a drain.
+        return status_ms, reads > 1, struct.pack('<hhh', 4, 8, 12) * (32 if reads > 1 else 2)
+
+    sensor = SimpleNamespace(bus=SimpleNamespace(deinit=lambda: None), identify=lambda: None,
+                             start=lambda: None, read_fifo=read_fifo)
+    monkeypatch.setattr(motion, '_sensor_opener', lambda *_: lambda: sensor)
+    monkeypatch.setattr(motion, '_idle_sensor', lambda *_: None)
+    monkeypatch.setattr(motion, 'time', SimpleNamespace(
+        monotonic_ns=lambda: clock_ms * 1_000_000, time_ns=lambda: 1_798_000_000_000_000_000,
+    ))
+
+    motion._record(Coordinator(), 0x19, 2, lambda rows, event: batches.append((rows, event)), Stop())
+
+    recovered, next_read = [(rows, event) for rows, event in batches if event]
+    rows, (kind, when, fields) = recovered
+    assert kind == 'fifo_overrun'
+    assert when == 1_798_000_000.421
+    assert rows[0][2] == 4
+    assert fields == {
+        'generation': 1, 'lost_samples_at_least': 1, 'fifo_level': 32,
+        'timing': {
+            'since_previous_drain_ms': 431, 'bus_busy_polls': 2, 'max_poll_lateness_ms': 250,
+            'max_bus_prepare_ms': 3, 'previous_fifo_read_ms': 4, 'fifo_read_ms': 18,
+        },
+    }
+    assert next_read[1][2]['timing'] == {
+        'since_previous_drain_ms': 55, 'bus_busy_polls': 0, 'max_poll_lateness_ms': 0,
+        'max_bus_prepare_ms': 3, 'previous_fifo_read_ms': 18, 'fifo_read_ms': 2,
+    }
+
+
 def test_motion_trial_polls_during_minute_compression(tmp_path, monkeypatch):
     class Coordinator:
         number = 1
@@ -145,7 +221,7 @@ def test_motion_trial_polls_during_minute_compression(tmp_path, monkeypatch):
             # while the previous minute's file is still waiting to be written.
             assert compression_started.wait(2), 'minute write never started'
             next_poll.set()
-        return clock_ms, False, [(1, 2, 3), (4, 5, 6)]
+        return clock_ms, False, struct.pack('<hhhhhh', 4, 8, 12, 16, 20, 24)
 
     class Stop:
         def is_set(self):
@@ -172,7 +248,7 @@ def test_motion_trial_polls_during_minute_compression(tmp_path, monkeypatch):
         time=lambda: 119.95,
     ))
     monkeypatch.setattr(motion, 'BusCoordinator', lambda number: Coordinator())
-    monkeypatch.setattr(motion, '_open_sensor', lambda number, address: sensor)
+    monkeypatch.setattr(motion, '_sensor_opener', lambda *_: lambda: sensor)
     monkeypatch.setattr(recording, '_write_chunk', slow_first_write)
     runtime = tmp_path / 'run'
     runtime.mkdir()
