@@ -1,8 +1,11 @@
 """Installer checks and reversible cutover without changing host services."""
+import fcntl
+import importlib.util
 import os
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -15,7 +18,7 @@ def test_installer_check_remains_read_only():
     assert 'No changes made.' in result.stdout
 
 
-def run_cutover(tmp_path, fail_start, motion_enabled):
+def run_cutover(tmp_path, fail_start, motion_enabled, fail_drain=False):
     """Run the installer cutover and its exit handler against temporary paths."""
     source = SCRIPT.read_text()
     declarations = source[source.index('SERVICES=('):source.index('\nROOT=')]
@@ -27,13 +30,15 @@ def run_cutover(tmp_path, fail_start, motion_enabled):
     prelude = r'''
 set -Eeuo pipefail
 source "$DEPLOY/thingspeak-setup.sh"
+SCRIPT_DIR="$DEPLOY"
 ROOT="$HOST_ROOT/opt"
 release="$ROOT/releases/candidate"
 release_id=candidate
 rollback="$ROOT/rollback"
 mkdir -p "$rollback/units"
 staging=''
-cutover=0 old_venv='' old_venv_kind=absent venv_swapped=0 baseline_moved=0
+cutover=0 storage_was_active=0 old_venv='' old_venv_kind=absent venv_swapped=0 baseline_moved=0
+skip_recovery_backup=1
 active_units=() enabled_units=() runtime_enabled_units=()
 failed_start=0
 systemctl() {
@@ -46,6 +51,9 @@ systemctl() {
                 *) printf '%s\n' disabled ;;
             esac ;;
         is-active)
+            if [[ ${@: -1} == pendulum-storage.service && -f $HOST_ROOT/storage-stopped ]]; then
+                return 3
+            fi
             if [[ ${@: -1} == pendulum-motion.service && ! -f etc/systemd/system/pendulum-motion.service ]]; then
                 return 3
             fi ;;
@@ -59,6 +67,9 @@ systemctl() {
             if ((FAIL_START && !failed_start)); then
                 failed_start=1
                 return 23
+            fi
+            if [[ " $* " == *' pendulum-storage.service '* || " $* " == *' pendulum-storage '* ]]; then
+                rm -f "$HOST_ROOT/storage-stopped"
             fi ;;
     esac
 }
@@ -84,21 +95,31 @@ mv() {
 }
 trap cleanup EXIT
 '''
+    wrapper = tmp_path / 'opt/releases/candidate/venv/bin/python'
+    wrapper.parent.mkdir()
+    wrapper.write_text("""#!/bin/bash
+    if [[ $* != *drain-storage.py* ]]; then exit 91; fi
+    printf 'drain pendulum-storage.service\n' >> "$HOST_ROOT/systemctl.log"
+    touch "$HOST_ROOT/storage-stopped"
+    if ((FAIL_DRAIN)); then exit 25; fi
+    """)
+    wrapper.chmod(0o700)
     return subprocess.run(
         ['bash', '-c', prelude + shell],
         env=dict(os.environ, HOST_ROOT=str(tmp_path), HOST_PYTHON=sys.executable,
-                 DEPLOY=str(DEPLOY), FAIL_START=str(int(fail_start)),
+                 DEPLOY=str(DEPLOY), FAIL_START=str(int(fail_start)), FAIL_DRAIN=str(int(fail_drain)),
                  MOTION_STATE='enabled' if motion_enabled else 'disabled'),
         cwd=tmp_path, capture_output=True, text=True,
     )
 
 
-@pytest.mark.parametrize('fail_start,motion_enabled', [
-    pytest.param(False, True, id='success'),
-    pytest.param(False, False, id='motion-disabled'),
-    pytest.param(True, True, id='rollback'),
+@pytest.mark.parametrize('fail_start,motion_enabled,fail_drain', [
+    pytest.param(False, True, False, id='success'),
+    pytest.param(False, False, False, id='motion-disabled'),
+    pytest.param(True, True, False, id='rollback'),
+    pytest.param(False, True, True, id='storage-shutdown-failed'),
 ])
-def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fail_start, motion_enabled):
+def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fail_start, motion_enabled, fail_drain):
     root = tmp_path / 'opt'
     baseline = root / 'releases/baseline'
     candidate = root / 'releases/candidate'
@@ -133,10 +154,10 @@ def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fai
     recovery = units / 'pendulum-i2c-recovery.service'
     recovery.write_text('synthetic previous recovery unit\n')
 
-    result = run_cutover(tmp_path, fail_start, motion_enabled)
+    result = run_cutover(tmp_path, fail_start, motion_enabled, fail_drain)
 
-    assert result.returncode == (23 if fail_start else 0), result.stderr
-    active = baseline if fail_start else candidate
+    assert result.returncode == (25 if fail_drain else 23 if fail_start else 0), result.stderr
+    active = baseline if fail_start or fail_drain else candidate
     assert (root / 'venv').resolve() == active / 'venv'
     assert (root / 'installed-manifest.json').resolve() == active / 'manifest.json'
     assert active.name in config.read_text()
@@ -147,7 +168,7 @@ def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fai
         saved_receipt = rollback / receipt.name
         assert saved_receipt.read_text() == f'{{"component": "{label}"}}\n'
         assert (rollback / pointer.name).is_symlink()
-        if fail_start:
+        if fail_start or fail_drain:
             assert dropin.read_bytes() == saved_dropin.read_bytes()
             assert receipt.read_bytes() == saved_receipt.read_bytes()
             assert pointer.resolve() == baseline / 'manifest.json'
@@ -157,7 +178,14 @@ def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fai
             assert not pointer.is_symlink()
 
     commands = [line.split() for line in (tmp_path / 'systemctl.log').read_text().splitlines()]
-    assert any(call[0] == 'stop' and recovery.name in call[1:] for call in commands)
+    drain = commands.index(['drain', 'pendulum-storage.service'])
+    if fail_drain:
+        assert [call for call in commands if call[0] in ('stop', 'start')] == [['start', 'pendulum-storage.service']]
+        assert 'previous storage worker restarted' in result.stderr
+        return
+    first_stop = next(i for i, call in enumerate(commands) if call[0] == 'stop' and recovery.name in call[1:])
+    assert drain < first_stop
+    assert 'pendulum-storage.service' not in commands[first_stop]
     motion = units / 'pendulum-motion.service'
     for action in ('enable', 'start'):
         assert any(call[0] == action and recovery.stem in call[1:] for call in commands)
@@ -171,3 +199,76 @@ def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fai
         assert motion.read_bytes() == (DEPLOY / motion.name).read_bytes()
         assert (['is-active', '--quiet', motion.stem] in commands) == motion_enabled
         assert (['disable', motion.name] in commands) == (not motion_enabled)
+
+
+@pytest.fixture
+def storage_drain(monkeypatch):
+    spec = importlib.util.spec_from_file_location('drain_storage', DEPLOY / 'drain-storage.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    active = {'LoadState': 'loaded', 'ActiveState': 'active', 'MainPID': '42',
+              'ExecMainStartTimestampMonotonic': str(int((time.monotonic() - 5) * 1e6))}
+    stopped = {'ActiveState': 'inactive', 'Result': 'success', 'ExecMainPID': '42',
+               'ExecMainCode': '1', 'ExecMainStatus': '0'}
+    monkeypatch.setattr(module, 'properties', lambda *keys: {key: (stopped if 'Result' in keys else active)[key]
+                                                           for key in keys})
+    return module, active, stopped
+
+
+def test_drain_skips_missing_worker_without_loading_config(tmp_path, storage_drain):
+    module, active, _ = storage_drain
+    active.update(LoadState='not-found', ActiveState='inactive', MainPID='0')
+    module.drain_storage(tmp_path / 'missing.json', wait_seconds=1)
+
+
+@pytest.mark.parametrize('timeout', [False, True])
+@pytest.mark.parametrize('worker_waiting', [False, True], ids=['active-pass', 'legacy-lock-wait'])
+def test_drain_waits_for_storage_lock_and_checks_systemd(tmp_path, storage_drain, monkeypatch, timeout,
+                                                       worker_waiting):
+    module, _, stopped = storage_drain
+    config = tmp_path / 'config.json'
+    config.write_text('{"data_dir":"data","runtime_dir":"runtime"}')
+    status = tmp_path / 'runtime/storage.json'
+    status.parent.mkdir()
+    status.write_text('{}')
+    lock = tmp_path / 'data/.storage.lock'
+    lock.parent.mkdir()
+    stops = []
+    waited = []
+
+    def stop(command, **kwargs):
+        assert command == ['systemctl', 'stop', module.UNIT]
+        assert waited == [True]
+        # The installer keeps a shared lock, so another maintenance pass
+        # cannot start between the verified idle state and the stop request.
+        with lock.open('rb') as contender, pytest.raises(BlockingIOError):
+            fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        stops.append(command)
+
+    with lock.open('wb') as worker:
+        fcntl.flock(worker, fcntl.LOCK_SH if worker_waiting else fcntl.LOCK_EX)
+
+        def finish_pass(seconds):
+            waited.append(True)
+            status.write_text('{}')
+            fcntl.flock(worker, fcntl.LOCK_UN)
+
+        monkeypatch.setattr(module.time, 'sleep', finish_pass)
+        monkeypatch.setattr(module, 'worker_has_lock_open', lambda *args: worker_waiting and not waited)
+        monkeypatch.setattr(module.subprocess, 'run', stop)
+        if timeout:
+            stopped.update(Result='timeout', ExecMainCode='2', ExecMainStatus='9')
+            with pytest.raises(RuntimeError, match='did not exit cleanly'):
+                module.drain_storage(config, wait_seconds=1)
+        else:
+            module.drain_storage(config, wait_seconds=1)
+    assert len(stops) == 1
+
+
+def test_drain_does_not_use_status_from_previous_worker(tmp_path, storage_drain):
+    module, _, _ = storage_drain
+    status = tmp_path / 'storage.json'
+    status.touch()
+    old = time.time() - 15
+    os.utime(status, (old, old))
+    assert not module.recent_pass(status, started=time.monotonic() - 5, interval=60)

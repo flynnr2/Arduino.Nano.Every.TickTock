@@ -252,9 +252,14 @@ the waiver in the rollback directory. The flag is never inferred or remembered
 for later activations and is rejected for preparation or check-only commands.
 
 Activation rechecks file hashes, dependency consistency, the recovery receipt
-(unless explicitly waived) and configuration before stopping services. It then switches the stable
-`/opt/pendulum/venv` symlink to the prepared environment, installs the matching
-units and starts the station services including the I²C recovery helper.
+(unless explicitly waived) and configuration before stopping services. It waits
+up to 15 minutes for the storage worker to finish its pass, then uses systemd
+to verify that the worker exited cleanly. If either check fails, activation
+ends before stopping recording and restores the old storage service if needed.
+
+After that check, activation switches the stable `/opt/pendulum/venv` symlink to
+the prepared environment, installs the matching units and starts the station
+services including the I²C recovery helper.
 [Continuous motion logging](MOTION_LOGGER.md) starts by default when enabled.
 The retired
 `pendulum-views` unit is stopped and disabled. No dependency build or historical

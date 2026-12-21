@@ -24,6 +24,7 @@ Build a fresh versioned environment without interrupting capture, then activate.
   dependencies in a fresh environment; the previous baseline is retained for review.
 --activate verifies the prepared release and a fresh root-owned recovery receipt
   at /var/lib/pendulum/backup-status.json (snapshot and verification both within the last hour).
+It waits for storage maintenance to finish and verifies its exit before stopping capture.
 --skip-recovery-backup requires --activate and an explicit operator waiver;
   skips only the backup gate and records the waiver with the rollback baseline.
 The motion logger starts by default unless disabled in the station configuration.
@@ -39,7 +40,7 @@ check_inputs() {
     bash -n "$SCRIPT_DIR/install.sh"
     bash -n "$SCRIPT_DIR/enable-thingspeak.sh"
     bash -n "$SCRIPT_DIR/thingspeak-setup.sh"
-    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SOURCE_DIR/../scripts/components.py"
+    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/drain-storage.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SOURCE_DIR/../scripts/components.py"
     python3 "$SCRIPT_DIR/runtime_support.py" "$SOURCE_DIR/.." --check
     python3 - "$SOURCE_DIR" <<'PY'
 import ast
@@ -177,6 +178,7 @@ exec 9>"$ROOT/install.lock"
 flock -n 9 || { echo 'Another Pendulum installation is in progress.' >&2; exit 1; }
 staging=''
 cutover=0
+storage_was_active=0
 old_venv=''
 old_venv_kind=absent
 venv_swapped=0
@@ -235,6 +237,12 @@ cleanup() {
         else
             systemctl stop "${MANAGED_UNITS[@]}" >/dev/null 2>&1 || true
             echo "ROLLBACK BLOCKED: services stopped; recover using $rollback and the preserved environment $old_venv." >&2
+        fi
+    elif ((result != 0 && storage_was_active)) && ! systemctl is-active --quiet pendulum-storage.service; then
+        if systemctl start pendulum-storage.service && systemctl is-active --quiet pendulum-storage.service; then
+            echo 'Activation stopped before recording cutover; previous storage worker restarted.' >&2
+        else
+            echo 'Activation stopped before recording cutover; could not restart the previous storage worker.' >&2
         fi
     fi
     [[ -z $staging ]] || rm -rf -- "$staging"
@@ -355,7 +363,10 @@ if ((skip_recovery_backup)); then
 fi
 for unit in "${MANAGED_UNITS[@]}"; do
     [[ ! -e /etc/systemd/system/$unit && ! -L /etc/systemd/system/$unit ]] || cp -a "/etc/systemd/system/$unit" "$rollback/units/"
-    if systemctl is-active --quiet "$unit"; then active_units+=("$unit"); fi
+    if systemctl is-active --quiet "$unit"; then
+        active_units+=("$unit")
+        if [[ $unit == pendulum-storage.service ]]; then storage_was_active=1; fi
+    fi
     case "$(systemctl is-enabled "$unit" 2>/dev/null || true)" in
         enabled) enabled_units+=("$unit");;
         enabled-runtime) runtime_enabled_units+=("$unit");;
@@ -377,10 +388,14 @@ printf '%s\n' "${active_units[@]}" > "$rollback/active-units.txt"
 printf '%s\n' "${enabled_units[@]}" > "$rollback/enabled-units.txt"
 printf '%s\n' "${runtime_enabled_units[@]}" > "$rollback/runtime-enabled-units.txt"
 printf '%s\n' "$old_venv_kind" "$old_venv" > "$rollback/previous-environment.txt"
+"$release/venv/bin/python" -I "$SCRIPT_DIR/drain-storage.py" /var/lib/pendulum/config.json
+validate_candidate_settings >/dev/null
+if ((!skip_recovery_backup)); then check_recovery_backup; fi
 cutover=1
 thingspeak_stop_for_upgrade
 loaded_units=()
 for unit in "${MANAGED_UNITS[@]}"; do
+    [[ $unit != pendulum-storage.service ]] || continue
     [[ $(systemctl show "$unit" --property=LoadState --value) == not-found ]] || loaded_units+=("$unit")
 done
 if ((${#loaded_units[@]})); then systemctl stop "${loaded_units[@]}"; fi
