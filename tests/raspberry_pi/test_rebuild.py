@@ -1,5 +1,7 @@
 """Atomic replacement, raw-only replay, archive recovery and live continuation."""
+from dataclasses import replace
 import gzip
+import hashlib
 import json
 import sqlite3
 
@@ -9,6 +11,7 @@ from pendulum_pi.analysis import Analysis
 from pendulum_pi.common import atomic_json
 from pendulum_pi.display import MEAN_MODEL
 from pendulum_pi.history import DATABASE, _connect, query_history
+from pendulum_pi.priming import CHECKPOINT
 from pendulum_pi.rebuild import rebuild_history
 from test_analysis_pipeline import rig, captures, catch_up
 
@@ -86,7 +89,6 @@ def test_corrupt_input_does_not_replace_existing_database(rig):
 
 
 def test_compressed_archive_input_and_uncompressed_frontier(rig):
-    from dataclasses import replace
     captures(rig, 0, 650)
     rig.recorder.sync()
     archive = rig.settings.data_dir.parent/'archive'
@@ -104,3 +106,64 @@ def test_compressed_archive_input_and_uncompressed_frontier(rig):
         assert worker.result['display']['window']['count'] == 300
     finally:
         worker.close()
+
+
+@pytest.mark.parametrize('compressed', [False, True])
+def test_split_archive_replays_using_nano_manifest(rig, compressed):
+    captures(rig, 0, 650)
+    rig.recorder.sync()
+    source = rig.recorder.path
+    rig.recorder.close()
+    identity = source.relative_to(rig.settings.data_dir)
+    archive = rig.settings.data_dir.parent/'archive'
+    replay = archive/'.replay'/identity
+    replay.mkdir(parents=True)
+    filename = 'ANALYSIS.jsonl'
+    raw = (source/filename).read_bytes()
+    (source/filename).unlink()
+    payload = gzip.compress(raw) if compressed else raw
+    member = filename+'.gz' if compressed else filename
+    (replay/member).write_bytes(payload)
+    atomic_json(replay/'archive.json', dict(format_version=2, kind='replay', id=identity.as_posix(),
+                files={member: dict(bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())}))
+    nano = archive/identity
+    nano.parent.mkdir(parents=True)
+    source.rename(nano)
+    settings = replace(rig.settings, archive_dir=archive)
+    report = rebuild_history(settings, progress=lambda _: None)
+    assert report['installed']
+    assert report['records'] == 974
+    assert report['segments'] == [dict(path=identity.as_posix(), input=filename, records=974)]
+
+    (replay/member).write_bytes(b'invalid payload')
+    with pytest.raises(ValueError, match='Replay archive checksum/size mismatch'):
+        rebuild_history(settings, progress=lambda _: None)
+
+
+@pytest.mark.parametrize('retired', [False, True])
+def test_missing_modern_journal_preserves_history_and_reports_exact_reason(rig, retired):
+    captures(rig, 0, 20)
+    rig.recorder.sync()
+    source = rig.recorder.path
+    rig.recorder.close()
+    journal = source/'ANALYSIS.jsonl'
+    offset = journal.stat().st_size
+    identity = source.relative_to(rig.settings.data_dir).as_posix()
+    journal.unlink()
+    old_history(rig.settings)
+    target = rig.settings.data_dir/DATABASE
+    checkpoint = rig.settings.data_dir/CHECKPOINT
+    checkpoint.write_bytes(b'last saved checkpoint')
+    if retired:
+        with sqlite3.connect(target) as connection:
+            connection.execute('CREATE TABLE analysis_retired (path TEXT PRIMARY KEY, offset INTEGER NOT NULL)')
+            connection.execute('INSERT INTO analysis_retired VALUES (?,?)', (identity, offset))
+    report = rebuild_history(rig.settings, progress=lambda _: None)
+    assert not report['installed']
+    reason = (f'Analysis replay journal retired at committed offset {offset}' if retired
+              else f'No retained or archived ANALYSIS.jsonl for {identity}')
+    assert report['missing'] == [dict(path=identity, reason=reason)]
+    assert (source/'RAW.jsonl').is_file()
+    assert checkpoint.read_bytes() == b'last saved checkpoint'
+    with sqlite3.connect(target) as connection:
+        assert connection.execute('SELECT * FROM obsolete').fetchone() == ('600-second results',)

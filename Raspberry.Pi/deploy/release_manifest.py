@@ -109,6 +109,10 @@ def verify_backup_status(path, max_age=3600, *, now=None, hostname=None):
     for field in ('snapshot_id', 'manifest_sha256', 'snapshot_boundary_utc'):
         if not status.get(field):
             raise ValueError(f'Backup status is missing {field}')
+    if 'replay_retirement_token' in status:
+        token = status['replay_retirement_token']
+        if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):
+            raise ValueError('Backup status replay retirement token is invalid')
     verified = datetime.fromisoformat(str(status.get('verified_utc', '')).replace('Z', '+00:00'))
     if verified.tzinfo is None:
         raise ValueError('Backup verification time must include a timezone')

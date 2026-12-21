@@ -54,7 +54,10 @@ def main(argv=None):
     settings = load_settings(args.config)
     if args.action == 'rebuild-history':
         from .rebuild import rebuild_history
-        print(json.dumps(rebuild_history(settings), indent=2))
+        report = rebuild_history(settings)
+        print(json.dumps(report, indent=2))
+        if not report['installed']:
+            raise SystemExit(1)
     elif args.action == 'thingspeak':
         from .thingspeak import run_thingspeak
         raise SystemExit(run_thingspeak(settings, args.publisher_config,

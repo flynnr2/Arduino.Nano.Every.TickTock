@@ -89,6 +89,8 @@ pressure handling and archive provisioning.
 | `measurement_retention_days` | integer        | 90        | 1–36500 days after closure; PCSW/PCPS retention target            | Live    |
 | `diagnostic_retention_days`  | integer        | 14        | 1–36500 days after closure; RAW/STS/PI retention target           | Live    |
 | `summary_retention_days`     | integer        | 1825      | 1–36500 days after closure; SUMMARY retention target              | Live    |
+| `replay_retention_days`      | integer        | 7         | 7–36500 days after closure; minimum replay archive age to expire  | Live    |
+| `replay_expiry_enabled`      | boolean        | false     | Enable split replay expiry after live and restore verification    | File    |
 | `archive_dir`                | string or null | null      | Existing writable archive root; null disables archive offload     | Restart |
 | `storage_interval_seconds`   | number         | 60.0      | 1–86400 seconds between maintenance passes                        | Live    |
 | `export_max_mb`              | integer        | 256       | 1–4096 MiB; conservative date-range export size ceiling           | Live    |
@@ -99,7 +101,9 @@ There is no validator requirement ordering `file_bytes` and `segment_bytes`, or
 ordering retention horizons. Whichever rotation condition is met first rotates
 the whole set. Size limits are application checks, not filesystem quotas.
 Changing `compression_enabled` does not change an already verified archive's
-file representation. Retention cannot delete the only unarchived copy.
+file representation. Local recording retention requires a verified archive.
+Storage reads `replay_expiry_enabled` from the configuration file each pass.
+Replay expiry also requires approval from a verified full off-device backup.
 
 ## Display and derived history
 

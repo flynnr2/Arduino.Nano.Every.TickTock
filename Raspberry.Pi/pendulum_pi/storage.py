@@ -2,9 +2,10 @@
 
 Only manifest-closed segments are eligible. Compression and offload process one
 segment per pass so a backlog cannot monopolise a worker indefinitely. Retention
-never removes a sole copy: the *whole* immutable archive is checksum-verified
-again immediately before deleting any local member. An unavailable or corrupt
-archive fails closed. The source manifest and segment identity remain throughout
+checksum-verifies the immutable archive before deleting any local evidence.
+The split replay journal can expire after its consumed cursor and corresponding
+off-device backup have been verified. An unavailable or corrupt archive fails
+closed. The source manifest and segment identity remain throughout
 local retention; after the summary horizon, fully expired tombstones are removed
 only after rechecking their permanent archive.
 
@@ -34,6 +35,7 @@ import time
 
 from .common import atomic_json, utc_now
 from .config import load_settings
+from .replay_retention import approve_replay_expiry, retired_replay_offset
 
 MEASUREMENTS = frozenset({'PCSW.CSV', 'PCPS.CSV'})
 SUMMARIES = frozenset({'SUMMARY.CSV'})
@@ -308,16 +310,74 @@ def _archive_expected(directory, state):
     return result
 
 
-def _verify_archive(destination, state, expected):
+def _partition_archive(expected):
+    replay = {name: info for name, info in expected.items() if name.removesuffix('.gz') in REPLAY_FILES}
+    nano = {name: info for name, info in expected.items() if name not in replay}
+    return nano, replay
+
+
+def _verify_archive(destination, identity, expected, kind=None, *, retired=False):
     _safe(destination)
     metadata = _read(destination / 'archive.json', {})
-    if not isinstance(metadata, dict) or metadata.get('id') != state['id'] or metadata.get('files') != expected:
+    version = 1 if kind is None else 2
+    if (not isinstance(metadata, dict) or metadata.get('id') != identity
+            or metadata.get('format_version') != version or metadata.get('kind') != kind
+            or metadata.get('files') != expected):
         raise ValueError(f'archive identity/checksum manifest mismatch: {destination}')
-    if {p.name for p in destination.iterdir()} != set(expected) | {'archive.json'}:
+    names = {p.name for p in destination.iterdir()}
+    if not retired and names != set(expected) | {'archive.json'}:
         raise ValueError(f'unexpected archive members: {destination}')
+    if retired and not names <= set(expected) | {'archive.json'}:
+        raise ValueError(f'unexpected retired replay members: {destination}')
     for name, record in expected.items():
+        if retired and name not in names:
+            continue
         if _digest(destination / name) != (record['sha256'], record['bytes']):
             raise ValueError(f'archive checksum mismatch: {destination / name}')
+
+
+def _replay_destination(archive_root, identity):
+    return _safe(archive_root / '.replay' / identity)
+
+
+def _archive_kind(destination):
+    metadata = _read(destination / 'archive.json', {})
+    if isinstance(metadata, dict) and metadata.get('format_version') == 1:
+        return None
+    return 'nano'
+
+
+def _replay_frontier(manifest):
+    if not isinstance(manifest, dict):
+        raise ValueError('invalid replay source manifest')
+    if manifest.get('analysis_input_version') != 1 or not manifest.get('closed_utc'):
+        return None
+    committed, files = manifest.get('committed_bytes'), manifest.get('files')
+    if isinstance(committed, dict) and isinstance(files, dict):
+        limit = committed.get('ANALYSIS.jsonl')
+        record = files.get('ANALYSIS.jsonl')
+        if (type(limit) is int and limit > 0 and isinstance(record, dict)
+                and type(record.get('bytes')) is int and limit == record['bytes']):
+            return limit
+    return None
+
+
+def _replay_retired(root, identity, manifest):
+    limit = _replay_frontier(manifest)
+    return limit is not None and retired_replay_offset(root, identity) == limit
+
+
+def _verify_archive_set(root, archive_root, identity, expected):
+    destination = _safe(archive_root / identity)
+    if _archive_kind(destination) is None:
+        _verify_archive(destination, identity, expected)
+        return
+    nano, replay = _partition_archive(expected)
+    _verify_archive(destination, identity, nano, 'nano')
+    if replay:
+        manifest = _read(destination / 'manifest.json')
+        _verify_archive(_replay_destination(archive_root, identity), identity, replay, 'replay',
+                        retired=_replay_retired(root, identity, manifest))
 
 
 def _invalidate_archive(directory, state, error):
@@ -327,57 +387,99 @@ def _invalidate_archive(directory, state, error):
     _save(directory / 'lifecycle.json', state)
 
 
-def _recheck_archive(destination, directory, state, expected):
+def _recheck_archive(root, archive_root, directory, state, expected):
     try:
-        _verify_archive(destination, state, expected)
-    except (OSError, ValueError, KeyError) as error:
+        _verify_archive_set(root, archive_root, state['id'], expected)
+    except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         _invalidate_archive(directory, state, error)
         raise
+
+
+def _sync_archive_path(destination, archive_root):
+    for directory in (destination, *destination.parents):
+        _sync_dir(directory)
+        if directory == archive_root:
+            break
+
+
+def _publish_archive(destination, identity, source, expected, kind):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    prefix = '.' + destination.name + '.incoming-'
+    allowed = set(expected) | {'archive.json'}
+    for previous in destination.parent.glob(prefix + '*'):
+        _safe(previous)
+        if not previous.is_dir():
+            raise ValueError('archive staging path must be a directory')
+        for member in previous.iterdir():
+            _regular(member)
+            if member.name not in allowed:
+                raise ValueError('unrecognised archive staging member')
+        shutil.rmtree(previous)
+    temporary = Path(tempfile.mkdtemp(prefix=prefix, dir=destination.parent))
+    try:
+        for name in expected:
+            with _regular(source / name).open('rb') as reader, (temporary / name).open('xb') as writer:
+                shutil.copyfileobj(reader, writer, CHUNK)
+                writer.flush()
+                os.fsync(writer.fileno())
+        _save(temporary / 'archive.json', {
+            'format_version': 2, 'kind': kind, 'id': identity, 'files': expected})
+        _verify_archive(temporary, identity, expected, kind)
+        os.rename(temporary, destination)
+        _sync_dir(destination.parent)
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary)
 
 
 def _offload(root, directory, state, archive_root, settings):
     if archive_root is None:
         return
     _check_complete(directory, state)
-    destination = _safe(archive_root / state['id'])
+    identity = state['id']
+    destination = _safe(archive_root / identity)
     expected = _archive_expected(directory, state)
-    if destination.exists():
-        _recheck_archive(destination, directory, state, expected)
-    else:
-        if any(record.get('expired') for record in state['files'].values()):
-            raise ValueError('cannot reconstruct full archive after local expiry')
-        required = sum(record['bytes'] for record in expected.values()) + 65536
-        reserve = settings.min_free_mb * 1024**2 if root.stat().st_dev == archive_root.stat().st_dev else 0
-        if shutil.disk_usage(archive_root).free < required + reserve:
-            raise OSError('archive deferred: insufficient destination space')
-        destination.parent.mkdir(exist_ok=True)
-        _sync_dir(archive_root)
-        prefix = '.' + destination.name + '.incoming-'
-        for previous in destination.parent.glob(prefix + '*'):
-            _safe(previous)
-            if not previous.is_dir():
-                raise ValueError('archive staging path must be a directory')
-            for member in previous.iterdir():
-                _regular(member)
-                if member.name not in set(expected) | {'archive.json'}:
-                    raise ValueError('unrecognised archive staging member')
-            shutil.rmtree(previous)
-        temporary = Path(tempfile.mkdtemp(prefix=prefix, dir=destination.parent))
-        try:
-            for name in expected:
-                with _regular(directory / name).open('rb') as source, (temporary / name).open('xb') as target:
-                    shutil.copyfileobj(source, target, CHUNK)
-                    target.flush()
-                    os.fsync(target.fileno())
-            _save(temporary / 'archive.json', {'format_version': 1, 'id': state['id'], 'files': expected})
-            _verify_archive(temporary, state, expected)
-            os.rename(temporary, destination)
-            _sync_dir(destination.parent)
-        finally:
-            if temporary.exists():
-                shutil.rmtree(temporary)
-    state['archive'] = {'verified': True, 'immutable': True, 'path': str(destination), 'verified_utc': utc_now()}
-    _save(directory / 'lifecycle.json', state)
+    try:
+        with storage_lock(archive_root, blocking=False):
+            if destination.exists() and _archive_kind(destination) is None:
+                _verify_archive(destination, identity, expected)
+            else:
+                nano, replay = _partition_archive(expected)
+                packages = [(destination, nano, 'nano')]
+                if replay:
+                    packages.append((_replay_destination(archive_root, identity), replay, 'replay'))
+                missing = []
+                for path, members, kind in packages:
+                    if path.exists():
+                        _verify_archive(path, identity, members, kind,
+                                        retired=(kind == 'replay' and
+                                                 _replay_retired(root, identity, state['manifest'])))
+                    else:
+                        missing.append((path, members, kind))
+                if missing:
+                    required = sum(65536 + sum(record['bytes'] for record in members.values())
+                                   for _, members, _ in missing)
+                    reserve = (settings.min_free_mb * 1024**2
+                               if root.stat().st_dev == archive_root.stat().st_dev else 0)
+                    if shutil.disk_usage(archive_root).free < required + reserve:
+                        raise OSError('archive deferred: insufficient destination space')
+                    for _, members, _ in missing:
+                        if any(not (directory / name).exists() for name in members):
+                            raise ValueError('cannot reconstruct archive package after local expiry')
+                    # The first publication fixes representation across retries,
+                    # including when the second package could not be written.
+                    state['archive']['immutable'] = True
+                    _save(directory / 'lifecycle.json', state)
+                    for path, members, kind in missing:
+                        _publish_archive(path, identity, directory, members, kind)
+                for path, _, _ in packages:
+                    _sync_archive_path(path, archive_root)
+            state['archive'] = {'verified': True, 'immutable': True, 'path': str(destination),
+                                'verified_utc': utc_now()}
+            _save(directory / 'lifecycle.json', state)
+    except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        _invalidate_archive(directory, state, error)
+        raise
 
 
 def _usage(root):
@@ -392,6 +494,115 @@ def _usage(root):
                 # Acquisition can replace its active manifest while we scan.
                 continue
     return total
+
+
+def _archive_inventory(destination, allowed):
+    envelope = _read(destination / 'archive.json', {})
+    files = envelope.get('files') if isinstance(envelope, dict) else None
+    if not isinstance(files, dict) or not files or not files.keys() <= allowed:
+        raise ValueError(f'invalid archive inventory: {destination}')
+    for record in files.values():
+        if (not isinstance(record, dict) or not isinstance(record.get('sha256'), str)
+                or not re.fullmatch(r'[0-9a-f]{64}', record['sha256'])
+                or type(record.get('bytes')) is not int or record['bytes'] < 0):
+            raise ValueError(f'invalid archive inventory: {destination}')
+    return files
+
+
+def _replay_expiry_candidates(root, archive_root, entries, cutoff, errors):
+    local = {state['id']: (directory, state) for directory, state in entries}
+    due, approved = {}, {}
+    replay_root = _safe(archive_root / '.replay')
+    allowed_replay = REPLAY_FILES | {name + '.gz' for name in REPLAY_FILES}
+    nano_names = DATA_FILES - REPLAY_FILES
+    allowed_nano = {'manifest.json'} | nano_names | {name + '.gz' for name in nano_names}
+    for package in sorted(replay_root.glob('*/segment-*')):
+        if not re.fullmatch(r'segment-\d{6,}', package.name):
+            continue
+        identity = package.relative_to(replay_root).as_posix()
+        try:
+            destination = _safe(archive_root / identity)
+            if _archive_kind(destination) is None:
+                continue
+            manifest = _read(destination / 'manifest.json', {})
+            limit = _replay_frontier(manifest)
+            if limit is None or _seconds(manifest['closed_utc']) > cutoff:
+                continue
+            if (manifest.get('session') != package.parent.name
+                    or manifest.get('segment') != int(package.name[8:])
+                    or manifest.get('closed_reason') in {'failed', 'error', 'write_error'} or manifest.get('error')):
+                raise ValueError('replay source manifest identity or closure is invalid')
+            directory = _safe(root / identity)
+            if directory.exists() and identity not in local:
+                continue
+            instance = local.get(identity)
+            retired = _replay_retired(root, identity, manifest)
+            replay = _archive_inventory(package, allowed_replay)
+            if len(replay) != 1:
+                raise ValueError('invalid replay package inventory')
+            path = package / next(iter(replay))
+            if retired and not _safe(path).exists() and not (
+                    instance and _member(root, directory, 'ANALYSIS.jsonl',
+                                         instance[1]['files']['ANALYSIS.jsonl']).exists()):
+                continue
+            if not retired and len(due) >= 32:
+                continue
+            if instance:
+                nano, expected_replay = _partition_archive(_archive_expected(*instance))
+                if replay != expected_replay:
+                    raise ValueError('replay archive does not match recorded checksums')
+            else:
+                nano = _archive_inventory(destination, allowed_nano)
+                declared = {'manifest.json'} | (set(manifest['files']) - REPLAY_FILES)
+                logical = {name.removesuffix('.gz') for name in nano}
+                if logical != declared or len(logical) != len(nano):
+                    raise ValueError('Nano archive inventory does not match the source manifest')
+            _verify_archive(destination, identity, nano, 'nano')
+            _verify_archive(package, identity, replay, 'replay', retired=retired)
+            if not retired and not analysis_consumed(root, directory, manifest):
+                continue
+            if not retired and _digest(path, decompress=path.name.endswith('.gz'))[1] != limit:
+                raise ValueError('replay archive does not match the committed frontier')
+            target = approved if retired else due
+            target[identity] = (limit, path, instance)
+        except (OSError, ValueError, KeyError, EOFError, sqlite3.Error) as error:
+            errors.append(f'{identity}: {error}')
+    return due, approved
+
+
+def _expire_replay(settings, root, entries, archive_root, now, receipt_path):
+    if archive_root is None or receipt_path is None or not settings.replay_expiry_enabled:
+        return 0, 0, []
+    errors = []
+    expired = 0
+    try:
+        with storage_lock(archive_root, blocking=False):
+            due, approved = _replay_expiry_candidates(
+                root, archive_root, entries, now - settings.replay_retention_days * 86400, errors)
+            for identity in approve_replay_expiry(root, {key: item[0] for key, item in due.items()}, receipt_path):
+                approved[identity] = due.pop(identity)
+            for identity, (_, path, instance) in approved.items():
+                try:
+                    if instance:
+                        directory, state = instance
+                        record = state['files']['ANALYSIS.jsonl']
+                        local_path = _member(root, directory, 'ANALYSIS.jsonl', record)
+                        if not record.get('expired'):
+                            record.update(expired=True, expired_utc=utc_now(), expiry_reason='replay_retention')
+                            _save(directory / 'lifecycle.json', state)
+                        if local_path.exists():
+                            _regular(local_path).unlink()
+                        _sync_dir(directory)
+                    if path.exists():
+                        _regular(path).unlink()
+                    _sync_dir(path.parent)
+                    expired += 1
+                except (OSError, ValueError, KeyError) as error:
+                    errors.append(f'{identity}: {error}')
+            return len(due), expired, errors
+    except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        errors.append(str(error))
+        return 0, expired, errors
 
 
 def _prune(settings, root, entries, archive_root, now, usage, free):
@@ -424,7 +635,7 @@ def _prune(settings, root, entries, archive_root, now, usage, free):
                     if state['archive'].get('path') != str(expected_destination):
                         raise ValueError('archive destination changed; verification required')
                     if state['id'] not in verified:
-                        _recheck_archive(expected_destination, directory, state, _archive_expected(directory, state))
+                        _recheck_archive(root, archive_root, directory, state, _archive_expected(directory, state))
                         verified.add(state['id'])
                     size = _regular(path).stat().st_size
                     record.update(expired=True, expired_utc=utc_now(), expiry_reason='age' if age_expired else 'storage_budget')
@@ -434,7 +645,7 @@ def _prune(settings, root, entries, archive_root, now, usage, free):
                     _sync_dir(directory)
                     usage -= size
                     free += size
-                except (OSError, ValueError, KeyError) as error:
+                except (OSError, ValueError, KeyError, sqlite3.Error) as error:
                     errors.append(str(error))
                     blocked.append(state['id'])
     return sorted(set(blocked)), errors
@@ -462,7 +673,7 @@ def _finish_retired(directory, archive_root):
     allowed_archive = {'manifest.json'} | DATA_FILES | {name + '.gz' for name in DATA_FILES}
     if not expected or not expected.keys() <= allowed_archive:
         raise ValueError('invalid retirement archive metadata')
-    _verify_archive(archive_root / identity, {'id': identity}, expected)
+    _verify_archive_set(directory.parents[1], archive_root, identity, expected)
     # The marker is removed last; a crash leaves either a recoverable marker or
     # an empty directory. Archive acknowledgement remains independently durable.
     for name in ('manifest.json', 'lifecycle.json'):
@@ -488,7 +699,7 @@ def _retire_segments(settings, root, entries, archive_root, now):
                     continue
                 _finish_retired(directory, archive_root)
                 cleanup_sessions.add(directory.parent)
-            except (OSError, ValueError, KeyError) as error:
+            except (OSError, ValueError, KeyError, sqlite3.Error) as error:
                 errors.append(f'{directory.name}: {error}')
     for directory, state in entries:
         if now - _seconds(state['closed_utc']) < settings.summary_retention_days * 86400:
@@ -502,7 +713,7 @@ def _retire_segments(settings, root, entries, archive_root, now):
             if not names <= {'manifest.json', 'lifecycle.json', '.retirement.json'}:
                 raise ValueError('retirement deferred: unexpected local members')
             expected = _archive_expected(directory, state)
-            _recheck_archive(archive_root / state['id'], directory, state, expected)
+            _recheck_archive(root, archive_root, directory, state, expected)
             _save(directory / '.retirement.json', {'id': state['id'], 'files': expected})
             retired = directory.with_name('.expired-' + directory.name)
             _safe(retired)
@@ -513,7 +724,7 @@ def _retire_segments(settings, root, entries, archive_root, now):
             removed.add(state['id'])
             _finish_retired(retired, archive_root)
             cleanup_sessions.add(directory.parent)
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError, sqlite3.Error) as error:
             errors.append(f'{directory.name}: {error}')
     # Empty session directories contain no identity or data worth retaining.
     for session in cleanup_sessions:
@@ -548,7 +759,7 @@ def analysis_consumed(root, directory, manifest):
         return False
 
 
-def maintain_storage(settings, *, now=None):
+def maintain_storage(settings, *, now=None, backup_status_path=None):
     """Perform one pass and publish catalogue/status; errors preserve source data."""
     now = time.time() if now is None else now
     root = _safe(settings.data_dir)
@@ -601,7 +812,7 @@ def maintain_storage(settings, *, now=None):
                             _compress(root, directory, state, settings)
                             _offload(root, directory, state, archive_root, settings)
                             pending -= 1
-                except (OSError, ValueError, KeyError, EOFError) as error:
+                except (OSError, ValueError, KeyError, EOFError, sqlite3.Error) as error:
                     errors.append(f'{directory.name}: {error}')
                 finally:
                     if state:
@@ -611,6 +822,9 @@ def maintain_storage(settings, *, now=None):
                             entries.append((directory, state))
         except (OSError, ValueError, KeyError) as error:
             errors.append(str(error))
+        replay_pending, replay_expired, replay_errors = _expire_replay(
+            settings, root, entries, archive_root, now, backup_status_path)
+        errors.extend(replay_errors)
         usage = _usage(root)
         free = shutil.disk_usage(root).free
         blocked, prune_errors = _prune(settings, root, entries, archive_root, now, usage, free)
@@ -652,6 +866,8 @@ def maintain_storage(settings, *, now=None):
             'archive_configured': settings.archive_dir is not None,
             'archive_available': archive_root is not None, 'pending_segments': pending,
             'analysis_pending_segments': analysis_pending,
+            'replay_expiry_pending_segments': replay_pending,
+            'replay_expired_segments': replay_expired,
             'unarchived_segments': len(unarchived), 'last_attempted_segment': last_attempted,
             'oldest_unarchived_utc': min((state['closed_utc'] for state in unarchived), default=None),
             'bytes_per_day_estimate': byte_rate * 86400 if byte_rate else None,
@@ -669,7 +885,7 @@ def _worker_loop(settings, config_path, stop):
     while not stop.is_set():
         try:
             settings = load_settings(config_path)
-            maintain_storage(settings)
+            maintain_storage(settings, backup_status_path=config_path.parent / 'backup-status.json')
         except Exception as error:
             # Keep the worker alive after an I/O failure, and expose a useful error.
             try:

@@ -5,12 +5,13 @@ Acquisition can continue: each input is bounded by its committed frontier.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager, ExitStack
+from contextlib import closing, contextmanager, ExitStack
 from collections import deque
 import csv
 from dataclasses import replace
 import fcntl
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -40,6 +41,35 @@ def member(roots, identity, logical):
                 except FileNotFoundError:
                     continue
                 stack.enter_context(raw)
+                yield stack.enter_context(gzip.GzipFile(fileobj=raw)) if name.endswith('.gz') else raw
+                return
+        if logical == ANALYSIS_INPUT:
+            for root in roots[1:]:
+                try:
+                    with secure_open(root, identity+'/archive.json', replay_archive=True) as stream:
+                        metadata = json.load(stream)
+                except FileNotFoundError:
+                    continue
+                inventory = metadata.get('files') if isinstance(metadata, dict) else None
+                if (not isinstance(inventory, dict) or metadata.get('format_version') != 2
+                        or metadata.get('kind') != 'replay'
+                        or metadata.get('id') != identity or len(inventory) != 1
+                        or not inventory.keys() <= {logical, logical+'.gz'}):
+                    raise ValueError(f'Invalid replay archive acknowledgement for {identity}')
+                name, spec = next(iter(inventory.items()))
+                if not isinstance(spec, dict) or type(spec.get('bytes')) is not int:
+                    raise ValueError(f'Invalid replay archive member declaration for {identity}/{name}')
+                try:
+                    raw = secure_open(root, identity+'/'+name, replay_archive=True)
+                except FileNotFoundError:
+                    continue
+                stack.enter_context(raw)
+                checksum = hashlib.sha256()
+                while chunk := raw.read(1024**2):
+                    checksum.update(chunk)
+                if raw.tell() != spec.get('bytes') or checksum.hexdigest() != spec.get('sha256'):
+                    raise ValueError(f'Replay archive checksum/size mismatch for {identity}/{name}')
+                raw.seek(0)
                 yield stack.enter_context(gzip.GzipFile(fileobj=raw)) if name.endswith('.gz') else raw
                 return
         raise FileNotFoundError(f'No retained or archived {logical} for {identity}')
@@ -79,6 +109,15 @@ def committed_lines(stream, limit):
         if not raw.endswith(b'\n') or len(raw) > min(remaining, 65536):
             raise ValueError('Missing, incomplete or oversized committed capture input')
         yield raw, stream.tell()
+
+
+def analysis_retirements(target):
+    if not target.exists():
+        return {}
+    with closing(sqlite3.connect(target.absolute().as_uri()+'?mode=ro', uri=True, timeout=.2)) as connection:
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE name='analysis_retired' AND type='table'").fetchone():
+            return dict(connection.execute('SELECT path,offset FROM analysis_retired'))
+        return {}
 
 
 def recorded_csv(stream, info, name):
@@ -155,12 +194,25 @@ def rebuild_history(settings, progress=print):
     if settings.archive_dir and settings.archive_dir.exists():
         roots.append(settings.archive_dir)
     settings.runtime_dir.mkdir(parents=True, exist_ok=True)
-    report = dict(model=MEAN_MODEL, rebuilt_utc=utc_now(), records=0, segments=[], missing=[])
+    report = dict(model=MEAN_MODEL, rebuilt_utc=utc_now(), records=0, segments=[], missing=[], installed=False)
+    target = settings.data_dir/DATABASE
     with (settings.runtime_dir/'analysis.lock').open('a') as lock, storage_lock(settings.data_dir, exclusive=False):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError('Stop the analysis service before rebuilding history') from None
+        ordered = segments(roots)
+        retired = analysis_retirements(target)
+        manifests = dict(ordered)
+        for identity, offset in retired.items():
+            info = manifests.get(identity, {})
+            frontier = info.get('committed_bytes', {}).get(ANALYSIS_INPUT)
+            declared = info.get('files', {}).get(ANALYSIS_INPUT, {}).get('bytes')
+            if (not info.get('closed_utc') or info.get('analysis_input_version') != 1
+                    or type(frontier) is not int or frontier <= 0 or frontier != offset or frontier != declared):
+                report['missing'].append(dict(path=identity, reason='Analysis retirement has no matching closed journal frontier'))
+        if report['missing']:
+            return report
         with tempfile.TemporaryDirectory(prefix='.history-rebuild-', dir=settings.data_dir) as directory:
             stage = Path(directory)
             worker = Analysis(replace(settings, data_dir=stage, runtime_dir=stage/'runtime'))
@@ -169,7 +221,7 @@ def rebuild_history(settings, progress=print):
             worker.checkpoint.close()
             worker.checkpoint.thread = None
             try:
-                for identity, info in segments(roots):
+                for identity, info in ordered:
                     logical = ANALYSIS_INPUT if ANALYSIS_INPUT in info.get('files', {}) else 'RAW.jsonl'
                     count = 0
                     try:
@@ -189,12 +241,15 @@ def rebuild_history(settings, progress=print):
                                     worker.save_state()
                                     worker.connection.commit()
                     except FileNotFoundError as error:
-                        report['missing'].append(dict(path=identity, reason=str(error)))
+                        reason = str(error)
+                        if logical == ANALYSIS_INPUT:
+                            if identity in retired:
+                                reason = 'Analysis replay journal retired at committed offset '+str(retired[identity])
+                            report['missing'].append(dict(path=identity, reason=reason))
+                            return report
+                        report['missing'].append(dict(path=identity, reason=reason))
                         worker.display.reset()
                         worker.history._pending.append('backfill_input_missing')
-                        if logical == ANALYSIS_INPUT:
-                            limit = info.get('committed_bytes', {}).get(logical, info['files'][logical]['bytes'])
-                            worker.connection.execute('INSERT OR REPLACE INTO analysis_offsets VALUES (?,?)', (identity, limit))
                     worker.save_state()
                     worker.connection.commit()
                     report['records'] += count
@@ -207,10 +262,13 @@ def rebuild_history(settings, progress=print):
                 integrity = worker.connection.execute('PRAGMA integrity_check').fetchone()[0]
                 if integrity != 'ok':
                     raise ValueError(f'Rebuilt database integrity check failed: {integrity}')
+                if retired:
+                    worker.connection.execute('CREATE TABLE IF NOT EXISTS analysis_retired (path TEXT PRIMARY KEY, offset INTEGER NOT NULL)')
+                    worker.connection.executemany('INSERT INTO analysis_retired VALUES (?,?)', retired.items())
+                    worker.connection.commit()
                 worker.connection.execute('PRAGMA wal_checkpoint(TRUNCATE)')
             finally:
                 worker.close()
-            target = settings.data_dir/DATABASE
             if target.exists():
                 old = sqlite3.connect(target, timeout=.2)
                 try:
@@ -221,6 +279,7 @@ def rebuild_history(settings, progress=print):
             for suffix in ('-wal', '-shm'):
                 Path(str(target)+suffix).unlink(missing_ok=True)
             os.replace(stage/DATABASE, target)
+            report['installed'] = True
             fd = os.open(settings.data_dir, os.O_RDONLY)
             try:
                 os.fsync(fd)

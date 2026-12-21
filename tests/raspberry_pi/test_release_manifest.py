@@ -91,6 +91,18 @@ def test_backup_gate_rejects_incomplete_or_wrong_host_receipt(receipt, field, va
         module.verify_backup_status(path, now=now, hostname='synthetic-pi')
 
 
+@pytest.mark.parametrize('token', ['a0' * 16, None, 'A0' * 16, 'a0' * 15, 123])
+def test_backup_gate_validates_optional_retirement_batch_token(receipt, token):
+    path, status, now = receipt
+    status['replay_retirement_token'] = token
+    path.write_text(json.dumps(status))
+    if token == 'a0' * 16:
+        assert module.verify_backup_status(path, now=now, hostname='synthetic-pi')['replay_retirement_token'] == token
+    else:
+        with pytest.raises(ValueError, match='replay retirement token'):
+            module.verify_backup_status(path, now=now, hostname='synthetic-pi')
+
+
 def test_backup_gate_rejects_stale_and_writable_receipts(receipt):
     path, _, now = receipt
     with pytest.raises(ValueError, match='stale'):
