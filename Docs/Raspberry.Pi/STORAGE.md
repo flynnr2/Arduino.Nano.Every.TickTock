@@ -148,6 +148,22 @@ payload. The Nano data, saved analysis state, and evidence of replay expiry
 remain available. Expiry applies to split replay packages. Existing combined
 archives and earlier off-device snapshots retain their original inventories.
 
+### Convert legacy archives
+
+Run `Raspberry.Pi/deploy/migrate-replay-archives.py` with the Pi's installed
+Python environment. Use `inventory` to list combined archives, then `stage`
+with a private `--work-dir` and one or more segment `--id` values or `--all`.
+The work directory must be on the archive filesystem, outside the live data,
+archive and runtime directories. Staging checks the original inventories and
+copies and verifies the split packages without publishing them.
+
+Restore a sample of the staged packages from encrypted backup and compare the
+recovered member hashes with the originals. Record the verified segment IDs,
+inventory SHA-256 and authenticated readback in `restore-verification.json`
+inside the work directory before `apply`. Apply preserves the catalogue paths
+and retains the original combined packages under `nano/` in the work directory.
+Keep that directory through review and recovery verification.
+
 For local development, run maintenance alongside demo/acquisition and web:
 
 ```sh
