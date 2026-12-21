@@ -141,7 +141,23 @@ def test_restore_accepts_split_replay_package(tmp_path):
     result = backup.verify(tmp_path)
     assert result['analysis_offsets_verified'] == 1
     assert result['analysis_retired_offsets_verified'] == 0
+    assert result['split_replay_packages_verified'] == 1
     assert 'replay_retirement_token' not in result
+
+
+def test_restore_checks_split_archive_even_with_a_retained_local_copy(tmp_path):
+    _, journal, db_path, rel = split_replay_fixture(tmp_path)
+    (db_path.parent / rel / 'ANALYSIS.jsonl').write_bytes(gzip.decompress(journal.read_bytes()))
+    seal(tmp_path)
+    assert backup.verify(tmp_path)['split_replay_packages_verified'] == 1
+
+    receipt = journal.with_name('archive.json')
+    package = json.loads(receipt.read_text())
+    package['files'][journal.name]['sha256'] = '0' * 64
+    receipt.write_text(json.dumps(package))
+    seal(tmp_path)
+    with pytest.raises(ValueError, match='differs from its package manifest'):
+        backup.verify(tmp_path)
 
 
 @pytest.mark.parametrize('cursor', [0, 3])

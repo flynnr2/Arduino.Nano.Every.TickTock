@@ -598,7 +598,7 @@ def verify_replay_cursor(target, roots, listed, recordings, rel, offset, retired
     if pending:
         directories = [split_archive]
     elif ANALYSIS_JOURNAL in families:
-        directories.append(split_archive)
+        directories.insert(0, split_archive)
     candidates = [directory / name for directory in directories for name in (family, family + '.gz')]
     available = next((member(target, path.relative_to(target)) for path in candidates
                       if path.relative_to(target).as_posix() in listed), None)
@@ -624,16 +624,17 @@ def verify_replay_cursor(target, roots, listed, recordings, rel, offset, retired
         if available is None or not fully_consumed or archived_manifest not in listed:
             raise ValueError('Retirement candidate has no complete split archive: ' + rel)
     if available is not None:
-        if available.parent == split_archive:
+        split = available.parent == split_archive
+        if split:
             verify_replay_package(target, split_archive, listed, rel, available)
         length = verify_journal_cursor(available, offset, frontier=frontier)
         if pending and length != offset:
             raise ValueError('Retirement candidate journal length differs from its frontier: ' + rel)
-        return legacy, False
+        return legacy, False, split
     if (type(retired_offset) is int and retired_offset == offset and fully_consumed
             and archived_manifest in listed):
         verify_replay_package(target, split_archive, listed, rel, None)
-        return False, True
+        return False, True, False
     raise ValueError('Replay cursor has no preserved journal: ' + rel)
 
 
@@ -689,7 +690,7 @@ def verify(target, expected_scopes=None):
     databases = []
     checked_paths = set()
     replay_retirement_token = None
-    offsets = legacy_offsets = retired_offsets = 0
+    offsets = legacy_offsets = retired_offsets = split_packages = 0
     for path in data.rglob('*.sqlite3'):
         if path.is_symlink():
             raise ValueError('Restored database must not be a symbolic link')
@@ -722,13 +723,14 @@ def verify(target, expected_scopes=None):
                         pending_offset = pending.pop(rel)
                         if type(pending_offset) is not int or pending_offset != offset or rel in retired:
                             raise ValueError('Retirement candidate differs from saved analysis progress')
-                    legacy, expired = verify_replay_cursor(
+                    legacy, expired, split = verify_replay_cursor(
                         target, roots, listed, recordings_by_path.get(rel, ()), rel, offset,
                         retired.get(rel), pending=is_pending)
                     checked_paths.add(rel)
                     offsets += 1
                     legacy_offsets += int(legacy)
                     retired_offsets += int(expired)
+                    split_packages += int(split)
             if pending:
                 raise ValueError('Retirement candidate has no saved analysis progress')
             databases.append(path.relative_to(target).as_posix())
@@ -737,7 +739,8 @@ def verify(target, expected_scopes=None):
         recordings = recordings_by_path[rel]
         if any(recording.get('committed_bytes', {}).get(ANALYSIS_JOURNAL, 0) != 0
                for recording in recordings):
-            verify_replay_cursor(target, roots, listed, recordings, rel, 0)
+            _, _, split = verify_replay_cursor(target, roots, listed, recordings, rel, 0)
+            split_packages += int(split)
     # Decode representative original enriched rows; no joins or enrichment rerun.
     samples = []
     for family in ('PCSW.CSV', 'PCPS.CSV'):
@@ -766,6 +769,7 @@ def verify(target, expected_scopes=None):
     result = dict(verified_files=files, verified_bytes=size, manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest(),
                 databases=databases, analysis_offsets_verified=offsets,
                 legacy_raw_offsets_verified=legacy_offsets, analysis_retired_offsets_verified=retired_offsets,
+                split_replay_packages_verified=split_packages,
                 enriched_samples=samples, hostname=baseline.get('hostname') or baseline.get('uname',{}).get('stdout','').split()[1],
                 snapshot_boundary_utc=baseline.get('snapshot_boundary_utc',manifest['started_utc']),
                 recovery_check='hashes+sqlite+enriched-records+analysis-offsets')
