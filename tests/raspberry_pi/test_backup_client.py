@@ -23,6 +23,14 @@ def seal(root):
     (root/'BACKUP-MANIFEST.json').write_text(json.dumps({'version':1,'started_utc':'2026-11-08T00:00:00Z','entries':entries}))
 
 
+def seal_nano(directory):
+    files = {path.name: {'bytes': path.stat().st_size, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+             for path in directory.iterdir() if path.name != 'archive.json'}
+    rel = directory.parent.name + '/' + directory.name
+    (directory / 'archive.json').write_text(json.dumps(
+        {'format_version': 2, 'kind': 'nano', 'id': rel, 'files': files}))
+
+
 def fixture(root, offset=6):
     data=root/'var/lib/pendulum/data'; segment=data/'session/segment-000001'
     segment.mkdir(parents=True)
@@ -72,6 +80,7 @@ def test_archived_legacy_cursor_uses_only_its_declared_journal(tmp_path,modern):
     if modern=='version': recording['analysis_input_version']=1
     for directory in (segment,archived):
         (directory/'manifest.json').write_text(json.dumps(recording))
+    seal_nano(archived)
     seal(tmp_path)
     if modern:
         with pytest.raises(ValueError,match='no preserved journal'): backup.verify(tmp_path)
@@ -95,6 +104,7 @@ def test_conflicting_preserved_journal_declarations_fail_closed(tmp_path):
     archived=tmp_path/'var/lib/archive/session/segment-000001'
     archived.mkdir(parents=True)
     (archived/'manifest.json').write_text(json.dumps({'format_version':2,'files':{'RAW.jsonl':{'bytes':6}}}))
+    seal_nano(archived)
     seal(tmp_path)
     with pytest.raises(ValueError,match='Conflicting preserved'): backup.verify(tmp_path)
 
@@ -120,6 +130,7 @@ def split_replay_fixture(root, *, cursor=6):
                  'committed_bytes': {'ANALYSIS.jsonl': 6},
                  'files': {'ANALYSIS.jsonl': {'bytes': 6}}}
     (nano / 'manifest.json').write_text(json.dumps(recording))
+    seal_nano(nano)
     source = segment / 'ANALYSIS.jsonl'
     compressed = gzip.compress(source.read_bytes())
     source.unlink()
@@ -143,6 +154,25 @@ def test_restore_accepts_split_replay_package(tmp_path):
     assert result['analysis_retired_offsets_verified'] == 0
     assert result['split_replay_packages_verified'] == 1
     assert 'replay_retirement_token' not in result
+
+
+@pytest.mark.parametrize('combined_version', [1, 2])
+def test_restore_rejects_analysis_journal_in_nano_directory(tmp_path, combined_version):
+    nano, journal, _, _ = split_replay_fixture(tmp_path)
+    journal.rename(nano / journal.name)
+    journal.with_name('archive.json').unlink()
+    seal_nano(nano)
+    proof = nano / 'archive.json'
+    if combined_version == 1:
+        package = json.loads(proof.read_text())
+        package['format_version'] = 1
+        del package['kind']
+        proof.write_text(json.dumps(package))
+    seal(tmp_path)
+    # The offline converter can authenticate the original inventory before rewriting it.
+    backup.verify_full_inventory(tmp_path)
+    with pytest.raises(ValueError, match='(nano archive package manifest|Nano archive package members)'):
+        backup.verify(tmp_path)
 
 
 def test_restore_checks_split_archive_even_with_a_retained_local_copy(tmp_path):
@@ -190,6 +220,7 @@ def test_restore_only_waives_missing_journal_for_explicit_completed_modern_expir
         record['committed_bytes'] = {'RAW.jsonl': 6}
         record['files'] = {'RAW.jsonl': {'bytes': 6}}
     manifest.write_text(json.dumps(record))
+    seal_nano(nano)
     with sqlite3.connect(db_path) as db:
         db.execute('CREATE TABLE analysis_retired(path TEXT PRIMARY KEY, offset INTEGER NOT NULL)')
         if case != 'no-marker':

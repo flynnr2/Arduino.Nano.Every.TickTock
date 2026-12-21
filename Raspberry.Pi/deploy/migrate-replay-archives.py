@@ -1,21 +1,18 @@
 #!/usr/bin/env python3
-"""Stage and publish split archives while preserving each original package."""
+"""Convert legacy combined archives in an isolated copy of restored backup data."""
 
 from __future__ import annotations
 
 import argparse
-import ctypes
+import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import sqlite3
-import stat
 import sys
 import tempfile
 
-from pendulum_pi.config import load_settings
 from pendulum_pi import storage
 
 
@@ -28,27 +25,16 @@ SHA256 = re.compile(r'[0-9a-f]{64}')
 
 
 def validate_identity(identity):
-    match = IDENTITY.fullmatch(identity) if isinstance(identity, str) else None
+    match = IDENTITY.fullmatch(identity)
     if match is None or match[2] != f'{int(match[2]):06d}':
         raise ValueError(f'invalid segment identity: {identity!r}')
     return match[1], int(match[2])
 
 
-def check_record(record):
-    if (not isinstance(record, dict) or set(record) != {'sha256', 'bytes'}
-            or not isinstance(record['sha256'], str)
-            or not SHA256.fullmatch(record['sha256'])
-            or type(record['bytes']) is not int or record['bytes'] < 0):
-        raise ValueError(f'invalid archive checksum record: {record!r}')
-
-
-def check_files(files):
-    if (not isinstance(files, dict) or 'manifest.json' not in files
-            or not files.keys() <= ALLOWED
-            or len({name.removesuffix('.gz') for name in files}) != len(files)):
-        raise ValueError('invalid legacy archive members')
-    for record in files.values():
-        check_record(record)
+def valid_record(record):
+    return (isinstance(record, dict) and set(record) == {'sha256', 'bytes'}
+            and isinstance(record['sha256'], str) and SHA256.fullmatch(record['sha256'])
+            and type(record['bytes']) is int and record['bytes'] >= 0)
 
 
 def digest_record(path):
@@ -56,54 +42,35 @@ def digest_record(path):
     return {'sha256': digest, 'bytes': size}
 
 
-def record_for_package(package, identity):
-    envelope = storage._read(package / 'archive.json')
-    if (not isinstance(envelope, dict) or envelope.get('id') != identity
-            or type(envelope.get('format_version')) is not int):
-        raise ValueError(f'invalid archive identity or format: {package}')
-    version = envelope['format_version']
-    if version == 2 and envelope.get('kind') == 'nano':
-        return None
-    if version != 1 or envelope.get('kind') is not None:
-        raise ValueError(f'invalid archive identity or format: {package}')
-    files = envelope.get('files')
-    check_files(files)
-    nano, replay = storage._partition_archive(files)
-    return {'id': identity, 'archive_json': digest_record(package / 'archive.json'),
-            'files': files, 'nano': nano, 'replay': replay}
+def valid_members(files):
+    return (isinstance(files, dict) and files.keys() <= ALLOWED
+            and len({name.removesuffix('.gz') for name in files}) == len(files)
+            and all(valid_record(record) for record in files.values()))
 
 
-def verify_original(path, record):
-    identity = record['id']
+def verify_legacy(package, identity, envelope):
     session, number = validate_identity(identity)
-    storage._verify_archive(path, identity, record['files'])
-    if digest_record(path / 'archive.json') != record['archive_json']:
-        raise ValueError(f'legacy archive envelope changed: {path}')
-    manifest = storage._read(path / 'manifest.json')
+    files = envelope.get('files')
+    if not valid_members(files) or 'manifest.json' not in files:
+        raise ValueError(f'invalid legacy archive members: {package}')
+    if {path.name for path in package.iterdir()} != files.keys() | {'archive.json'}:
+        raise ValueError(f'unexpected legacy archive members: {package}')
+    for name, record in files.items():
+        if digest_record(package / name) != record:
+            raise ValueError(f'legacy archive checksum mismatch: {package / name}')
+    manifest = storage._read(package / 'manifest.json')
     if (not isinstance(manifest, dict) or manifest.get('session') != session
             or type(manifest.get('segment')) is not int or manifest['segment'] != number
             or manifest.get('closed_reason') in ('failed', 'error', 'write_error')
             or manifest.get('error')):
-        raise ValueError(f'invalid legacy source manifest: {path}')
+        raise ValueError(f'invalid legacy source manifest: {package}')
     storage._seconds(manifest.get('closed_utc'))
-    return manifest
-
-
-def verify_split(path, identity, files, kind, *, retired=False):
-    envelope = storage._read(path / 'archive.json')
-    if (not isinstance(envelope, dict) or type(envelope.get('format_version')) is not int
-            or not isinstance(envelope.get('files'), dict)):
-        raise ValueError(f'invalid split archive envelope: {path}')
-    for record in envelope['files'].values():
-        check_record(record)
-    storage._verify_archive(path, identity, files, kind, retired=retired)
+    return files
 
 
 def archive_ids(archive):
     for session in sorted(archive.iterdir()):
-        if session.name.startswith('.'):
-            continue
-        if not storage._safe(session).is_dir():
+        if session.name.startswith('.') or not storage._safe(session).is_dir():
             continue
         for package in sorted(session.iterdir()):
             if ALIAS.fullmatch(package.name):
@@ -112,289 +79,187 @@ def archive_ids(archive):
                 yield identity
 
 
-def inventory(archive, identities):
+def verify_split(package, identity, kind, expected):
+    envelope = storage._read(package / 'archive.json')
+    files = envelope.get('files') if isinstance(envelope, dict) else None
+    if not valid_members(files) or type(envelope.get('format_version')) is not int:
+        raise ValueError(f'invalid split archive members: {package}')
+    storage._verify_archive(package, identity, expected, kind)
+
+
+def verify_existing_split(archive, identity, package, envelope):
+    files = envelope.get('files')
+    if not valid_members(files) or 'manifest.json' not in files:
+        raise ValueError(f'invalid Nano archive members: {package}')
+    if storage._partition_archive(files)[1]:
+        raise ValueError(f'unexpected replay members in Nano archive: {package}')
+    verify_split(package, identity, 'nano', files)
+    replay = storage._safe(archive / '.replay' / identity)
+    if replay.exists():
+        metadata = storage._read(replay / 'archive.json')
+        members = metadata.get('files') if isinstance(metadata, dict) else None
+        if not valid_members(members) or len(members) != 1 or storage._partition_archive(members)[0]:
+            raise ValueError(f'invalid replay archive members: {replay}')
+        # An archive-only export cannot attest that a payload was retired. A
+        # complete restore can prove retirement against its analysis database.
+        if not (replay / next(iter(members))).exists():
+            raise ValueError(f'missing replay payload; use a full restored backup to verify expiry: {replay}')
+        verify_split(replay, identity, 'replay', members)
+    elif storage._replay_frontier(storage._read(package / 'manifest.json')) is not None:
+        raise ValueError(f'missing replay archive package: {replay}')
+
+
+def convert_packages(archive, *, full):
     records = []
-    for identity in sorted(identities) if identities else archive_ids(archive):
-        path = storage._safe(archive / identity)
-        record = record_for_package(path, identity)
-        if record is not None:
-            records.append(record)
-        elif identities:
-            raise ValueError(f'not a legacy archive: {identity}')
-    return {'format_version': 1, 'archive_dir': str(archive), 'segments': records}
+    identities = list(archive_ids(archive))
+    if not full:
+        replay_root = storage._safe(archive / '.replay')
+        if replay_root.exists() and set(archive_ids(replay_root)) - set(identities):
+            raise ValueError(f'replay archive has no matching Nano package: {replay_root}')
+    for identity in identities:
+        package = storage._safe(archive / identity)
+        envelope_path = package / 'archive.json'
+        envelope = storage._read(envelope_path)
+        if (not isinstance(envelope, dict) or envelope.get('id') != identity
+                or type(envelope.get('format_version')) is not int):
+            raise ValueError(f'invalid archive identity or format: {package}')
+        version = envelope['format_version']
+        if version == 2 and envelope.get('kind') == 'nano':
+            if not full:
+                verify_existing_split(archive, identity, package, envelope)
+            continue
+        if version != 1 or envelope.get('kind') is not None:
+            raise ValueError(f'invalid archive format: {package}')
+        files = verify_legacy(package, identity, envelope)
+        original_envelope = digest_record(envelope_path)
+        nano, replay = storage._partition_archive(files)
+        replay_package = storage._safe(archive / '.replay' / identity)
+        if replay_package.exists():
+            if not replay:
+                raise ValueError(f'unexpected replay package: {identity}')
+            verify_split(replay_package, identity, 'replay', replay)
+            for name in replay:
+                (package / name).unlink()
+        elif replay:
+            replay_package.mkdir(parents=True)
+            for name in replay:
+                (package / name).rename(replay_package / name)
+            save_envelope(replay_package, identity, 'replay', replay)
+        if replay:
+            storage._verify_archive(replay_package, identity, replay, 'replay')
+        save_envelope(package, identity, 'nano', nano)
+        storage._verify_archive(package, identity, nano, 'nano')
+        records.append({'id': identity, 'archive_json': original_envelope, 'files': files})
+    return records
 
 
-def load_inventory(work, archive):
-    plan = storage._read(work / 'inventory.json')
-    if (not isinstance(plan, dict) or type(plan.get('format_version')) is not int
-            or plan['format_version'] != 1 or plan.get('archive_dir') != str(archive)
-            or not isinstance(plan.get('segments'), list)):
-        raise ValueError(f'invalid migration inventory: {work}')
-    last = ''
-    for record in plan['segments']:
-        if not isinstance(record, dict) or set(record) != {
-                'id', 'files', 'nano', 'replay', 'archive_json'}:
-            raise ValueError(f'invalid migration record: {work}')
-        identity = record['id']
-        validate_identity(identity)
-        if identity <= last:
-            raise ValueError('inventory identities must be unique and sorted')
-        check_record(record['archive_json'])
-        check_files(record['files'])
-        if storage._partition_archive(record['files']) != (record['nano'], record['replay']):
-            raise ValueError(f'invalid migration partition: {identity}')
-        # Exact types matter even if Python considers boolean and integer values equal.
-        for items in (record['nano'], record['replay']):
-            for info in items.values():
-                check_record(info)
-        last = identity
-    return plan
+def save_envelope(package, identity, kind, files):
+    storage._save(package / 'archive.json', {
+        'format_version': 2, 'kind': kind, 'id': identity, 'files': files,
+    })
 
 
-def set_file_metadata(fd, source):
-    current = os.fstat(fd)
-    if (current.st_uid, current.st_gid) != (source.st_uid, source.st_gid):
-        os.fchown(fd, source.st_uid, source.st_gid)
-    os.fchmod(fd, stat.S_IMODE(source.st_mode))
-
-
-def set_directory_metadata(path, source):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        set_file_metadata(fd, source)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def mkdir_durable(path, *, mode=0o750, source=None):
-    path = storage._safe(path)
-    if path.is_dir():
-        return
-    mkdir_durable(path.parent)
-    try:
-        path.mkdir(mode=mode)
-    except FileExistsError:
-        if not path.is_dir():
-            raise
-    else:
-        if source is not None:
-            set_directory_metadata(path, source)
-        storage._sync_dir(path.parent)
-
-
-def ensure_stage_package(source, destination, identity, files, kind, reserve):
-    if destination.exists():
-        verify_split(destination, identity, files, kind)
-        return
-    required = sum(info['bytes'] for info in files.values()) + 65536
-    if shutil.disk_usage(destination.parent).free < required + reserve:
-        raise OSError(f'insufficient staging space for {identity} ({kind})')
-    with tempfile.TemporaryDirectory(prefix='.incoming-', dir=destination.parent) as scratch:
-        package = Path(scratch) / 'package'
-        package.mkdir()
-        for name in files:
-            with storage._regular(source / name).open('rb') as reader, (package / name).open('xb') as writer:
-                shutil.copyfileobj(reader, writer, storage.CHUNK)
-                writer.flush()
-                set_file_metadata(writer.fileno(), os.fstat(reader.fileno()))
-                os.fsync(writer.fileno())
-        envelope = {'format_version': 2, 'kind': kind, 'id': identity, 'files': files}
-        storage._save(package / 'archive.json', envelope)
-        with (package / 'archive.json').open('rb') as stream:
-            set_file_metadata(stream.fileno(), (source / 'archive.json').stat())
-            os.fsync(stream.fileno())
-        verify_split(package, identity, files, kind)
-        set_directory_metadata(package, source.stat())
-        os.rename(package, destination)
-        storage._sync_dir(destination.parent)
-
-
-def stage(archive, work, identities, reserve):
-    inventory_path = work / 'inventory.json'
-    if inventory_path.exists():
-        plan = load_inventory(work, archive)
-        if identities and set(identities) != {record['id'] for record in plan['segments']}:
-            raise ValueError('work directory already contains a different selection')
-    else:
-        plan = inventory(archive, identities)
-        storage._save(inventory_path, plan)
-    # Storage treats legacy packages as immutable. Hash both copies and
-    # reverify under the production locks at apply time.
-    for record in plan['segments']:
-        identity = record['id']
-        source = storage._safe(archive / identity)
-        verify_original(source, record)
-        pending = storage._safe(archive / '.replay' / identity)
-        if pending.exists():
-            if not record['replay']:
-                raise ValueError(f'unexpected live replay package: {identity}')
-            verify_split(pending, identity, record['replay'], 'replay')
-        for kind in ('nano', 'replay'):
-            if record[kind]:
-                target = storage._safe(work / kind / identity)
-                mkdir_durable(target.parent)
-                ensure_stage_package(source, target, identity, record[kind], kind, reserve)
-    storage._save(work / 'staged.json', digest_record(inventory_path))
-    return plan
-
-
-def exchange_directories():
-    if not sys.platform.startswith('linux'):
-        raise OSError('apply requires Linux renameat2(RENAME_EXCHANGE)')
-    libc = ctypes.CDLL(None, use_errno=True)
-    try:
-        renameat2 = libc.renameat2
-    except AttributeError as error:
-        raise OSError('apply requires Linux renameat2(RENAME_EXCHANGE)') from error
-    renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p,
-                          ctypes.c_uint]
-    renameat2.restype = ctypes.c_int
-
-    def exchange(left, right):
-        at_fdcwd, rename_exchange = -100, 2
-        if renameat2(at_fdcwd, os.fsencode(left), at_fdcwd, os.fsencode(right), rename_exchange):
-            error = ctypes.get_errno()
-            raise OSError(error, os.strerror(error), str(left), None, str(right))
-
-    return exchange
-
-
-def sync_exchange(left, right):
-    storage._sync_dir(left.parent)
-    storage._sync_dir(right.parent)
-
-
-def ensure_live_replay(root, archive, active, work, record, *, swapped, manifest):
-    identity = record['id']
-    files = record['replay']
-    live = storage._safe(archive / '.replay' / identity)
-    staged = storage._safe(work / 'replay' / identity)
-    if not files:
-        if live.exists() or staged.exists():
-            raise ValueError(f'unexpected replay package: {identity}')
-        return
-    if staged.exists():
-        verify_split(staged, identity, files, 'replay')
-    if live.exists():
-        retired = swapped and storage._replay_retired(root, identity, manifest)
-        verify_split(live, identity, files, 'replay', retired=retired)
-        storage._sync_archive_path(live, archive)
-        return
-    if swapped:
-        raise ValueError(f'missing live replay package: {identity}')
-    # Check staged replay before creating a directory under the live archive.
-    if not staged.exists():
-        raise ValueError(f'missing staged replay package: {identity}')
-    source = active.parent.stat()
-    mkdir_durable(live.parent.parent, source=source)
-    mkdir_durable(live.parent, source=source)
-    os.rename(staged, live)
-    sync_exchange(live, staged)
-    verify_split(live, identity, files, 'replay')
-    storage._sync_archive_path(live, archive)
-
-
-def apply(root, archive, work):
-    plan = load_inventory(work, archive)
-    if storage._read(work / 'staged.json') != digest_record(work / 'inventory.json'):
-        raise ValueError('complete and verify staging before applying this inventory')
-    exchange = exchange_directories() if plan['segments'] else None
-    for record in plan['segments']:
-        identity = record['id']
-        with storage.storage_lock(root), storage.storage_lock(archive):
-            active = storage._safe(archive / identity)
-            staged = storage._safe(work / 'nano' / identity)
-            if active.parent.stat().st_dev != staged.parent.stat().st_dev:
-                raise ValueError(f'staged package is on a different filesystem: {identity}')
-            envelope = storage._read(active / 'archive.json')
-            swapped = isinstance(envelope, dict) and envelope.get('format_version') == 2
-            original, nano = (staged, active) if swapped else (active, staged)
-            manifest = verify_original(original, record)
-            verify_split(nano, identity, record['nano'], 'nano')
-            ensure_live_replay(root, archive, active, work, record, swapped=swapped, manifest=manifest)
-            if not swapped:
-                exchange(active, staged)
-            sync_exchange(active, staged)
-    return plan
-
-
-def require_restore_verification(work, archive):
-    plan = load_inventory(work, archive)
-    if not plan['segments']:
-        return
-    receipt = storage._read(work / 'restore-verification.json', {})
-    verified = receipt.get('verified_segments') if isinstance(receipt, dict) else None
-    identities = {record['id'] for record in plan['segments']}
-    if (not isinstance(verified, list) or not verified
-            or any(not isinstance(identity, str) for identity in verified)
-            or len(set(verified)) != len(verified) or not set(verified) <= identities
-            or receipt.get('state') != 'verified'
-            or receipt.get('repository_readback') != 'sha256-exact-archive-match'
-            or receipt.get('inventory_sha256') != storage._digest(work / 'inventory.json')[0]):
-        raise ValueError('apply requires restore-verification.json for this staged inventory')
-
-
-def report(plan, command):
-    segments = plan['segments']
-    counts = {
-        'segments': len(segments),
-        'replay_segments': sum(bool(record['replay']) for record in segments),
-        'files': sum(len(record['files']) for record in segments),
-        'bytes': sum(info['bytes'] for record in segments for info in record['files'].values()),
+def update_full_inventory(tree, archive, manifest, records, source_sha256):
+    """Update only derived package paths; all unchanged entries keep their evidence."""
+    entries = {entry['path']: entry for entry in manifest['entries']}
+    archive_rel = archive.relative_to(tree)
+    for record in records:
+        nano_rel = archive_rel / record['id']
+        replay_rel = archive_rel / '.replay' / record['id']
+        envelope = (nano_rel / 'archive.json').as_posix()
+        metadata = entries[envelope]
+        updated = digest_record(tree / envelope)
+        entries[envelope] = {
+            **metadata, **updated, 'source_bytes': updated['bytes'], 'kind': 'file',
+        }
+        _, replay = storage._partition_archive(record['files'])
+        if replay:
+            for name in replay:
+                destination = (replay_rel / name).as_posix()
+                original = entries.pop((nano_rel / name).as_posix())
+                if destination not in entries:
+                    entries[destination] = {**original, 'path': destination}
+            envelope = (replay_rel / 'archive.json').as_posix()
+            if envelope not in entries:
+                entries[envelope] = {
+                    **{field: metadata[field] for field in ('mode', 'uid', 'gid', 'mtime')
+                       if field in metadata},
+                    **digest_record(tree / envelope), 'path': envelope, 'kind': 'file',
+                }
+    provenance = 'BACKUP-REPLAY-CONVERSION.json'
+    if provenance in entries:
+        raise ValueError('backup already contains replay conversion provenance')
+    storage._save(tree / provenance, {
+        'version': 1,
+        'original_backup_manifest_sha256': source_sha256,
+        'converted_segments': records,
+    })
+    entries[provenance] = {
+        'path': provenance, 'kind': 'backup-metadata', **digest_record(tree / provenance),
     }
-    return {**plan, 'command': command, 'counts': counts,
-            'verified_segments': len(segments) if command != 'inventory' else 0}
+    manifest['entries'] = sorted(entries.values(), key=lambda entry: entry['path'])
+    storage._save(tree / 'BACKUP-MANIFEST.json', manifest)
+
+
+def convert(source, output, *, full):
+    for path in (source, output):
+        if not path.is_absolute():
+            raise ValueError('restored input and output paths must be absolute')
+    source, output = storage._safe(source), storage._safe(output)
+    if not source.is_dir():
+        raise ValueError(f'restored input is not a directory: {source}')
+    if source == output or source in output.parents or output in source.parents:
+        raise ValueError('output directory must be separate from restored input')
+    if output.exists():
+        raise ValueError(f'output directory already exists: {output}')
+    if not output.parent.is_dir():
+        raise ValueError(f'output parent must already exist: {output.parent}')
+
+    with tempfile.TemporaryDirectory(prefix='.replay-conversion-', dir=output.parent) as work:
+        tree = Path(work) / 'restore'
+        shutil.copytree(source, tree, symlinks=True)
+        tree.chmod(0o700)
+        report = {'source': str(source), 'output': str(output)}
+        if full:
+            import backup_client
+
+            manifest, manifest_bytes, _, _ = backup_client.verify_full_inventory(tree)
+            baseline = storage._read(tree / 'BACKUP-BASELINE.json')
+            archive = backup_client.source_root(tree, baseline['archive_root'])
+            data = backup_client.source_root(tree, baseline['data_root'])
+            if archive == data or archive in data.parents or data in archive.parents:
+                raise ValueError('backup data and archive roots must be separate')
+            report['original_backup_manifest_sha256'] = hashlib.sha256(manifest_bytes).hexdigest()
+        else:
+            archive = tree
+
+        records = convert_packages(archive, full=full)
+        report['converted_segments'] = records
+        if full:
+            if records:
+                update_full_inventory(tree, archive, manifest, records,
+                                      report['original_backup_manifest_sha256'])
+            report['converted_backup_verification'] = backup_client.verify(tree, expected_scopes=[])
+        if output.exists() or output.is_symlink():
+            raise ValueError(f'output directory already exists: {output}')
+        tree.rename(output)
+    return report
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', nargs='?', choices=('inventory', 'stage', 'apply'), default='inventory')
-    parser.add_argument('--config', type=Path, default=Path('/var/lib/pendulum/config.json'))
-    parser.add_argument('--work-dir', type=Path, help='private staging directory on the archive filesystem')
-    selection = parser.add_mutually_exclusive_group()
-    selection.add_argument('--id', action='append', default=[], help='legacy segment identity (repeatable)')
-    selection.add_argument('--all', action='store_true', help='select all legacy segments')
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--restored-tree', type=Path, help='absolute path to an extracted full backup')
+    source.add_argument('--archive-root', type=Path, help='absolute path to an isolated restored archive root')
+    parser.add_argument('--output-dir', type=Path, required=True, help='new isolated output directory')
     args = parser.parse_args(argv)
-    if args.command == 'stage' and not (args.id or args.all):
-        parser.error('stage requires --id or --all')
-    if args.command == 'apply' and (args.id or args.all):
-        parser.error('apply uses the inventory saved in --work-dir')
-    if (args.command in ('stage', 'apply')) != (args.work_dir is not None):
-        parser.error('--work-dir is required for stage and apply only')
     try:
-        for identity in args.id:
-            validate_identity(identity)
-        if len(args.id) != len(set(args.id)):
-            raise ValueError('each identity may be selected once')
-        settings = load_settings(args.config)
-        root = storage._safe(settings.data_dir)
-        archive = storage._archive_root(settings, root)
-        if archive is None:
-            raise ValueError('archive_dir is not configured')
-        if args.command == 'inventory':
-            result = inventory(archive, args.id)
-        else:
-            work = storage._safe(args.work_dir)
-            for managed in (root, archive, storage._safe(settings.runtime_dir)):
-                if work == managed or work in managed.parents or managed in work.parents:
-                    raise ValueError('work directory must be separate from data, archive and runtime')
-            if args.command == 'stage':
-                mkdir_durable(work, mode=0o700)
-            if work.stat().st_dev != archive.stat().st_dev:
-                raise ValueError('work directory must be on the same filesystem as the archive')
-            with storage.storage_lock(work):
-                if args.command == 'stage':
-                    reserve = (settings.min_free_mb * 1024**2 if root.exists()
-                               and root.stat().st_dev == archive.stat().st_dev else 0)
-                    result = stage(archive, work, args.id, reserve)
-                else:
-                    require_restore_verification(work, archive)
-                    result = apply(root, archive, work)
-        print(json.dumps(report(result, args.command), sort_keys=True, indent=2))
-    except (OSError, ValueError, KeyError, sqlite3.Error) as error:
-        print(f'migration failed: {error}', file=sys.stderr)
+        result = convert(args.restored_tree or args.archive_root, args.output_dir,
+                         full=args.restored_tree is not None)
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, EOFError) as error:
+        print(f'conversion failed: {error}', file=sys.stderr)
         return 1
+    print(json.dumps(result, sort_keys=True, indent=2))
     return 0
 
 

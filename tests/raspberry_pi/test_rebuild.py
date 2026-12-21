@@ -87,24 +87,29 @@ def test_corrupt_input_does_not_replace_existing_database(rig):
         assert connection.execute('SELECT * FROM obsolete').fetchone() == ('600-second results',)
 
 
-def test_compressed_archive_input_and_uncompressed_frontier(rig):
+def test_rebuild_does_not_read_journal_from_combined_archive(rig):
     captures(rig, 0, 650)
     rig.recorder.sync()
     archive = rig.settings.data_dir.parent/'archive'
-    target = archive/rig.recorder.path.relative_to(rig.settings.data_dir)
+    identity = rig.recorder.path.relative_to(rig.settings.data_dir)
+    target = archive/identity
     target.mkdir(parents=True)
     source = rig.recorder.path/'ANALYSIS.jsonl'
-    (target/'ANALYSIS.jsonl.gz').write_bytes(gzip.compress(source.read_bytes()))
+    payload = gzip.compress(source.read_bytes())
+    manifest = (rig.recorder.path/'manifest.json').read_bytes()
+    files = {'ANALYSIS.jsonl.gz': payload, 'manifest.json': manifest}
+    for name, data in files.items():
+        (target/name).write_bytes(data)
+    atomic_json(target/'archive.json', dict(format_version=1, id=identity.as_posix(), files={
+        name: dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        for name, data in files.items()
+    }))
     source.unlink()
     settings = replace(rig.settings, archive_dir=archive)
     report = rebuild_history(settings, progress=lambda _: None)
-    assert not report['missing']
-    worker = Analysis(settings)
-    try:
-        assert worker.step() == 0
-        assert worker.result['display']['window']['count'] == 300
-    finally:
-        worker.close()
+    assert not report['installed']
+    assert report['missing'] == [dict(path=identity.as_posix(),
+                                      reason=f'No retained or archived ANALYSIS.jsonl for {identity}')]
 
 
 @pytest.mark.parametrize('compressed', [False, True])
@@ -128,6 +133,9 @@ def test_split_archive_replays_using_nano_manifest(rig, compressed):
     nano = archive/identity
     nano.parent.mkdir(parents=True)
     source.rename(nano)
+    atomic_json(nano/'archive.json', dict(format_version=2, kind='nano', id=identity.as_posix(),
+                files={path.name: dict(bytes=path.stat().st_size, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+                       for path in nano.iterdir() if path.is_file()}))
     settings = replace(rig.settings, archive_dir=archive)
     report = rebuild_history(settings, progress=lambda _: None)
     assert report['installed']

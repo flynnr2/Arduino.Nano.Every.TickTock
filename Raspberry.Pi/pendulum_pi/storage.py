@@ -316,13 +316,13 @@ def _partition_archive(expected):
     return nano, replay
 
 
-def _verify_archive(destination, identity, expected, kind=None, *, retired=False):
+def _verify_archive(destination, identity, expected, kind, *, retired=False):
     _safe(destination)
     metadata = _read(destination / 'archive.json', {})
-    version = 1 if kind is None else 2
-    if (not isinstance(metadata, dict) or metadata.get('id') != identity
-            or metadata.get('format_version') != version or metadata.get('kind') != kind
-            or metadata.get('files') != expected):
+    if (not isinstance(metadata, dict) or metadata.get('format_version') != 2
+            or metadata.get('kind') != kind):
+        raise ValueError(f'expected a version 2 {kind} archive: {destination}')
+    if metadata.get('id') != identity or metadata.get('files') != expected:
         raise ValueError(f'archive identity/checksum manifest mismatch: {destination}')
     names = {p.name for p in destination.iterdir()}
     if not retired and names != set(expected) | {'archive.json'}:
@@ -338,13 +338,6 @@ def _verify_archive(destination, identity, expected, kind=None, *, retired=False
 
 def _replay_destination(archive_root, identity):
     return _safe(archive_root / '.replay' / identity)
-
-
-def _archive_kind(destination):
-    metadata = _read(destination / 'archive.json', {})
-    if isinstance(metadata, dict) and metadata.get('format_version') == 1:
-        return None
-    return 'nano'
 
 
 def _replay_frontier(manifest):
@@ -369,9 +362,6 @@ def _replay_retired(root, identity, manifest):
 
 def _verify_archive_set(root, archive_root, identity, expected):
     destination = _safe(archive_root / identity)
-    if _archive_kind(destination) is None:
-        _verify_archive(destination, identity, expected)
-        return
     nano, replay = _partition_archive(expected)
     _verify_archive(destination, identity, nano, 'nano')
     if replay:
@@ -441,39 +431,36 @@ def _offload(root, directory, state, archive_root, settings):
     expected = _archive_expected(directory, state)
     try:
         with storage_lock(archive_root, blocking=False):
-            if destination.exists() and _archive_kind(destination) is None:
-                _verify_archive(destination, identity, expected)
-            else:
-                nano, replay = _partition_archive(expected)
-                packages = [(destination, nano, 'nano')]
-                if replay:
-                    packages.append((_replay_destination(archive_root, identity), replay, 'replay'))
-                missing = []
-                for path, members, kind in packages:
-                    if path.exists():
-                        _verify_archive(path, identity, members, kind,
-                                        retired=(kind == 'replay' and
-                                                 _replay_retired(root, identity, state['manifest'])))
-                    else:
-                        missing.append((path, members, kind))
-                if missing:
-                    required = sum(65536 + sum(record['bytes'] for record in members.values())
-                                   for _, members, _ in missing)
-                    reserve = (settings.min_free_mb * 1024**2
-                               if root.stat().st_dev == archive_root.stat().st_dev else 0)
-                    if shutil.disk_usage(archive_root).free < required + reserve:
-                        raise OSError('archive deferred: insufficient destination space')
-                    for _, members, _ in missing:
-                        if any(not (directory / name).exists() for name in members):
-                            raise ValueError('cannot reconstruct archive package after local expiry')
-                    # The first publication fixes representation across retries,
-                    # including when the second package could not be written.
-                    state['archive']['immutable'] = True
-                    _save(directory / 'lifecycle.json', state)
-                    for path, members, kind in missing:
-                        _publish_archive(path, identity, directory, members, kind)
-                for path, _, _ in packages:
-                    _sync_archive_path(path, archive_root)
+            nano, replay = _partition_archive(expected)
+            packages = [(destination, nano, 'nano')]
+            if replay:
+                packages.append((_replay_destination(archive_root, identity), replay, 'replay'))
+            missing = []
+            for path, members, kind in packages:
+                if path.exists():
+                    _verify_archive(path, identity, members, kind,
+                                    retired=(kind == 'replay' and
+                                             _replay_retired(root, identity, state['manifest'])))
+                else:
+                    missing.append((path, members, kind))
+            if missing:
+                required = sum(65536 + sum(record['bytes'] for record in members.values())
+                               for _, members, _ in missing)
+                reserve = (settings.min_free_mb * 1024**2
+                           if root.stat().st_dev == archive_root.stat().st_dev else 0)
+                if shutil.disk_usage(archive_root).free < required + reserve:
+                    raise OSError('archive deferred: insufficient destination space')
+                for _, members, _ in missing:
+                    if any(not (directory / name).exists() for name in members):
+                        raise ValueError('cannot reconstruct archive package after local expiry')
+                # The first publication fixes representation across retries,
+                # including when the second package could not be written.
+                state['archive']['immutable'] = True
+                _save(directory / 'lifecycle.json', state)
+                for path, members, kind in missing:
+                    _publish_archive(path, identity, directory, members, kind)
+            for path, _, _ in packages:
+                _sync_archive_path(path, archive_root)
             state['archive'] = {'verified': True, 'immutable': True, 'path': str(destination),
                                 'verified_utc': utc_now()}
             _save(directory / 'lifecycle.json', state)
@@ -522,8 +509,6 @@ def _replay_expiry_candidates(root, archive_root, entries, cutoff, errors):
         identity = package.relative_to(replay_root).as_posix()
         try:
             destination = _safe(archive_root / identity)
-            if _archive_kind(destination) is None:
-                continue
             manifest = _read(destination / 'manifest.json', {})
             limit = _replay_frontier(manifest)
             if limit is None or _seconds(manifest['closed_utc']) > cutoff:

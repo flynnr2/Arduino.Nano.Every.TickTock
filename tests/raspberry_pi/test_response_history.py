@@ -125,10 +125,16 @@ def test_compressed_archive_hashes_and_active_prefix_integrity(tmp_path):
     for name in ['PCSW.CSV','PCPS.CSV','RAW.jsonl']:
         data=gzip.compress((source/name).read_bytes());(target/(name+'.gz')).write_bytes(data)
         expected[name+'.gz']=dict(sha256=hashlib.sha256(data).hexdigest(),bytes=len(data));(source/name).unlink()
-    atomic_json(target/'archive.json',dict(files=expected))
+    manifest = (target/'manifest.json').read_bytes()
+    expected['manifest.json'] = dict(sha256=hashlib.sha256(manifest).hexdigest(), bytes=len(manifest))
+    metadata = dict(format_version=2, kind='nano', id='one/segment-000001', files=expected)
     settings=replace(settings,archive_dir=archive)
     index=CaptureIndex(settings)
     try:
+        atomic_json(target/'archive.json', dict(format_version=1, id=metadata['id'], files=expected))
+        with pytest.raises(ValueError, match='Combined archive requires offline conversion'):
+            index.refresh()
+        atomic_json(target/'archive.json', metadata)
         assert len(index.refresh())==2
         # A changed previously accepted prefix is not silently recalibrated.
         path=settings.data_dir/'one/segment-000002/RAW.jsonl';data=path.read_text();path.write_text(data.replace(str(BASE+503),str(BASE+504),1))

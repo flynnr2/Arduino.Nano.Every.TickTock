@@ -143,17 +143,33 @@ def test_early_closed_evidence_mutation_or_replacement_aborts(tmp_path, replace)
         run(tmp_path, data, archive, DuringBulk(mutate), [])
 
 
-def test_closed_archive_evidence_is_early_but_archive_inventory_is_late(tmp_path):
+def test_nano_archive_evidence_is_early_but_archive_inventory_is_late(tmp_path):
     data = tmp_path / 'data'; data.mkdir()
     archive = tmp_path / 'archive'
     closed = segment(archive, 1, b'archive evidence\n' * 4096, closed=True)
-    acknowledgement = closed / 'archive.json'; acknowledgement.write_text('{"verified":true}')
+    source = closed / 'ANALYSIS.jsonl'
+    source.rename(closed / 'RAW.jsonl')
+    acknowledgement = closed / 'archive.json'
+    raw = seal_nano(archive, closed)
     selected = backup.early_recording_files(data, archive, set())
-    assert closed / 'ANALYSIS.jsonl' in selected
+    assert closed / 'RAW.jsonl' in selected
     assert acknowledgement not in selected
     output = io.BytesIO(); run(tmp_path, data, archive, output, [])
     restored = members(output)
-    assert restored[acknowledgement.as_posix().lstrip('/')] == b'{"verified":true}'
+    assert restored[acknowledgement.as_posix().lstrip('/')] == raw
+
+
+def test_combined_v1_archive_is_rejected_before_early_transfer(tmp_path):
+    data = tmp_path / 'data'
+    archive = tmp_path / 'archive'
+    closed = segment(archive, 1, b'archive evidence\n', closed=True)
+    acknowledgement = closed / 'archive.json'
+    package = json.loads(seal_nano(archive, closed))
+    package['format_version'] = 1
+    del package['kind']
+    acknowledgement.write_text(json.dumps(package))
+    with pytest.raises(RuntimeError, match='Invalid nano archive acknowledgement'):
+        backup.early_recording_files(data, archive, set())
 
 
 @pytest.mark.parametrize('kind', ['manifest', 'segment', 'session', 'root'])
@@ -262,7 +278,7 @@ def test_storage_root_change_aborts_before_publishing_full_snapshot(tmp_path, ph
     assert b'BACKUP-MANIFEST.json' not in output.getvalue()
 
 
-def test_closed_format_one_segments_without_file_inventory_are_preserved_late(tmp_path):
+def test_format_one_source_manifests_are_preserved_locally_and_in_nano_archives(tmp_path):
     data = tmp_path / 'data'; archive = tmp_path / 'archive'; archive.mkdir()
     modern = segment(data, 1, b'modern closed evidence\n', closed=True)
     expected = {}
@@ -274,19 +290,24 @@ def test_closed_format_one_segments_without_file_inventory_are_preserved_late(tm
         (legacy / 'manifest.json').write_text(json.dumps(legacy_manifest))
         for family in ('PCSW.CSV', 'PCPS.CSV'):
             (legacy / family).write_bytes(b'seq,temperature_C,humidity_pct,pressure_hPa\n1,20.0,50.0,1013.0\n')
+        (legacy / 'ANALYSIS.jsonl').rename(legacy / 'RAW.jsonl')
+        if root == archive:
+            archived = legacy
+            seal_nano(archive, legacy)
         expected.update({path: path.read_bytes() for path in legacy.iterdir()})
     selected = backup.early_recording_files(data, archive, set())
-    assert {path.parent for path in selected} == {modern}
+    assert {path.parent for path in selected} == {modern, archived}
     output = io.BytesIO(); baseline = run(tmp_path, data, archive, output, [])
     restored = members(output)
-    assert baseline['early_immutable_files'] == 2
+    assert baseline['early_immutable_files'] == 6
     manifest = json.loads(restored['BACKUP-MANIFEST.json'])
     entries = {entry['path']: entry for entry in manifest['entries']}
     for source, original in expected.items():
         relative = source.as_posix().lstrip('/')
         assert source.read_bytes() == original
         assert restored[relative] == original
-        assert entries[relative]['kind'] != 'early-immutable-recording'
+        assert (entries[relative]['kind'] == 'early-immutable-recording') == (
+            source.parent == archived and source.name != 'archive.json')
     tar_path = tmp_path / 'legacy-full.tar'; tar_path.write_bytes(output.getvalue())
     tree = tmp_path / 'legacy-restored'; client.extract(tar_path, tree)
     assert client.verify(tree, expected_scopes=[])['recovery_check'] == 'hashes+sqlite+enriched-records+analysis-offsets'
@@ -333,6 +354,15 @@ def test_incremental_reuse_hashes_current_closed_bytes_and_declares_complete_log
     assert all(value >= 0 for value in baseline['phase_seconds'].values())
 
 
+def seal_nano(archive, directory):
+    files = {path.name: reuse_hint(path)[path.as_posix().lstrip('/')]
+             for path in directory.iterdir() if path.name != 'archive.json'}
+    raw = json.dumps(dict(format_version=2, kind='nano', id=directory.relative_to(archive).as_posix(),
+                          files=files)).encode()
+    (directory / 'archive.json').write_bytes(raw)
+    return raw
+
+
 def test_split_archive_journal_is_reusable_and_acknowledgement_is_captured(tmp_path):
     import gzip
     data = tmp_path/'data'; data.mkdir()
@@ -345,6 +375,7 @@ def test_split_archive_journal_is_reusable_and_acknowledgement_is_captured(tmp_p
     local = closed/'ANALYSIS.jsonl'
     source.write_bytes(gzip.compress(local.read_bytes()))
     local.unlink()
+    seal_nano(archive, closed)
     hint = reuse_hint(source)
     name = source.as_posix().lstrip('/')
     acknowledgement = replay/'archive.json'

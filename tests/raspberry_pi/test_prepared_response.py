@@ -40,7 +40,10 @@ def artifact(tmp_path, *, with_station_reference=False):
         (dest/(name+'.gz')).write_bytes(content)
         physical[name+'.gz'] = dict(bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
         (source/name).unlink()
-    atomic_json(dest/'archive.json', dict(files=physical))
+    manifest = (dest/'manifest.json').read_bytes()
+    physical['manifest.json'] = dict(sha256=hashlib.sha256(manifest).hexdigest(), bytes=len(manifest))
+    atomic_json(dest/'archive.json', dict(format_version=2, kind='nano', id='one/segment-000001',
+                                       files=physical))
     settings = replace(settings, archive_dir=archive)
     expected = calculate(settings, dict(start=BASE, end=BASE+2000, max_points=1200))
     before = hashes(settings.data_dir), hashes(archive)
