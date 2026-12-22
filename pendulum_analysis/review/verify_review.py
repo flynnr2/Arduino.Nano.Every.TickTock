@@ -32,6 +32,71 @@ def payload(path, split):
     return json.loads(path.read_text().partition(split)[2].removesuffix(';\n'))
 
 
+def verify_saved_windows(root, manifest, scopes, receipt_times):
+    ranges = manifest.get('time_ranges')
+    if ranges is None:
+        return {}
+    start, end = (pd.Timestamp(manifest[key]).timestamp() for key in ('selected_start', 'selected_end'))
+    assert manifest['initial_range'] == scopes['initial_range'] == '7d'
+    assert ranges == scopes['timeRanges']
+    assert {'24h', '48h', '7d', '30d', 'all'}.issubset(ranges)
+    assert ranges['all'] == dict(preset='all', start=start, end=end, url=None)
+    for preset, duration in [('24h', 1), ('48h', 2), ('7d', 7), ('30d', 30)]:
+        assert ranges[preset]['start'] == end - duration * 86400
+    for preset, window in ranges.items():
+        assert window['preset'] == preset and window['end'] == end and window['start'] < end
+        url = window['url']
+        if url is None:
+            assert window['start'] <= start
+            continue
+        assert url == f'ranges/{preset}/payload.js'
+        saved = payload(root / url, f'window.REVIEW_RANGES[{json.dumps(preset)}]=')
+        assert saved['selection']['time_window'] == {key: window[key] for key in ('preset', 'start', 'end')}
+        assert list(saved['scopes']) == ['all']
+        links = Links()
+        for value in saved['scopes']['all'].values():
+            if isinstance(value, str):
+                links.feed(value)
+        found = {}
+        for part in saved['observations']['parts']:
+            ident = part['id']
+            assert ident not in found
+            found[ident] = part['rows']
+            expected = receipt_times[ident]
+            expected = expected[expected.ge(window['start']) & expected.lt(end)]
+            assert part['rows'] == len(expected)
+            assert part['start_utc'] == expected.min() and part['end_utc'] == expected.max()
+            assert sum(chunk['rows'] for chunk in part['chunks']) == len(expected)
+            links.urls.update(chunk['url'] for chunk in part['chunks'])
+            for chunk in part['chunks']:
+                assert window['start'] <= chunk['start_utc'] <= chunk['end_utc'] < end
+        assert found == {ident: count for ident, times in receipt_times.items()
+                         if (count := int((times.ge(window['start']) & times.lt(end)).sum()))}
+        links.urls.update(chunk['url'] for chunk in saved['observations'].get('event_chunks', []))
+        for link in links.urls:
+            path = unquote(urlsplit(link).path)
+            if path:
+                target = (root / path).resolve()
+                assert target.is_relative_to(root) and target.is_file(), link
+    history = json.loads((root / 'assets/daily-history.json').read_text())
+    assert history == scopes['dailyHistory']
+    if scopes.get('dailyHistoryChart'):
+        assert scopes['dailyHistoryChart'] == 'assets/daily-history.png'
+        assert (root / scopes['dailyHistoryChart']).is_file()
+    days = history['days']
+    assert days[0]['start_utc'] == start and days[-1]['end_utc'] == end
+    assert all(left['end_utc'] == right['start_utc'] for left, right in zip(days, days[1:]))
+    assert history['reused_days'] + history['computed_days'] == len(days)
+    daily_receipts = np.sort(pd.concat(receipt_times.values(), ignore_index=True).dropna().to_numpy())
+    for day in [*days, history['latest']]:
+        left, right = day['start_utc'], day['end_utc']
+        left_index, right_index = np.searchsorted(daily_receipts, [left, right])
+        assert day['recorded_rows'] == right_index - left_index
+        assert 0 <= day['periods'] <= day['eligible_rows'] <= day['recorded_rows']
+    assert history['latest']['start_utc'] == max(start, end - 86400) and history['latest']['end_utc'] == end
+    return dict(time_ranges=len(ranges), daily_history_days=len(days), daily_history_reused=history['reused_days'])
+
+
 def _verify_nullable_values(actual, expected, *, rtol=1e-5, atol=1e-8):
     # Pandas leaves JSON columns containing only nulls as object arrays of None.
     if actual.isna().all():
@@ -664,7 +729,7 @@ def verify(root, source):
             target = (root/path).resolve()
             assert target.is_relative_to(root) and target.is_file(), url
         elif url.startswith('#'):
-            assert url[1:] in shell.ids, url
+            assert url[1:] in shell.ids or url[1:] in links.ids, url
     manifest = json.loads((root/'build.json').read_text())
     diagnostic_sections = verify_diagnostic_inventory(manifest, scopes)
     obs = payload(root/'assets/observations.js','=')
@@ -681,6 +746,7 @@ def verify(root, source):
     totals = dict(rows=0, eligible=0, halves=0, events=0, chunks=0, contribution_cycles=0,
                   phase_history_bins=0, phase_history_weekly_bins=0)
     distribution, motion = [], []
+    receipt_times = {}
     timeline_scopes = set()
     diagnostic_cycles, diagnostic_rolling = [], []
     ref_start,ref_stop = [float(value) if isinstance(value, (int, float)) else pd.Timestamp(value).timestamp()
@@ -714,6 +780,7 @@ def verify(root, source):
         totals['contribution_cycles'] += verify_contributions(
             root, source, pid, scopes['scopes'][pid], intervals)
         receipts = pd.read_csv(source/'parts'/pid/'swing_input/PCSW_provenance.csv').set_index('source_row')
+        receipt_times[pid] = receipts.selection_epoch
         if _has_motion_timeline(intervals, receipts.selection_epoch, path_mm, radius_mm):
             timeline_scopes.add(pid)
         diagnostic_intervals = intervals.copy()
@@ -814,9 +881,10 @@ def verify(root, source):
         manifest.get('timing_reference', 'exit'))
     assert totals['rows'] == manifest['swing_rows'] and totals['eligible'] == manifest['eligible']
     assert totals['events'] == manifest['events'] and totals['chunks'] == manifest['chunks']
+    window_totals = verify_saved_windows(root, manifest, scopes, receipt_times)
     return dict(status='verified',scopes=len(scopes['scopes']),links=len(links.urls|shell.urls),
                 diagnostic_sections=diagnostic_sections, motion_charts=motion_charts,
-                distribution_panels=distribution_panels,**diagnostic_totals,**totals)
+                distribution_panels=distribution_panels,**window_totals,**diagnostic_totals,**totals)
 
 
 if __name__ == '__main__':

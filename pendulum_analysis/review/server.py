@@ -23,6 +23,7 @@ import numpy as np
 
 from .inputs import load_run, sha256
 from .selection import SelectionContext
+from .time_windows import clip_parts, resolve_window
 
 
 PATCH_FIELDS = [
@@ -131,7 +132,7 @@ class ReviewCalculator:
                 self.chunk_sources[chunk["id"]] = (part["id"], self.base / "observation_chunks" / (chunk["id"] + ".js"))
         self.initial_key = None
 
-    def key_for(self, ids, compare, timing_reference="midpoint"):
+    def key_for(self, ids, compare, timing_reference="midpoint", *, window=None):
         known = [p["id"] for p in self.context.parts]
         if not isinstance(ids, list) or not ids or any(not isinstance(x, str) for x in ids):
             raise ValueError("Choose at least one recording.")
@@ -144,11 +145,13 @@ class ReviewCalculator:
         ordered = [x for x in known if x in ids]
         value = dict(fingerprint=self.fingerprint, recordings=ordered, compare_reference=compare, timing_reference=timing_reference,
                      reference_policy="selected-recordings-in-operator-window")
+        if window:
+            value["time_window"] = window.as_dict()
         key = hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:24]
         return key, ordered
 
-    def submit(self, ids, compare=False, timing_reference="midpoint"):
-        key, ids = self.key_for(ids, compare, timing_reference)
+    def submit(self, ids, compare=False, timing_reference="midpoint", *, window=None):
+        key, ids = self.key_for(ids, compare, timing_reference, window=window)
         with self.lock:
             existing = self.jobs.get(key)
             if existing and existing["status"] != "error":
@@ -169,19 +172,20 @@ class ReviewCalculator:
                         job["reuse"] = saved["reuse"]
                     self.jobs[key] = job
                     return dict(job)
-            reused = self.seed_base(key, ids, compare, timing_reference)
+            reused = None if window else self.seed_base(key, ids, compare, timing_reference)
             if reused is not None:
                 self.jobs[key] = reused
                 return dict(reused)
             job = self.job(key, ids, compare, "running", timing_reference=timing_reference)
             self.jobs[key] = job
-            self.worker.submit(self.calculate, key, ids, compare, timing_reference)
+            options = {"window": window} if window else {}
+            self.worker.submit(self.calculate, key, ids, compare, timing_reference, **options)
             return dict(job)
 
     def base_payload(self, ids, compare, timing_reference):
         """Read an exact default view only after checking its complete evidence."""
         known = [part["id"] for part in self.context.parts]
-        if ids != known or compare is not False or timing_reference != "midpoint":
+        if ids != known or compare is not False:
             return None
         try:
             from .__main__ import report_fingerprint
@@ -239,6 +243,14 @@ class ReviewCalculator:
             payload["observations"] = observations
             payload["live"] = {"apiPrefix": "/api"}
             payload["initial_scope"] = "all"
+            if "dailyHistoryChart" in payload:
+                payload["dailyHistoryChart"] = base_url(payload["dailyHistoryChart"])
+            for preset, entry in payload.get("timeRanges", {}).items():
+                if entry["url"]:
+                    relative = f"ranges/{preset}/payload.js"
+                    if entry["url"] != relative or relative not in inventory:
+                        return None
+                    entry["url"] = f"/api/ranges/{preset}.js"
             if sha256(manifest_path) != manifest_digest:
                 return None
             json.dumps(payload, allow_nan=False)  # Malformed optional saved JSON falls back too.
@@ -289,16 +301,18 @@ class ReviewCalculator:
                                 values=rows[PATCH_FIELDS].to_numpy(dtype=float),
                                 groups=rows.group.to_numpy(dtype=str) if "group" in rows else np.full(len(rows), ""))
 
-    def calculate(self, key, ids, compare, timing_reference="midpoint"):
+    def calculate(self, key, ids, compare, timing_reference="midpoint", *, window=None):
         started = time.monotonic()
         try:
             print(f"Calculating recordings {', '.join(ids)}; historical comparison {'on' if compare else 'off'}", flush=True)
             with tempfile.TemporaryDirectory(prefix=".calculating-", dir=self.out) as temporary:
                 stage = Path(temporary) / "result"
                 stage.mkdir()
-                payload = self.context.build(ids, stage, compare_reference=compare, timing_reference=timing_reference,
-                                             row_sink=lambda rows: self.save_patches(rows, stage))
-                self.prepare_payload(payload, key, ids, compare, timing_reference)
+                options = ({"window": window} if window else
+                           {"row_sink": lambda rows: self.save_patches(rows, stage)})
+                payload = self.context.build(ids, stage, compare_reference=compare,
+                                             timing_reference=timing_reference, **options)
+                self.prepare_payload(payload, key, ids, compare, timing_reference, window=window)
                 (stage / "payload.json").write_text(json.dumps(payload, allow_nan=False, separators=(",", ":")))
                 page = self.page(key)
                 (stage / "report.html").write_text(page)
@@ -320,11 +334,15 @@ class ReviewCalculator:
             import traceback
             traceback.print_exc()
 
-    def prepare_payload(self, payload, key, ids, compare, timing_reference="midpoint"):
+    def prepare_payload(self, payload, key, ids, compare, timing_reference="midpoint", *, window=None):
         prefix = f"/cache/{key}/"
         payload.setdefault("selection", {}).update(key=key, recordings=ids, compare_reference=compare, timing_reference=timing_reference)
         payload["live"] = {"apiPrefix": "/api"}
         payload["initial_scope"] = "all"
+        if window:
+            from .__main__ import rebase_window
+            rebase_window(payload, prefix)
+            return
         for scope in payload["scopes"].values():
             for name, value in scope.items():
                 if isinstance(value, str):
@@ -447,7 +465,22 @@ class ReviewHandler(SimpleHTTPRequestHandler):
             request = json.loads(self.rfile.read(length))
             if not isinstance(request, dict):
                 raise ValueError("Choose the recordings to calculate.")
-            job = self.calculator.submit(request.get("recordings"), request.get("compare_reference", False), request.get("timing_reference", "midpoint"))
+            calculator = self.calculator
+            ids = request.get("recordings")
+            compare = request.get("compare_reference", False)
+            timing = request.get("timing_reference", "midpoint")
+            options = {}
+            if "start_date" in request or "end_date" in request:
+                start, end = request.get("start_date"), request.get("end_date")
+                if not all(isinstance(day, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day)
+                           for day in (start, end)):
+                    raise ValueError("Enter a start and an inclusive end date in GMT.")
+                window = resolve_window(calculator.context.audit, "custom", start=start, end=end)
+                approved_ids = calculator.context.validate_selection(ids)
+                if not clip_parts([calculator.context.by_id[pid] for pid in approved_ids], window):
+                    raise ValueError("No pendulum observations fall within that time range.")
+                options["window"] = window
+            job = calculator.submit(ids, compare, timing, **options)
             self.send_data(job, status=200 if job["status"] == "ready" else 202)
         except (ValueError, TypeError, json.JSONDecodeError) as error:
             self.send_data({"message": str(error)}, status=400)
@@ -470,6 +503,19 @@ class ReviewHandler(SimpleHTTPRequestHandler):
         elif route.startswith("/api/jobs/"):
             job = calculator.jobs.get(route.removeprefix("/api/jobs/"))
             self.send_data(job if job else {"message": "Calculation not found."}, status=200 if job else 404)
+        elif re.fullmatch(r"/api/ranges/(24h|48h|7d|30d|since-rating)\.js", route):
+            from .__main__ import rebase_window
+            preset = Path(route).stem
+            path = calculator.base / "ranges" / preset / "payload.js"
+            if not path.is_file():
+                self.send_error(404)
+                return
+            declaration, assignment = path.read_text().split("\n", 1)
+            left, _, content = assignment.partition("=")
+            payload = json.loads(content.removesuffix(";\n"))
+            rebase_window(payload, "/base/")
+            self.send_data(declaration + "\n" + left + "=" + json.dumps(payload, allow_nan=False) + ";\n",
+                           "application/javascript")
         elif re.fullmatch(r"/api/payload/[a-f0-9]{24}\.js", route):
             key = route.rsplit("/", 1)[-1][:-3]
             path = calculator.out / "cache" / key / "payload.json"

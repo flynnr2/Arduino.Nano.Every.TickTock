@@ -170,7 +170,8 @@ def passage_motion(blocked, period, settings):
     return speed, amplitude
 
 
-def build_observations(parts, out, regimes, reference, profile, *, shared_chunks=None, row_sink=None):
+def build_observations(parts, out, regimes, reference, profile, *, shared_chunks=None,
+                       row_sink=None, chunk_prefix=""):
     """Build compact overview, fixed-reference screens and lazy individual rows."""
     out = Path(out)
     groups, frames, part_meta = {}, [], []
@@ -179,7 +180,7 @@ def build_observations(parts, out, regimes, reference, profile, *, shared_chunks
         cfg = part.get('settings', {})
         f = pd.DataFrame(index=original.index)
         f['part_id'], f['session'] = str(part['id']), str(part['session'])
-        f['row_index'] = np.arange(len(f))
+        f['row_index'] = original.get('_review_row_index', np.arange(len(f)))
         for name, src in [('source_row','source_row'), ('seq','sequence_extended'), ('epoch','epoch'), ('phase','phase15')]:
             f[name] = _number(original, src)
         f['utc'] = _number(original, 'receipt_utc')
@@ -402,7 +403,7 @@ def build_observations(parts, out, regimes, reference, profile, *, shared_chunks
         # explicitly sampled navigation aid, never a source for statistics.
         indices = np.unique(np.linspace(0, len(rows)-1, min(len(rows),2500), dtype=int))
         meta['overview'] = _clean(rows.iloc[indices].to_dict('records'))
-        if shared_chunks is not None:
+        if shared_chunks is not None and meta["id"] in shared_chunks:
             source = shared_chunks[meta["id"]]
             if source["rows"] != len(rows):
                 raise ValueError("Shared source coverage does not match the selected recording")
@@ -411,14 +412,14 @@ def build_observations(parts, out, regimes, reference, profile, *, shared_chunks
             columns = list(rows.columns)
             for number, start in enumerate(range(0,len(rows),CHUNK_ROWS)):
                 chunk = rows.iloc[start:start+CHUNK_ROWS]
-                ident = meta['id']+'-'+str(number).zfill(5)
+                ident = chunk_prefix+meta['id']+'-'+str(number).zfill(5)
                 url = _write_chunk(out, ident, dict(part_id=meta['id'], columns=columns, rows=chunk.to_numpy().tolist()))
                 meta['chunks'].append(dict(id=ident,url=url,start_utc=chunk.utc.min(),end_utc=chunk.utc.max(),
                     first_source_row=chunk.source_row.iloc[0],last_source_row=chunk.source_row.iloc[-1],
                     start_row=start,end_row=start+len(chunk)-1,rows=len(chunk)))
     event_chunks=[]
     for start in range(0,len(events),CHUNK_ROWS):
-        ident='events-'+str(start//CHUNK_ROWS).zfill(5)
+        ident=chunk_prefix+'events-'+str(start//CHUNK_ROWS).zfill(5)
         url=_write_chunk(out,ident,dict(events=events[start:start+CHUNK_ROWS]))
         event_chunks.append(dict(id=ident,url=url,rows=min(CHUNK_ROWS,len(events)-start)))
     if row_sink is not None:

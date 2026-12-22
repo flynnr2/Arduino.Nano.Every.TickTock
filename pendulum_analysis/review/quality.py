@@ -15,6 +15,7 @@ import pandas as pd
 
 
 EXCLUSION_LABELS = {
+    'window_boundary_half': 'A constituent swing falls outside the selected time range',
     'midpoint_boundary_unavailable': 'The starting optical passage has no continuous midpoint support',
     'outside_calibration_support': 'PPS calibration does not cover this capture',
     'partner_without_calibration': 'The adjacent swing has no PPS calibration',
@@ -57,7 +58,9 @@ def exclusion_evidence(part):
     for _, capture in excluded.iterrows():
         original = source.loc[capture.source_row]
         calibration_reason = original.get('calibration_alignment_reason', '')
-        if (part.get('settings', {}).get('timing_reference') == 'midpoint'
+        if _true(capture.get('window_owner_excluded')):
+            reason = 'window_boundary_half'
+        elif (part.get('settings', {}).get('timing_reference') == 'midpoint'
                 and _true(capture.get('exit_calibrated_valid'))
                 and not _true(capture.get('midpoint_calibrated_valid'))):
             reason = 'midpoint_boundary_unavailable'
@@ -115,7 +118,14 @@ def _exclusions_section(key, selected, evidence, supplied, out):
                     'At a recording boundary the last swing can lack a partner for an aligned period. '
                     'Midpoint timing also requires the preceding blocked passage on a continuous, eligible source run; '
                     'a missing boundary passage is excluded.</p>')
-    unanchored = sum((supplied.get(p['id'], {}).get('alignment') or {}).get('unanchored', 0) for p in selected)
+    def unanchored_count(part):
+        alignment = part.get('alignment')
+        frame = part.get('frame')
+        if alignment and frame is not None and '_review_row_index' in frame:
+            return int((frame.calibrated_valid & ~frame.impulse_aligned).sum())
+        return (alignment or {}).get('unanchored', 0)
+
+    unanchored = sum(unanchored_count(supplied.get(p['id'], {})) for p in selected)
     if unanchored:
         section += (f'<p>{unanchored:,} additional calibrated periods have no accepted impulse anchor. '
                     'They contribute to ordinary timing and the raw time history. '
@@ -124,7 +134,7 @@ def _exclusions_section(key, selected, evidence, supplied, out):
         alignment_rows = []
         for panel in selected:
             part = supplied.get(panel['id'], {})
-            count = (part.get('alignment') or {}).get('unanchored', 0)
+            count = unanchored_count(part)
             if count:
                 alignment = part.get('summary', {}).get('swings', {}).get('impulse_alignment', {})
                 reasons = [epoch.get('reason', 'Reason unavailable')

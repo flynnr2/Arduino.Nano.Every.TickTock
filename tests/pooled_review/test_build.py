@@ -68,3 +68,24 @@ def test_unrelated_build_manifest_does_not_authorize_replacement(tmp_path, monke
         builder.build_report(run, out)
     assert (out / 'notes.txt').read_text() == 'Synthetic preserved notes'
     assert not calls
+
+
+def test_incremental_input_uses_only_daily_history_from_verified_previous_report(tmp_path):
+    run = tmp_path / 'current'
+    run.mkdir()
+    previous = tmp_path / 'previous'
+    report = previous / 'analysis_report'
+    (report / 'assets').mkdir(parents=True)
+    history = report / 'assets/daily-history.json'
+    history.write_text('{"days": []}')
+    manifest = report / 'build.json'
+    manifest.write_text(json.dumps(dict(source=previous.name, complete=True, output_hashes={
+        'assets/daily-history.json': builder.sha256(history)
+    })))
+    (previous / 'analysis-report.json').write_text(json.dumps(dict(
+        complete=True, build_sha256=builder.sha256(manifest)
+    )))
+    (run / 'run-context.json').write_text(json.dumps(dict(previous_target=str(previous))))
+    assert builder._previous_daily_history(run) == {'days': []}
+    history.write_text('{"days": [{"unexpected": true}]}')
+    assert builder._previous_daily_history(run) is None

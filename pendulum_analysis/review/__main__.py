@@ -8,10 +8,13 @@ import tempfile
 
 from pendulum_analysis.profile import load_profile
 from .inputs import load_run, read_json, sha256
+from .daily_history import build_daily_history, render_daily_history
 from .observations import build_observations
 from .quality import build_quality
 from .sections import initial_html
 from .selection import SelectionContext
+from .server import rebase_html
+from .time_windows import PRESETS, resolve_window
 from .trends import opening_swing_history
 
 
@@ -46,12 +49,100 @@ def report_fingerprint(run, timing_reference, reference):
 
 def _local_links(value):
     if isinstance(value, str):
-        return value.replace('/base/', '')
+        return value.replace('"/base/', '"') if not value.startswith('/base/') else value.removeprefix('/base/')
     if isinstance(value, list):
         return [_local_links(v) for v in value]
     if isinstance(value, dict):
         return {k: _local_links(v) for k, v in value.items()}
     return value
+
+
+def _previous_daily_history(run):
+    """Read an optional cache from the previously verified daily publication."""
+    try:
+        previous = Path(read_json(run / 'run-context.json')['previous_target']).resolve()
+        if previous == run:
+            return None
+        record = read_json(previous / 'analysis-report.json')
+        root = previous / 'analysis_report'
+        manifest_path = root / 'build.json'
+        if record.get('complete') is not True or record.get('build_sha256') != sha256(manifest_path):
+            return None
+        manifest = read_json(manifest_path)
+        name = 'assets/daily-history.json'
+        history = root / name
+        if (manifest.get('source') == previous.name and manifest.get('complete') is True
+                and manifest.get('output_hashes', {}).get(name) == sha256(history)):
+            return read_json(history)
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
+        # A missing or damaged previous cache makes this day's build cold.
+        pass
+    return None
+
+
+def _compact_observations(observations):
+    for part in observations['parts']:
+        rows = part.pop('overview')
+        fields = list(dict.fromkeys(k for row in rows for k in row))
+        part['overviewFields'] = fields
+        part['overviewRows'] = [[row.get(k) for k in fields] for row in rows]
+
+
+def rebase_window(payload, prefix):
+    """Prefix window-local paths while retaining references to base evidence."""
+    for scope in payload['scopes'].values():
+        for key, value in scope.items():
+            if isinstance(value, str):
+                scope[key] = rebase_html(value, prefix)
+    for part in payload['observations']['parts']:
+        for chunk in part['chunks']:
+            if not chunk['url'].startswith('/'):
+                chunk['url'] = prefix + chunk['url']
+    for chunk in payload['observations'].get('event_chunks', []):
+        chunk['url'] = prefix + chunk['url']
+
+
+def _saved_windows(calculator, stage, timing_reference, base):
+    ids = list(calculator.by_id)
+    ranges, initial = {}, base
+    for preset in (*PRESETS, 'since-rating', 'all'):
+        try:
+            window = resolve_window(calculator.audit, preset, events=calculator.context)
+        except ValueError:
+            if preset == 'since-rating':
+                continue
+            raise
+        ranges[preset] = dict(window.as_dict(), url=None)
+        if preset == 'all' or window.start <= utc(calculator.audit['requested_start_utc']):
+            continue
+        path = Path('ranges') / preset
+        directory = stage / path
+        directory.mkdir(parents=True)
+        if any(p['frame'].receipt_utc.between(window.start, window.end, inclusive='left').any()
+               for p in calculator.parts):
+            payload = calculator.build(ids, directory, timing_reference=timing_reference,
+                                       window=window, share_window_chunks=True)
+        else:
+            message = '<p>No pendulum observations fall within this time range.</p>'
+            view = {key: '' for key in base['scopes']['all']}
+            view.update(metrics=message, exceptions=[], span='No recorded coverage')
+            payload = dict(title=base['title'], labels={'all': 'Selected time range'},
+                           scopes={'all': view}, coverage='No recorded periods',
+                           legend='', sessionColours=base['sessionColours'],
+                           observations=dict(parts=[], groups=[], events=[], reference={},
+                                             phase_history=dict(parts=[])),
+                           selection=dict(time_window=window.as_dict()))
+        rebase_window(payload, path.as_posix() + '/')
+        payload = _local_links(payload)
+        _compact_observations(payload['observations'])
+        ranges[preset]['url'] = (path / 'payload.js').as_posix()
+        (directory / 'payload.js').write_text(
+            'window.REVIEW_RANGES=window.REVIEW_RANGES||{};\n'
+            'window.REVIEW_RANGES[' + json.dumps(preset) + ']='
+            + json.dumps(payload, allow_nan=False, separators=(',', ':')) + ';\n')
+        if preset == '7d':
+            initial = payload
+    return ranges, initial
 
 
 def make_report(run, stage, ref_bounds=None, timing_reference='midpoint'):
@@ -82,11 +173,16 @@ def make_report(run, stage, ref_bounds=None, timing_reference='midpoint'):
     shell = _local_links(calculator.build([p['id'] for p in parts], stage, timing_reference=timing_reference))
     observations = shell.pop('observations')
     history = observations.pop('phase_history')
-    for part in observations['parts']:
-        rows = part.pop('overview')
-        fields = list(dict.fromkeys(k for row in rows for k in row))
-        part['overviewFields'] = fields
-        part['overviewRows'] = [[row.get(k) for k in fields] for row in rows]
+    _compact_observations(observations)
+    print('Updating daily performance history and saved time ranges', flush=True)
+    daily = build_daily_history(parts, profile, regimes, utc(audit['requested_start_utc']), end,
+                                previous=_previous_daily_history(run))
+    (stage / 'assets/daily-history.json').write_text(json.dumps(daily, allow_nan=False, indent=2) + '\n')
+    ranges, initial = _saved_windows(calculator, stage, timing_reference, shell)
+    shell.update(timeRanges=ranges, initial_range='7d', dailyHistory=daily)
+    if any(d['eligible_rows'] for d in daily['days']):
+        shell['dailyHistoryChart'] = 'assets/daily-history.png'
+        render_daily_history(daily, context, stage / shell['dailyHistoryChart'])
     write_js(stage / 'assets/scopes.js', 'window.REVIEW=', shell)
     write_js(stage / 'assets/observations.js', 'window.REVIEW.observations=', observations)
     write_js(stage / 'assets/phase_history.js', 'window.REVIEW.observations.phase_history=', history)
@@ -95,12 +191,16 @@ def make_report(run, stage, ref_bounds=None, timing_reference='midpoint'):
     template = Path(__file__).with_name('report.html').read_text()
     template = template.replace('<div id="recording-selection"></div>',
         '<div id="recording-selection"></div><p class="calculator-note">'
-        'To choose recordings or compare exit timing, open <strong>Open report.command</strong> '
-        'in this report folder. Saved views and individual period records work here without the calculator.</p>')
+        'For custom dates, recording selections or an exit timing comparison, '
+        'open <strong>Open report.command</strong> in this report folder.</p>')
+    if ranges['7d']['url']:
+        template = template.replace('<script src="assets/report.js">',
+                                    f'<script src="{ranges["7d"]["url"]}"></script><script src="assets/report.js">')
     brief = ('<p>Rate and stability describe timekeeping. Individual periods, swing-duration patterns and '
              'motion show how that behaviour develops within the impulse cycle.</p>')
-    opening = opening_swing_history(observations['parts'], colours, stage, 'all', history)
-    (stage / 'report.html').write_text(initial_html(template, shell, 'all', brief, opening))
+    opening = (opening_swing_history(observations['parts'], colours, stage, 'all', history)
+               if initial is shell else '')
+    (stage / 'report.html').write_text(initial_html(template, initial, 'all', brief, opening))
     manifest = dict(schema='pendulum-pooled-report.v1', complete=True, timing_reference=timing_reference,
         source=run.name, selected_start=audit['requested_start_utc'], selected_end=audit['requested_end_utc_exclusive'],
         swing_rows=audit['counts']['CSW'], selected_pps=audit['counts']['CPS'],
@@ -108,6 +208,7 @@ def make_report(run, stage, ref_bounds=None, timing_reference='midpoint'):
         eligible=sum(int(p['frame'].calibrated_valid.sum()) for p in parts), datasets=list(labels)[1:],
         events=len(observations['events']), chunks=sum(len(p['chunks']) for p in observations['parts']),
         diagnostic_sections=shell['diagnostic_sections'],
+        initial_range='7d', time_ranges=ranges,
         alignment=[p['alignment'] for p in parts if p['alignment']],
         acquisition_hashes={p['id']: p['checked']['acquisition_intervals']['sha256'] for p in parts
                             if 'acquisition_intervals' in p['checked']},

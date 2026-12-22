@@ -438,7 +438,7 @@ def install_report(run, *, presentation_source=None):
                     '<title>Pooled clock analysis</title><meta http-equiv="refresh" '
                     'content="0;url=analysis_report/report.html">'
                     '<p><a href="analysis_report/report.html">Open the pooled clock report</a></p>'
-                    '<p>Use “Open report.command” in analysis_report for recording selection and recalculation.</p></html>')
+                    '<p>Use “Open report.command” in analysis_report for custom dates and recording selections.</p></html>')
             with tempfile.NamedTemporaryFile(mode='w', dir=run, prefix='.report-', delete=False) as staged_file:
                 staged_file.write(html)
                 staged = Path(staged_file.name)

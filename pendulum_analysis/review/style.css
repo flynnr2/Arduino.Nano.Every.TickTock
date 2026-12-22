@@ -9,6 +9,14 @@ main,nav{width:min(1120px,92vw);margin:auto}nav{display:flex;flex-wrap:wrap;gap:
 nav a,a{color:var(--teal);text-underline-offset:3px}nav a{font-weight:600;font-size:.88rem}
 .scope-box{display:flex;flex-wrap:wrap;align-items:center;gap:.7em 1em;padding:1.3rem 0 .4rem}.scope-box label{font-weight:650}
 .scope-box select,.chart-switch-controls select{padding:.55em 2em .55em .7em;font:inherit;border:1px solid #99afac;border-radius:6px;background:white;max-width:100%}
+.custom-range{display:flex;align-items:end;flex-wrap:wrap;gap:.7em 1em;margin:.4rem 0}
+.custom-range label{display:grid;gap:.25rem;font-weight:600;font-size:.9em}
+.custom-range input,.range-button{padding:.5em .7em;font:inherit;border:1px solid #99afac;border-radius:6px;background:white;color:var(--ink)}
+.range-button{cursor:pointer;color:var(--teal);font-weight:650}
+.range-button:disabled{cursor:default;opacity:.6}
+#latest-day-open{margin-top:.8rem}
+#range-status:empty{display:none}
+#range-status[data-state="error"]{color:#96332d}
 .chart-switch-controls{display:flex;flex-wrap:wrap;gap:.75rem 1rem;margin:.9rem 0}
 .chart-switch-controls label{display:grid;gap:.3rem;max-width:100%;font-size:.88rem;font-weight:600}
 .scope-range{font-size:.9em;color:var(--muted)}section,.appendix{background:white;border:1px solid var(--line);border-radius:10px;padding:clamp(1rem,3vw,2rem);margin:1.1rem 0}
