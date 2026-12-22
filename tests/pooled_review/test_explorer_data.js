@@ -22,7 +22,7 @@ class Element {
   querySelector(s){this.children??=new Map();if(!this.children.has(s))this.children.set(s,new Element());return this.children.get(s);}
 }
 for(const match of fs.readFileSync(path.join(root,'report.html'),'utf8').matchAll(/id="([^"]+)"/g))elements.set(match[1],new Element(match[1]));
-const context=vm.createContext({console,setTimeout,clearTimeout,URL,location:{href:'file:///report.html'},history:{replaceState(){}},Option:class {constructor(text,value){this.text=text;this.value=value;}}});
+const context=vm.createContext({console,setTimeout,clearTimeout,URL,location:{href:'file:///report.html?range=all'},history:{replaceState(){}},Option:class {constructor(text,value){this.text=text;this.value=value;}}});
 context.window={addEventListener(){},devicePixelRatio:1};
 const exclusionLink=new Element();exclusionLink.hash='#exclusion-reasons';
 context.document={getElementById:id=>elements.get(id),querySelector:s=>elements.get(s.slice(1)),querySelectorAll:selector=>selector==='nav a, #exceptions a'?[exclusionLink]:[],createElement:()=>new Element(),
@@ -201,5 +201,18 @@ const flush=()=>new Promise(r=>setTimeout(r,0));
  D.parts=savedParts;D.phase_history=originalPhaseHistory;
  const noSwing=Object.keys(R.labels).find(id=>id!=='all'&&!D.parts.some(p=>p.id===id));
  if(noSwing){context.window.showObservations(noSwing);assert(elements.get('general-content').textContent.includes('PPS-only'),'PPS-only scope');}
+ if(R.timeRanges){
+   assert.strictEqual(R.initial_range,'7d','Report defaults to a seven-day population');
+   assert.strictEqual(elements.get('latest-day').hidden,false,'Latest 24-hour summary is visible');
+   const picker=elements.get('report-range');
+   picker.value='7d';picker.onchange();await flush();await flush();
+   assert.strictEqual(elements.get('range-status').textContent,'','Saved range loads successfully');
+   const recent=context.window.REVIEW.observations.parts;
+   const week=R.timeRanges['7d'];
+   assert(recent.every(part=>part.start_utc>=week.start && part.end_utc<week.end),'The recent view uses only in-range periods');
+   await context.window.selectReviewScope(first.id);
+   assert.strictEqual(context.window.REVIEW,R,'Recording diagnostics return to the full dataset');
+   assert.strictEqual(elements.get('scope').value,first.id,'The chosen recording scope remains selected');
+ }
  console.log(JSON.stringify({status:'PASS',parts:D.parts.length,events:D.events.length,checkedRows,halfAssociations,noSwingScope:noSwing||null}));
 })().catch(e=>{console.error(e);process.exitCode=1;});

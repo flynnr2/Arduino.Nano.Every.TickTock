@@ -1,8 +1,8 @@
 # Pooled clock report
 
-Use the pooled report to compare recordings from a completed, audited daily
-dataset. Its inputs are the native period and PPS calculations plus the
-selection and receipt evidence.
+Use the pooled report to review timekeeping from a completed, audited daily
+dataset. Its inputs include the native period and PPS calculations and the
+audited receipt evidence.
 
 ## Open a completed daily dataset
 
@@ -15,15 +15,24 @@ python -m pendulum_analysis.review RUN
 The command builds `RUN/analysis_report/report.html`. It reuses a complete report
 when the source evidence, timing settings, package code and assets match.
 
-Open `report.html` for saved views and individual record details. For interactive
-recording selection, launch `Open report.command` or run:
+Open `report.html` for the latest 24-hour summary, the seven-day default view
+and daily performance history. The 24-hour, 48-hour, seven-day and 30-day
+views end at the audited cutoff. **All data** covers the dataset's audited
+interval. **Since last rating** appears when the operating log identifies a
+rating adjustment. The report shows recorded coverage alongside the selected
+bounds. A day with a gap has fewer measured hours.
+
+Use the **View** menu to open an individual recording for diagnostics.
+For custom dates or an interactive recording selection, launch
+`Open report.command` or run:
 
 ```sh
 python -m pendulum_analysis.review RUN --serve --open-browser
 ```
 
-The calculator runs locally. Apply a selection to recalculate, or reopen a
-cached result for the same inputs, timing and comparison settings.
+The calculator runs locally. Custom dates use GMT and include both selected
+calendar days. Apply a selection to recalculate, or reopen a cached result for
+the same inputs, dates, timing and comparison settings.
 Use `--out DIRECTORY` to keep the report outside the dataset.
 
 ## Export both reports as offline PDFs
@@ -148,6 +157,11 @@ The newer revision must already be merged into `origin/main`. Native computation
 requests, runtime settings and source seals must still match exactly. The old
 report stays in place until the new candidate passes verification; provenance
 records native production and report presentation separately.
+
+Daily performance summaries reuse matching UTC days from the preceding
+verified publication. The report refreshes days whose evidence, settings or
+calculation changed. Rate stability, phase distributions and environmental
+fits use the observations in each selected window.
 
 Raw captures, collections and PPS-only inputs still use the suite through
 `pendulum-analyze` or `python -m pendulum_analysis.suite`. They produce the checked

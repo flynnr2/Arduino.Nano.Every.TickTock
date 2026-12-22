@@ -111,18 +111,20 @@ class DiagnosticStore:
         self.cache = {}
         self.clocks = {}
 
-    def products(self, parts):
+    def products(self, parts, *, partial=()):
         groups, prepared = [], []
         for part in parts:
             key = (part['id'], part['settings'].get('timing_reference', 'exit'))
-            if key not in self.cache:
+            if part['id'] in partial or key not in self.cache:
                 local = diagnostic_part(part)
                 products = _collect([local])
                 for value in products.values():
                     if isinstance(value, pd.DataFrame):
                         value['timing_reference'] = key[1]
-                self.cache[key] = (local, products)
-            local, products = self.cache[key]
+                if part['id'] not in partial:
+                    self.cache[key] = (local, products)
+            else:
+                local, products = self.cache[key]
             prepared.append(local)
             groups.append(products)
         names = set().union(*(g.keys() for g in groups)) if groups else set()

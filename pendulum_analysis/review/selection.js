@@ -41,6 +41,7 @@
   const api = String(live.apiPrefix || '/api').replace(/\/$/, '');
   let recordings = [], boxes = [], applied = [], busy = true, generation = 0;
   let appliedCompare = false, appliedTiming = 'midpoint', referenceAvailable = true;
+  let baseSelection;
   let snapshotUrl = '';
 
   function sameSelection(left, right) {
@@ -104,12 +105,15 @@
 
   const pause = () => new Promise(resolve => setTimeout(resolve, 750));
 
-  async function apply() {
-    if (busy) return;
-    const requested = selected();
-    const requestedCompare = compare.checked;
-    const requestedTiming = timingReference.value;
-    if (!requested.length || (sameSelection(requested, applied) && requestedCompare === appliedCompare && requestedTiming === appliedTiming)) return;
+  async function apply(dates) {
+    if (busy || !recordings.length) {
+      if (dates) throw new Error('Wait for the recording calculator to finish loading or recalculating.');
+      return;
+    }
+    const requested = dates ? recordings.map(recording => recording.id) : selected();
+    const requestedCompare = dates ? false : compare.checked;
+    const requestedTiming = dates ? appliedTiming : timingReference.value;
+    if (!requested.length || (!dates && sameSelection(requested, applied) && requestedCompare === appliedCompare && requestedTiming === appliedTiming)) return;
     const token = ++generation;
     busy = true;
     controls();
@@ -118,7 +122,7 @@
       let job = await jsonRequest(api + '/select', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({recordings: requested, compare_reference: requestedCompare, timing_reference: requestedTiming})
+        body: JSON.stringify({recordings: requested, compare_reference: requestedCompare, timing_reference: requestedTiming, ...dates})
       });
       const immediatelyCached = job.status === 'ready' && job.cached === true;
       while (job.status === 'running' || job.status === 'queued') {
@@ -143,6 +147,14 @@
       if (resultCompare !== requestedCompare) throw new Error('The calculation returned a different comparison option.');
       const resultTiming = payload.selection?.timing_reference ?? requestedTiming;
       if (resultTiming !== requestedTiming) throw new Error('The calculation returned a different timing reference.');
+      if (dates) {
+        const calculatedWindow = payload.selection?.time_window;
+        const start = Date.parse(dates.start_date + 'T00:00:00Z') / 1000;
+        const end = Date.parse(dates.end_date + 'T00:00:00Z') / 1000 + 86400;
+        if (calculatedWindow?.preset !== 'custom' || calculatedWindow.start !== start || calculatedWindow.end !== end) {
+          throw new Error('The calculation returned a different time range.');
+        }
+      }
       const resultSnapshotUrl = job.report_url ? localUrl(job.report_url) : '';
       if (typeof window.applyReviewSelection !== 'function') throw new Error('The report cannot display this selection.');
       await window.applyReviewSelection(payload);
@@ -150,6 +162,8 @@
       applied = resultSelection;
       appliedCompare = requestedCompare;
       appliedTiming = requestedTiming;
+      compare.checked = appliedCompare;
+      timingReference.value = appliedTiming;
       for (const box of boxes) box.checked = applied.includes(box.value);
       snapshotUrl = resultSnapshotUrl;
       const url = new URL(location.href);
@@ -159,6 +173,15 @@
       else url.searchParams.delete('timing');
       if (appliedCompare) url.searchParams.set('compare', '1');
       else url.searchParams.delete('compare');
+      if (dates) {
+        url.searchParams.set('start', dates.start_date);
+        url.searchParams.set('end', dates.end_date);
+        url.searchParams.set('range', 'custom');
+      } else {
+        url.searchParams.delete('start');
+        url.searchParams.delete('end');
+        url.searchParams.delete('range');
+      }
       try { history.replaceState(null, '', url); } catch { /* Results remain usable if history is restricted. */ }
       const cached = immediatelyCached || job.cached === true;
       const seconds = Number(job.elapsed_seconds);
@@ -169,6 +192,7 @@
     } catch (error) {
       if (token !== generation) return;
       setStatus(error.message + ' The displayed report still uses ' + describe(applied.length) + '.', 'error');
+      if (dates) throw error;
     } finally {
       if (token === generation) {
         busy = false;
@@ -189,13 +213,18 @@
       if (!Array.isArray(catalog.recordings) || !catalog.recordings.length) throw new Error('No recordings are available in this review.');
       recordings = catalog.recordings;
       referenceAvailable = catalog.reference_available !== false;
-      const loadedSelection = window.REVIEW.selection;
+      const loadedSelection = window.REVIEW_BASE_SELECTION || window.REVIEW.selection;
       const current = loadedSelection?.recordings || catalog.selected || recordings.map(recording => recording.id);
       applied = recordings.filter(recording => current.includes(recording.id)).map(recording => recording.id);
       appliedCompare = (loadedSelection?.compare_reference ?? catalog.compare_reference) === true;
       compare.checked = appliedCompare;
       appliedTiming = loadedSelection ? (loadedSelection.timing_reference || window.REVIEW.timing_reference || 'exit') : (catalog.timing_reference || 'midpoint');
       timingReference.value = appliedTiming;
+      baseSelection = {
+        recordings: applied,
+        compare: appliedCompare,
+        timing: appliedTiming
+      };
       const reference = catalog.reference_label ? 'Compare timing patterns with ' + catalog.reference_label + '. ' : 'Compare timing patterns with the earlier reference window. ';
       get('recording-reference-description').textContent = referenceAvailable
         ? reference + 'Rate and stability do not need this comparison.'
@@ -223,18 +252,24 @@
         boxes.push(checkbox);
       }
       busy = false;
-      const restore = new URL(location.href).searchParams.get('recordings');
+      const params = new URL(location.href).searchParams;
+      const restore = params.get('recordings');
       if (restore) {
         const ids = restore.split(',');
         const valid = recordings.filter(recording => ids.includes(recording.id)).map(recording => recording.id);
         if (valid.length) for (const box of boxes) box.checked = valid.includes(box.value);
       }
-      const restoreTiming = new URL(location.href).searchParams.get('timing');
+      const restoreTiming = params.get('timing');
       if (['midpoint', 'exit'].includes(restoreTiming)) timingReference.value = restoreTiming;
-      if (new URL(location.href).searchParams.has('compare')) compare.checked = new URL(location.href).searchParams.get('compare') === '1';
+      if (params.has('compare')) compare.checked = params.get('compare') === '1';
       if (!referenceAvailable) compare.checked = false;
       changed();
-      if (!sameSelection(selected(), applied) || compare.checked !== appliedCompare || timingReference.value !== appliedTiming) await apply();
+      const start = params.get('start'), end = params.get('end');
+      if (loadedSelection?.time_window?.preset !== 'custom' && start && end) {
+        await apply({start_date: start, end_date: end});
+      } else if (!sameSelection(selected(), applied) || compare.checked !== appliedCompare || timingReference.value !== appliedTiming) {
+        await apply();
+      }
     } catch (error) {
       if (token !== generation) return;
       busy = false;
@@ -243,6 +278,22 @@
       controls();
     }
   }
+
+  window.calculateReviewDates = (start, end) => apply({start_date: start, end_date: end});
+  window.restoreReviewRecordings = () => {
+    if (!baseSelection) return;
+    generation++;
+    busy = false;
+    applied = baseSelection.recordings;
+    appliedCompare = compare.checked = baseSelection.compare;
+    appliedTiming = timingReference.value = baseSelection.timing;
+    for (const box of boxes) box.checked = applied.includes(box.value);
+    snapshotUrl = '';
+    const url = new URL(location.href);
+    for (const param of ['recordings', 'timing', 'compare', 'start', 'end']) url.searchParams.delete(param);
+    try { history.replaceState(null, '', url); } catch { /* Results remain usable if history is restricted. */ }
+    changed();
+  };
 
   form.addEventListener('submit', event => {event.preventDefault(); apply();});
   allButton.addEventListener('click', () => {for (const box of boxes) box.checked = true; changed();});

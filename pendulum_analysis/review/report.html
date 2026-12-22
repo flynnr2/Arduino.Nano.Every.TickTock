@@ -2,7 +2,21 @@
 <title>Review · Pendulum timing</title><link rel="stylesheet" href="assets/style.css"><link rel="stylesheet" href="assets/explorer.css">
 </head><body><header><div class="header-meta"><span class="review-flag">Clock analysis</span></div><h1 id="title">Pendulum timing report</h1><p id="coverage"></p></header>
 <nav aria-label="Report sections"><a href="#assessment">Assessment</a><a href="#general">General horology</a><a id="profile-link" href="#mechanism">Synchronome</a><a href="#pps">PPS</a><a href="#quality">Data quality</a></nav>
-<main><div id="recording-selection"></div><div class="scope-box"><label for="scope">View</label><select id="scope"></select><span id="scope-range" class="scope-range"></span></div>
+<main><section id="latest-day" hidden><h2>Latest 24 hours</h2><p id="latest-day-range" class="scope-range"></p><div id="latest-day-metrics"></div><button id="latest-day-open" type="button" class="range-button">View 24-hour analysis</button></section>
+<div id="report-range-controls" hidden>
+  <div class="scope-box"><label for="report-range">Time range</label><select id="report-range"></select></div>
+  <form id="custom-range" class="custom-range" hidden>
+    <label>From (GMT) <input type="date" id="range-start" required></label>
+    <label>Through (GMT) <input type="date" id="range-end" required></label>
+    <button type="submit" class="range-button">Apply dates</button>
+  </form>
+  <p id="range-status" class="scope-range" role="status"></p>
+</div>
+<details id="daily-history" hidden><summary>Daily history (GMT)</summary>
+  <figure id="daily-history-figure" hidden><img id="daily-history-chart" loading="lazy" alt="Daily rate, semi-amplitude and temperature"><figcaption>Dashed lines mark recorded rating adjustments.</figcaption></figure>
+  <div id="daily-history-rows" class="scroll-table"></div>
+</details>
+<div id="recording-selection"></div><div class="scope-box"><label for="scope">View</label><select id="scope"></select><span id="scope-range" class="scope-range"></span></div>
 <details><summary>What is a recording or continuous segment?</summary><p>A recording is one captured dataset. A continuous segment is a stretch within it whose timing can be followed without a counter or calibration break. These boundaries describe the measurement record. Recording numbers match the colour key and source exports.</p></details>
 <div id="session-key" class="session-key" role="group" aria-label="Recording colour key"></div>
 <details class="exceptions" id="exceptions" hidden><summary></summary><ul></ul><p><a href="#exclusion-reasons">Why observations were excluded and what remains usable ↓</a></p></details>

@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from pendulum_analysis.review import selection, selection_environment
+from pendulum_analysis.review.time_windows import TimeWindow
 from .test_observations import part
 
 
@@ -35,8 +36,10 @@ def context(tmp_path, monkeypatch):
     monkeypatch.setattr(selection, 'trend_section', lambda series,*args: ('rate', ','.join(series.part)))
     monkeypatch.setattr(selection, 'motion_over_time', lambda *args:'motion')
     monkeypatch.setattr(selection, 'contribution_charts', lambda *args:'cycles')
-    monkeypatch.setattr(selection.DiagnosticStore, 'products', lambda self,parts: (parts, {}))
-    monkeypatch.setattr(selection.DiagnosticStore, 'with_clocks', lambda self,run,parts: parts)
+    monkeypatch.setattr(selection.DiagnosticStore, 'products', lambda self,parts,**options: (parts, {}))
+    monkeypatch.setattr(selection.DiagnosticStore, 'with_clocks', lambda self,run,parts: [
+        dict(p, clock_frame=None) for p in parts
+    ])
     monkeypatch.setattr(selection, 'scoped_products', lambda *args: {})
     monkeypatch.setattr(selection, 'variation_diagnostics', lambda *args:'local variation')
     monkeypatch.setattr(selection, 'motion_diagnostics', lambda *args:'paired motion')
@@ -56,6 +59,27 @@ def test_ids_are_original_and_canonical_not_renumbered(tmp_path, monkeypatch):
         with pytest.raises(ValueError):
             engine.validate_selection(ids)
     assert [p['id'] for p in engine.available_recordings] == ['part-0001','part-0007']
+
+
+def test_window_payload_preserves_source_rows_but_omits_outside_observations(tmp_path, monkeypatch):
+    engine = context(tmp_path, monkeypatch)
+    out = tmp_path / 'custom'
+    ids = ['part-0001', 'part-0007']
+    window = TimeWindow('custom', 4010, 4050)
+    result = engine.build(ids, out, window=window)
+    assert result['selection']['recordings'] == ids
+    assert result['selection']['time_window'] == window.as_dict()
+    assert list(result['scopes']) == ['all']
+    assert 'full recording' in result['scopes']['all']['quality']
+    meta, = result['observations']['parts']
+    assert (meta['id'], meta['rows']) == ('part-0007', 20)
+    chunk, = meta['chunks']
+    assert chunk['id'] != 'part-0007-00000'
+    saved = json.loads((out / chunk['url']).read_text().partition(']=')[2].removesuffix(';\n'))
+    rows = pd.DataFrame(saved['rows'], columns=saved['columns'])
+    assert rows.utc.tolist() == list(range(4010, 4050, 2))
+    assert rows.source_row.tolist() == list(range(7, 27))
+    assert rows.row_index.tolist() == list(range(5, 25))
 
 
 def test_later_only_default_has_no_historical_flags_and_no_unselected_rows(tmp_path, monkeypatch):

@@ -1,5 +1,6 @@
 """Recalculate a chosen group of already verified recordings for local review."""
 from datetime import datetime, timezone
+import hashlib
 from html import escape
 import json
 from pathlib import Path
@@ -22,6 +23,7 @@ from .phase_diagnostics import eligible_spots, full_phase_distribution_ranges, p
 from .quality import _exclusions_section, exclusion_evidence
 from .sections import aligned_profile_section, half_phase_profiles, table
 from .thermal_residuals import ThermalComparison
+from .time_windows import clip_parts
 from .trends import local_trends, trend_section
 from .variation_diagnostics import variation_diagnostics
 
@@ -151,7 +153,7 @@ class SelectionContext:
         chosen = set(selected_ids)
         return tuple(p["id"] for p in self.parts if p["id"] in chosen)
 
-    def _quality(self, selected, key, out):
+    def _quality(self, selected, key, out, *, window=None):
         records = [{"id": p["id"]} for p in selected]
         excluded = sum(int((~p["frame"].calibrated_valid).sum()) for p in selected)
         rows = [[self.labels[p["id"]].split(" · ")[0], len(p["frame"]),
@@ -164,14 +166,18 @@ class SelectionContext:
         for part in selected:
             source = self.base["scopes"][part["id"]]
             title = escape(self.labels[part["id"]])
-            pps.append(f'<details><summary>{title}</summary>{_base_links(source["pps"])}</details>')
+            suffix = " · full recording" if window else ""
+            pps.append(f'<details><summary>{title}{suffix}</summary>{_base_links(source["pps"])}</details>')
             evidence = _base_links(source["quality"]).replace('id="exclusion-reasons"',
                                                                f'id="source-exclusions-{part["id"]}"')
-            quality += f'<details><summary>Source checks and exports · {title}</summary>{evidence}</details>'
-            exceptions.extend(source["exceptions"])
+            quality += f'<details><summary>Source checks and exports · {title}{suffix}</summary>{evidence}</details>'
+            if not window:
+                exceptions.extend(source["exceptions"])
         if excluded:
             exceptions.insert(0, f"{excluded:,} period records lack eligible calibrated timing; reasons are listed below.")
-        return dict(quality=quality, pps="<p>PPS capture evidence is shown for each selected recording.</p>" + "".join(pps),
+        pps_scope = ("Source PPS diagnostics cover the full recordings listed below."
+                     if window else "PPS capture evidence is shown for each selected recording.")
+        return dict(quality=quality, pps=f"<p>{pps_scope}</p>" + "".join(pps),
                     exceptions=list(dict.fromkeys(exceptions)))
 
     def _mechanical(self, selected, phase_data, display_halves, display_scales, out, scope, compare, reference_rows):
@@ -239,27 +245,53 @@ class SelectionContext:
             quality['exceptions'].append(f'{len(excluded):,} source periods cannot support continuous paired diagnostics; see derived diagnostic populations in Data quality.')
         quality['quality'] += '</details>'
 
-    def build(self, selected_ids, out, *, compare_reference=False, timing_reference="midpoint", row_sink=None):
-        """Return a complete report payload and new charts without duplicating raw chunks."""
+    def build(self, selected_ids, out, *, compare_reference=False, timing_reference="midpoint",
+              row_sink=None, window=None, share_window_chunks=False):
+        """Calculate a recording selection or the population inside a receipt-time window."""
         from .selection_environment import (amplitude_environment_for_selection, clock_environment_for_selection,
                                             environment_for_selection, stability_for_selection)
 
         ids = self.validate_selection(selected_ids)
         if compare_reference and not self.reference_available:
             raise ValueError("No supported historical comparison window is available for this recording span")
-        parts = timing_parts([self.by_id[key] for key in ids], timing_reference)
+        source_parts = [self.by_id[key] for key in ids]
+        clipped = clip_parts(source_parts, window) if window else source_parts
+        if not clipped:
+            raise ValueError("No pendulum observations fall within that time range.")
+        parts = [
+            p if p is self.by_id[p["id"]] and p["settings"].get("timing_reference") == timing_reference
+            else timing_parts([p], timing_reference)[0]
+            for p in clipped
+        ]
         selected_by_id = {p["id"]: p for p in parts}
         print('Calculating continuous local diagnostics before pooling', flush=True)
-        diagnostic_parts, products = self.diagnostic_store.products(parts)
+        # Whole recordings share their local calculations. Keep partial
+        # populations out of the recording cache and release them after use.
+        if window:
+            partial = {p["id"] for p in parts if len(p["frame"]) != len(self.by_id[p["id"]]["frame"])}
+            diagnostic_parts, products = self.diagnostic_store.products(parts, partial=partial)
+        else:
+            diagnostic_parts, products = self.diagnostic_store.products(parts)
         full_phase_ranges = full_phase_distribution_ranges(eligible_spots(products))
         diagnostic_parts = self.diagnostic_store.with_clocks(self.run, diagnostic_parts)
+        if window:
+            diagnostic_parts = [dict(p, clock_frame=self._window_clock(p["clock_frame"], window))
+                                for p in diagnostic_parts]
         diagnostics_by_id = {p["id"]: p for p in diagnostic_parts}
         out = Path(out)
         out.mkdir(parents=True, exist_ok=True)
         (out / "assets").mkdir(exist_ok=True)
         screening_reference = self.reference if compare_reference else (0., 1.)
+        chunks = self.shared_chunks
+        chunk_prefix = ""
+        if window:
+            identity = (ids, window.start, window.end, timing_reference, compare_reference)
+            chunk_prefix = hashlib.sha256(repr(identity).encode()).hexdigest()[:16] + "-"
+            chunks = ({p["id"]: chunks[p["id"]] for p in parts
+                       if p["id"] not in partial}
+                      if share_window_chunks and not compare_reference else None)
         observations = build_observations(parts, out, self.regimes, screening_reference, self.profile.name,
-                                          shared_chunks=self.shared_chunks, row_sink=row_sink)
+                                          shared_chunks=chunks, row_sink=row_sink, chunk_prefix=chunk_prefix)
         observations["reference"].update(start_utc=self.reference[0], end_utc=self.reference[1], enabled=bool(compare_reference))
         history = build_phase_history(parts, self.reference)
         observations["phase_history"] = history
@@ -273,22 +305,31 @@ class SelectionContext:
             display_halves["reference"] = True
             display_scales = shared_distribution_spec(display_halves)
         series = pd.concat([local_trends(p, self.profile, self.regimes) for p in parts], ignore_index=True)
-        labels = {"all": "Selected recordings · pooled", **{key: self.labels[key] for key in ids}}
+        labels = {"all": "Selected time range" if window else "Selected recordings · pooled"}
+        if not window:
+            labels.update({key: self.labels[key] for key in ids})
         names = {regime["id"]: f"Setting {i}" for i, regime in enumerate(self.regimes, 1)}
         thermal = ThermalComparison(self.audit, diagnostic_parts)
+        if window:
+            thermal.spans.update({p["id"]: (p["frame"].receipt_utc.max() - p["frame"].receipt_utc.min()) / 3600
+                                  for p in diagnostic_parts})
         scopes = {}
+        events = ([e for e in self.context if window.start <= _utc(e["receipt_utc"]) < window.end]
+                  if window else self.context)
         context = "<ol>" + "".join(f'<li>{escape(_date(_utc(e["receipt_utc"])))} GMT · {escape(e["event"])}</li>'
-                                    for e in self.context) + "</ol>"
+                                    for e in events) + "</ol>"
         for key in labels:
             print('Building diagnostic view · ' + labels[key], flush=True)
             selected = parts if key == "all" else [selected_by_id[key]]
             local_parts = diagnostic_parts if key == "all" else [diagnostics_by_id[key]]
             local_products = products if key == "all" else scoped_products(products, [key])
             metrics, trend = trend_section(series, key, self.pooled["shared_settings"]["swing_period_s"],
-                                           out, self.context, names, self.colours, self.profile.cycle_events)
-            quality = self._quality(selected, key, out)
+                                           out, events, names, self.colours, self.profile.cycle_events)
+            quality = self._quality(selected, key, out, window=window)
             self._diagnostic_evidence(local_parts, selected_by_id, quality, out, key, timing_reference)
-            unanchored = sum(int((p.get("alignment") or {}).get("unanchored", 0)) for p in selected)
+            unanchored = (sum(int((p["frame"].calibrated_valid & ~p["frame"].impulse_aligned).sum())
+                              for p in selected) if window and self.profile.name == "synchronome"
+                          else sum(int((p.get("alignment") or {}).get("unanchored", 0)) for p in selected))
             if compare_reference:
                 ref_note = (f'<p><strong>Historical comparison</strong> · {_date(self.reference[0])} to {_date(self.reference[1])} GMT. '
                             'Only the selected recordings supply the reference readings.</p>')
@@ -314,8 +355,12 @@ class SelectionContext:
                               + mechanical)
             environment = environment_for_selection(self.run, local_parts, out, scope=key, thermal=thermal)
             environment += amplitude_environment_for_selection(self.run, local_parts, local_products, out, scope=key)
+            clock_parts = ([p for p in local_parts if p["clock_frame"] is not None and not p["clock_frame"].empty]
+                           if window else local_parts)
+            clock_environment = (clock_environment_for_selection(self.run, clock_parts, out, scope=key)
+                                 if clock_parts else "<p>No matched capture-clock samples in this time range.</p>")
             quality["pps"] += ('<details><summary>Capture-clock environmental response</summary>'
-                               + clock_environment_for_selection(self.run, local_parts, out, scope=key) + '</details>')
+                               + clock_environment + '</details>')
             span = _date(min(p["frame"].receipt_utc.min() for p in selected)) + " – " + _date(max(p["frame"].receipt_utc.max() for p in selected)) + " GMT"
             excluded = sum(int((~p["frame"].calibrated_valid).sum()) for p in selected)
             warnings = []
@@ -328,16 +373,29 @@ class SelectionContext:
                                general=general, historyExports=phase_history_exports(history, out, key, self.colours),
                                mechanical=mechanical, environment=environment)
         legend = '<strong>Recording colours</strong><ul>' + "".join(
-            f'<li><i style="--swatch:{self.colours[key]}"></i>{escape(self.labels[key].split(" · ")[0])}</li>' for key in ids) + '</ul>'
+            f'<li><i style="--swatch:{self.colours[key]}"></i>{escape(self.labels[key].split(" · ")[0])}</li>'
+            for key in selected_by_id) + '</ul>'
         label_exports(out, timing_reference)
         return _clean(dict(title=f"{self.profile.display_name} pendulum report", labels=labels, scopes=scopes,
                            timing_reference=timing_reference,
                            diagnostic_sections=list(DIAGNOSTIC_SECTIONS),
-                           coverage=f'{len(ids)} selected recordings · {sum(len(p["frame"]) for p in parts):,} recorded periods',
+                           coverage=f'{len(parts)} selected recordings · {sum(len(p["frame"]) for p in parts):,} recorded periods',
                            sessionColours=self.colours, legend=legend,
                            referenceLabel=self.reference_label, referenceAvailable=self.reference_available,
                            observations=observations, availableRecordings=self.available_recordings,
                            selection=dict(recordings=list(ids), compare_reference=bool(compare_reference), timing_reference=timing_reference,
+                                          **({"time_window": window.as_dict()} if window else {}),
                                           reference_policy="selected recordings within fixed operator window" if compare_reference else "historical comparison disabled",
                                           reference_rows=reference_rows,
                                           distribution_centre="historical selected-recording direction median" if compare_reference and reference_rows else "selected direction median for display")))
+
+    @staticmethod
+    def _window_clock(clock, window):
+        if clock is None:
+            return None
+        inside = clock.receipt_utc.ge(window.start) & clock.receipt_utc.lt(window.end)
+        # Each PPS interval ends at the current row. Retain it only when
+        # its preceding receipt witness is also inside the window.
+        selected = clock.loc[inside].copy()
+        selected["frequency_valid"] &= inside.shift(fill_value=False).loc[selected.index]
+        return selected
