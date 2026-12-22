@@ -1,10 +1,12 @@
 """Export a verified local run as two static PDFs using installed Chromium."""
 from datetime import datetime, timezone
 import hashlib
+from html import escape
 from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -48,12 +50,32 @@ class _VerifiedRun:
             self._add_hashes({
                 "analysis_report/build.json": swing["build_sha256"],
                 "pps_analysis/presentation.json": final["acquisition_diagnostics"]["presentation_sha256"],
+            })
+            build = _read(self.check("analysis_report/build.json"))
+            presentation = _read(self.check("pps_analysis/presentation.json"))
+            self.compact = build.get("schema") == "pendulum-compact-daily-report.v1"
+            if self.compact:
+                self._add_hashes(build["input_hashes"])
+                self._add_hashes(build["output_hashes"], "analysis_report")
+                self._add_hashes(presentation["report_sha256"], "pps_analysis")
+                self._add_hashes({
+                    "analysis_report/acquisition/report.html": presentation["daily_report_sha256"],
+                    "analysis_report/acquisition/acquisition-daily.json": presentation["daily_summary_sha256"],
+                })
+                selection = _read(self.check("selection-audit.json"))
+                if (not build["complete"] or not presentation["complete"]
+                        or presentation["report_kind"] != "acquisition_hardware_daily"
+                        or selection["counts"] != final["selected_records"]
+                        or build["selected_end"] != selection["requested_end_utc_exclusive"]
+                        or build["timing_reference"] != swing["timing_reference"]):
+                    raise ExportError("The compact reports and verification do not describe the same run.")
+                self.timing_reference = build["timing_reference"]
+                return
+            self._add_hashes({
                 "pps_analysis/summary.json": final["combined_reports"]["pps"]["summary_sha256"],
                 "swing_analysis/summary.json": final["combined_reports"]["swing"]["summary_sha256"],
                 "additional-integrity.json": final["source_verification_sha256"],
             })
-            build = _read(self.check("analysis_report/build.json"))
-            presentation = _read(self.check("pps_analysis/presentation.json"))
             self._add_hashes(build["fingerprint"]["sources"])
             self._add_hashes(build["output_hashes"], "analysis_report")
             self._add_hashes(presentation["assets_sha256"], "pps_analysis/diagnostics")
@@ -174,6 +196,26 @@ def _install(staged, results):
         raise
 
 
+def _compact_documents(verified, scope):
+    from ..daily_publication import _Links
+
+    if scope != "all":
+        raise ExportError("Recording scopes require a verified detailed report.")
+    pages = []
+    for relative in ("analysis_report/report.html", "analysis_report/acquisition/report.html"):
+        page = verified.check(relative)
+        text = page.read_text()
+        links = _Links()
+        links.feed(text)
+        for value in links.files:
+            verified.check(page.parent / value)
+        base = escape(page.parent.as_uri() + "/", quote=True)
+        text = re.sub(r"<html\b[^>]*>", lambda m: m[0] + f'<base href="{base}">'
+                      '<style>@page{size:A4;margin:12mm}tr{break-inside:avoid}</style>', text, count=1)
+        pages.append(text)
+    return pages
+
+
 def export_reports(run, out=None, *, chromium=None, scope="all", timing_reference=None):
     """Generate both PDFs from one verified snapshot and return their paths."""
     from . import acquisition, swing
@@ -188,17 +230,20 @@ def export_reports(run, out=None, *, chromium=None, scope="all", timing_referenc
     if any(path.exists() or path.is_symlink() for path in results):
         raise ExportError(f"A report PDF already exists in {out}. Choose a new --out directory.")
     try:
-        reports = (swing.build(verified.path, scope), acquisition.build(verified.path))
-        documents = []
-        for report in reports:
-            if not report.pages:
-                raise ExportError(f"No printable pages for {report.title}.")
-            html = document(report, verified.coverage)
-            images = _Images()
-            images.feed(html)
-            for path in (*report.inputs, *images.paths):
-                verified.check(path)
-            documents.append(html)
+        if verified.compact:
+            documents = _compact_documents(verified, scope)
+        else:
+            reports = (swing.build(verified.path, scope), acquisition.build(verified.path))
+            documents = []
+            for report in reports:
+                if not report.pages:
+                    raise ExportError(f"No printable pages for {report.title}.")
+                html = document(report, verified.coverage)
+                images = _Images()
+                images.feed(html)
+                for path in (*report.inputs, *images.paths):
+                    verified.check(path)
+                documents.append(html)
         out.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".pdf-export-", dir=out) as directory:
             staged = tuple(Path(directory) / name for name in FILENAMES)

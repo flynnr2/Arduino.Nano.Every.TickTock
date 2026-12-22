@@ -3,8 +3,9 @@
 The audited daily workflow reuses verified native PPS or period reports for
 closed receiver sessions. It computes fresh reports for the active session and
 whenever activity is unknown. Retrieval, capture selection, RAW receipt checks
-and continuity checks run for every daily result. Pooled reports, regime
-comparisons and seismic context are rebuilt from the independent results.
+and continuity checks run for every daily result. The compact reports use
+the native seals directly. Detailed pooled analysis remains available on
+request.
 
 ## Daily commands
 
@@ -21,17 +22,17 @@ python -m pendulum_analysis.daily RUN swing
 
 The daily period calculation uses the Synchronome profile, impulse alignment,
 full interval exports and 24-hour motion distributions. Once the child checks
-and annotations finish, build the combined indexes and seal the native files.
-Attach seismic context or top-level coverage after sealing.
+and annotations finish, seal the native files.
 
 ```text
 python -m pendulum_analysis.daily RUN seal
 python -m pendulum_analysis.daily RUN verify
+python -m pendulum_analysis.daily RUN report
 ```
 
-Sealing refreshes [Acquisition System Diagnostics](Clock_Swing_Analysis.md#acquisition-system-diagnostics)
-in `RUN/pps_analysis/report.html`. Run final verification before publishing the
-latest result. Copied outputs are independent of the preceding run.
+The [daily report workflow](Pooled_Clock_Report.md#daily-workflow) publishes
+the swing history and acquisition day after verification. Native products
+copied for reuse are independent of the preceding run.
 
 ## What invalidates reuse
 

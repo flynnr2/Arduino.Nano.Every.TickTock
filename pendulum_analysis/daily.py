@@ -476,18 +476,22 @@ def main(argv=None):
                         help='Explicit one-time seed of verified pre-manifest published reports')
     parser.add_argument('--presentation-source', type=Path,
                         help='Explicit JSON binding for a merged presentation-only refresh; report action only')
+    parser.add_argument('--detailed', action='store_true',
+                        help='Build the full-history Swing Analysis on explicit request; report action only')
     args = parser.parse_args(argv)
     if args.presentation_source is not None and args.action != 'report':
         parser.error('--presentation-source is supported only for the report action')
+    if args.detailed and args.action != 'report':
+        parser.error('--detailed is supported only for the report action')
     if args.action in {'pps', 'swing'}:
         run_package(args.run, args.action, bootstrap_previous=args.bootstrap_previous)
     elif args.action == 'seal':
         seal_run(args.run)
     elif args.action == 'report':
-        if args.presentation_source is None:
-            install_report(args.run)
-        else:
-            install_report(args.run, presentation_source=_json(args.presentation_source))
+        from .review.daily_publication import install_daily_reports
+        renderer = install_report if args.detailed else install_daily_reports
+        binding = _json(args.presentation_source) if args.presentation_source is not None else None
+        renderer(args.run, presentation_source=binding)
     else:
         validate_run(args.run)
 
