@@ -83,7 +83,7 @@ def _measurement(value, unit, digits=2):
     return "Unavailable" if value is None else f"{_number(value, digits)} {unit}"
 
 
-def _write_report(out, history, *, explicit):
+def _daily_section(history, *, explicit):
     latest = history["latest"]
     days = history["days"]
     rows = []
@@ -96,28 +96,23 @@ def _write_report(out, history, *, explicit):
                        f'{_measurement(m["rate_s_day"], "s/day", 3)}</li>' for key, m in latest["by_regime"].items())
     title = "Seven-day trend" if len(days) == 7 else f'{len(days)}-day trend'
     heading = "Last GMT day in this report" if explicit else "Latest completed GMT day"
-    text = f"""<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Daily swing report</title>
-<style>body{{font:16px/1.5 system-ui;color:#1d3034;max-width:64rem;margin:2rem auto;padding:0 1rem}}
-table{{border-collapse:collapse;width:100%}}td,th{{padding:.5em;border-bottom:1px solid #ccd8da;text-align:right}}
-th:first-child{{text-align:left}}img{{max-width:100%}}.table{{overflow-x:auto}}h2{{margin-top:2rem}}</style>
-<main><h1>Daily swing report</h1>
-<section id="latest-day"><h2>{heading}</h2><p>{latest['day']} GMT</p>
-<p><strong>Clock rate</strong> {_measurement(latest['rate_s_day'], 's/day', 3)} ·
-<strong>Semi-amplitude</strong> {_measurement(latest['arc_deg'], '°', 3)} ·
-<strong>Temperature</strong> {_measurement(latest['temperature_C'], '°C')}</p>
+    return f"""<section id="latest-day"><h2>{heading}</h2><p class="scope-range">{latest['day']} GMT</p>
+<div class="metric-grid">
+<div><span>Clock rate</span><strong>{_measurement(latest['rate_s_day'], 's/day', 3)}</strong></div>
+<div><span>Semi-amplitude</span><strong>{_measurement(latest['arc_deg'], '°', 3)}</strong></div>
+<div><span>Temperature</span><strong>{_measurement(latest['temperature_C'], '°C')}</strong></div></div>
 <p>{latest['periods']:,} periods contribute {latest['measured_seconds']/3600:,.2f} measured hours.
 {latest['eligible_rows']:,} of {latest['recorded_rows']:,} recorded rows are eligible.</p>
 {('<h3>Rate by operating setting</h3><ul>' + settings + '</ul>') if settings else ''}</section>
-<h2>{title}</h2><img src="assets/daily-history.png" alt="Daily clock rate, semi-amplitude and temperature">
-<div class="table"><table><thead><tr><th>GMT day</th><th>Rate (s/day)</th><th>Semi-amplitude (°)</th>
+<section><h2>{title}</h2><figure><img src="assets/daily-history.png" alt="Daily clock rate, semi-amplitude and temperature"></figure>
+<div class="table-wrap"><table><thead><tr><th>GMT day</th><th>Rate (s/day)</th><th>Semi-amplitude (°)</th>
 <th>Temperature (°C)</th><th>Periods</th><th>Eligible / recorded</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table></div>
 <p>GMT days follow audited receipt times. Rate uses optical midpoint timing and measured duration.
 For the Synchronome, only complete, contiguous mechanical cycles contribute to rate.
 Dashed chart markers identify recorded rating changes. Missing means indicate insufficient support.</p>
-<a href="assets/daily-history.json">Daily values, settings, support and recording fingerprints</a></main></html>"""
-    (out / "report.html").write_text(text, encoding="utf-8")
+<a href="assets/daily-history.json">Daily values, settings, support and recording fingerprints</a></section>"""
+
 
 
 def build_swing_daily(run, out, *, previous=None, start_epoch=None, end_epoch=None):
@@ -141,7 +136,9 @@ def build_swing_daily(run, out, *, previous=None, start_epoch=None, end_epoch=No
     assets.mkdir(parents=True, exist_ok=True)
     (assets / "daily-history.json").write_text(json.dumps(history, allow_nan=False, indent=2) + "\n")
     render_daily_history(history, read_json(run / "operator-context.json")["events"], assets / "daily-history.png")
-    _write_report(out, history, explicit=start_epoch is not None or end_epoch is not None)
+    from .daily_swing_review import render_review
+    summary = _daily_section(history, explicit=start_epoch is not None or end_epoch is not None)
+    render_review(run, out, audit, parts, settings, start, end, summary)
     return dict(start_utc=start, end_utc=end, latest_day=history["latest"]["day"],
                 recorded_rows=sum(d["recorded_rows"] for d in history["days"]),
                 periods=sum(d["periods"] for d in history["days"]), panels=panels,

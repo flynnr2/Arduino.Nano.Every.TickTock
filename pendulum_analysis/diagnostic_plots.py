@@ -256,7 +256,15 @@ def _plot_histograms(histograms, rows, root, prefix, baseline, low, high, max_la
     else:
         histogram_axis.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=8))
     span = max(10, max_latency - xmin)
-    histogram_axis.set_xlim(max(0., xmin - 3), max_latency + max(3, span * .04))
+    left, right = max(0, xmin - 3), max_latency + max(3, span * .04)
+    histogram_axis.set_xlim(left, right)
+    ticks = histogram_axis.get_xticks()
+    scale = histogram_axis.xaxis.get_transform()
+    left_scaled, right_scaled = scale.transform([left, right])
+    # Leave room for the boundary label on both linear and symlog axes.
+    label_gap = .10 * (right_scaled - left_scaled)
+    ticks = [left, *ticks[(scale.transform(ticks) >= left_scaled + label_gap) & (ticks <= right)]]
+    histogram_axis.set_xticks(ticks, labels=[f"{tick:,.0f}" for tick in ticks])
     _column_ylabels(axes, "Captures per cycle (log scale)", "Captures per cycle")
     fig.legend(
         handles=[Patch(facecolor=BLUE, label="Away from TCB0 wrap"),

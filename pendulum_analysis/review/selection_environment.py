@@ -225,7 +225,7 @@ def _environment_selection(run, selected_parts, out, original_id_map, scope, res
     if predictions.empty:
         predictions = pd.DataFrame(columns=list(dict.fromkeys([*hourly.columns, "observed", "fitted", "residual", "population"])))
     audit = dict(selected_recordings=list(mapping), native_groups=mapping, response_kind=response_kind,
-                 timing_reference=timing_reference, source_hourly_sha256=sha256(source) if source.is_file() else None,
+                 timing_reference=timing_reference, source_hourly_sha256=None if source_parts else sha256(source),
                  source="selected native intervals" if source_parts else "selected archived matched hours",
                  split="earlier 70% / later 30% within native segment and setting", models=models, sensitivity=sensitivity)
     (out / relative / f"{prefix}_models.json").write_text(json.dumps(finite_json(audit), indent=2, allow_nan=False) + "\n")
@@ -562,6 +562,7 @@ def stability_for_selection(run, selected_parts, out, original_id_map=None, *, s
     relative = _directory(out, scope)
     source = run / "swing_analysis/csv/shared_swing_stability_local.csv"
     timing_reference = _timing_reference(selected_parts)
+    archive_sha = None
     if products is not None:
         local = products.get("stability_local", pd.DataFrame()).copy()
         if not local.empty:
@@ -589,6 +590,7 @@ def stability_for_selection(run, selected_parts, out, original_id_map=None, *, s
             raise ValueError("Midpoint stability requires source intervals")
         if not source.is_file():
             return "<p>This selection has no saved complete-cycle stability evidence.</p>"
+        archive_sha = sha256(source)
         local = pd.read_csv(source)
         local = local.loc[local.report_id.isin(mapping.values())].copy()
     local["timing_reference"] = timing_reference
@@ -597,7 +599,7 @@ def stability_for_selection(run, selected_parts, out, original_id_map=None, *, s
     pooled.to_csv(out / relative / "selected_stability_pooled.csv", index=False)
     (out / relative / "selected_stability_source.json").write_text(json.dumps(dict(
         selected_recordings=list(mapping), native_groups=mapping, timing_reference=timing_reference,
-        source_sha256=sha256(source) if source.is_file() else None,
+        source_sha256=archive_sha,
         method="Allan pair-count and Hadamard triple-count weighted means of squared within-segment deviations; no cross-recording differences"), indent=2) + "\n")
     if pooled.empty:
         return "<p>No selected recording has a complete-cycle stability estimate.</p>"
