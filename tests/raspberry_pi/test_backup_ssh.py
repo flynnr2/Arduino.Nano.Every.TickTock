@@ -30,7 +30,18 @@ def test_exact_helper_replaces_process_with_fixed_sudo_and_clean_environment(mon
                       {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C', 'LC_ALL': 'C'})]
 
 
+def test_gold_helper_runs_only_as_the_archive_owner(monkeypatch):
+    calls = []
+    monkeypatch.setattr(dispatcher.sys, 'argv', [str(SCRIPT)])
+    monkeypatch.setenv('SSH_ORIGINAL_COMMAND', 'sudo -n -u pendulum ' + dispatcher.GOLD_HELPER)
+    monkeypatch.setattr(dispatcher.os, 'execve', lambda *args: calls.append(args))
+    dispatcher.main()
+    assert calls[0][1] == ['/usr/bin/sudo', '-n', '-u', 'pendulum', dispatcher.GOLD_HELPER]
+
+
 @pytest.mark.parametrize('command', [
+    'sudo -n /usr/local/sbin/pendulum-gold-backup',
+    'sudo -n -u pendulum /usr/local/sbin/pendulum-gold-backup --initialize',
     None, '', 'sh', 'scp -t /tmp/backup', 'internal-sftp',
     'sudo -n /usr/local/sbin/pendulum-backup-stream --help',
     'sudo -n /usr/local/sbin/pendulum-backup-stream; id',

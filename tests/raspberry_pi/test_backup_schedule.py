@@ -109,3 +109,25 @@ def test_encrypted_schedule_requires_complete_image_options(schedule):
                             capture_output=True, text=True)
     assert result.returncode != 0
     assert 'must be supplied together' in result.stderr
+
+
+@pytest.mark.parametrize('schedule_spec, expected', [
+    (['weekly', '--weekday', '4'], {'Weekday': 4}),
+    (['monthly', '--day', '1'], {'Day': 1}),
+])
+def test_gold_schedule_uses_encrypted_runner_for_sparse_cadence(schedule, schedule_spec, expected):
+    args, output, destination, _, _, _ = schedule
+    mount = destination.parent / 'encrypted mount'
+    args[args.index('--destination') + 1] = str(mount / 'backup')
+    for option in ('--password-file', '--restic'):
+        position = args.index(option)
+        del args[position:position + 2]
+    result = subprocess.run(args + ['--gold', '--schedule', *schedule_spec,
+                                   '--image', str(destination.parent / 'backup.sparsebundle'),
+                                   '--mountpoint', str(mount), '--keychain-service', 'synthetic-backup'],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    job = plistlib.loads(output.read_bytes())
+    assert job['StartCalendarInterval'] == {'Minute': 0, 'Hour': 10, **expected}
+    assert job['ProgramArguments'][-1] == '--gold'
+    assert '--password-file' not in job['ProgramArguments'] and '--publish-receipt' not in job['ProgramArguments']

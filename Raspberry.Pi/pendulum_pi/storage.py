@@ -35,6 +35,7 @@ import time
 
 from .common import atomic_json, utc_now
 from .config import load_settings
+from .gold_inventory import note_package
 from .replay_retention import approve_replay_expiry, retired_replay_offset
 
 MEASUREMENTS = frozenset({'PCSW.CSV', 'PCPS.CSV'})
@@ -507,6 +508,7 @@ def _offload(root, directory, state, archive_root, settings, *, stop=None):
             _check_stop(stop)
             for path, _, _ in packages:
                 _sync_archive_path(path, archive_root)
+            note_package(archive_root, identity)
             state['archive'] = {'verified': True, 'immutable': True, 'path': str(destination),
                                 'verified_utc': utc_now()}
             _save(directory / 'lifecycle.json', state)

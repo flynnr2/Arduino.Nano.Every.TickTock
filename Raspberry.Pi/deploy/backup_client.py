@@ -22,6 +22,7 @@ import re
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -827,7 +828,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', required=True, help='SSH host/account; uses existing SSH authentication')
     parser.add_argument('--destination', type=Path, required=True)
-    parser.add_argument('--password-file', type=Path, required=True)
+    parser.add_argument('--password-file', type=Path)
+    parser.add_argument('--gold', action='store_true', help='Incremental gold recording backup to an encrypted destination')
     parser.add_argument('--scopes', help='Opt in to comma-separated registered component scopes')
     parser.add_argument('--archive', type=Path, help='Adopt and verify an already captured snapshot tar')
     parser.add_argument('--no-reuse', action='store_true', help='Capture all bytes; rebuild the disposable closed-recording cache')
@@ -835,6 +837,11 @@ def main():
     parser.add_argument('--verify-restored', type=Path, help='Only verify an isolated restored tree')
     parser.add_argument('--publish-receipt', action='store_true', help='Record verified result on the Pi through the fixed installed helper')
     args = parser.parse_args()
+    if args.gold:
+        if args.password_file or args.scopes or args.archive or args.no_reuse or args.verify_restored or args.publish_receipt:
+            parser.error('--gold uses a direct encrypted destination and its own local receipts')
+    elif args.password_file is None:
+        parser.error('--password-file is required for full and component backups')
     scopes = None
     if args.scopes is not None:
         try:
@@ -849,6 +856,27 @@ def main():
     if args.host.startswith('-') or any(c.isspace() for c in args.host):
         parser.error('Invalid SSH host')
     dest = args.destination.expanduser().resolve()
+    if args.gold:
+        dest.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path = Path(__file__).with_name('gold_backup_client.py')
+        spec = importlib.util.spec_from_file_location('pendulum_gold_backup_client', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        command = ssh_command(args.host, '/usr/local/sbin/pendulum-gold-backup')
+        command[-1:-1] = ['-u', 'pendulum']
+        def interrupt(signum, frame):
+            raise KeyboardInterrupt
+
+        previous = signal.signal(signal.SIGTERM, interrupt)
+        try:
+            print(json.dumps(module.backup(command, dest), indent=2))
+        except KeyboardInterrupt:
+            parser.exit(130, 'Gold backup interrupted.\n')
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            parser.exit(1, f'Gold backup failed: {error}\n')
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+        return
     password = args.password_file.expanduser().resolve()
     dest.mkdir(parents=True, exist_ok=True, mode=0o700)
     dest.chmod(0o700)
