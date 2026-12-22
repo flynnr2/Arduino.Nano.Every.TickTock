@@ -41,6 +41,48 @@ def timing_parts(parts, reference="midpoint"):
     return result
 
 
+def load_panel(run, panel, check, shared_settings):
+    """Read one native panel and verify its interval and receipt evidence."""
+    pid = panel["id"]
+    folder = run / "swing_analysis" / pid
+    summary = read_json(folder / "summary.json")
+    if not summary.get("complete") or summary["panel_context"]["session"] != panel["session"]:
+        raise ValueError(f"{pid}: incomplete result or receiver identity mismatch")
+    f = pd.read_csv(verified(folder / "csv/swing_intervals.csv.gz", check["intervals"]))
+    for key, expected in shared_settings.items():
+        if summary["settings"].get(key, "exit" if key == "timing_reference" else None) != expected:
+            raise ValueError(f"{pid}: inconsistent pooled setting {key}")
+    prov = verified(run / "parts" / pid / "swing_input/PCSW_provenance.csv", check["receipt"])
+    receipt = pd.read_csv(prov, usecols=["source_row", "seq", "selection_epoch", "utc_basis", "source_session", "source_segment", "measurement_source_row"])
+    if len(f) != panel["counts"]["CSW"] or len(receipt) != len(f) or not receipt.source_session.eq(panel["session"]).all():
+        raise ValueError(f"{pid}: archive coverage disagrees with the selection")
+    f = f.rename(columns={"receipt_utc": "recorded_receipt_utc", "utc_basis": "capture_utc_basis"})
+    f = f.merge(receipt, on=["source_row", "seq"], how="left", validate="one_to_one", indicator=True)
+    if not f["_merge"].eq("both").all():
+        raise ValueError(f"{pid}: missing matching receipt")
+    f = f.drop(columns=["_merge"]).rename(columns={"selection_epoch":"receipt_utc"})
+    alignment = None
+    source = f.copy()
+    if summary["settings"]["profile"] == "synchronome":
+        source_file = folder / "csv/swing_source_intervals.csv.gz"
+        if "acquisition_intervals" in check:
+            verified(source_file, check["acquisition_intervals"])
+        source = pd.read_csv(source_file).rename(columns={"utc_basis": "capture_utc_basis"})
+        if "acquisition_intervals" not in check:
+            check["acquisition_intervals"] = {"sha256": sha256(source_file)}
+        # Old archives are audited in their original exit form before projection.
+        # New archives are checked through an explicit exit projection.
+        audit_frame, audit_source = f, source
+        if summary["settings"].get("timing_reference", "exit") != "exit":
+            audit_frame = select_timing_reference(f, source, "exit", summary["settings"]["nominal_hz"])
+            audit_source = select_timing_reference(source, source, "exit", summary["settings"]["nominal_hz"])
+        alignment = check_alignment(audit_frame, audit_source, load_profile("synchronome"),
+                                    summary["swings"]["impulse_alignment"]["epochs"], pid)
+    return dict(id=pid, session=panel["session"], folder=folder, frame=f,
+                      settings=summary["settings"], summary=summary, checked=check, alignment=alignment,
+                      source_frame=source)
+
+
 def load_run(run, timing_reference="midpoint"):
     audit = read_json(run / "selection-audit.json")
     pooled = read_json(run / "swing_analysis/summary.json")
@@ -58,41 +100,7 @@ def load_run(run, timing_reference="midpoint"):
         if pid in seen or Path(pid).name != pid:
             raise ValueError("Duplicate or invalid dataset identifier.")
         seen.add(pid)
-        folder = run / "swing_analysis" / pid
-        check = checks[pid]
-        summary = read_json(folder / "summary.json")
-        if not summary.get("complete") or summary["panel_context"]["session"] != panel["session"]:
-            raise ValueError(f"{pid}: incomplete result or receiver identity mismatch")
-        f = pd.read_csv(verified(folder / "csv/swing_intervals.csv.gz", check["intervals"]))
-        for key, expected in pooled["shared_settings"].items():
-            if summary["settings"].get(key, "exit" if key == "timing_reference" else None) != expected:
-                raise ValueError(f"{pid}: inconsistent pooled setting {key}")
-        prov = verified(run / "parts" / pid / "swing_input/PCSW_provenance.csv", check["receipt"])
-        receipt = pd.read_csv(prov, usecols=["source_row", "seq", "selection_epoch", "utc_basis", "source_session", "source_segment", "measurement_source_row"])
-        if len(f) != panel["counts"]["CSW"] or len(receipt) != len(f) or not receipt.source_session.eq(panel["session"]).all():
-            raise ValueError(f"{pid}: archive coverage disagrees with the selection")
-        f = f.rename(columns={"receipt_utc": "recorded_receipt_utc", "utc_basis": "capture_utc_basis"})
-        f = f.merge(receipt, on=["source_row", "seq"], how="left", validate="one_to_one", indicator=True)
-        if not f["_merge"].eq("both").all():
-            raise ValueError(f"{pid}: missing matching receipt")
-        f = f.drop(columns=["_merge"]).rename(columns={"selection_epoch":"receipt_utc"})
-        alignment = None
-        source = f.copy()
-        if summary["settings"]["profile"] == "synchronome":
-            source_file = folder / "csv/swing_source_intervals.csv.gz"
-            source = pd.read_csv(source_file).rename(columns={"utc_basis": "capture_utc_basis"})
-            check["acquisition_intervals"] = {"sha256": sha256(source_file)}
-            # Old archives are audited in their original exit form before projection.
-            # New archives are checked through an explicit exit projection.
-            audit_frame, audit_source = f, source
-            if summary["settings"].get("timing_reference", "exit") != "exit":
-                audit_frame = select_timing_reference(f, source, "exit", summary["settings"]["nominal_hz"])
-                audit_source = select_timing_reference(source, source, "exit", summary["settings"]["nominal_hz"])
-            alignment = check_alignment(audit_frame, audit_source, load_profile("synchronome"),
-                                        summary["swings"]["impulse_alignment"]["epochs"], pid)
-        parts.append(dict(id=pid, session=panel["session"], folder=folder, frame=f,
-                          settings=summary["settings"], summary=summary, checked=check, alignment=alignment,
-                          source_frame=source))
+        parts.append(load_panel(run, panel, checks[pid], pooled["shared_settings"]))
     if set(checks) != seen or sum(len(p["frame"]) for p in parts) != audit["counts"]["CSW"]:
         raise ValueError("Source datasets disagree with the audited selection.")
     return audit, pooled, timing_parts(parts, timing_reference)

@@ -78,11 +78,11 @@ def _summarise(parts, profile, regimes, start, end, target):
                 by_regime={key: _metrics(group, target) for key, group in data.groupby("regime")})
 
 
-def build_daily_history(parts, profile, regimes, start, end, *, previous=None):
+def build_daily_history(parts, profile, regimes, start, end, *, previous=None, target=None):
     """Reuse matching day summaries from an authenticated prior history object."""
     if not start < end:
         raise ValueError("Daily history needs an increasing audited interval")
-    target = float(parts[0]["settings"]["swing_period_s"])
+    target = float(parts[0]["settings"]["swing_period_s"] if target is None else target)
     directory = Path(__file__).parent
     sources = [Path(__file__), directory / "trends.py", directory / "inputs.py", directory / "time_windows.py",
                directory.parent / "suite/timing.py"]

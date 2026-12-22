@@ -500,12 +500,21 @@ def test_presentation_refresh_final_source_failure_rolls_back_promoted_report(ru
 
 
 def test_report_cli_loads_explicit_presentation_binding(tmp_path, monkeypatch):
+    from pendulum_analysis.review import daily_publication
+
     binding = dict(path='/synthetic/current-presentation', commit='c' * 40)
     path = tmp_path / 'presentation-source.json'
     write(path, binding)
     calls = []
-    monkeypatch.setattr(daily, 'install_report', lambda run, **kwargs: calls.append((run, kwargs)))
+    monkeypatch.setattr(daily_publication, 'install_daily_reports', lambda run, **kwargs: calls.append((run, kwargs)))
     daily.main([str(tmp_path / 'run'), 'report', '--presentation-source', str(path)])
     assert calls == [(tmp_path / 'run', {'presentation_source': binding})]
     with pytest.raises(SystemExit):
         daily.main([str(tmp_path / 'run'), 'seal', '--presentation-source', str(path)])
+
+
+def test_detailed_report_is_explicit(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(daily, 'install_report', lambda run, **kwargs: calls.append((run, kwargs)))
+    daily.main([str(tmp_path / 'run'), 'report', '--detailed'])
+    assert calls == [(tmp_path / 'run', {'presentation_source': None})]

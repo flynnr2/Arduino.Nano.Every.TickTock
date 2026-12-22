@@ -1,33 +1,39 @@
 # Pooled clock report
 
-Use the pooled report to review timekeeping from a completed, audited daily
-dataset. Its inputs include the native period and PPS calculations and the
-audited receipt evidence.
+The daily Swing Analysis shows the latest completed GMT day's measured rate,
+semi-amplitude, temperature and coverage. The same page shows the seven-day
+trend. The daily Acquisition Hardware report covers that completed GMT day.
+Missing measurements appear as gaps. Both use the audited receipt cutoff, even
+when the scheduled run follows local time.
 
-## Open a completed daily dataset
+## Request other dates
+
+Use the audited run and inclusive GMT dates. The output directory should be
+new and outside the audited run.
 
 ```sh
-pendulum-analyze RUN
-# Equivalent from a checkout or installed package:
-python -m pendulum_analysis.review RUN
+python -m pendulum_analysis.review.daily_publication RUN swing \
+    --from 2026-12-15 --through 2026-12-21 --out DIRECTORY
+python -m pendulum_analysis.review.daily_publication RUN acquisition \
+    --from 2026-12-21 --through 2026-12-21 --out DIRECTORY
 ```
 
-The command builds `RUN/analysis_report/report.html`. It reuses a complete report
-when the source evidence, timing settings, package code and assets match.
+## Request a detailed report from a combined dataset
 
-Open `report.html` for the latest 24-hour summary, the seven-day default view
-and daily performance history. The 24-hour, 48-hour, seven-day and 30-day
-views end at the audited cutoff. **All data** covers the dataset's audited
-interval. **Since last rating** appears when the operating log identifies a
-rating adjustment. The report shows recorded coverage alongside the selected
-bounds. A day with a gap has fewer measured hours.
+```sh
+pendulum-analyze RUN --out DIRECTORY
+```
+
+Use a separate directory to keep the published daily report in place. A
+complete detailed report can be reused when the source evidence, timing
+settings, code and assets match.
 
 Use the **View** menu to open an individual recording for diagnostics.
 For custom dates or an interactive recording selection, launch
 `Open report.command` or run:
 
 ```sh
-python -m pendulum_analysis.review RUN --serve --open-browser
+python -m pendulum_analysis.review RUN --out DIRECTORY --serve --open-browser
 ```
 
 The calculator runs locally. Custom dates use GMT and include both selected
@@ -37,8 +43,8 @@ Use `--out DIRECTORY` to keep the report outside the dataset.
 
 ## Export both reports as offline PDFs
 
-Install Chromium or Chrome locally, then use the directory of a verified daily
-run that contains both completed reports:
+Install Chromium or Chrome locally, then use the directory of a verified run
+that contains both completed reports:
 
 ```sh
 pendulum-analyze RUN --format pdf --out DIRECTORY
@@ -49,15 +55,14 @@ It reads the verified local summaries and chart files and prints static A4
 reports. The PDF renderer works offline and uses a temporary browser profile.
 Exact values and source rows remain available in the run's companion exports.
 
-The pendulum analysis PDF covers all recordings. Use `--scope part-0001` for an
-individual pendulum recording. It includes the scope’s thermal residual chart when
-that chart is available in the verified run. The acquisition edition covers the
-audited run. Use `--chromium PATH` if the executable is outside the usual
-installation locations.
+The PDFs use the published report coverage. For a legacy detailed report pair,
+`--scope part-0001` exports an individual pendulum recording with its thermal
+residual chart when available. Use `--chromium PATH` if the executable is outside
+the usual installation locations.
 The default output directory is `RUN/pdf`. Choose a new directory when the two
 filenames already exist, so earlier PDFs are preserved.
 
-## Read the report
+## Read the detailed report
 
 - **Operating assessment** shows hourly gain or loss, mean rate at the same
   rating setting, and estimated one-sided pendulum arc. Use the displayed
@@ -129,21 +134,27 @@ estimate the pendulum’s delayed response.
 
 ## Daily workflow
 
-Keep independent capture validation, native computation/reuse, pooled science
-products, source guards and final daily verification. Then, from the bound clean
-production checkout, run:
+Keep independent capture validation, native computation and reuse, source
+guards, native seals and the recording audit. From the bound clean production
+checkout, run:
 
 ```sh
 python -m pendulum_analysis.daily RUN report
 ```
 
-This builds the midpoint report, independently checks it against the recorded
-intervals and receipt provenance, and makes `RUN/report.html` open it. It preserves
-the former dataset index as `recording-audit.html` and records the new verification
-under `analysis-report.json` and `final-verification.json`. Native measurement
-products and their computation origins remain intact. Publish the latest-result
-link only after this step succeeds. The daily schedule and retention policy are
-unchanged.
+This builds both compact pages and independently checks their counts against
+the source receipts. It records the verified results in `analysis-report.json`
+and `final-verification.json`. Publish the latest-result link only after checks
+of both pages succeed. The builder can run after native sealing without the
+two archive combines. A runner that still calls those combines will still pay
+their cost.
+
+For a scheduled compact publication, keep the existing retrieval, native
+verification, sealing and trace evidence steps. Run the compact report action
+after those steps, then check both pages before moving the latest link. The
+report paths used by the publisher remain `analysis_report/report.html` and
+`pps_analysis/report.html`. Browser checks can look for **Latest completed GMT
+day**, **Seven-day trend**, and **Acquisition hardware report**.
 
 To refresh only the report with a newer merged presentation revision, retain the
 dataset's original `production-checkout.json` and supply a separate clean-checkout
@@ -158,10 +169,10 @@ requests, runtime settings and source seals must still match exactly. The old
 report stays in place until the new candidate passes verification; provenance
 records native production and report presentation separately.
 
-Daily performance summaries reuse matching UTC days from the preceding
-verified publication. The report refreshes days whose evidence, settings or
-calculation changed. Rate stability, phase distributions and environmental
-fits use the observations in each selected window.
+Daily performance summaries reuse matching GMT days from the preceding
+verified publication. Evidence or calculation changes refresh affected days.
+Detailed rate stability, phase distributions and environmental fits run
+when a detailed report is requested.
 
 Raw captures, collections and PPS-only inputs still use the suite through
 `pendulum-analyze` or `python -m pendulum_analysis.suite`. They produce the checked
