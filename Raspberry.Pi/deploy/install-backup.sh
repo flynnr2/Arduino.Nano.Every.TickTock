@@ -6,9 +6,10 @@ if [[ ${1:-} == --check ]]; then
     bash -n "$0"
     python3 - "$HERE" <<'PY'
 import ast,pathlib,sys
-for name in ('backup_snapshot.py','backup_receipt.py','backup_client.py','component_backup.py'):
+for name in ('backup_snapshot.py','backup_receipt.py','backup_client.py','component_backup.py','gold_backup_stream.py','gold_backup_client.py'):
     ast.parse((pathlib.Path(sys.argv[1])/name).read_text())
 ast.parse((pathlib.Path(sys.argv[1]).parents[1]/'scripts/components.py').read_text())
+ast.parse((pathlib.Path(sys.argv[1]).parent/'pendulum_pi/gold_inventory.py').read_text())
 print('Backup helper syntax checked; no changes made.')
 PY
     exit 0
@@ -26,6 +27,8 @@ install -o root -g root -m 0644 "$HERE/backup_snapshot.py" /usr/local/lib/pendul
 install -o root -g root -m 0644 "$HERE/backup_receipt.py" /usr/local/lib/pendulum-backup/receipt.py
 install -o root -g root -m 0644 "$HERE/backup_snapshot.py" /usr/local/lib/pendulum-backup/backup_snapshot.py
 install -o root -g root -m 0644 "$HERE/component_backup.py" /usr/local/lib/pendulum-backup/component_backup.py
+install -o root -g root -m 0644 "$HERE/../pendulum_pi/gold_inventory.py" /usr/local/lib/pendulum-backup/gold_inventory.py
+install -o root -g root -m 0644 "$HERE/gold_backup_stream.py" /usr/local/lib/pendulum-backup/gold_backup_stream.py
 install -o root -g root -m 0644 "$HERE/../../scripts/components.py" /usr/local/lib/pendulum-backup/components.py
 for pair in stream:snapshot receipt:receipt; do
     name=${pair%%:*}; module=${pair##*:}
@@ -41,8 +44,11 @@ for mode in stream receipt; do
     rm -- "$wrapper"
 done
 rule=$(mktemp)
-trap 'rm -f -- "$rule"' EXIT
-printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/pendulum-backup-stream "", /usr/local/sbin/pendulum-backup-receipt "", /usr/local/sbin/pendulum-component-backup-stream "", /usr/local/sbin/pendulum-component-backup-receipt ""\n' "$operator" > "$rule"
+wrapper=$(mktemp)
+trap 'rm -f -- "$rule" "$wrapper"' EXIT
+printf '#!/bin/sh\nexec /usr/bin/ionice -c3 /usr/bin/nice -n 10 /opt/pendulum/venv/bin/python -I /usr/local/lib/pendulum-backup/gold_backup_stream.py "$@"\n' > "$wrapper"
+install -o root -g root -m 0755 "$wrapper" /usr/local/sbin/pendulum-gold-backup
+printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/pendulum-backup-stream "", /usr/local/sbin/pendulum-backup-receipt "", /usr/local/sbin/pendulum-component-backup-stream "", /usr/local/sbin/pendulum-component-backup-receipt ""\n%s ALL=(pendulum) NOPASSWD: /usr/local/sbin/pendulum-gold-backup ""\n' "$operator" "$operator" > "$rule"
 chmod 0440 "$rule"
 visudo -cf "$rule"
 install -o root -g root -m 0440 "$rule" /etc/sudoers.d/pendulum-backup

@@ -7,6 +7,7 @@ import getpass
 import os
 from pathlib import Path
 import plistlib
+import signal
 import stat as statmod
 import subprocess
 import sys
@@ -69,6 +70,22 @@ def protect_volume(mountpoint):
         os.close(fd)
 
 
+def run_gold_client(command):
+    # Let the client unwind its SSH transfer before detaching the volume.
+    with subprocess.Popen(command, start_new_session=True) as client:
+        try:
+            return client.wait()
+        except KeyboardInterrupt:
+            if client.poll() is None:
+                client.terminate()
+                try:
+                    client.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    client.kill()
+                    client.wait()
+            raise
+
+
 def run(args):
     if sys.platform != 'darwin':
         raise ValueError('This backup runner requires macOS')
@@ -81,6 +98,11 @@ def run(args):
         raise ValueError('Use an existing dedicated mountpoint directory')
     if not args.client.is_file() or args.client.name != 'backup_client.py':
         raise ValueError('--client must name the maintained backup_client.py')
+    gold = getattr(args, 'gold', False)
+    if gold and (args.publish_receipt or args.password_file is not None):
+        raise ValueError('--gold uses a direct encrypted destination and its own local receipts')
+    if not gold and args.password_file is None:
+        raise ValueError('--password-file is required for full backups')
     # Serialize mounts as well as backups: a second invocation must not lose its
     # volume when the invocation that originally attached it finishes.
     lock_path = args.image.with_name(args.image.name + '.runner.lock')
@@ -109,16 +131,20 @@ def run(args):
                 if owned is None or mounted_device(args.image, args.mountpoint) != owned:
                     raise ValueError('Attached disk image did not match the requested mountpoint')
             protect_volume(args.mountpoint)
-            for path in (args.destination, args.password_file):
+            for path in (args.destination,) if gold else (args.destination, args.password_file):
                 if not path.resolve().is_relative_to(args.mountpoint.resolve()) or path == args.mountpoint:
                     raise ValueError('Backup destination and password must be inside the encrypted mount')
             command = [sys.executable, '-I', str(args.client), '--host', args.host,
-                       '--destination', str(args.destination), '--password-file', str(args.password_file)]
+                       '--destination', str(args.destination)]
+            if gold:
+                command.append('--gold')
+            else:
+                command.extend(['--password-file', str(args.password_file)])
             if args.publish_receipt:
                 command.append('--publish-receipt')
             if getattr(args, 'no_ssh_compression', False):
                 command.append('--no-ssh-compression')
-            return subprocess.run(command, check=False).returncode
+            return run_gold_client(command) if gold else subprocess.run(command, check=False).returncode
         finally:
             if owned is not None:
                 # Never detach a pre-existing mount, or a volume whose identity changed.
@@ -129,20 +155,32 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('image', 'mountpoint', 'client', 'destination', 'password-file'):
+    for name in ('image', 'mountpoint', 'client', 'destination'):
         parser.add_argument('--' + name, type=absolute, required=True)
+    parser.add_argument('--password-file', type=absolute)
+    parser.add_argument('--gold', action='store_true')
     parser.add_argument('--keychain-service', required=True)
     parser.add_argument('--host', required=True)
     parser.add_argument('--publish-receipt', action='store_true')
     parser.add_argument('--no-ssh-compression', action='store_true')
     args = parser.parse_args()
+
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, interrupt) if args.gold else None
     try:
         code = run(args)
+    except KeyboardInterrupt:
+        parser.exit(130, 'Backup interrupted.\n')
     except subprocess.CalledProcessError:
         # Native stderr can contain sensitive material; report only the failed stage.
         parser.exit(1, 'Native encrypted-volume operation failed; no credentials were logged.\n')
     except (OSError, ValueError) as error:
         parser.exit(1, str(error) + '\n')
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
     raise SystemExit(code)
 
 

@@ -11,6 +11,100 @@ reports whether you need a full backup or specific scopes. Both the snapshot
 boundary and verification must be within the last hour. Verify restorability
 separately on spare hardware.
 
+## Incremental gold recording backup
+
+Use this backup for the original Nano measurements and source evidence. It
+copies the sealed Nano packages containing `PCPS.CSV`, `PCSW.CSV`, `RAW.jsonl`,
+`PI.CSV`, `STS.CSV`, summaries and original manifests. Replay journals and the
+derived dashboard database belong to the separate full-recovery workflow.
+
+Install the backup helpers from a merged Git revision as described below.
+This is a helper installation and does not activate a station application
+release. Initialize the archive inventory as the storage service account:
+
+```sh
+sudo -u pendulum /usr/local/sbin/pendulum-gold-backup --initialize
+```
+
+Initialization enumerates the existing version 2 Nano package acknowledgements.
+It reads the package manifests and their recorded checksums without re-reading
+the recording payloads. Run it while the archive is mounted. If storage is
+publishing a package, initialization can be retried after that pass finishes. Legacy
+combined archives can be converted in an isolated directory with the offline
+converter below. Historic interrupted segments without sealed archives need a
+separate recovery check against the original recordings or a full backup.
+
+The SQLite inventory is stored as `.gold-inventory.sqlite3` in the archive root.
+An entry survives local recording expiry. Newer storage releases add records
+as they verify and publish packages. On older storage releases, the gold helper
+finds new verified packages in the existing recording catalogue and reads only
+their archive acknowledgements. That catalogue can omit locally retired
+segments. After a coverage gap, an administrator can reconcile the complete
+archive inventory from sealed package metadata:
+
+```sh
+sudo -u pendulum /usr/local/sbin/pendulum-gold-backup --reconcile
+```
+
+A regular backup reads the inventory and opens only the requested packages.
+It also reads the current acquisition status and transfers the open segment's
+committed gold-file prefixes when recording is active. Transfer holds no
+storage or acquisition lock once the selected files are open.
+
+On the backup computer choose an owner-controlled encrypted destination. The
+manual client uses the existing restricted backup SSH alias and its configured
+rate cap. Point the Pi's forced-key command at the dispatcher from the same
+merged revision so the key can run the gold helper.
+
+For an archive already restored and verified on the backup computer, seed the
+encrypted destination locally before the first Wi-Fi run:
+
+```sh
+python3 -I Raspberry.Pi/deploy/gold_backup_client.py \
+  --seed-archive /PRIVATE/VERIFIED_RESTORE/PATH_TO_ARCHIVE_ROOT \
+  --destination /PRIVATE/ENCRYPTED_VOLUME/Pendulum
+```
+
+Seeded packages use the same identities and receipts as network transfers.
+The regular backup fetches only the packages it still needs:
+
+```sh
+python3 Raspberry.Pi/deploy/backup_client.py --gold \
+  --host YOUR_BACKUP_ALIAS \
+  --destination /PRIVATE/ENCRYPTED_VOLUME/Pendulum
+```
+
+Each package is saved at
+`gold-data/sealed/SESSION/SEGMENT/DIGEST/` with its original files and a local
+`receipt.json`. Open prefixes are stored under `gold-data/active/`. The client
+checks bytes and SHA-256 as files arrive, then publishes the package and receipt
+together on that volume. On future runs it checks the receipt and file lengths
+without re-reading previously saved recording payloads. An interrupted package
+can be transferred again independently. These receipts establish gold backup
+coverage on the destination. Full-recovery receipts still control deployment
+gates and replay-retirement approval.
+
+For a scheduled Mac backup use the encrypted-volume runner through the schedule
+installer. Supply the existing image, mountpoint and Keychain service, then add
+`--gold` and a separate launchd label. Use `--schedule weekly --weekday 1` for
+Mondays or `--schedule monthly --day 1` for the first of the month. The gold job
+stores files directly on the encrypted volume. It needs no Restic credentials.
+
+Run frequency determines how much recent data a Pi storage failure can lose.
+The inventory selects by package identity and digest, so an infrequent or
+missed run still picks up older packages in the archive. Provision space for
+the expected interval plus a missed run. Keep each required Nano package in
+the archive until its off-device receipt exists. The storage worker may expire
+local raw logs after verified archiving, so use the archive as the durable
+source for monthly backups.
+
+To test recovery, copy the recorded members of a sealed package to an isolated
+directory and compare them with its receipt. Include at least one set of PPS
+and swing files with its raw logs, original manifest and archive acknowledgement.
+Keep the bench-generated `receipt.json` alongside the off-device inventory.
+Verify the intended historic coverage before replacing an existing full backup
+schedule.
+
 ## Install the Pi backup helper
 
 After commit, merge and Git pull on the Pi, install the fixed backup commands:
@@ -241,7 +335,7 @@ separate. On macOS, Keychain can unlock interactive management keys; the Pi
 continues to use standard OpenSSH public-key authentication.
 
 The optional Git-managed dispatcher `Raspberry.Pi/deploy/backup_ssh.py` permits
-only the four fixed full/component stream and receipt commands. After pulling
+only the fixed full, component and gold backup commands. After pulling
 the merged revision on the Pi, a dedicated key can use an `authorized_keys`
 entry such as:
 

@@ -39,9 +39,11 @@ def prepare(args):
         raise ValueError('This scheduler installer runs on macOS')
     executable(CAFFEINATE, 'caffeinate')
     executable(args.python, 'Python')
-    executable(args.restic, 'restic')
-    if args.restic.name != 'restic':
-        raise ValueError('--restic must name the restic executable so its directory can be used in PATH')
+    gold = getattr(args, 'gold', False)
+    if not gold:
+        executable(args.restic, 'restic')
+        if args.restic.name != 'restic':
+            raise ValueError('--restic must name the restic executable so its directory can be used in PATH')
     subprocess.run([str(args.python), '-I', '-c',
                     'import sys; sys.exit(0 if sys.version_info >= (3, 11) else "Python 3.11+ required")'],
                    check=True, capture_output=True, text=True)
@@ -52,26 +54,33 @@ def prepare(args):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*', args.label):
         raise ValueError('Invalid launchd label')
     destination = args.destination.resolve()
-    password = args.password_file.resolve()
-    repo = repository_for(args.client)
-    if repo and password.is_relative_to(repo):
-        raise ValueError('Keep the repository password outside the source checkout')
-    if password.is_relative_to(destination):
-        raise ValueError('Keep the repository password outside its backup destination')
     if destination in (Path('/'), Path.home().resolve()):
         raise ValueError('Use a dedicated backup destination directory')
-    if args.password_file.is_symlink() or (password.exists() and
-            (not password.is_file() or password.stat().st_mode & 0o077)):
-        raise ValueError('An existing password must be an owner-only regular file')
     encrypted = any((args.image, args.mountpoint, args.keychain_service))
-    command = [str(args.client.resolve()), '--host', args.host, '--destination', str(destination),
-               '--password-file', str(password), '--publish-receipt']
+    command = [str(args.client.resolve()), '--host', args.host, '--destination', str(destination)]
+    if gold:
+        if not encrypted or args.password_file is not None:
+            raise ValueError('--gold requires an encrypted image and uses its own local receipts without --password-file')
+        command.append('--gold')
+    else:
+        if args.password_file is None:
+            raise ValueError('--password-file is required for full backups')
+        password = args.password_file.resolve()
+        repo = repository_for(args.client)
+        if repo and password.is_relative_to(repo):
+            raise ValueError('Keep the repository password outside the source checkout')
+        if password.is_relative_to(destination):
+            raise ValueError('Keep the repository password outside its backup destination')
+        if args.password_file.is_symlink() or (password.exists() and
+                (not password.is_file() or password.stat().st_mode & 0o077)):
+            raise ValueError('An existing password must be an owner-only regular file')
+        command.extend(['--password-file', str(password), '--publish-receipt'])
     state = args.state_directory or destination
     if encrypted:
         if not all((args.image, args.mountpoint, args.keychain_service)):
             raise ValueError('--image, --mountpoint and --keychain-service must be supplied together')
         mount = args.mountpoint.resolve()
-        if not destination.is_relative_to(mount) or not password.is_relative_to(mount):
+        if not destination.is_relative_to(mount) or (not gold and not password.is_relative_to(mount)):
             raise ValueError('Encrypted backup destination and password must be inside the mountpoint')
         runner = Path(__file__).with_name('macos-backup-run.py')
         if not runner.is_file():
@@ -86,8 +95,17 @@ def prepare(args):
         raise ValueError('Use a dedicated scheduler state directory')
     logs = state / 'scheduler-logs'
     calendar = {'Minute': args.minute}
-    if args.schedule == 'daily':
+    if args.schedule != 'hourly':
         calendar['Hour'] = args.hour
+    weekday, day = getattr(args, 'weekday', None), getattr(args, 'day', None)
+    if (weekday is not None) != (args.schedule == 'weekly'):
+        raise ValueError('--weekday is required for weekly schedules and valid only there')
+    if (day is not None) != (args.schedule == 'monthly'):
+        raise ValueError('--day is required for monthly schedules and valid only there')
+    if weekday is not None:
+        calendar['Weekday'] = weekday
+    if day is not None:
+        calendar['Day'] = day
     # Preserve stable absolute executable paths such as /opt/homebrew/bin/restic;
     # resolving their symlinks would pin a Homebrew version that upgrades remove.
     return {
@@ -95,7 +113,8 @@ def prepare(args):
         # Hold an idle-sleep assertion only for this backup process and its children.
         # No display wake or persistent power-setting changes are needed.
         'ProgramArguments': [str(CAFFEINATE), '-i', str(args.python), '-I', *command],
-        'EnvironmentVariables': {'PATH': str(args.restic.parent) + ':/usr/bin:/bin:/usr/sbin:/sbin'},
+        'EnvironmentVariables': {'PATH': ('' if gold else str(args.restic.parent) + ':')
+                                 + '/usr/bin:/bin:/usr/sbin:/sbin'},
         'WorkingDirectory': str(state),
         'StartCalendarInterval': calendar,
         'RunAtLoad': False,
@@ -158,7 +177,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', required=True)
     parser.add_argument('--destination', type=absolute, required=True)
-    parser.add_argument('--password-file', type=absolute, required=True)
+    parser.add_argument('--password-file', type=absolute)
+    parser.add_argument('--gold', action='store_true', help='Prepare an incremental gold recording backup')
     parser.add_argument('--client', type=absolute, required=True)
     parser.add_argument('--python', type=absolute, default=Path(sys.executable).absolute())
     parser.add_argument('--restic', type=absolute, default=Path(shutil.which('restic')).absolute() if shutil.which('restic') else None)
@@ -166,14 +186,18 @@ def main():
     parser.add_argument('--mountpoint', type=absolute)
     parser.add_argument('--keychain-service')
     parser.add_argument('--state-directory', type=absolute, help='Scheduler working directory and logs')
-    parser.add_argument('--schedule', choices=('daily', 'hourly'), default='daily')
+    parser.add_argument('--schedule', choices=('daily', 'hourly', 'weekly', 'monthly'), default='daily')
+    parser.add_argument('--weekday', type=int, choices=range(7), metavar='0–6',
+                        help='Weekly run day (Sunday=0, Monday=1, … Saturday=6)')
+    parser.add_argument('--day', type=int, choices=range(1, 29), metavar='1–28',
+                        help='Monthly run day, restricted to dates present in every month')
     parser.add_argument('--hour', type=int, choices=range(24), default=10, metavar='0–23')
     parser.add_argument('--minute', type=int, choices=range(60), default=0, metavar='0–59')
     parser.add_argument('--label', default=LABEL)
     parser.add_argument('--output', type=absolute, help='Default: ~/Library/LaunchAgents/LABEL.plist')
     parser.add_argument('--dry-run', action='store_true', help='Validate only; create no schedule, logs or destination')
     args = parser.parse_args()
-    if args.restic is None:
+    if args.restic is None and not args.gold:
         parser.error('restic was not found; supply its absolute path with --restic')
     output = args.output or Path.home() / 'Library/LaunchAgents' / (args.label + '.plist')
     try:

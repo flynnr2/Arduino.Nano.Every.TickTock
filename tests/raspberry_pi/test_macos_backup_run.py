@@ -177,3 +177,16 @@ def test_native_runner_passes_transport_compression_opt_out(setup):
     assert runner.run(args) == 0
     command = next(cmd for cmd, _ in calls if cmd[0] == runner.sys.executable)
     assert command[-1] == '--no-ssh-compression'
+
+
+def test_gold_runner_uses_encrypted_mount_and_no_full_receipt(setup, monkeypatch):
+    args, state, calls = setup
+    args.gold = True
+    args.password_file = None
+    args.publish_receipt = False
+    launched = []
+    monkeypatch.setattr(runner, 'run_gold_client', lambda command: launched.append(command) or 0)
+    assert runner.run(args) == 0
+    assert not state['mounted']
+    assert launched == [[runner.sys.executable, '-I', str(args.client), '--host', 'synthetic-pi',
+                         '--destination', str(args.destination), '--gold']]
