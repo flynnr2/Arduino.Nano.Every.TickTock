@@ -1,6 +1,7 @@
 """Synthetic source-side gold-backup tests. No station or SSH access."""
 
 import builtins
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import io
@@ -62,6 +63,45 @@ def test_inventory_lists_sealed_packages_without_opening_their_directories(stati
         {'id': ID, 'digest': gold_inventory.package_digest(files),
          'bytes': sum(len(payload) for payload in members.values())},
     ]}
+
+
+def test_sealed_stream_waits_for_an_in_progress_archive_publication(station, monkeypatch):
+    _, members = make_archive(station)
+    attempts = []
+
+    @contextmanager
+    def busy_once(root, *, exclusive, blocking):
+        attempts.append(root)
+        assert exclusive is False and blocking is False
+        if len(attempts) == 1:
+            raise BlockingIOError('storage writer is active')
+        with storage.storage_lock(root, exclusive=exclusive, blocking=blocking):
+            yield
+
+    delays = []
+    monkeypatch.setattr(server, 'storage_lock', busy_once)
+    monkeypatch.setattr(server.time, 'sleep', delays.append)
+    request = {'op': 'package', 'id': ID,
+               'digest': gold_inventory.package_digest({name: member_record(data) for name, data in members.items()})}
+    output = io.BytesIO()
+    server.serve(station, request, output)
+    header, payload = output.getvalue().split(b'\n', 1)
+    assert json.loads(header)['id'] == ID
+    assert payload == b''.join(members[name] for name in sorted(members))
+    assert attempts == [station.archive_dir, station.archive_dir]
+    assert len(delays) == 1
+
+
+def test_backup_storage_lock_gives_up_when_the_writer_stays_busy(station, monkeypatch):
+    def always_busy(*args, **kwargs):
+        raise BlockingIOError('storage writer is active')
+
+    clock = iter((0, server.STORAGE_LOCK_WAIT_SECONDS))
+    monkeypatch.setattr(server, 'storage_lock', always_busy)
+    monkeypatch.setattr(server.time, 'monotonic', lambda: next(clock))
+    with pytest.raises(BlockingIOError, match='storage writer is active'):
+        with server.backup_storage_lock(station.archive_dir):
+            pytest.fail('The storage lock was never acquired')
 
 
 def test_legacy_stream_uses_its_exact_installed_inventory_module(tmp_path, monkeypatch):

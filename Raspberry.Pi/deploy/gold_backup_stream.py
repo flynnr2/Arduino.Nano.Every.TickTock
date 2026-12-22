@@ -48,6 +48,7 @@ CONFIG = Path('/var/lib/pendulum/config.json')
 REQUEST_LIMIT = 4096
 METADATA_LIMIT = 512 * 1024
 INVENTORY_LIMIT = 64 * 1024**2
+STORAGE_LOCK_WAIT_SECONDS = 15
 ACTIVE_NAMES = inventory.GOLD_NAMES - {'archive.json', 'manifest.json'} - {name for name in inventory.GOLD_NAMES if name.endswith('.gz')}
 
 
@@ -82,6 +83,23 @@ def archive_root(settings):
     return settings.archive_dir
 
 
+@contextmanager
+def backup_storage_lock(root, *, exclusive=False):
+    # Let an in-progress storage publication finish before opening the files.
+    deadline = time.monotonic() + STORAGE_LOCK_WAIT_SECONDS
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(storage_lock(root, exclusive=exclusive, blocking=False))
+                break
+            except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(.25, remaining))
+        yield
+
+
 def indexed_packages(settings):
     root = archive_root(settings)
     packages = inventory.list_packages(root)
@@ -106,7 +124,7 @@ def indexed_packages(settings):
                 missing.add(identity)
 
     if missing:
-        with storage_lock(root, blocking=False):
+        with backup_storage_lock(root, exclusive=True):
             inventory.index_missing(root, sorted(missing))
         packages = inventory.list_packages(root)
     return packages
@@ -164,7 +182,7 @@ def stream_sealed(settings, request, output):
     with ExitStack() as members:
         # Pin the selected descriptors while the archive is stable. The slow
         # transport never holds a lock needed by storage publication.
-        with storage_lock(root, exclusive=False, blocking=False):
+        with backup_storage_lock(root):
             package = inventory.load_package(root, identity)
             if package['digest'] != request['digest']:
                 raise ValueError('Gold package changed after inventory selection')
@@ -235,7 +253,7 @@ def stream_active(settings, output):
     for attempt in range(3):
         with ExitStack() as opened:
             try:
-                with storage_lock(settings.data_dir, exclusive=False, blocking=False):
+                with backup_storage_lock(settings.data_dir):
                     identity = active_identity(settings)
                     if identity is None:
                         write_header(output, {'version': 1, 'kind': 'inactive'})
