@@ -23,7 +23,7 @@ from .phase_diagnostics import eligible_spots, full_phase_distribution_ranges, p
 from .quality import _exclusions_section, exclusion_evidence
 from .sections import aligned_profile_section, half_phase_profiles, table
 from .thermal_residuals import ThermalComparison
-from .time_windows import clip_parts
+from .time_windows import _epoch, clip_parts
 from .trends import local_trends, trend_section
 from .variation_diagnostics import variation_diagnostics
 
@@ -39,7 +39,7 @@ def _payload(path):
 
 
 def _utc(text):
-    return datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
+    return _epoch(text)
 
 
 def _date(value):
@@ -98,8 +98,9 @@ def timing_note(parts, reference):
 class SelectionContext:
     """Keep checked source tables once; calculate only requested recording groups."""
 
-    def __init__(self, run, base_root, *, loaded=None, shared_manifest=None, reference=None):
+    def __init__(self, run, base_root, *, loaded=None, shared_manifest=None, reference=None, native_window=False):
         self.run, self.base_root = Path(run).resolve(), Path(base_root).resolve()
+        self.native_window = native_window
         self.audit, self.pooled, self.parts = loaded or load_run(self.run)
         self.by_id = {p["id"]: p for p in self.parts}
         if shared_manifest is None:
@@ -130,7 +131,7 @@ class SelectionContext:
         self.reference = bounds if self.reference_available else (0., 1.)
         self.reference_label = (f"{_date(self.reference[0])} to {_date(self.reference[1])} GMT"
                                 if self.reference_available else "Unavailable for this recording span")
-        self.labels = {p["id"]: self.base["labels"].get(p["id"], f'Recording {int(p["id"].split("-")[-1])}')
+        self.labels = {p["id"]: self.base["labels"].get(p["id"], p["id"])
                        for p in self.parts}
         self.colours = self.base["sessionColours"]
         self.shared_chunks = {}
@@ -160,10 +161,13 @@ class SelectionContext:
                  int(p["frame"].calibrated_valid.sum()), int((~p["frame"].calibrated_valid).sum())]
                 for p in selected]
         quality = table(["Recording", "Recorded periods", "Eligible calibrated periods", "Excluded"], rows)
-        quality += _exclusions_section(key, records, {p["id"]: exclusion_evidence(p) for p in selected},
+        reasons = {p["id"]: exclusion_evidence(p, sealed_only=self.native_window) for p in selected}
+        quality += _exclusions_section(key, records, reasons,
                                        {p["id"]: p for p in selected}, out)
         pps, exceptions = [], []
         for part in selected:
+            if self.native_window:
+                continue
             source = self.base["scopes"][part["id"]]
             title = escape(self.labels[part["id"]])
             suffix = " · full recording" if window else ""
@@ -177,6 +181,8 @@ class SelectionContext:
             exceptions.insert(0, f"{excluded:,} period records lack eligible calibrated timing; reasons are listed below.")
         pps_scope = ("Source PPS diagnostics cover the full recordings listed below."
                      if window else "PPS capture evidence is shown for each selected recording.")
+        if self.native_window:
+            pps_scope = "PPS calibration is reflected in the eligible optical periods."
         return dict(quality=quality, pps=f"<p>{pps_scope}</p>" + "".join(pps),
                     exceptions=list(dict.fromkeys(exceptions)))
 
@@ -273,7 +279,9 @@ class SelectionContext:
         else:
             diagnostic_parts, products = self.diagnostic_store.products(parts)
         full_phase_ranges = full_phase_distribution_ranges(eligible_spots(products))
-        diagnostic_parts = self.diagnostic_store.with_clocks(self.run, diagnostic_parts)
+        mapping = {key: key for key in ids} if self.native_window else None
+        if not self.native_window:
+            diagnostic_parts = self.diagnostic_store.with_clocks(self.run, diagnostic_parts)
         if window:
             diagnostic_parts = [dict(p, clock_frame=self._window_clock(p["clock_frame"], window))
                                 for p in diagnostic_parts]
@@ -345,7 +353,7 @@ class SelectionContext:
             # but cannot enter a shared mechanical-phase comparison.
             if key != "all" and self.profile.name == "synchronome" and unanchored:
                 general += contribution_charts(selected_by_id[key], out)
-            general += '<h3>Rate stability over different averaging times</h3>' + stability_for_selection(self.run, local_parts, out, scope=key, products=local_products)
+            general += '<h3>Rate stability over different averaging times</h3>' + stability_for_selection(self.run, local_parts, out, mapping, scope=key, products=local_products)
             mechanical = self._mechanical(parts, phase_data, display_halves, display_scales,
                                           out, key, compare_reference, reference_rows)
             if self.profile.name == "synchronome":
@@ -353,11 +361,11 @@ class SelectionContext:
                               + phase_diagnostics(local_parts, local_products, out, key, self.colours,
                                                   self.labels, full_phase_ranges)
                               + mechanical)
-            environment = environment_for_selection(self.run, local_parts, out, scope=key, thermal=thermal)
+            environment = environment_for_selection(self.run, local_parts, out, mapping, scope=key, thermal=thermal)
             environment += amplitude_environment_for_selection(self.run, local_parts, local_products, out, scope=key)
             clock_parts = ([p for p in local_parts if p["clock_frame"] is not None and not p["clock_frame"].empty]
                            if window else local_parts)
-            clock_environment = (clock_environment_for_selection(self.run, clock_parts, out, scope=key)
+            clock_environment = (clock_environment_for_selection(self.run, clock_parts, out, mapping, scope=key)
                                  if clock_parts else "<p>No matched capture-clock samples in this time range.</p>")
             quality["pps"] += ('<details><summary>Capture-clock environmental response</summary>'
                                + clock_environment + '</details>')

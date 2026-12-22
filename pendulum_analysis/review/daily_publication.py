@@ -3,8 +3,9 @@ import argparse
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 from html.parser import HTMLParser
-from pathlib import Path
+import json
 import os
+from pathlib import Path
 import shutil
 import tempfile
 from urllib.parse import unquote, urlsplit
@@ -26,9 +27,12 @@ class _Links(HTMLParser):
     def __init__(self):
         super().__init__()
         self.files = []
+        self.ids = set()
 
     def handle_starttag(self, tag, attrs):
         for name, value in attrs:
+            if name == "id":
+                self.ids.add(value)
             if name in ("href", "src") and value:
                 url = urlsplit(value)
                 if url.path:
@@ -37,16 +41,63 @@ class _Links(HTMLParser):
                     self.files.append(unquote(url.path))
 
 
+def _local_asset(root, directory, relative):
+    path = (directory / relative).resolve()
+    if not path.is_relative_to(root.resolve()) or not path.is_file():
+        raise ValueError(f"Missing or non-local daily report asset: {relative}")
+
+
 def _check_page(root, page):
     links = _Links()
-    root = root.resolve()
     if not page.is_file():
         raise ValueError(f"Missing daily report page: {page.name}")
     links.feed(page.read_text())
     for relative in links.files:
-        path = (page.parent / relative).resolve()
-        if not path.is_relative_to(root) or not path.is_file():
-            raise ValueError(f"Missing or non-local daily report asset: {relative}")
+        _local_asset(root, page.parent, relative)
+    return links
+
+
+def _read_assignment(path, assignment):
+    content = path.read_text().strip()
+    if not content.startswith(assignment) or not content.endswith(";"):
+        raise ValueError(f"Invalid report metadata in {path.name}")
+    return json.loads(content[len(assignment):-1])
+
+
+def _verify_swing_details(out, start, end, count):
+    if not count:
+        return
+    review = _read_assignment(out / "assets/scopes.js", "window.REVIEW=")
+    window = review["selection"]["time_window"]
+    if window["start"] != start or window["end"] != end or set(review["scopes"]) != {"all"}:
+        raise ValueError("Detailed Swing Analysis has the wrong measurement window")
+    observations = _read_assignment(out / "assets/observations.js", "window.REVIEW.observations=")
+    parts = observations["parts"]
+    if len({part["id"] for part in parts}) != len(parts) or sum(part["rows"] for part in parts) != count:
+        raise ValueError("Detailed Swing Analysis rows disagree with audited receipts")
+    for part in parts:
+        chunks = part["chunks"]
+        if (not start <= part["start_utc"] <= part["end_utc"] < end
+                or sum(chunk["rows"] for chunk in chunks) != part["rows"]):
+            raise ValueError("Swing observation records do not fit the report window")
+        for chunk in chunks:
+            if not part["start_utc"] <= chunk["start_utc"] <= chunk["end_utc"] <= part["end_utc"]:
+                raise ValueError("Swing observation chunk contains an out-of-window receipt")
+            _local_asset(out, out, chunk["url"])
+
+
+def _verify_acquisition_details(out, start, end, panel_counts):
+    page = _check_page(out, out / "report.html")
+    if not {"tab-pps", "tab-ir-oscillator", "tab-ir-pps", "nano-health", "pi-health"} <= page.ids:
+        raise ValueError("Acquisition report is missing the standard diagnostic layout")
+    coverage = read_json(out / "diagnostics/evidence.json")["coverage"]
+    if (_stamp(coverage["request_start_utc"]) != start or _stamp(coverage["request_end_utc"]) != end
+            or any(not start <= _stamp(coverage[key]) < end
+                   for key in ("first_receipt_utc", "last_receipt_utc") if coverage.get(key))):
+        raise ValueError("Acquisition trace evidence does not fit the report window")
+    if (any(row["eligible"] for row in panel_counts)
+            and "diagnostics/plots/pps_frequency.png" not in page.files):
+        raise ValueError("Acquisition report is missing the PPS diagnostic charts")
 
 
 def _receipt_counts(run, panels, channel, start, end):
@@ -94,8 +145,13 @@ def verify_daily_reports(run, out, audit, swing, acquisition):
             or acquisition["captures"] != pps_counts[0]
             or sum(row["captures"] for row in acquisition["panels"]) != pps_counts[0]):
         raise ValueError("Acquisition report coverage disagrees with the source receipts")
-    _check_page(out, out / "report.html")
-    _check_page(out, out / "acquisition/report.html")
+    swing_page = _check_page(out, out / "report.html")
+    if "latest-day" not in swing_page.ids or (sum(counts) and not {
+        "assessment", "general", "quality",
+    } <= swing_page.ids):
+        raise ValueError("Swing Analysis is missing the daily summary or detailed layout")
+    _verify_swing_details(out, start, end, sum(counts))
+    _verify_acquisition_details(out / "acquisition", end - DAY, end, acquisition["panels"])
     return dict(status="verified", start_utc=start, end_utc=end,
                 days=7, rows=sum(counts), acquisition_captures=pps_counts[0])
 

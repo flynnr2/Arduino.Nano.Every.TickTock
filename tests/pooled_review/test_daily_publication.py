@@ -57,14 +57,31 @@ def compact_run(tmp_path, monkeypatch):
         days = [dict(start_utc=start + i * publication.DAY, end_utc=start + (i + 1) * publication.DAY,
                      recorded_rows=int(i == 6), periods=0, eligible_rows=0) for i in range(7)]
         write(out / "assets/daily-history.json", dict(days=days, latest=days[-1], timing_reference="midpoint"))
-        (out / "report.html").write_text('<a href="assets/daily-history.json">Seven days</a>')
+        window = {"start": start, "end": end}
+        scopes = {"scopes": {"all": {}}, "selection": {"time_window": window}}
+        (out / "assets/scopes.js").write_text("window.REVIEW=" + json.dumps(scopes) + ";")
+        stamp = timestamp(checkin)
+        chunk = dict(url="observation.js", start_utc=stamp, end_utc=stamp, rows=1)
+        part = dict(id="part-0001", start_utc=stamp, end_utc=stamp, rows=1, chunks=[chunk])
+        (out / "assets/observations.js").write_text(
+            "window.REVIEW.observations=" + json.dumps({"parts": [part]}) + ";")
+        (out / "observation.js").write_text("// Synthetic observation")
+        (out / "report.html").write_text(
+            '<section id="latest-day">Latest day</section><section id="assessment"></section>'
+            '<section id="general"></section><section id="quality"></section>'
+            '<a href="assets/daily-history.json">Seven days</a>')
         return dict(start_utc=start, end_utc=end, recorded_rows=1, periods=0)
 
     def acquisition(source, out):
         result = dict(start_utc="2026-07-02T00:00:00+00:00", end_utc_exclusive="2026-07-03T00:00:00+00:00",
-                      complete=True, captures=1, panels=[dict(captures=1)])
+                      complete=True, captures=1, panels=[dict(captures=1, eligible=0)])
         write(out / "acquisition-daily.json", result)
-        (out / "report.html").write_text('<a href="acquisition-daily.json">Latest day</a>')
+        write(out / "diagnostics/evidence.json", dict(coverage=dict(
+            request_start_utc=result["start_utc"], request_end_utc=result["end_utc_exclusive"])))
+        (out / "report.html").write_text(
+            '<div id="tab-pps"></div><div id="tab-ir-oscillator"></div><div id="tab-ir-pps"></div>'
+            '<div id="nano-health"></div><div id="pi-health"></div>'
+            '<a href="acquisition-daily.json">Latest day</a>')
         return result
 
     monkeypatch.setattr(publication, "build_swing_daily", swing)
@@ -97,6 +114,48 @@ def test_receipt_count_check_leaves_published_pair_intact(compact_run):
     with pytest.raises(ValueError, match="Acquisition report coverage"):
         publication.install_daily_reports(run)
     assert {path: path.read_bytes() for path in before} == before
+
+
+def test_detailed_plot_receipts_cannot_extend_past_end(compact_run):
+    run = compact_run
+    publication.install_daily_reports(run)
+    out = run / "analysis_report"
+    observations = out / "assets/observations.js"
+    assignment = "window.REVIEW.observations="
+    data = publication._read_assignment(observations, assignment)
+    build = publication.read_json(out / "build.json")
+    swing = build["swing"]
+    data["parts"][0]["chunks"][0]["end_utc"] = swing["end_utc"]
+    observations.write_text(assignment + json.dumps(data) + ";")
+    audit = publication.read_json(run / "selection-audit.json")
+    with pytest.raises(ValueError, match="Swing observation chunk"):
+        publication.verify_daily_reports(run, out, audit, swing, build["acquisition"])
+
+
+def test_acquisition_requires_all_timing_tabs(compact_run):
+    run = compact_run
+    publication.install_daily_reports(run)
+    out = run / "analysis_report"
+    page = out / "acquisition/report.html"
+    page.write_text(page.read_text().replace('id="tab-ir-pps"', 'id="missing"'))
+    build = publication.read_json(out / "build.json")
+    audit = publication.read_json(run / "selection-audit.json")
+    with pytest.raises(ValueError, match="standard diagnostic layout"):
+        publication.verify_daily_reports(run, out, audit, build["swing"], build["acquisition"])
+
+
+def test_eligible_pps_requires_its_own_chart(compact_run):
+    run = compact_run
+    publication.install_daily_reports(run)
+    out = run / "analysis_report/acquisition"
+    plots = out / "diagnostics/plots"
+    plots.mkdir()
+    (plots / "pi_conditions.png").write_bytes(b"synthetic")
+    page = out / "report.html"
+    page.write_text(page.read_text() + '<img src="diagnostics/plots/pi_conditions.png">')
+    bounds = (timestamp("2026-07-02T00:00:00+00:00"), timestamp("2026-07-03T00:00:00+00:00"))
+    with pytest.raises(ValueError, match="missing the PPS diagnostic charts"):
+        publication._verify_acquisition_details(out, *bounds, [{"eligible": 1}])
 
 
 def test_changed_checkout_after_promotion_rolls_back(compact_run, monkeypatch):

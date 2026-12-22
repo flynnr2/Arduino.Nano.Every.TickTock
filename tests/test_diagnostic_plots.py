@@ -122,6 +122,24 @@ def test_exports_preserve_latency_tails_and_local_phase_gaps(tmp_path, traces):
     assert tick.loc[255, "captures"] == 2
 
 
+@pytest.mark.parametrize(("maximum", "scale"), [(196, "linear"), (65535, "symlog")])
+def test_full_latency_histogram_labels_its_left_edge(tmp_path, monkeypatch, maximum, scale):
+    traces = pd.DataFrame({"channel": ["IR tick", "IR tock", "PPS trace"],
+                           "x": [200, 300, 400], "l": [68, 68, maximum]})
+    save_figure = plots._save_figure
+
+    def check_ticks(fig, root, name, caption, embedded):
+        if name == "capture_latency":
+            axis = fig.axes[-2]
+            assert axis.get_xscale() == scale
+            assert axis.get_xlim()[0] == axis.get_xticks()[0] == 65
+            assert axis.get_xticklabels()[0].get_text() == "65"
+        return save_figure(fig, root, name, caption, embedded)
+
+    monkeypatch.setattr(plots, "_save_figure", check_ticks)
+    plots.make_comparison_plots(traces, tmp_path, embedded=False)
+
+
 def test_invalid_integer_coordinates_are_counted_per_view(tmp_path):
     invalid = [-1, 65536, 3.5, None, np.nan, np.inf, True, 1 + 2j, "invalid"]
     data = pd.DataFrame({

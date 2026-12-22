@@ -1,6 +1,5 @@
 """Windowed acquisition diagnostics from sealed independent nightly PPS results."""
 from datetime import datetime, timedelta, timezone
-from html import escape
 import json
 import math
 from pathlib import Path
@@ -8,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .daily_acquisition_views import render_window
 from .inputs import read_json, sha256, verified
 
 
@@ -29,7 +29,7 @@ def _bool(values):
     return result
 
 
-def _panel(run, panel, record, start, end):
+def _panel(run, panel, record, start, end, *, extra_columns=()):
     pid = panel["id"]
     base = run / "pps_analysis" / pid
     seal = read_json(verified(base / "report-reuse.json", {"sha256": record["seal_sha256"]}))
@@ -46,7 +46,10 @@ def _panel(run, panel, record, start, end):
     intervals = verified(base / native, seal["outputs"][native])
     receipts = verified(run / "parts" / pid / "window" / receipt, request["inputs"][receipt])
     columns = {"source_row", "seq", "frequency_valid", "frequency_offset_cycles", "row_valid",
-               "reconstruction_consistent", "latency16", "gps_status"}
+               "reconstruction_consistent", "latency16", "gps_status", "edge_tcb0", "cap16",
+               "boundary", "phase_run", "segment", "epoch", "elapsed_cycles",
+               "capture_witness_status"}
+    columns.update(extra_columns)
     selected = []
     count = 0
     previous = None
@@ -71,6 +74,7 @@ def _panel(run, panel, record, start, end):
     if f.empty:
         return None
     valid = _bool(f.frequency_valid)
+    f["frequency_valid"] = valid
     offset = f.loc[valid, "frequency_offset_cycles"]
     if not np.isfinite(offset).all():
         raise ValueError(f"{pid}: invalid eligible frequency offset")
@@ -78,13 +82,17 @@ def _panel(run, panel, record, start, end):
     latency = pd.Series(dtype=float)
     mask = "reconstruction_consistent" if "reconstruction_consistent" in f else "row_valid"
     if mask in f and "latency16" in f:
-        latency = f.loc[_bool(f[mask]), "latency16"].dropna()
-    return dict(panel=pid, session=panel["session"], captures=len(f), eligible=int(valid.sum()),
+        f["latency_valid"] = _bool(f[mask])
+        latency = f.loc[f.latency_valid, "latency16"].dropna()
+    config = request.get("settings", {}).get("config", {})
+    nominal_hz = config.get("nominal_hz")
+    return f, dict(panel=pid, session=panel["session"], captures=len(f), eligible=int(valid.sum()),
                 first_receipt_utc=_utc(f.selection_epoch.min()), last_receipt_utc=_utc(f.selection_epoch.max()),
                 receipt_basis=f.utc_basis.fillna("unspecified").value_counts().to_dict(),
                 mean_offset_cycles=float(offset.mean()) if len(offset) else None,
                 gps_status_observed=len(state), gps_locked=int(state.eq(2).sum()),
                 latency_observed=len(latency), max_latency_cycles=int(latency.max()) if len(latency) else None,
+                nominal_hz=nominal_hz,
                 seal_sha256=record["seal_sha256"], intervals_sha256=seal["outputs"][native]["sha256"],
                 receipt_sha256=request["inputs"][receipt]["sha256"])
 
@@ -109,34 +117,16 @@ def build_acquisition_daily(run, out, *, start_epoch=None, end_epoch=None):
             or len(ids) != len(set(ids)) or sorted(ids) != sorted(r["panel"] for r in records)):
         raise ValueError("PPS inventory disagrees with audit")
     seals = {r["panel"]: r for r in records}
-    rows = [_panel(run, p, seals[p["id"]], start_epoch, end_epoch) for p in panels]
-    rows = [row for row in rows if row is not None]
+    selected = [_panel(run, p, seals[p["id"]], start_epoch, end_epoch) for p in panels]
+    frames = [item[0] for item in selected if item is not None]
+    rows = [item[1] for item in selected if item is not None]
     result = dict(schema="pendulum-acquisition-window.v1", complete=True,
                   start_utc=_utc(start_epoch), end_utc_exclusive=_utc(end_epoch),
                   audited_start_utc=_utc(audit_start), audited_end_utc_exclusive=_utc(limit),
                   selection_sha256=sha256(run / "selection-audit.json"),
                   reuse_sha256=sha256(run / "analysis-reuse.json"),
                   captures=sum(r["captures"] for r in rows), panels=rows)
-    body = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
-            '<title>Acquisition hardware report</title><style>body{font:1rem/1.5 system-ui;max-width:68rem;margin:2rem auto;padding:0 1rem}th,td{padding:.35em .7em;text-align:left}table{border-collapse:collapse}tr{border-bottom:1px solid #ccc}</style>',
-            '<h1>Acquisition hardware report</h1>',
-            f'<p>{result["start_utc"]} to {result["end_utc_exclusive"]} (exclusive), GMT.</p>',
-            f'<p>Audited selection: {_utc(audit_start)} to {_utc(limit)} (exclusive).</p>',
-            f'<p>{result["captures"]:,} PPS captures selected by ending receipt time.</p>']
-    for r in rows:
-        body.append(f'<h2>{escape(r["panel"])} · {escape(r["session"])}</h2>'
-                    f'<p>Receipts span {r["first_receipt_utc"]} to {r["last_receipt_utc"]}.</p><table>')
-        measures = {"Eligible frequency intervals / captures": f'{r["eligible"]:,} / {r["captures"]:,}',
-                    "Mean oscillator offset (cycles per GPS second)": r["mean_offset_cycles"],
-                    "Locked GPS states / observed states": f'{r["gps_locked"]:,} / {r["gps_status_observed"]:,}',
-                    "Maximum capture latency (cycles)": r["max_latency_cycles"],
-                    "Captures with a valid latency witness": r["latency_observed"]}
-        for name, value in measures.items():
-            body.append(f'<tr><th>{name}</th><td>{value if value is not None else "Unavailable"}</td></tr>')
-        body.append('</table><p>Receipt time basis: ' + escape(", ".join(
-            f"{k} ({v:,})" for k, v in r["receipt_basis"].items())) + '.</p>')
-    body.append('<p><a href="acquisition-daily.json">Window statistics and source fingerprints</a></p></html>')
     out.mkdir(parents=True, exist_ok=True)
     (out / "acquisition-daily.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    (out / "report.html").write_text("\n".join(body), encoding="utf-8")
+    render_window(run, out, result, frames)
     return result

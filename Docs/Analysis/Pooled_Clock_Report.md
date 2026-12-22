@@ -1,10 +1,13 @@
 # Pooled clock report
 
-The daily Swing Analysis shows the latest completed GMT day's measured rate,
-semi-amplitude, temperature and coverage. The same page shows the seven-day
-trend. The daily Acquisition Hardware report covers that completed GMT day.
-Missing measurements appear as gaps. Both use the audited receipt cutoff, even
-when the scheduled run follows local time.
+Daily Swing Analysis opens with the latest completed GMT day's rate,
+semi-amplitude, temperature and coverage. Its interactive period explorer,
+stability, environmental and Synchronome phase charts cover seven completed
+GMT days. Daily Acquisition System Diagnostics uses the PPS and oscillator,
+IR and oscillator, and IR and PPS tabs for the latest completed GMT day. The
+Nano and Raspberry Pi health sections use that same day's available evidence.
+Both reports use the audited receipt cutoff, even when the scheduled run
+follows local time. Missing measurements appear as gaps.
 
 ## Request other dates
 
@@ -142,7 +145,7 @@ checkout, run:
 python -m pendulum_analysis.daily RUN report
 ```
 
-This builds both compact pages and independently checks their counts against
+This builds both bounded reports and independently checks their counts against
 the source receipts. It records the verified results in `analysis-report.json`
 and `final-verification.json`. Publish the latest-result link only after checks
 of both pages succeed. The builder can run after native sealing without the
@@ -154,7 +157,7 @@ verification, sealing and trace evidence steps. Run the compact report action
 after those steps, then check both pages before moving the latest link. The
 report paths used by the publisher remain `analysis_report/report.html` and
 `pps_analysis/report.html`. Browser checks can look for **Latest completed GMT
-day**, **Seven-day trend**, and **Acquisition hardware report**.
+day**, **Seven-day trend**, and **Acquisition System Diagnostics**.
 
 To refresh only the report with a newer merged presentation revision, retain the
 dataset's original `production-checkout.json` and supply a separate clean-checkout
@@ -171,8 +174,8 @@ records native production and report presentation separately.
 
 Daily performance summaries reuse matching GMT days from the preceding
 verified publication. Evidence or calculation changes refresh affected days.
-Detailed rate stability, phase distributions and environmental fits run
-when a detailed report is requested.
+The detailed timing charts use the selected days' observations. The nightly
+report action builds a seven-day swing view and a one-day acquisition view.
 
 Raw captures, collections and PPS-only inputs still use the suite through
 `pendulum-analyze` or `python -m pendulum_analysis.suite`. They produce the checked

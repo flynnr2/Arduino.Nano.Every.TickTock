@@ -36,7 +36,7 @@ def _true(value):
     return str(value).lower() in ('true', '1', '1.0')
 
 
-def exclusion_evidence(part):
+def exclusion_evidence(part, *, sealed_only=False):
     """Explain each excluded analysis row from its acquisition and half ownership."""
     frame = part.get('frame')
     if frame is None or 'calibrated_valid' not in frame:
@@ -47,11 +47,11 @@ def exclusion_evidence(part):
     csv_dir = Path(part['folder']) / 'csv'
     source_path = csv_dir / 'swing_source_intervals.csv.gz'
     columns = {'source_row', 'raw_valid', 'calibrated_valid', 'calibration_alignment_reason'}
-    source = (pd.read_csv(source_path, usecols=lambda name: name in columns)
-              if source_path.is_file() else frame)
+    source = part.get("source_frame", frame) if sealed_only else (
+        pd.read_csv(source_path, usecols=lambda name: name in columns) if source_path.is_file() else frame)
     source = source.set_index('source_row')
     events_path = csv_dir / 'swing_events.csv'
-    events = pd.read_csv(events_path) if events_path.is_file() else pd.DataFrame()
+    events = pd.read_csv(events_path) if not sealed_only and events_path.is_file() else pd.DataFrame()
     event_reasons = (events.set_index('source_row').reasons.to_dict()
                      if {'source_row', 'reasons'}.issubset(events.columns) else {})
     rows = []
