@@ -20,9 +20,12 @@ import zipfile
 
 from .operator_context import load_operator_context
 from .pps.core import PpsConfig, discover, read_status
+from .report_reuse import _request
 from .suite.common import Settings
 
 ORCHESTRATION = {'daily.py', 'report_reuse.py'}
+# These plots are produced after native PPS and swing products are sealed.
+REPORT_ONLY = {'pendulum_analysis/diagnostic_plots.py'}
 SOURCE_SUFFIXES = {'.py', '.yaml', '.js', '.css', '.html', '.svg'}
 
 
@@ -42,27 +45,42 @@ def _sha(path):
     return h.hexdigest()
 
 
+def _native_implementation_file(name):
+    path = Path(name)
+    if not name.startswith('pendulum_analysis/') or path.suffix not in SOURCE_SUFFIXES:
+        return False
+    relative = path.relative_to('pendulum_analysis')
+    return ('__pycache__' not in relative.parts and relative.parts[0] != 'review'
+            and relative.as_posix() not in ORCHESTRATION and name not in REPORT_ONLY)
+
+
 def implementation(source=None, archive=None):
-    """All package code/assets; orchestration does not calculate native products.
+    """Fingerprint package code used to produce native PPS and swing results.
 
     A Git revision alone is deliberately not an invalidator. Documentation-only
     commits can reuse byte-identical analysis. Changing the reuse protocol must
     change report_reuse's schema, not this exclusion list.
     """
-    def eligible(name):
-        path = Path(name)
-        return (name.startswith('pendulum_analysis/') and path.suffix in SOURCE_SUFFIXES
-                and '__pycache__' not in path.parts
-                and path.relative_to('pendulum_analysis').as_posix() not in ORCHESTRATION
-                and not path.relative_to('pendulum_analysis').as_posix().startswith('review/'))
     if archive is not None:
         with zipfile.ZipFile(archive) as zipped:
             return {name: hashlib.sha256(zipped.read(name)).hexdigest()
-                    for name in sorted(zipped.namelist()) if eligible(name)}
+                    for name in sorted(zipped.namelist()) if _native_implementation_file(name)}
     source = Path(source)
     return {p.relative_to(source).as_posix(): _sha(p)
             for p in sorted((source / 'pendulum_analysis').rglob('*'))
-            if p.is_file() and eligible(p.relative_to(source).as_posix())}
+            if p.is_file() and _native_implementation_file(p.relative_to(source).as_posix())}
+
+
+def _same_native_request(recorded, current):
+    if recorded == current:
+        return True
+    # Verify both original keys, then compare without the old chart-only dependencies.
+    left, right = _request(recorded), _request(current)
+    for request in (left, right):
+        request.pop('key')
+        for name in REPORT_ONLY:
+            request['implementation'].pop(name, None)
+    return left == right
 
 
 def runtime():
@@ -179,9 +197,7 @@ def _legacy_candidate(previous, panel, package, temporary, versions):
     for revision in {old_binding['commit'], origin['commit']}:
         names = subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', revision,
                                          '--', 'pendulum_analysis'], cwd=old_binding['path'], text=True).splitlines()
-        names = {name for name in names if Path(name).suffix in SOURCE_SUFFIXES
-                 and Path(name).relative_to('pendulum_analysis').as_posix() not in ORCHESTRATION
-                 and not Path(name).relative_to('pendulum_analysis').as_posix().startswith('review/')}
+        names = {name for name in names if _native_implementation_file(name)}
         if names != set(archived):
             raise ValueError('Legacy source archive does not cover its committed implementation')
         for name, digest in archived.items():
@@ -227,13 +243,13 @@ def _executions(run, binding, *, request_source=None):
         for record in records:
             panel = lookup[record['panel']]
             request = request_for_panel(run, panel, package, source=request_source if request_source is not None else binding['path'])
-            if request != record['request']:
+            if not _same_native_request(record['request'], request):
                 raise ValueError('Analysis dependencies changed after execution')
             if record['action'] not in {'computed', 'reused'}:
                 raise ValueError('Invalid execution action')
             if (active_session(run) is None or panel['session'] == active_session(run)) and record['action'] != 'computed':
                 raise ValueError('Active or unknown receiver was incorrectly reused')
-            result.append((package, record, request))
+            result.append((package, record, record['request']))
     return result
 
 
@@ -285,7 +301,7 @@ def run_package(run, package, *, bootstrap_previous=False):
                     if bootstrap_previous and not (old_report / 'report-reuse.json').exists():
                         candidate = _legacy_candidate(previous, old, package, temporary, versions)
                     outcome = try_reuse(candidate, target, request, input_dir=_input_dir(run, panel, package),
-                                        validation_source=binding, frozen=True)
+                                        validation_source=binding, frozen=True, requests_match=_same_native_request)
             except (ValueError, OSError, KeyError) as error:
                 outcome = dict(hit=False, reason='candidate_rejected', detail=str(error))
         action = 'reused' if outcome['hit'] else 'computed'
@@ -356,7 +372,7 @@ def validate_run(run, *, presentation_source=None):
     audit = _json(run / 'analysis-reuse.json')
     # Native origins and validation bindings remain frozen. Only the dependency
     # request is rebuilt from the explicitly selected current presentation code;
-    # exact equality rejects native code, runtime, settings or input changes.
+    # the native request comparison still rejects code, runtime, settings or input changes.
     expected = {(package, record['panel']): (record, request)
                 for package, record, request in _executions(run, binding, request_source=source)}
     actual = audit['reports']

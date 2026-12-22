@@ -106,6 +106,30 @@ def test_only_active_session_computes_even_when_it_is_not_last(runs, monkeypatch
     assert (new / 'pps_analysis' / frozen['id'] / 'csv/intervals.csv.gz').read_bytes() == b'synthetic unchanged derived bytes'
 
 
+def test_frozen_reuse_accepts_legacy_chart_fingerprint(runs, monkeypatch):
+    old, new, _, frozen, source, _ = runs
+    chart = 'pendulum_analysis/diagnostic_plots.py'
+    implementation = daily.implementation
+    with monkeypatch.context() as legacy:
+        legacy.setattr(daily, 'implementation', lambda source, archive: implementation(source, archive) | {chart: 'old'})
+        request = daily.request_for_panel(old, frozen, 'pps', source=source)
+    folder = old / 'pps_analysis' / frozen['id']
+    seal = folder / 'report-reuse.json'
+    seal.unlink()
+    binding = daily._json(old / 'production-checkout.json')
+    seal_report(folder, request, origin=binding)
+    original = seal.read_bytes()
+
+    commands = fake_compute(monkeypatch)
+    result = daily.run_package(new, 'pps')
+    active_report, frozen_report = result['executions']
+    assert len(commands) == 1 and active_report['action'] == 'computed'
+    assert frozen_report['action'] == 'reused'
+    assert chart not in frozen_report['request']['implementation']
+    assert frozen_report['analysis_origin'] == binding
+    assert seal.read_bytes() == original
+
+
 def test_unknown_activity_recomputes_all(runs, monkeypatch):
     _, new, _, _, _, _ = runs
     write(new / 'download-audit.json', {})
@@ -421,6 +445,20 @@ def test_explicit_merged_review_revision_preserves_all_native_origins_and_bytes(
     assert final['default_analysis_report']['presentation_source'] == presentation
     assert json.loads((run / 'analysis-report.json').read_text()) == report
     assert len(verified) >= 4 and all(item == presentation for item in verified)
+
+
+def test_presentation_refresh_checks_legacy_seal_after_chart_change(runs, monkeypatch):
+    chart = 'pendulum_analysis/diagnostic_plots.py'
+    implementation = daily.implementation
+    with monkeypatch.context() as legacy:
+        legacy.setattr(daily, 'implementation', lambda source, archive: implementation(source, archive) | {chart: 'old'})
+        run, source, _, presentation, _ = presentation_refresh(runs, legacy)
+    # Keep the clean presentation binding checks from the synthetic checkout.
+    monkeypatch.setattr(daily, '_presentation_checkout', lambda binding: (source, {}))
+    (source / chart).write_text('synthetic axis-label change')
+    before = native_snapshot(run)
+    assert daily.validate_run(run, presentation_source=presentation)['reports']
+    assert native_snapshot(run) == before
 
 
 @pytest.mark.parametrize('changed', ['native_source', 'settings', 'runtime'])
