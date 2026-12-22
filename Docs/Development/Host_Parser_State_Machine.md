@@ -24,8 +24,8 @@ Valid rows have the declared field count and decimal unsigned values within the
 [wire field ranges](Protocol_Wire_Contract.md#pps-records). Both Python parsers
 limit each capture value to ten digits.
 
-`emit meta` emits mirrored `STS ... cfg`, standalone `CFG`, and both `SCH`
-declarations. `emit startup` additionally replays boot/status metadata. The
+`emit meta` emits `build_id`, `settings`, `schema`, mirrored `STS ... cfg`,
+standalone `CFG`, and both `SCH` declarations. `emit startup` additionally replays boot/status metadata. The
 Python consumers use standalone CFG/SCH for readiness; they do not require the
 status-schema record. Identical metadata replay alone is idempotent. No consumer
 should silently reinterpret existing CSV columns after a contract change.

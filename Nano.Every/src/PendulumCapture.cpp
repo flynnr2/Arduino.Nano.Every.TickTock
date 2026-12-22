@@ -16,6 +16,7 @@ static volatile uint32_t droppedTcbLatencyTraceEvents = 0;
 static volatile uint32_t tcb1LatencyTraceSeq = 0;
 #endif
 
+// Split 48-bit overflow count. The low word alone suffices for 32-bit timestamps.
 static volatile uint16_t tcb0Ovf = 0;
 static volatile uint32_t tcb0WrapDetected = 0;
 
@@ -23,7 +24,8 @@ enum Tcb1CaptureSide : uint8_t {
   TCB1_CAPTURE_SIDE_TICK = 0,
   TCB1_CAPTURE_SIDE_TOCK = 1,
 };
-static volatile uint8_t tcb1CaptureSide = TCB1_CAPTURE_SIDE_TICK;
+// Keep the pending gap bit with the side until an edge reaches the ring.
+static volatile uint8_t tcb1CaptureType = TCB1_CAPTURE_SIDE_TICK;
 
 static EdgeEvent evbuf[CAPTURE_EDGE_BUFFER_SIZE];
 static volatile uint8_t ev_head = 0;
@@ -146,7 +148,7 @@ static inline void resetCaptureSoftwareState() {
   tcb0Ovf = 0;
   tcb0WrapDetected = 0;
 
-  tcb1CaptureSide = TCB1_CAPTURE_SIDE_TICK;
+  tcb1CaptureType = TCB1_CAPTURE_SIDE_TICK;
   ev_head = 0;
   ev_tail = 0;
   ppsHead = 0;
@@ -369,18 +371,19 @@ uint32_t tcb0NowCoherentMainLoop() {
 }
 
 uint64_t tcb0NowCoherent64() {
-  uint64_t now64 = 0;
+  uint32_t wrapHigh;
+  uint16_t wrapLow;
+  uint16_t cnt;
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    uint32_t wraps = tcb0WrapDetected;
-    uint16_t cnt = read_TCB0_CNT();
-    const uint8_t intflags = TCB0.INTFLAGS;
-    if (intflags & TCB_CAPT_bm) {
-      wraps++;
+    wrapHigh = tcb0WrapDetected;
+    wrapLow = tcb0Ovf;
+    cnt = read_TCB0_CNT();
+    if (TCB0.INTFLAGS & TCB_CAPT_bm) {
+      if (++wrapLow == 0U) ++wrapHigh;
       cnt = read_TCB0_CNT();
     }
-    now64 = ((uint64_t)wraps << 16) | (uint64_t)cnt;
   }
-  return now64;
+  return ((uint64_t)wrapHigh << 32) | ((uint32_t)wrapLow << 16) | cnt;
 }
 
 void captureMarkHardwareInitialized() {
@@ -454,7 +457,7 @@ void captureResetOptical() {
     configureOpticalEdges();
     droppedIrEvents += (uint8_t)(ev_head-ev_tail) & (CAPTURE_EDGE_BUFFER_SIZE-1);
     ev_head=ev_tail=0;
-    tcb1CaptureSide=TCB1_CAPTURE_SIDE_TICK;
+    tcb1CaptureType=TCB1_CAPTURE_SIDE_TICK;
     if (captureHardwareInitialized) {
       TCB1.INTFLAGS=TCB_CAPT_bm;
       TCB1.EVCTRL=TCB1_EVCTRL_FOR_NEXT_SIDE[0];
@@ -467,21 +470,12 @@ void captureResetState() {
   captureResetAndReinit();
 }
 
-// |----------------------------------------------------------------------------------------------|
-// | ISR: TCB0_INT_vect (free-running timer overflow)                                             |
-// | Estimated cycle cost (ATmega4809 @ 16MHz)                                                    |
-// | Component                          | Cycles | Explanation                                    |
-// |------------------------------------|--------|------------------------------------------------|
-// | ISR prologue + epilogue            | ~22    | gcc pushes/pops regs + `reti`                  |
-// | Write `TCB0.INTFLAGS`              | 2      | clear CAPT/OVF flags                           |
-// | Increment `tcb0Ovf`                | ~10    | 32-bit increment                               |
-// | Increment `tcb0WrapDetected`       | ~10    | 32-bit increment                               |
-// | **Total**                         | **~44** | **~2.8µs @ 16MHz**                              |
-// -----------------------------------------------------------------------------------------------|
+// TCB0_INT_vect (free-running timer overflow).
 ISR(TCB0_INT_vect) {
   TCB0.INTFLAGS = TCB_CAPT_bm;
-  tcb0Ovf++;
-  tcb0WrapDetected++;
+  const uint16_t ovf = tcb0Ovf + 1U;
+  tcb0Ovf = ovf;
+  if (ovf == 0U) ++tcb0WrapDetected;
 }
 
 /*
@@ -519,8 +513,10 @@ ISR(TCB1_INT_vect) {
   // here. Even small tick-vs-tock branch differences make later asymmetry
   // analysis harder to trust. Sequence validation, startup resync, diagnostics,
   // and row assembly should happen outside this ISR.
-  const uint8_t side = tcb1CaptureSide;
-  const uint8_t nextSide = side ^ 1u;
+  const uint8_t type = tcb1CaptureType;
+  const uint8_t side = type & 1U;
+  const uint8_t nextSide = side ^ 1U;
+  uint8_t nextType = nextSide;
 
   uint8_t next = (uint8_t)(ev_head + 1) & (CAPTURE_EDGE_BUFFER_SIZE - 1);
 #if ENABLE_TCB_LATENCY_DIAG
@@ -532,7 +528,7 @@ ISR(TCB1_INT_vect) {
   const uint8_t tail = ev_tail;
   if (next != tail) {
     evbuf[ev_head].ticks = captureMath.edge32;
-    evbuf[ev_head].type  = side;
+    evbuf[ev_head].type  = type;
     ev_head = next;
 #if ENABLE_BUFFER_DIAGNOSTICS
     const uint8_t depth = (uint8_t)(next - tail) & (CAPTURE_EDGE_BUFFER_SIZE - 1);
@@ -540,9 +536,10 @@ ISR(TCB1_INT_vect) {
 #endif
   } else {
     droppedIrEvents_inc_isr();
+    nextType |= EDGE_GAP_BEFORE;
   }
   TCB1.EVCTRL = TCB1_EVCTRL_FOR_NEXT_SIDE[nextSide];
-  tcb1CaptureSide = nextSide;
+  tcb1CaptureType = nextType;
 }
 
 // TCB2_INT_vect (PPS capture)

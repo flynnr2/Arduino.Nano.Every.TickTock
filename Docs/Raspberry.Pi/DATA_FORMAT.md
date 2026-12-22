@@ -362,6 +362,10 @@ Manifest fields are produced by [recording.py](../../Raspberry.Pi/pendulum_pi/re
 | `time_semantics`, `summary_semantics`     | Human-readable interpretations of receipt times and derived minute statistics                          |
 | `closed_utc`, `closed_reason`             | Added only after successful segment close/sync; storage publication boundary                           |
 
+When the Nano supplies a settings report, `capture_timing.last_settings_report`
+stores its `receipt_mono_ms` and `status` payload. Older recordings may omit
+this field. The full history of reported settings remains in the status rows.
+
 Receipt coverage fields can be null before data arrives. Diagnostic/status rows
 alone do not update them; raw records, including malformed/pre-readiness input,
 do. The discontinuity counter compares adjacent host-epoch elapsed time against

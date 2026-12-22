@@ -21,8 +21,17 @@ calculation uses the full 1 s interval from 0 s to 1 s.
 
 With an established reference, the existing acceptance tolerance is ±20,000
 timer ticks (±1.25 ms at 16 MHz). Startup retains the broader nominal guidance
-band and consistency seeding. A capture inside the acceptance window cannot be
-identified as spurious by timing alone.
+band of 0.7–1.3 nominal seconds. Three candidate intervals must agree with
+the first within 20,000 ticks before the reference is seeded. Validity also
+requires a streak of five good intervals and the existing health checks.
+
+A bad seed can reject genuine pulses on either side of the window. The filter
+separately tracks adjacent raw intervals. Three consecutive intervals in the
+nominal band, all outside the learned window and consistent with the first
+within 20,000 ticks, establish a replacement reference. The recovery pulse
+is rejected and fresh qualification is required. One extra pulse cannot
+trigger this recovery. Timing alone cannot distinguish a spurious pulse
+inside the acceptance window.
 
 If a capture is later than the window, its interval is rejected and the capture
 becomes a provisional recovery candidate. A subsequent acceptable one-second
@@ -30,7 +39,11 @@ interval resumes frequency estimation. A freshness timeout resets acquisition
 health. Early extras do not enter the health ring or reset lock/unlock streaks.
 Late/recovery observations still affect health; actual gaps and freshness
 failures retain the existing invalidation and holdover behavior.
-Captured edge timestamps are emitted independently of the estimator.
+Raw captures remain visible even if processing stalls. After publication the
+firmware checks capture age against both freshness limits. Old captures
+cannot prime the validator or refresh the lock. After a possible full
+32-bit tick wrap with a backlog, the queued sequence range is ineligible
+until drained. A delayed fresh pulse retains only its remaining lifetime.
 
 
 The discipliner maintains three frequency estimates in ticks/second:
@@ -244,8 +257,12 @@ of worn EEPROM. The older command path accepted values that could not be saved
 and reported success even on a skipped save; that inconsistency is now removed,
 but it does not establish how this particular A record was written.
 
-After installing this firmware, request `emit startup` and preserve its tunable
-and EEPROM status records. Send `repair eeprom` once, then request `emit startup`
+A valid legacy slot is labelled `v6`. Once a valid v7 slot exists, both
+load and save select that current schema even if a legacy sequence appears
+newer. Migration writes its first v7 copy at address 128. The next save or
+repair preserves that copy and replaces the legacy slot.
+
+Request `emit startup` and preserve its `settings` and EEPROM status records. Send `repair eeprom` once, then request `emit startup`
 again. Expect `STS,OK,repair,eeprom`, `a=ok,b=ok`, and a new sequence for the
 repaired copy. The repair response also emits the current slot-health record,
 including on failure. The valid source slot is untouched. If verification fails, the

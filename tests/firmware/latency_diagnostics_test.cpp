@@ -44,6 +44,8 @@ int main() {
   tcbLatencyTracePushIsr(1, TCB_LATENCY_EDGE_TOCK, 55, 200005, 2000, 2159, 159);
   tcbLatencyTracePushIsr(2, TCB_LATENCY_EDGE_PPS, 66, 300006, 3000, 3160, 160);
   processTcbLatencyDiagnostics(100);
+  assert(tcbLatencyTraceTail == TCB_LATENCY_BUDGET_PER_LOOP);
+  processTcbLatencyDiagnostics(100);
   assert(!captureTryPopTcbLatencyTrace(&out));
   processTcbLatencyDiagnostics(4999);
   processTcbLatencyDiagnostics(5000);
@@ -70,6 +72,8 @@ int main() {
   }
   for (uint8_t i=8; i<16; ++i) wrapEvent(i);
   assert(captureDroppedTcbLatencyTraceEvents() == 3);
+  processTcbLatencyDiagnostics(19999);
+  processTcbLatencyDiagnostics(19999);
   processTcbLatencyDiagnostics(20000);
   assert(!captureTryPopTcbLatencyTrace(&out));
   processTcbLatencyDiagnostics(25000);

@@ -75,6 +75,7 @@ void processSerialCommands();
 // Reentry is only supported within foreground callers; ISR callers must defer work.
 bool queueCSVLine(const char* buf, int len,
                   EmissionReliability reliability = EmissionReliability::BestEffort);
+bool queueCommandLine(const char* buf, int len);
 bool sendCanonicalPeriodSample(const CanonicalSwingSample& s);
 bool sendCanonicalPpsSample(const CanonicalPpsSample& s);
 void sendStatus(StatusCode code, const char* text,

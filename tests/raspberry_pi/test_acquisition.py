@@ -869,6 +869,26 @@ def test_adafruit_pps_utc_storage_limit_preserves_pending_rows(settings):
         recorder.close()
 
 
+def test_late_attach_records_active_settings_and_keeps_changes(acquisition):
+    app = acquisition
+    prefix = b'STS,PROGRESS_UPDATE,'
+    build = b'build_id,git=test,gnss_diag=1,buf=0'
+    initial = b'settings,1,42,1,0,0,0,600,500,-1,2,-3,3,8,50,150,175,600,30,300,900,5,65535,2200,2200,2000,60000,120000'
+    changed = initial.replace(b',42,1,', b',43,0,')
+    app.process(event(prefix + build + b'\n'))
+    app.process(event(prefix + initial + b'\n'))
+    ready(app)
+    capture = app.recorder.manifest()['capture_timing']
+    assert capture['firmware_build'] == build.decode()
+    assert capture['last_settings_report']['status'] == initial.decode()
+    app.process(event(prefix + changed + b'\n'))
+    app.recorder.close()
+    manifest = json.loads((app.recorder.path / 'manifest.json').read_text())
+    assert manifest['capture_timing']['last_settings_report']['status'] == changed.decode()
+    records = (app.recorder.path / 'STS.CSV').read_bytes()
+    assert initial in records and changed in records
+
+
 def test_build_profile_follows_nano_connection_and_boot(acquisition):
     app = acquisition
     prefix = b'STS,PROGRESS_UPDATE,build_id,git=test'

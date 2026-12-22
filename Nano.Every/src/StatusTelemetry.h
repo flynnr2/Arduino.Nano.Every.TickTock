@@ -16,6 +16,7 @@ void emitResetCause();
 void emitResetCauseOncePerBoot();
 void emitSetupEntryNoneIfLatchedResetFlagsNone();
 void emitStatusBootHeaders();
+void emitActiveSettings();
 void emitStatusProtocolReplayRequired();
 void emitStatusBootDiagnostics();
 void emitStatusSampleConfig();

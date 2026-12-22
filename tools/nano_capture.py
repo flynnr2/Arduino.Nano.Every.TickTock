@@ -65,6 +65,7 @@ class Capture:
         self.origin = time.monotonic()
         self.session = uuid.uuid4().hex
         self.firmware_build = None
+        self.settings_report = None
         self.reference_status = None
         self.configured = False
         self.schemas = {}
@@ -125,6 +126,7 @@ class Capture:
                 "nominal_hz": int(self.cfg["nhz"]) if self.cfg else None,
                 "pps_schema": self.cfg["cps"] if self.cfg else None,
                 "firmware_build": self.firmware_build,
+                "last_settings_report": self.settings_report,
                 "last_reference_report": self.reference_status,
             },
         }, self.manifest, indent=2)
@@ -233,6 +235,9 @@ class Capture:
                     raise Malformed("Invalid status")
                 if values[:2] == ["PROGRESS_UPDATE", "build_id"]:
                     self.firmware_build = ",".join(values[1:])
+                    self._manifest()
+                if values[:2] == ["PROGRESS_UPDATE", "settings"]:
+                    self.settings_report = {"receipt_mono_ms": receipt[1], "status": ",".join(values[1:])}
                     self._manifest()
                 if values[:2] == ["PROGRESS_UPDATE", "ref"]:
                     self.reference_status = {"receipt_mono_ms": receipt[1], "status": ",".join(values[1:])}

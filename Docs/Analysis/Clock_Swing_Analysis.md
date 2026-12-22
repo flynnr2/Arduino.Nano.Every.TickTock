@@ -558,6 +558,21 @@ Periods crossing unusable PPS coverage are excluded from calibration, with no
 fallback to nominal durations in the calibrated view. Calibration can resume
 when adequate valid PPS observations return.
 
+The recorded PPS state describes the instant before the current edge. A
+locked pair alone cannot establish acceptance. For each contiguous run of
+valid locked rows with stable drop counts, the calibration gate reconstructs
+a reference from the median of the first five intervals within the 5% cadence
+screen (at least three in that initial window, otherwise nominal). It applies
+the Nano's inclusive ±20,000-tick gate and integer 1/64 reference update.
+An early extra leaves the candidate in place. A late edge starts a new
+candidate. A fit cannot cross a rejected edge or use a longer candidate
+interval spanning an extra raw edge.
+
+This reconstruction is independent of UTC labelling. The raw file does not
+carry the exact internal reference or per-edge decision, so a late join
+near a threshold can differ from the live validator. Compare the recorded
+PPS diagnostics when investigating such boundaries.
+
 The estimator does not declare every observed PPS interval to be exactly one
 second. This avoids directly injecting individual PPS interval jitter into
 pendulum periods. It uses raw captures, leaving projection corrections diagnostic.

@@ -15,7 +15,7 @@ constexpr uint8_t EVCTRL_CAPTURE_EDGE_LOW_TO_HIGH=4, EVCTRL_CAPTURE_EDGE_HIGH_TO
 #define _SFR_MEM_ADDR(x) 0
 namespace Tunables { uint8_t opticalBlockedHigh=1; }
 enum Tcb1CaptureSide : uint8_t { TCB1_CAPTURE_SIDE_TICK=0, TCB1_CAPTURE_SIDE_TOCK=1 };
-static volatile uint8_t tcb1CaptureSide=0;
+static volatile uint8_t tcb1CaptureType=0;
 static volatile uint8_t TCB1_EVCTRL_FOR_NEXT_SIDE[2]={6,4};
 static EdgeEvent evbuf[CAPTURE_EDGE_BUFFER_SIZE];
 static volatile uint8_t ev_head=0, ev_tail=0;

@@ -34,17 +34,22 @@ NANO_TUNABLES = {
         ('ppsIsrStaleMs', 1, 30000, 2200, 'ISR stale (ms)', 'Freshness timeout for PPS interrupt activity.'),
         ('ppsCfgReemitDelayMs', 1, 65535, 2000, 'Configuration replay delay (ms)', 'Startup delay before repeating PPS configuration.'),
         ('ppsAcquireMinMs', 1, 65535, 60000, 'Minimum acquisition (ms)', 'Minimum acquisition dwell before disciplined mode.'),
-        ('ppsMetrologyGraceMs', 1, 86400000, 120000, 'Metrology grace (ms)', 'Export grace after mild unlock; changing this requires PPS_TUNING_TELEMETRY firmware.'),
+        ('ppsMetrologyGraceMs', 1, 86400000, 120000, 'Metrology grace (ms)', 'Retired. Read-only value retained for older EEPROM records.'),
     )
 }
-NANO_TUNABLES['ppsMetrologyGraceMs']['requires'] = 'PPS_TUNING_TELEMETRY'
+NANO_TUNABLES['ppsMetrologyGraceMs']['mutable'] = False
 
 
 def validate_command(command):
     if not isinstance(command, str) or len(command) > 63 or not COMMAND.fullmatch(command):
         raise ValueError('Use get PARAM, set PARAM UNSIGNED_INTEGER, emit meta, emit startup or repair eeprom (63 characters maximum)')
-    if command.startswith('set ') and int(command.split()[2]) > 0xffffffff:
-        raise ValueError('value exceeds an unsigned 32-bit integer')
+    if command.startswith('set '):
+        _, parameter, value = command.split()
+        if int(value) > 0xffffffff:
+            raise ValueError('value exceeds an unsigned 32-bit integer')
+        for key, meta in NANO_TUNABLES.items():
+            if key.lower() == parameter.lower() and not meta.get('mutable', True):
+                raise ValueError(f'{key} is read-only')
     return command
 
 

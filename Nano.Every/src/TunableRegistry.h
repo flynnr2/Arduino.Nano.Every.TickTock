@@ -17,7 +17,7 @@ struct TunableDescriptor {
   uint8_t minimum;
   SetRule rule;
 
-  void printCurrent(Print& out) const;
+  int32_t currentValue() const;
   bool parseAndSet(const char* value, bool& tuningChanged) const;
 };
 

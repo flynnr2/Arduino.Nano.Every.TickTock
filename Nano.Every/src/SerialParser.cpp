@@ -97,37 +97,23 @@ constexpr uint32_t TX_TAIL_BUDGET_US_REQUIRED = 1500U;
 constexpr uint32_t TX_FENCE_BUDGET_US_BEST_EFFORT = 150U;
 constexpr uint32_t TX_FENCE_BUDGET_US_REQUIRED = 400U;
 
-inline uint32_t txTailBudgetUs(EmissionReliability reliability) {
-  return (reliability == EmissionReliability::Required)
-             ? TX_TAIL_BUDGET_US_REQUIRED
-             : TX_TAIL_BUDGET_US_BEST_EFFORT;
-}
-
-inline uint32_t txFenceBudgetUs(EmissionReliability reliability) {
-  return (reliability == EmissionReliability::Required)
-             ? TX_FENCE_BUDGET_US_REQUIRED
-             : TX_FENCE_BUDGET_US_BEST_EFFORT;
-}
-
-size_t boundedTailWrite(const uint8_t* buf, size_t len, EmissionReliability reliability) {
-  if (!buf || len == 0U) return 0U;
-
+size_t boundedTailWrite(decltype(DATA_SERIAL)& serial, const char* buf, size_t len,
+                       uint16_t budgetUs, bool countPartial = true) {
   size_t written = 0U;
   bool shortWrite = false;
   // Use the capture clock: core micros() freezes when TCB3 is disabled.
   uint32_t progressUs = platformMicros();
-  const uint32_t budgetUs = txTailBudgetUs(reliability);
   while (written < len) {
     // Only pump receiver bytes: full referenceService() can emit telemetry and
     // reenter the formatter whose buffer this synchronous writer may own.
     referenceDrainRx();
-    const int canWrite = DATA_SERIAL.availableForWrite();
+    const int canWrite = serial.availableForWrite();
     if (canWrite > 0) {
       size_t remaining = len - written;
       if ((size_t)canWrite < remaining) remaining = (size_t)canWrite;
       // The core's buffer write blocks if asked for more than the free ring
       // space, even with interrupts enabled. Never enter that blocking path.
-      const size_t tailWritten = DATA_SERIAL.write(buf + written, remaining);
+      const size_t tailWritten = serial.write((const uint8_t*)buf + written, remaining);
       if (tailWritten < remaining) shortWrite = true;
       if (tailWritten > 0U) {
         written += tailWritten;
@@ -140,7 +126,7 @@ size_t boundedTailWrite(const uint8_t* buf, size_t len, EmissionReliability reli
     if ((uint32_t)(platformMicros() - progressUs) >= budgetUs) break;
   }
 
-  if (shortWrite || written < len) {
+  if (countPartial && (shortWrite || written < len)) {
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
       s_partialWrites++;
       if (written >= len) s_partialWriteCompleted++;
@@ -149,16 +135,15 @@ size_t boundedTailWrite(const uint8_t* buf, size_t len, EmissionReliability reli
   return written;
 }
 
-bool emitNewlineFence(EmissionReliability reliability) {
-  const uint8_t nl = '\n';
-  const uint32_t startUs = platformMicros();
-  const uint32_t budgetUs = txFenceBudgetUs(reliability);
-  do {
-    referenceDrainRx();
-    if (DATA_SERIAL.availableForWrite() > 0 && DATA_SERIAL.write(&nl, 1U) == 1U) return true;
-    if ((uint32_t)(platformMicros() - startUs) >= budgetUs) break;
-  } while (true);
-  return false;
+bool restoreFrameBoundary(decltype(DATA_SERIAL)& serial, uint8_t& pending, uint16_t budgetUs) {
+  if (!pending) return true;
+  // The invalid UTF-8 marker also invalidates a truncated final numeric field.
+  // Retain progress if the driver accepts the marker but stalls before LF.
+  static constexpr char fence[] = "\xff\n";
+  pending -= boundedTailWrite(serial, fence + (2U - pending), pending, budgetUs, false);
+  if (pending) return false;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { s_partialWriteFenced++; }
+  return true;
 }
 
 char* tryAcquireFormatBufferInternal(FormatBufferOwner owner, EmissionReliability reliability) {
@@ -355,10 +340,8 @@ void processSerialCommands() {
   }
 }
 
-// CONTRACT: Foreground-only API.
-// queueCSVLine() must be called from main-loop/task context, never from an ISR.
-// If ISR emission is needed, queue data in ISR and flush from foreground code.
-bool queueCSVLine(const char* buf, int len, EmissionReliability reliability) {
+// Foreground-only: ISR callers must defer output to the main loop.
+static bool queueLine(const char* buf, int len, EmissionReliability reliability, bool command) {
   if (len <= 0 || !buf || len >= (int)CSV_LINE_MAX) {
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
       s_queueRejectsInvalidArgs++;
@@ -398,32 +381,38 @@ bool queueCSVLine(const char* buf, int len, EmissionReliability reliability) {
     return false;
   }
 
-  const int payloadLen = len;
-  bool needsNewline = true;
-  if (payloadLen > 0 && buf[payloadLen - 1] == '\n') {
-    needsNewline = false;
-  }
-
-  const size_t payloadWriteLen = (size_t)payloadLen;
-  size_t payloadWritten = boundedTailWrite((const uint8_t*)buf, payloadWriteLen, reliability);
-  size_t writeLen = payloadWriteLen + (needsNewline ? 1U : 0U);
-  size_t written = payloadWritten;
-
-  if (payloadWritten == payloadWriteLen && needsNewline) {
-    written += boundedTailWrite((const uint8_t*)"\n", 1U, reliability);
-  }
-  if (written != writeLen) {
-    emitNewlineFence(reliability);
-    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { s_partialWriteFenced++; }
+  auto& serial = command ? CMD_SERIAL : DATA_SERIAL;
+  static uint8_t dataFencePending = 0, commandFencePending = 0;
+  uint8_t& fencePending = &serial == &DATA_SERIAL ? dataFencePending : commandFencePending;
+  const bool required = reliability == EmissionReliability::Required;
+  const uint16_t fenceBudget = required ? TX_FENCE_BUDGET_US_REQUIRED : TX_FENCE_BUDGET_US_BEST_EFFORT;
+  bool sent = false;
+  if (restoreFrameBoundary(serial, fencePending, fenceBudget)) {
+    const uint16_t tailBudget = required ? TX_TAIL_BUDGET_US_REQUIRED : TX_TAIL_BUDGET_US_BEST_EFFORT;
+    const size_t written = boundedTailWrite(serial, buf, len, tailBudget);
+    sent = written == (size_t)len &&
+           (buf[len - 1] == '\n' || boundedTailWrite(serial, "\n", 1U, tailBudget) == 1U);
+    if (!sent && written) {
+      fencePending = 2U;
+      restoreFrameBoundary(serial, fencePending, fenceBudget);
+    }
   }
 
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     txGuard = 0U;
   }
-  if (written != writeLen && reliability == EmissionReliability::Required) {
+  if (!sent && required) {
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { s_requiredDrops++; }
   }
-  return written == writeLen;
+  return sent;
+}
+
+bool queueCSVLine(const char* buf, int len, EmissionReliability reliability) {
+  return queueLine(buf, len, reliability, false);
+}
+
+bool queueCommandLine(const char* buf, int len) {
+  return queueLine(buf, len, EmissionReliability::Required, true);
 }
 
 uint32_t serialFormatAcquireFailures() {

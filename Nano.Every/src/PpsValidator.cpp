@@ -29,12 +29,14 @@ static inline bool is_near_2x_nominal(uint32_t n_k) {
   return is_near_nominal<2, PpsValidator::seedNear2xMaxNum10()>(n_k);
 }
 
-static inline bool is_mutually_consistent(uint32_t n_k, uint32_t candidate, uint8_t num100) {
-  if (candidate == 0U) return true;
-  const uint64_t diff = abs_diff_u32(n_k, candidate);
-  // For integer ticks, diff <= floor(limit / denominator) iff
-  // diff * denominator <= limit. Both products fit in uint64_t.
-  return diff * PpsValidator::seedConsistencyDen100() <= uint64_t(candidate) * num100;
+static uint8_t countSeedInterval(uint32_t ticks, uint32_t& candidate, uint8_t count) {
+  // Apply the live interval tolerance to seed consistency. Keep the broad
+  // nominal band so a stable clock can seed away from its nominal frequency.
+  if (!count || abs_diff_u32(ticks, candidate) > PpsValidator::kHardTicks()) {
+    candidate = ticks;
+    return 1U;
+  }
+  return count + 1U;
 }
 
 void PpsValidator::reset() {
@@ -77,6 +79,24 @@ PpsValidator::SampleClass PpsValidator::classify(uint32_t n_k, bool extension_si
   return ok ? SampleClass::OK : SampleClass::HARD_GLITCH;
 }
 
+bool PpsValidator::observeRecoveryInterval(uint32_t raw_ticks) {
+  if (!n_ref_valid_ || !is_near_1x_nominal(raw_ticks) ||
+      abs_diff_u32(raw_ticks, n_ref_) <= kHardTicks()) {
+    recovery_seed_count_ = 0;
+    return false;
+  }
+  recovery_seed_count_ = countSeedInterval(raw_ticks, recovery_seed_candidate_, recovery_seed_count_);
+  if (recovery_seed_count_ < recoverySeedRequired()) return false;
+  n_ref_ = recovery_seed_candidate_;
+  ref_seed_source_ = RefSeedSource::RECOVERY;
+  recovery_reseed_count_++;
+  recovery_seed_count_ = 0;
+  ok_streak_ = 0;
+  pps_valid_ = false;
+  latched_failures_ |= PpsFailure::RecoveryReseed;
+  return true;
+}
+
 void PpsValidator::observe(SampleClass cls, uint32_t n_k, uint32_t /*now_ms*/) {
   // n_k is full 32-bit PPS interval ticks.
 
@@ -84,36 +104,22 @@ void PpsValidator::observe(SampleClass cls, uint32_t n_k, uint32_t /*now_ms*/) {
   if (++ring_head_ == W_RATE) ring_head_ = 0;
   if (ring_fill_ < W_RATE) ring_fill_++;
 
-  const bool near1x = is_near_1x_nominal(n_k);
-  const bool near2x = is_near_2x_nominal(n_k);
-
   if (!n_ref_valid_) {
-    if (near1x) {
+    if (is_near_1x_nominal(n_k)) {
       startup_near1x_count_++;
-      if (startup_seed_count_ == 0U) {
-        startup_seed_candidate_ = n_k;
-        startup_seed_count_ = 1U;
-      } else if (is_mutually_consistent(n_k,
-                                        startup_seed_candidate_,
-                                        startupSeedConsistencyNum100())) {
-        startup_seed_candidate_ = (uint32_t)((((uint64_t)startup_seed_candidate_ * startup_seed_count_) + n_k) /
-                                             (startup_seed_count_ + 1U));
-        startup_seed_count_++;
-      } else {
-        startup_seed_candidate_ = n_k;
-        startup_seed_count_ = 1U;
-        startup_reset_count_++;
+      startup_seed_count_ = countSeedInterval(n_k, startup_seed_candidate_, startup_seed_count_);
+      if (startup_seed_count_ == 1U) {
+        if (ok_streak_) startup_reset_count_++;
+        ok_streak_ = 0;
       }
 
       if (startup_seed_count_ >= startupSeedRequired()) {
         n_ref_ = startup_seed_candidate_;
         n_ref_valid_ = true;
         ref_seed_source_ = RefSeedSource::STARTUP;
-        recovery_seed_count_ = 0;
-        recovery_seed_candidate_ = 0;
       }
     } else {
-      if (near2x) startup_near2x_count_++;
+      if (is_near_2x_nominal(n_k)) startup_near2x_count_++;
       if (startup_seed_count_ != 0U) {
         startup_seed_count_ = 0;
         startup_seed_candidate_ = 0;
@@ -137,39 +143,7 @@ void PpsValidator::observe(SampleClass cls, uint32_t n_k, uint32_t /*now_ms*/) {
     }
   }
 
-  if (n_ref_valid_ && n_ref_ != 0U && near1x &&
-      n_ref_ > (nominalRefTicks() + (nominalRefTicks() >> 1))) {
-    if (recovery_seed_count_ == 0U) {
-      recovery_seed_candidate_ = n_k;
-      recovery_seed_count_ = 1U;
-    } else if (is_mutually_consistent(n_k,
-                                      recovery_seed_candidate_,
-                                      recoverySeedConsistencyNum100())) {
-      recovery_seed_candidate_ = (uint32_t)((((uint64_t)recovery_seed_candidate_ * recovery_seed_count_) + n_k) /
-                                            (recovery_seed_count_ + 1U));
-      recovery_seed_count_++;
-    } else {
-      recovery_seed_candidate_ = n_k;
-      recovery_seed_count_ = 1U;
-    }
-
-    if (recovery_seed_count_ >= recoverySeedRequired()) {
-      n_ref_ = recovery_seed_candidate_;
-      n_ref_valid_ = true;
-      ref_seed_source_ = RefSeedSource::RECOVERY;
-      recovery_reseed_count_++;
-      recovery_seed_count_ = 0;
-      recovery_seed_candidate_ = 0;
-      ok_streak_ = 0;
-      pps_valid_ = false;
-      latched_failures_ |= PpsFailure::RecoveryReseed;
-    }
-  } else {
-    recovery_seed_count_ = 0;
-    recovery_seed_candidate_ = 0;
-  }
-
-  if (ok_streak_ >= kValid()) pps_valid_ = true;
+  if (n_ref_valid_ && ok_streak_ >= kValid()) pps_valid_ = true;
 
   const Health h = health();
   if (h.hg >= kHardGlitchLimit) pps_valid_ = false;
@@ -201,7 +175,9 @@ PpsValidator::SeedDiagnostics PpsValidator::seedDiagnostics() const {
   SeedDiagnostics d;
   d.startup_phase = n_ref_valid_ ? 0U : 1U;
   d.seed_count = n_ref_valid_ ? recovery_seed_count_ : startup_seed_count_;
-  d.seed_candidate_ticks = n_ref_valid_ ? recovery_seed_candidate_ : startup_seed_candidate_;
+  if (d.seed_count) {
+    d.seed_candidate_ticks = n_ref_valid_ ? recovery_seed_candidate_ : startup_seed_candidate_;
+  }
   d.startup_near1x = startup_near1x_count_;
   d.startup_near2x = startup_near2x_count_;
   d.startup_resets = startup_reset_count_;

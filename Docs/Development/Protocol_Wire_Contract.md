@@ -55,7 +55,10 @@ seq,edge0_tcb0,edge1_tcb0,edge2_tcb0,edge3_tcb0,edge4_tcb0,drop_ir,drop_pps,drop
 
 All nine fields are unsigned 32-bit integers (`0..4294967295`). `seq` increments for each assembled
 period record, including records lost when the ring is full. Consecutive period records share
-the previous `edge4_tcb0` as the next `edge0_tcb0`.
+the previous `edge4_tcb0` as the next `edge0_tcb0`. If the IR ring overflows,
+the next retained edge marks a break. Complete periods already queued remain
+intact. Assembly abandons the partial period and its allocated sequence number,
+then waits for a fresh opening edge. The marker stays inside the Nano.
 
 Edges are projected onto TCB0 at capture time. Projection compensates capture
 age, aligns the timer reads, and subtracts the configured input-filter delay
@@ -102,6 +105,12 @@ age therefore describe the preceding processing state; a row does not prove
 that its interval was accepted. Rejected extra captures remain visible. Failed
 PPS sends are not retried; `drop_pps` counts capture-ring insertion failures,
 not serial losses.
+
+After a partial UART write, including a missing final newline, the transmitter
+appends byte `0xff` and LF before any more output on that port. Both recorders
+reject the damaged line even if its last field looks numeric. A stall while
+writing the marker or LF leaves the remaining bytes pending. With no bytes
+written there is no fragment to invalidate. A failed CSW stays queued for retry.
 
 The counter timestamps and sequence numbers wrap modulo 2^32. At 16 MHz a full
 counter wrap takes about 268.4 seconds. Reconstruct chronology from ordered
@@ -150,11 +159,11 @@ independent UTC checks use directly matched anchors.
 
 ## Compact build identity
 
-Every build emits an additive STS family at startup and when `emit startup` is
-requested. Synthetic example:
+Every build emits its identity at startup and on both metadata replay commands.
+This synthetic row shows the fields in wire order.
 
 ```text
-STS,PROGRESS_UPDATE,build_id,git=0123456789ab,dirty=0,flags=0078,pps_utc=1,stack_canary=1,gnss_target=adafruit,gnss_diag=1
+STS,PROGRESS_UPDATE,build_id,git=0123456789ab,dirty=0,flags=0078,pps_utc=1,stack_canary=1,gnss_target=adafruit,gnss_diag=1,buf=1
 ```
 
 `git` is the wrapper-injected 12-character Git revision; `dirty` is `0`, `1`, or
@@ -170,10 +179,36 @@ status are reported separately. Older records may omit these fields. Retain the 
 and binary hash. This is source/configuration identity, not a firmware checksum
 or confirmation of which device was programmed.
 
-`emit meta` keeps its metadata-only CFG/SCH contract. Existing `fw` values remain
-human release labels, not substitutes for the Git identity. Normal loggers retain
-`build_id` as an STS record; canonical CSW/CPS fields and schema versions are
-unchanged.
+The `buf` field identifies UART and buffer diagnostics. A stock-core build
+with `buf=0` lacks the integrity evidence needed for the GNSS single-report
+recovery path. It still supports ordinary acquisition. A missing field on an
+older build leaves this capability unknown.
+
+## Effective settings
+
+Startup, `emit meta` and `emit startup` send `build_id` and `settings` before
+the schema and configuration. Successful `set` and `reset defaults` commands
+also emit the settings after the acknowledgement. This synthetic example
+uses EEPROM sequence 42.
+
+```text
+STS,PROGRESS_UPDATE,settings,1,42,1,0,0,0,600,500,0,0,0,3,8,50,150,175,600,30,300,900,5,60000,2200,2200,2000,60000,120000
+```
+
+Version 1 carries the current journal sequence followed by these 25 decimal
+runtime values in a fixed order. Coordinates are signed centimetres.
+
+```text
+opticalBlockedHigh,receiverProfile,receiverTimingMode,externalPpsQualified,surveyMinSeconds,positionAccuracyCm,fixedXcm,fixedYcm,fixedZcm,ppsFastShift,ppsSlowShift,ppsBlendLoPpm,ppsBlendHiPpm,ppsLockRppm,ppsLockMadTicks,ppsLockCount,ppsUnlockRppm,ppsUnlockMadTicks,ppsUnlockCount,ppsHoldoverMs,ppsStaleMs,ppsIsrStaleMs,ppsCfgReemitDelayMs,ppsAcquireMinMs,ppsMetrologyGraceMs
+```
+
+The final value is retained for compatibility and has no control effect.
+The journal sequence can wrap, can advance during redundancy repair, and is
+zero when running from unsaved defaults. Use the values and the boot context
+together. Both recorders preserve the status stream and the last received
+snapshot with its receipt time in the manifest. A missing snapshot leaves
+the active settings unknown. Request `emit meta` to refresh them. The
+`CSW` and `CPS` schemas and the meaning of their raw fields are unchanged.
 
 ## Stack watermark telemetry
 

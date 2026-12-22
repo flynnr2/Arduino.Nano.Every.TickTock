@@ -18,35 +18,6 @@
 namespace {
 
 
-class FixedBufferPrint : public Print {
- public:
-  FixedBufferPrint(char* buffer, size_t capacity)
-      : buffer_(buffer), capacity_(capacity), length_(0), truncated_(false) {
-    if (buffer_ && capacity_ > 0) {
-      buffer_[0] = '\0';
-    }
-  }
-
-  size_t write(uint8_t c) override {
-    if (!buffer_ || capacity_ == 0) return 0;
-    if ((length_ + 1U) >= capacity_) {
-      truncated_ = true;
-      return 0;
-    }
-    buffer_[length_++] = (char)c;
-    buffer_[length_] = '\0';
-    return 1;
-  }
-
-  bool truncated() const { return truncated_; }
-
- private:
-  char* buffer_;
-  size_t capacity_;
-  size_t length_;
-  bool truncated_;
-};
-
 void printUnknownParameterError() {
   sendStatus(StatusCode::InvalidParam, "unknown parameter");
 }
@@ -64,32 +35,10 @@ void emitTunableCommandAck(const char* action,
     emitInternalFormatError("tunable ack buffer unavailable");
     return;
   }
-  if (!descriptor) {
-    const int n = snprintf(line, CSV_PAYLOAD_MAX, "%s,%s", action, CMD_RESET_DEFAULTS);
-    if (n > 0 && n < (int)CSV_PAYLOAD_MAX) {
-      sendStatusFromOwnedBuffer(FormatBufferOwner::SerialParser, StatusCode::Ok, line);
-    } else if (n >= (int)CSV_PAYLOAD_MAX) {
-      emitInternalFormatError("tunable ack truncated (reset)");
-    }
-    releaseFormatBuffer(FormatBufferOwner::SerialParser);
-    return;
-  }
-
-  char valueBuf[24];
-  FixedBufferPrint valueOut(valueBuf, sizeof(valueBuf));
-  descriptor->printCurrent(valueOut);
-  if (valueOut.truncated()) {
-    releaseFormatBuffer(FormatBufferOwner::SerialParser);
-    emitInternalFormatError("tunable value truncated");
-    return;
-  }
-
-  const int n = snprintf(line,
-                         CSV_PAYLOAD_MAX,
-                         "%s,%s,%s",
-                         action,
-                         descriptor->cliName,
-                         valueBuf);
+  const int n = descriptor
+      ? snprintf(line, CSV_PAYLOAD_MAX, "%s,%s,%ld", action, descriptor->cliName,
+                 (long)descriptor->currentValue())
+      : snprintf(line, CSV_PAYLOAD_MAX, "%s,%s", action, CMD_RESET_DEFAULTS);
   if (n > 0 && n < (int)CSV_PAYLOAD_MAX) {
     sendStatusFromOwnedBuffer(FormatBufferOwner::SerialParser, StatusCode::Ok, line);
   } else if (n >= (int)CSV_PAYLOAD_MAX) {
@@ -150,6 +99,7 @@ void handleSetCommand(char* name, char* val) {
   }
   referenceSettingsChanged(before,candidate);
   emitTunableCommandAck(STS_TUNABLES_SET, descriptor);
+  emitActiveSettings();
 }
 
 void handleResetCommand(char* action) {
@@ -175,6 +125,7 @@ void handleResetCommand(char* action) {
   resetPpsRuntimeAfterSettingsChange();
   referenceBegin();
   emitTunableCommandAck(STS_TUNABLES_RESET);
+  emitActiveSettings();
   emitStatusSampleConfig();
   printCsvHeader();
 }

@@ -10,6 +10,7 @@
 #include "PendulumCommands.h"
 #include "ProgmemCompat.h"
 #include "DiagnosticEventQueue.h"
+#include "TunableRegistry.h"
 
 FakeSerial Serial;
 static uint64_t wallUs = 0, nextTxUs = 0, nextRxUs = 1042;
@@ -21,6 +22,7 @@ static unsigned writeCalls = 0;
 static unsigned coreMicrosCalls = 0;
 static size_t shortLimit = 63;
 static int rejectAfter = -1;
+static bool rejectMarker = false, rejectNewline = false;
 static bool stalled = false, pumpEnabled = true, attemptReentry = false;
 static std::vector<std::string> actions;
 
@@ -45,9 +47,14 @@ int FakeSerial::availableForWrite() { return stalled ? 0 : int(63 - tx.size()); 
 size_t FakeSerial::write(const uint8_t* buf, size_t len) {
   ++writeCalls;
   assert(len <= size_t(availableForWrite())); // Never enter a blocking core write.
-  if (rejectAfter >= 0 && accepted.size() >= size_t(rejectAfter) && *buf != '\n') return 0;
-  size_t n = std::min(len, shortLimit);
-  if (rejectAfter >= 0 && *buf != '\n') n = std::min(n, size_t(rejectAfter) - accepted.size());
+  size_t n = 0;
+  while (n < std::min(len, shortLimit)) {
+    const uint8_t byte = buf[n];
+    const bool payloadByte = byte != 0xff && byte != '\n';
+    if ((byte == 0xff && rejectMarker) || (byte == '\n' && rejectNewline) ||
+        (payloadByte && rejectAfter >= 0 && accepted.size() + n >= size_t(rejectAfter))) break;
+    ++n;
+  }
   if (tx.empty()) nextTxUs = wallUs + 87;
   for (size_t i = 0; i < n; ++i) tx.push_back(buf[i]);
   accepted.append(reinterpret_cast<const char*>(buf), n);
@@ -67,7 +74,6 @@ void referenceDrainRx() {
   }
 }
 void noteSerialCommandActivity() { actions.push_back("activity"); }
-void handleHelp(const char* arg) { actions.push_back(std::string("help:") + (arg ? arg : "")); }
 void handleGetCommand(const char* arg) { actions.push_back(std::string("get:") + (arg ? arg : "")); }
 void handleSetCommand(const char* name, const char* val) {
   actions.push_back(std::string("set:") + (name ? name : "") + ":" + (val ? val : ""));
@@ -87,7 +93,7 @@ static void resetTransport() {
   wallUs = 0; nextTxUs = 0; nextRxUs = 1042;
   rxQueued = rxDropped = rxDrained = rxPumpCalls = writeCalls = 0;
   shortLimit = 63; rejectAfter = -1; stalled = false; pumpEnabled = true;
-  attemptReentry = false;
+  attemptReentry = rejectMarker = rejectNewline = false;
 }
 static void commandInput(const std::string& text) {
   commands = text; commandPos = 0; actions.clear(); accepted.clear();
@@ -133,11 +139,11 @@ int main() {
   resetTransport(); rejectAfter = 7;
   strcpy(status, "REF_EVT,v=1,seq=2");
   assert(!trySendStatusFromOwnedBuffer(FormatBufferOwner::PendulumCore, StatusCode::ProgressUpdate, status));
-  assert(accepted == "STS,PRO\n");
+  assert(accepted == "STS,PRO\xff\n");
   rejectAfter = -1;
   strcpy(status, "REF_EVT,v=1,seq=2");
   assert(trySendStatusFromOwnedBuffer(FormatBufferOwner::PendulumCore, StatusCode::ProgressUpdate, status));
-  assert(accepted == "STS,PRO\nSTS,PROGRESS_UPDATE,REF_EVT,v=1,seq=2\n");
+  assert(accepted == "STS,PRO\xff\nSTS,PROGRESS_UPDATE,REF_EVT,v=1,seq=2\n");
   releaseFormatBuffer(FormatBufferOwner::PendulumCore);
 
   // An empty STS has no comma after its status code. At the payload limit,
@@ -205,11 +211,51 @@ int main() {
   resetTransport(); rejectAfter = 5;
   uint32_t fencedBefore = serialPartialWriteFences(), dropsBefore = serialRequiredDrops();
   assert(!queueCSVLine("abcdefghij", 10, EmissionReliability::Required));
-  assert(accepted == "abcde\n" && wallUs < 3000);
+  assert(accepted == "abcde\xff\n" && wallUs < 3000);
   assert(serialPartialWriteFences() == fencedBefore + 1 && serialRequiredDrops() == dropsBefore + 1);
   rejectAfter = -1;
   assert(queueCSVLine("CPS,1", 5, EmissionReliability::Required));
-  assert(accepted == "abcde\nCPS,1\n");
+  assert(accepted == "abcde\xff\nCPS,1\n");
+
+  // The prefix would parse as a CSW with a smaller last counter if followed
+  // by a bare newline. Hold every writer until the marker and newline land.
+  const std::string csw =
+      "CSW,4294967295,4294967295,4294967295,4294967295,4294967295,4294967295,4294967295,4294967295,4294967295";
+  resetTransport(); rejectAfter = csw.size() - 4; rejectMarker = true;
+  fencedBefore = serialPartialWriteFences();
+  assert(!sendCanonicalPeriodSample(swing));
+  const std::string prefix = csw.substr(0, rejectAfter);
+  assert(accepted == prefix && serialPartialWriteFences() == fencedBefore);
+  rejectAfter = -1;
+  assert(!queueCSVLine("CPS,1", 5, EmissionReliability::Required));
+  assert(accepted == prefix && serialPartialWriteFences() == fencedBefore);
+  rejectMarker = false;
+  rejectNewline = true;
+  handleHelp(nullptr);
+  assert(accepted == prefix + "\xff" && serialPartialWriteFences() == fencedBefore);
+  assert(!sendCanonicalPeriodSample(swing));
+  assert(accepted == prefix + "\xff" && serialPartialWriteFences() == fencedBefore);
+  rejectNewline = false;
+  assert(sendCanonicalPeriodSample(swing));
+  assert(accepted == prefix + "\xff\n" + csw + "\n");
+  assert(serialPartialWriteFences() == fencedBefore + 1);
+  advance(10000);
+  assert(wire == accepted);
+
+  // Even a complete payload needs the original LF to count as delivered.
+  resetTransport(); rejectNewline = true;
+  assert(!sendCanonicalPeriodSample(swing));
+  assert(accepted == csw + "\xff");
+  rejectNewline = false;
+  assert(sendCanonicalPeriodSample(swing));
+  assert(accepted == csw + "\xff\n" + csw + "\n");
+
+  resetTransport(); rejectNewline = true;
+  assert(!queueCSVLine("CPS,1", 5, EmissionReliability::Required));
+  assert(accepted == "CPS,1\xff");
+  rejectNewline = false;
+  assert(queueCSVLine("CPS,1", 5, EmissionReliability::Required));
+  assert(accepted == "CPS,1\xff\nCPS,1\n");
 
   // Zero capacity never calls even the initial payload or fence write. Timeout
   // arithmetic also remains bounded across capture-clock microsecond wrap,
@@ -217,8 +263,10 @@ int main() {
   resetTransport(); stalled = true; wallUs = UINT32_MAX - 200;
   nextRxUs = wallUs + 1042;
   uint64_t start = wallUs;
+  fencedBefore = serialPartialWriteFences();
   assert(!queueCSVLine("CPS,1", 5, EmissionReliability::Required));
-  assert(writeCalls == 0 && wallUs - start >= 1900 && wallUs - start < 2100);
+  assert(writeCalls == 0 && wallUs - start >= 1500 && wallUs - start < 1600);
+  assert(serialPartialWriteFences() == fencedBefore);
   stalled = false;
   assert(queueCSVLine("CPS,1", 5, EmissionReliability::Required));
 
@@ -226,6 +274,20 @@ int main() {
   uint32_t reentryBefore = serialTxReentryDrops();
   assert(queueCSVLine("outer", 5, EmissionReliability::Required));
   assert(accepted == "outer\n" && serialTxReentryDrops() == reentryBefore + 1);
+
+  // Run the production help formatter and registry long enough that an
+  // unserviced receiver would overflow during the response.
+  resetTransport(); rxQueued = 50;
+  Tunables::fixedXcm = -700000000L;
+  commandInput("help TuNaBlEs\n");
+  runCommands();
+  assert(accepted.find("opticalBlockedHigh = 1; see firmware settings guide\r\n") == 0);
+  assert(accepted.find("fixedXcm = -700000000; see firmware settings guide\r\n") != std::string::npos);
+  assert(accepted.find("ppsMetrologyGraceMs = 120000; read-only (retired)\r\n") != std::string::npos);
+  assert(size_t(std::count(accepted.begin(), accepted.end(), '\n')) == tunableRegistryCount());
+  assert(wallUs > 60000 && rxDropped == 0 && rxDrained > 100);
+  advance(10000);
+  assert(wire == accepted);
 
   // One completed line per invocation, plus 32-byte cap for partial, CR-only,
   // or overflowing input. Parser state survives the foreground boundary.
@@ -237,7 +299,18 @@ int main() {
   processSerialCommands(); assert(commandPos == 32 && actions.empty());
   runCommands(); assert(actions.back() == "get:" + std::string(55, 'a'));
   commandInput(std::string(80, '\r') + "help\n");
-  runCommands(); assert(actions.back() == "help:");
+  runCommands();
+  const std::string usage =
+      "help [command|tunables]\nget <param>\nset <param> <value>\nreset defaults\n"
+      "repair eeprom\nemit meta|startup\nreference status|restart\r\n";
+  assert(actions == std::vector<std::string>({"activity"}));
+  assert(accepted == usage);
+  commandInput("? MISSING\n");
+  runCommands();
+  assert(accepted == "No such command: MISSING\r\n" + usage);
+  commandInput("help ReFeReNcE\n");
+  runCommands();
+  assert(accepted == usage);
   commandInput(std::string(90, 'x') + "\nget recovered\n");
   runCommands(); assert(accepted.find("command too long") != std::string::npos);
   assert(actions == std::vector<std::string>({"activity", "get:recovered"}));

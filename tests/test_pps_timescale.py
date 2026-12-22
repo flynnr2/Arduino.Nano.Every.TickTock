@@ -25,6 +25,33 @@ def test_alignment_uses_hardware_overlap_and_wrap(start, swing_start):
     np.testing.assert_allclose(out.loc[expected, 'period_s'], 2, atol=1e-10)
 
 
+@pytest.mark.parametrize("extra", [.0002, .002, .998])
+@pytest.mark.parametrize("start", [1000, U32 - 80 * 16_000_000])
+def test_locked_extra_does_not_bias_calibration_or_bridge_candidates(extra, start):
+    times = np.insert(np.arange(160, dtype=float), 80, 79 + extra)
+    frame = pps(times, hz=16_000_000, start=start)
+    scale = build_timescale(frame)
+    # Every raw row has LOCKED state before capture, even the rejected extra.
+    assert scale.observations.locked.all() and len(scale.observations) == len(frame)
+    assert np.flatnonzero(~scale.observations.calibration_interval_valid).tolist() == [0, 80, 81]
+    assert len(scale.runs) == 2
+    periods = scale.calibrate_ticks(edges([76, 78, 80], hz=16_000_000, start=start))
+    assert periods.calibration_valid.tolist() == [True, False, True]
+    np.testing.assert_allclose(periods.period_s.iloc[[0, 2]], 2., atol=1e-12)
+    np.testing.assert_allclose(scale.observations.frequency_hz.dropna(), 16_000_000, atol=1e-7, rtol=0)
+
+
+@pytest.mark.parametrize("error", [-20_001, -20_000, 20_000, 20_001])
+def test_interval_gate_uses_learned_clock_inclusive_limits(error):
+    # Late attachment to a stable offset oscillator, then one phase step.
+    frame = pps(np.arange(80), hz=16_025_000)
+    for name in ("edge_tcb0", "now32"):
+        frame.loc[40:, name] = (frame.loc[40:, name] + error) % U32
+    scale = build_timescale(frame)
+    assert scale.observations.calibration_interval_valid.iloc[1:40].all()
+    assert bool(scale.observations.calibration_interval_valid.iloc[40]) == (abs(error) <= 20_000)
+
+
 def test_missing_pulses_keep_counter_continuity_but_exclude_gap():
     t = np.r_[np.arange(30), np.arange(33, 80)]
     scale = build_timescale(pps(t))

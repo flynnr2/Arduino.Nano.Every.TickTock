@@ -72,7 +72,9 @@ information as plain text.
 The firmware lists command usage for `help` and recognized command targets,
 including `help reference`. The `help tunables` command lists registered names,
 current values and available validation text. An unknown help target prints
-`No such command: <target>` and usage.
+`No such command: <target>` and usage. The retired `ppsMetrologyGraceMs`
+value is read-only. Help uses the same bounded writer as capture output and
+services receiver input while waiting for transmit space.
 
 - Rejected when more than one argument is present:
   - STS: `STS,INVALID_PARAM,help takes at most one argument`
@@ -284,8 +286,8 @@ command may have completed even though the host did not receive its reply; inspe
 current settings and slot status before deciding whether to retry.
 
 `repair eeprom` restores redundancy by copying the newest valid saved settings
-into the invalid slot and verifying the write. It preserves live settings and
-PPS acquisition state, does nothing when both slots are valid, and fails without
+into the other slot and verifying the write. It preserves live settings and
+PPS acquisition state, does nothing when both slots are valid v7, and fails without
 writing if neither slot is valid. Success is `STS,OK,repair,eeprom`; missing or
 unsupported action is `STS,INVALID_PARAM,repair requires eeprom`. Extra arguments
 are rejected. The command respects `CLI_ALLOW_MUTATIONS`. It does not erase the
@@ -299,8 +301,9 @@ active schema declarations. It may replace unsupported EEPROM schemas;
 ordinary `set` and `repair eeprom` protect them. See the
 [EEPROM migration and recovery rules](Firmware_Updates.md#eeprom-layout-and-recovery).
 
-`emit meta` acknowledges first, then emits mirrored `STS ... cfg`, `CFG`, and
-the active schemas. `emit startup` acknowledges first, then replays reset status,
+`emit meta` acknowledges first, then emits `build_id`, the
+[effective settings](Protocol_Wire_Contract.md#effective-settings), `schema`,
+mirrored `STS ... cfg`, `CFG`, and the active schemas. `emit startup` acknowledges first, then replays reset status,
 required protocol metadata, enabled boot diagnostics, and active schemas.
 
 ## Build policy: `CLI_ALLOW_MUTATIONS`

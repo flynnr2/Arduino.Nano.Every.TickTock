@@ -115,6 +115,7 @@ class Recorder:
         self.written_capture = self.committed_capture = None
         self.last_sync_duration = 0.0
         self.firmware_build = None
+        self.settings_report = None
         self.reference_status = None
         self.last_space_duration = 0.0
         self.space_requested = self.space_sampled = None
@@ -137,6 +138,7 @@ class Recorder:
         self.reason = reason
         self.contract = contract or {}
         self.firmware_build = None
+        self.settings_report = None
         self.reference_status = None
         self.summaries = MinuteSummaries()
         self.last_attempt = float('-inf')
@@ -171,6 +173,7 @@ class Recorder:
                 'counter_bits': 32,
                 'nominal_hz': int(nominal_hz) if nominal_hz else None,
                 'firmware_build': self.firmware_build,
+                'last_settings_report': self.settings_report,
                 'last_reference_report': self.reference_status,
             },
             'time_semantics': 'receipt_mono_ms and ts_ms are receiver-session monotonic milliseconds; receipt_utc, epoch and coverage use the host wall clock at serial receipt',
@@ -430,6 +433,8 @@ class Recorder:
         prefix = 'STS,PROGRESS_UPDATE,'
         if text.startswith(prefix + 'build_id,'):
             self.firmware_build = text[len(prefix):]
+        elif text.startswith(prefix + 'settings,'):
+            self.settings_report = {'receipt_mono_ms': elapsed, 'status': text[len(prefix):]}
         elif text.startswith(prefix + 'ref,'):
             self.reference_status = {'receipt_mono_ms': elapsed, 'status': text[len(prefix):]}
         return result

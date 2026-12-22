@@ -43,9 +43,6 @@ public:
 
   // Startup/recovery guidance bands around the known 1 Hz PPS period.
   static constexpr uint8_t seedNear2xMaxNum10() { return 23; }
-  static constexpr uint8_t startupSeedConsistencyNum100() { return 1; }  // 1%
-  static constexpr uint8_t recoverySeedConsistencyNum100() { return 10; } // 10%
-  static constexpr uint8_t seedConsistencyDen100() { return 100; }
   static constexpr uint8_t startupSeedRequired() { return 3; }
   static constexpr uint8_t recoverySeedRequired() { return 3; }
 
@@ -70,6 +67,7 @@ public:
   void reset();
   // n_k is the full 32-bit PPS interval in timer ticks.
   SampleClass classify(uint32_t n_k, bool extension_signature) const;
+  bool observeRecoveryInterval(uint32_t raw_ticks);
   void observe(SampleClass cls, uint32_t n_k, uint32_t now_ms);
 
   bool isValid() const { return pps_valid_; }
