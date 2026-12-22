@@ -23,6 +23,7 @@ import errno
 import hashlib
 import html
 import json
+from operator import eq
 import os
 from pathlib import Path
 import re
@@ -352,8 +353,11 @@ def _rebind(stage, previous, destination, input_dir, request, manifest, validati
 
 
 def try_reuse(previous_report, destination, request, *, input_dir,
-              validation_source, frozen=False):
-    """Return a structured hit/miss; misses never publish a partial destination."""
+              validation_source, frozen=False, requests_match=eq):
+    """Return a structured hit/miss; misses never publish a partial destination.
+
+    Both content keys are checked before calling the request comparator.
+    """
     def miss(reason, detail=None):
         result = dict(hit=False, reason=reason)
         if detail is not None:
@@ -379,7 +383,7 @@ def try_reuse(previous_report, destination, request, *, input_dir,
         request = _request(request)
         seal_hash = _fingerprint(previous / MANIFEST)
         manifest = _manifest(_read_json(previous / MANIFEST))
-        if _request(manifest['request']) != request:
+        if not requests_match(manifest['request'], request):
             return miss('request_mismatch')
         expected = (manifest['outputs'], manifest['output_directories'])
         if _inventory(previous, exclude_seal=True) != expected:
