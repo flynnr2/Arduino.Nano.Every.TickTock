@@ -46,6 +46,19 @@ def snapshot(commands, reader):
     return commands.tunables_snapshot(generation=reader.generation, connected=reader.connected, ready=True)
 
 
+def test_retired_tunable_is_readable_but_not_mutable():
+    from pendulum_pi.commands import validate_command
+
+    meta = NANO_TUNABLES['ppsMetrologyGraceMs']
+    assert meta['mutable'] is False and 'requires' not in meta
+    assert validate_command('get ppsMetrologyGraceMs') == 'get ppsMetrologyGraceMs'
+    with pytest.raises(ValueError, match='read-only'):
+        validate_command('set ppsMetrologyGraceMs 120000')
+    with pytest.raises(ValueError, match='read-only'):
+        validate_command('set PPSMETROLOGYGRACEMS 120000')
+    assert NANO_TUNABLES['ppsFastShift'].get('mutable', True) is True
+
+
 def test_catalog_matches_firmware_registry_and_ranges():
     firmware_source = Path(__file__).resolve().parents[2] / 'Nano.Every/src'
     header = (firmware_source / 'PendulumCommands.h').read_text()
@@ -62,6 +75,8 @@ def test_catalog_matches_firmware_registry_and_ranges():
                 for param, low, high in re.findall(
                     r'TUNABLE\(\s*(PARAM_PPS_\w+)\s*,\s*"[^"]*"\s*,\s*\w+\s*,'
                     r'\s*(\w+)\s*,\s*(\w+)\s*,\s*\w+\s*\)', registry)}
+    retired = {names[key] for key in re.findall(r'TUNABLE\((PARAM_PPS_\w+),[^\n]*, Retired\)', registry)}
+    assert retired == {key for key, meta in NANO_TUNABLES.items() if not meta.get('mutable', True)}
     assert len(firmware) == 16
     assert {key: (meta['min'], meta['max']) for key, meta in NANO_TUNABLES.items()} == firmware
     assert all(meta['min'] <= meta['default'] <= meta['max'] for meta in NANO_TUNABLES.values())

@@ -305,6 +305,13 @@ int main() {
   unsigned before=labels();
   report(70,440,'A',".0");
   assert(!grace() && gpsStatus==GpsStatus::LOCKED && labels()==before);
+#if !ENABLE_BUFFER_DIAGNOSTICS
+  // The stock UART core can lock, but cannot certify a clean reporting gap.
+  edge();
+  report(70);
+  assert(!grace() && gpsStatus==GpsStatus::HOLDOVER && !referencePpsAllowed());
+  return 0;
+#endif
   establishCandidate();
   const uint32_t held=gFreqDiscipliner.applied(), fast=gFreqDiscipliner.fast();
   assert(raw.back().gps_status==GpsStatus::HOLDOVER && labels()==before);
@@ -423,7 +430,7 @@ int main() {
     warm(); establishCandidate();
     before=labels();
     switch (fault) {
-      case 0: edge(200); break; // Early, independently rejected PPS.
+      case 0: edge(400); break; // Early PPS after the previous report at +320 ms.
       case 1: now=edgeMs+2400U; run(); break; // Stale ISR and processing.
       case 2: ++ppsDrops; run(); break;
       case 3: ++uartErrors; run(); break;
@@ -516,6 +523,15 @@ int main() {
   duringRaw=rmc(71);
   edge(1000,0,45);
   assert(referencePpsAllowed() && gpsStatus==GpsStatus::LOCKED);
+
+  // A writer delay can expire a capture after its pre-edge row is emitted.
+  warm();
+  before=labels();
+  duringRaw=rmc(71);
+  afterRawDelay=2300U;
+  edge(1000,0,45);
+  assert(raw.back().gps_status==GpsStatus::LOCKED);
+  assert(!pps_primed && !gPpsValidator.isValid() && labels()==before);
 
   // An invalid and valid report received in one raw-output pump cannot erase
   // the invalid frame, resume fast, or change the pre-edge raw record.

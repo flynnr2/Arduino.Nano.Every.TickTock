@@ -67,7 +67,10 @@ five-second latency summaries and every retained LT event. GNSS targets include
 UTC/PPS association and their selected receiver driver. PPS-only omits both.
 Compact registry metadata, immutable PMTK command frames, table-driven u-blox
 settings and linker relaxation recover flash. The PPS validator precomputes
-equivalent integer bounds and compares seed products directly. The blend
+integer bounds and checks seed consistency against the same tick tolerance
+as live intervals. Help and settings reuse the line buffer. The IR overflow
+marker shares the existing edge type byte, and the long-running clock uses
+the existing counter storage. The blend
 weight uses a bounded intermediate that preserves the existing Q16 result
 and integer rounding. PPS precision and history depths remain the same.
 

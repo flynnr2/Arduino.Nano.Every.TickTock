@@ -29,6 +29,11 @@ public:
 };
 extern FakeSerial Serial;
 ''')
+    (tmp_path / "avr").mkdir()
+    (tmp_path / "avr/pgmspace.h").write_text(
+        "#pragma once\n#include <stdio.h>\n#include <string.h>\n#include <strings.h>\n"
+        "#define PSTR(s) (s)\n#define pgm_read_byte(p) (*(p))\n"
+        "#define strcasecmp_P strcasecmp\n#define strlen_P strlen\n#define snprintf_P snprintf\n")
     (tmp_path / "util").mkdir()
     (tmp_path / "util/atomic.h").write_text(
         "#pragma once\n#define ATOMIC_RESTORESTATE 0\n"
@@ -44,6 +49,9 @@ extern FakeSerial Serial;
         "-DF_CPU=16000000UL",
         "-I", str(tmp_path), "-I", str(ROOT / "Nano.Every/src"),
         str(ROOT / "tests/firmware/serial_cooperative_test.cpp"),
+        str(ROOT / "Nano.Every/src/SerialHelp.cpp"),
+        str(ROOT / "Nano.Every/src/TunableRegistry.cpp"),
+        str(ROOT / "Nano.Every/src/TunablesRuntime.cpp"),
         "-o", str(binary),
     ], check=True)
     subprocess.run([str(binary)], check=True)

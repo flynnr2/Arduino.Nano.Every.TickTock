@@ -159,10 +159,10 @@ calibration as holdover while the Nano reacquires.
 `PPS_EVT` and `PPS_DIAG` can include a separate two-digit hexadecimal `rej`
 mask. These are observations, not additional blocking conditions in `fail`.
 
-| Mask | Evidence                                                   |
-| ---- | ---------------------------------------------------------- |
-| `01` | PPS interval was too early and excluded by the edge filter |
-| `02` | PPS interval was too late and rejected by the validator    |
+| Mask | Evidence                                      |
+| ---- | --------------------------------------------- |
+| `01` | PPS interval fell below the acceptance window |
+| `02` | PPS interval exceeded the acceptance window   |
 
 `03` means both were observed; `00` means neither was observed in the
 accumulation window. An absent field in older firmware means unknown.
@@ -174,11 +174,13 @@ edges, not NMEA arrival times or absolute UTC phase errors.
 A first capture used only to prime the filter has no interval to classify,
 so it sets neither bit. Missing edges have the existing freshness diagnostics.
 
-Early evidence is recorded before the existing early-edge bypass. It does
-not change the accepted anchor, validator history, lock streak or frequency
-estimate. Late evidence includes both isolated hard glitches and gaps, even
-if there is no failure-mask or state transition. Late recovery anchoring is
-unchanged. The raw `CPS` publication still precedes both checks.
+An isolated early extra leaves the accepted anchor, validator history, lock
+streak and frequency estimate unchanged. Late evidence includes isolated hard
+glitches and gaps even if the state and failure mask stay the same. Three
+consistent raw intervals outside the learned gate can trigger
+[reference recovery](PPS_Discipliner_Guide.md#1-model-overview). For that
+event the direction compares the final raw interval with the **previous**
+reference. Raw `CPS` publication still precedes both checks.
 
 The mask accumulates until a `PPS_EVT` gets a queue slot. The event snapshots
 the bits and clears the pending mask; a full queue leaves them pending.
@@ -204,10 +206,10 @@ UART, not acknowledged by the Pi. Sequence continuity, explicit loss counts and
 the raw recording must still be checked for delivery loss. Periodic records
 carry the latest event sequence and cumulative queue loss count.
 
-A newline fence can complete a valid frame after a partial write, even though
-the sender reports failure and retries it. The Pi marks identical repeated
-transition payloads as duplicates and excludes them from the live recent-history
-list; both raw records and the decoded duplicate remain in the recordings.
+Current firmware invalidates a partial frame before retrying. Older
+firmware could complete a valid frame with a newline and then retry it.
+The Pi retains both records and excludes identical duplicate transitions
+from the live recent-history list.
 
 The Pi retains the original bytes in `RAW.jsonl` and status lines in `STS.CSV`.
 Decoded transitions and malformed/unsupported diagnostic records are also

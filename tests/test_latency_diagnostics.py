@@ -65,7 +65,7 @@ def test_shared_latency_queue_processing_and_wire(tmp_path, trace_all, trace_fla
     if trace_all:
         for index in list(range(5, 8)) + list(range(8, 16)):
             latency = 50 + index if index < 8 else 100 + index - 8
-            expected.append(f"LT,m=20000,s={index},t=1,e=T,x={400000 + index},"
+            expected.append(f"LT,m={19999 if index < 13 else 20000},s={index},t=1,e=T,x={400000 + index},"
                             f"l={latency},c={4000 + index},n={4000 + index + latency}")
     expected += [summary(20000, 3, (11, 107, 55, 107, 0), zero, zero),
                  summary(25000, 3, zero, zero, zero)]

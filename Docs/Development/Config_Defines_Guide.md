@@ -252,6 +252,10 @@ Used to prevent PPS burst draining from starving other loop work.
 Maximum queued period records processed per main-loop pass.
 Used to keep loop fairness under bursty edge-capture conditions.
 
+The fixed `TCB_LATENCY_BUDGET_PER_LOOP` is four trace events. Pending
+events stay in the existing ring for later passes. Five-second summaries
+count events processed during the reporting window.
+
 ## Build identity define
 
 ### `FW_VERSION` (default: `"0.0.0-dev"`)
@@ -303,7 +307,8 @@ These identify the listed selectors,
 not every possible custom compiler option or proof that a report was delivered.
 Keep the manifest for the complete build configuration. UTC and stack-canary
 capability are reported separately as `pps_utc=0|1` and `stack_canary=0|1`
-on `build_id`; retired mask bits are not reused.
+on `build_id`. The separate `buf=0|1` field records the presence of UART and
+buffer diagnostics. Retired mask bits remain reserved.
 
 ---
 

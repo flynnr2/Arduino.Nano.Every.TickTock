@@ -47,6 +47,9 @@ static bool pps_primed = false;
 static uint32_t pps_seen_prev = 0;
 static uint32_t last_pps_isr_change_ms = 0;
 static uint32_t last_pps_processed_ms = 0;
+static uint32_t pps_queue_time_known_ms = 0;
+static uint32_t pps_ambiguous_through = 0;
+static bool pps_ambiguous_backlog = false;
 static DiagnosticEventQueue<PpsDiagnosticRecord, 3> pps_diagnostic_events;
 static PpsDiagnosticRecord pps_diagnostic_current;
 static uint32_t last_pps_diagnostic_ms = 0;
@@ -177,6 +180,46 @@ static void serviceReferenceDiscipline(uint32_t now) {
 }
 #endif
 
+static void servicePpsFreshness(uint32_t now_ms, uint16_t isr_timeout, uint16_t processing_timeout) {
+  PpsFreshnessInputs inputs;
+  inputs.now_ms = now_ms;
+  inputs.last_pps_isr_change_ms = last_pps_isr_change_ms;
+  inputs.last_pps_processed_ms = last_pps_processed_ms;
+  inputs.pps_isr_stale_ms = isr_timeout;
+  inputs.pps_processing_stale_ms = processing_timeout;
+  inputs.pps_primed = pps_primed;
+  const PpsFreshnessResult freshness = evaluatePpsFreshness(inputs);
+  if (freshness.pps_isr_stale) pps_diagnostic_freshness_failures |= PpsFailure::IsrEdgeStale;
+  else pps_diagnostic_freshness_failures &= ~PpsFailure::IsrEdgeStale;
+  // Keep a processing timeout visible until a fresh capture is consumed.
+  if (freshness.pps_processing_stale) pps_diagnostic_freshness_failures |= PpsFailure::ProcessingStale;
+  if (!freshness.shouldResetToNoPps()) return;
+#if ENABLE_RESTART_BREADCRUMBS
+  restartBreadcrumbsSetFlag(RESTART_BC_FLAG_PPS_STALE);
+#endif
+  stagePpsDiagnosticEvidence();
+  pps_primed = false;
+  gPpsValidator.reset();
+#if GNSS_HAS_RECEIVER
+  referencePpsDiscontinuity();
+#endif
+  // Anchor loss to the freshness deadline even if the foreground is late.
+  if (gFreqDiscipliner.state() == FreqDiscipliner::DiscState::DISCIPLINED) {
+    const uint32_t lost_at = freshness.pps_processing_stale
+        ? last_pps_processed_ms + processing_timeout : last_pps_isr_change_ms + isr_timeout;
+    gFreqDiscipliner.observe(PpsValidator::SampleClass::GAP, false, MAIN_CLOCK_HZ, lost_at, true);
+    observePpsDiagnosticTransition(now_ms, true);
+  }
+  gFreqDiscipliner.observe(PpsValidator::SampleClass::GAP, false, MAIN_CLOCK_HZ, now_ms, true);
+#if GNSS_HAS_RECEIVER
+  gpsStatus = gFreqDiscipliner.state() == FreqDiscipliner::DiscState::HOLDOVER
+      ? GpsStatus::HOLDOVER : GpsStatus::NO_PPS;
+#else
+  gpsStatus = GpsStatus::NO_PPS;
+#endif
+  observePpsDiagnosticTransition(now_ms, true);
+}
+
 void resetRuntimeStateAfterTunablesChange() {
   gpsStatus = GpsStatus::NO_PPS;
 #if GNSS_HAS_RECEIVER
@@ -190,6 +233,8 @@ void resetRuntimeStateAfterTunablesChange() {
   pps_seen_prev = 0;
   last_pps_isr_change_ms = 0;
   last_pps_processed_ms = 0;
+  pps_queue_time_known_ms = 0;
+  pps_ambiguous_backlog = false;
   pps_diagnostic_current.has_processed = false;
   pps_diagnostic_current.failure_mask = PpsFailure::AwaitingValidStreak;
   pps_diagnostic_current.state = uint8_t(FreqDiscipliner::DiscState::FREE_RUN);
@@ -214,11 +259,8 @@ void emitMetadataNow() {
     metadata_reemit_pending = true;
     return;
   }
-  // emit meta stays intentionally narrow for parser/schema recovery only.
-  // Emit only the metadata contract in strict order:
-  //   1) CFG metadata row
-  //   2) capture schema declarations (SCH)
-  emitStatusSampleConfig();
+  // A late-attaching collector needs the same provenance as a boot reader.
+  emitStatusProtocolReplayRequired();
   printCsvHeader();
 }
 
@@ -231,8 +273,8 @@ void emitStartupNow() {
   // Authoritative full startup replay contract (safe to re-emit within one boot):
   //   1) reset-cause / boot-sequence status
   //   2) startup status rows:
-  //      - REQUIRED protocol replay (always compiled): schema+CFG
-  //      - optional diagnostics (build/flags/clock/tunables/forensics)
+  //      - required identity, settings, schema and CFG
+  //      - optional clock and forensic diagnostics
   //   3) current EEPROM slot health
   //   4) capture schema declarations (SCH)
   emitResetCause();
@@ -307,6 +349,8 @@ void resetPpsRuntimeAfterSettingsChange() {
   gpsStatus=GpsStatus::NO_PPS;
   last_pps_processed_ms=0;
   last_pps_isr_change_ms=now;
+  pps_queue_time_known_ms=now;
+  pps_ambiguous_backlog=false;
   pps_seen_prev=capturePpsSeen();
   pps_diagnostic_freshness_failures = 0;
   observePpsDiagnosticTransition(now, true);
@@ -315,6 +359,15 @@ void resetPpsRuntimeAfterSettingsChange() {
 static uint32_t process_pps(uint8_t budget_remaining) {
   const uint32_t now_ms = platformMillis();
   const uint32_t pps_seen_now = capturePpsSeen();
+  constexpr uint32_t ticks_per_ms = MAIN_CLOCK_HZ / 1000UL;
+  constexpr uint32_t ambiguous_after_ms = UINT32_MAX / ticks_per_ms - 1U;
+  if (now_ms - pps_queue_time_known_ms >= ambiguous_after_ms) {
+    // A queued 32-bit timestamp can alias after a full capture-clock wrap.
+    // Retain raw rows while marking the old sequence prefix ineligible.
+    pps_ambiguous_through = pps_seen_now;
+    pps_ambiguous_backlog = true;
+    pps_queue_time_known_ms = now_ms;
+  }
   if (pps_seen_now != pps_seen_prev) {
     const uint32_t pps_seen_delta = (uint32_t)(pps_seen_now - pps_seen_prev);
     pps_seen_prev = pps_seen_now;
@@ -324,62 +377,15 @@ static uint32_t process_pps(uint8_t budget_remaining) {
 #endif
   }
 
-  // Freshness is tracked in two domains:
-  // - ppsIsrStaleMs: raw ISR edge activity via capturePpsSeen()
-  // - ppsStaleMs: processed PPS samples making it through the main-loop queue
-  PpsFreshnessInputs pps_freshness_inputs;
-  pps_freshness_inputs.now_ms = now_ms;
-  pps_freshness_inputs.last_pps_isr_change_ms = last_pps_isr_change_ms;
-  pps_freshness_inputs.last_pps_processed_ms = last_pps_processed_ms;
-  pps_freshness_inputs.pps_isr_stale_ms = Tunables::ppsIsrStaleMsActive();
-  pps_freshness_inputs.pps_processing_stale_ms = Tunables::ppsStaleMsActive();
-  pps_freshness_inputs.pps_primed = pps_primed;
-  const PpsFreshnessResult pps_freshness = evaluatePpsFreshness(pps_freshness_inputs);
-  if (pps_freshness.pps_isr_stale) pps_diagnostic_freshness_failures |= PpsFailure::IsrEdgeStale;
-  else pps_diagnostic_freshness_failures &= ~PpsFailure::IsrEdgeStale;
-  // After the freshness reset, the processing predicate is disabled until the
-  // next prime. Keep the observed timeout visible until a capture is processed.
-  if (pps_freshness.pps_processing_stale) pps_diagnostic_freshness_failures |= PpsFailure::ProcessingStale;
-  if (pps_freshness.pps_isr_stale || pps_freshness.pps_processing_stale) {
-    #if ENABLE_RESTART_BREADCRUMBS
-    restartBreadcrumbsSetFlag(RESTART_BC_FLAG_PPS_STALE);
-#endif
-  }
-  if (pps_freshness.shouldResetToNoPps()) {
-    stagePpsDiagnosticEvidence();
-    // Reset PPS health tracking across an outage (including timer wraps).
-    // Resume from a fresh candidate, then require a plausible interval.
-    pps_primed = false;
-    gPpsValidator.reset();
-#if GNSS_HAS_RECEIVER
-    referencePpsDiscontinuity();
-    // A delayed foreground pass must not start a new holdover clock after an
-    // outage has already exceeded it. Anchor loss to the freshness boundary.
-    if (gFreqDiscipliner.state()==FreqDiscipliner::DiscState::DISCIPLINED) {
-      const uint32_t elapsed=now_ms-last_pps_processed_ms;
-      const uint32_t timeout=Tunables::ppsStaleMsActive();
-      const uint32_t lost_at=elapsed>timeout ? now_ms-(elapsed-timeout) : now_ms;
-      gFreqDiscipliner.observe(PpsValidator::SampleClass::GAP,false,(uint32_t)MAIN_CLOCK_HZ,lost_at,true);
-      observePpsDiagnosticTransition(now_ms, true);
-    }
-#endif
-    gFreqDiscipliner.observe(PpsValidator::SampleClass::GAP, false, (uint32_t)MAIN_CLOCK_HZ, now_ms, true);
-#if GNSS_HAS_RECEIVER
-    gpsStatus = gFreqDiscipliner.state()==FreqDiscipliner::DiscState::HOLDOVER
-        ? GpsStatus::HOLDOVER : GpsStatus::NO_PPS;
-#else
-    gpsStatus = GpsStatus::NO_PPS;
-#endif
-    observePpsDiagnosticTransition(now_ms, true);
-  }
+  const uint16_t isr_timeout = Tunables::ppsIsrStaleMsActive();
+  const uint16_t processing_timeout = Tunables::ppsStaleMsActive();
+  servicePpsFreshness(now_ms, isr_timeout, processing_timeout);
 
 #if GNSS_HAS_RECEIVER
   serviceReferenceDiscipline(now_ms);
 #endif
 
-  // Re-emit startup metadata exactly once from the runtime path after startup
-  // settles, so consumers can recover if the initial boot burst was missed.
-  // Keep this deterministic/minimal (CFG + SCH only) to avoid recovery noise.
+  // Replay the recording contract once after startup settles.
   const bool startup_reemit_due =
       now_ms >= (uint32_t)Tunables::ppsConfigReemitDelayMsActive();
   if (startup_output_ready && metadata_reemit_pending && startup_reemit_due) {
@@ -399,7 +405,8 @@ static uint32_t process_pps(uint8_t budget_remaining) {
   }
 
   PpsCapture cap{};
-  while (budget_remaining-- > 0U && captureTryPopPps(&cap)) {
+  while (budget_remaining && captureTryPopPps(&cap)) {
+    --budget_remaining;
     const uint32_t t = cap.edge32;
 #if GNSS_HAS_RECEIVER
     serviceReferenceDiscipline(platformMillis());
@@ -424,24 +431,39 @@ static uint32_t process_pps(uint8_t budget_remaining) {
 #endif
     }
 
+    // A cooperative writer can block after the entry freshness check.
+    const uint32_t assessed_ms = platformMillis();
+    if (assessed_ms - pps_queue_time_known_ms >= ambiguous_after_ms) {
+      pps_ambiguous_through = capturePpsSeen();
+      pps_ambiguous_backlog = true;
+      pps_queue_time_known_ms = assessed_ms;
+    }
+    const int32_t beyond_boundary = int32_t(cap.seq - pps_ambiguous_through);
+    const bool ambiguous = pps_ambiguous_backlog && beyond_boundary <= 0;
+    if (beyond_boundary >= 0) pps_ambiguous_backlog = false;
+    const uint32_t age_ms = (tcb0NowCoherentMainLoop() - t) / ticks_per_ms;
+    const uint32_t capture_ms = assessed_ms - age_ms;
+    if (cap.seq == capturePpsSeen())
+      last_pps_isr_change_ms = ambiguous ? assessed_ms - isr_timeout - 1U : capture_ms;
+    if (ambiguous || age_ms > processing_timeout || age_ms > isr_timeout) {
+      servicePpsFreshness(assessed_ms, isr_timeout, processing_timeout);
+      continue;
+    }
+    last_pps_processed_ms = capture_ms;
+    notePpsDiagnosticProcessed(capture_ms);
+#if ENABLE_RESTART_BREADCRUMBS
+    restartBreadcrumbsNotifyPpsProcessed(assessed_ms);
+#endif
+
     if (!pps_primed) {
       pps_primed = true;
       gPpsEdgeFilter.prime(t);
-      last_pps_processed_ms = now_ms;
-      notePpsDiagnosticProcessed(now_ms);
-      #if ENABLE_RESTART_BREADCRUMBS
-      restartBreadcrumbsNotifyPpsProcessed(now_ms);
-#endif
-      observePpsDiagnosticTransition(now_ms);
+      observePpsDiagnosticTransition(assessed_ms);
       continue;
     }
 
-    last_pps_processed_ms = now_ms;
-    notePpsDiagnosticProcessed(now_ms);
-#if ENABLE_RESTART_BREADCRUMBS
-    restartBreadcrumbsNotifyPpsProcessed(now_ms);
-#endif
-
+    // A recovery sample replaces the reference before we record its direction.
+    const uint32_t prior_ref = gPpsValidator.referenceTicks();
     const PpsEdgeFilter::Sample filtered = gPpsEdgeFilter.observe(t, gPpsValidator);
     const uint32_t pps_dt32_ticks = filtered.interval_ticks;
     const PpsValidator::SampleClass cls = filtered.cls;
@@ -449,16 +471,18 @@ static uint32_t process_pps(uint8_t budget_remaining) {
     if (filtered.early_extra) {
 #if GNSS_HAS_RECEIVER
       referencePpsDiscontinuity();
-      serviceReferenceDiscipline(platformMillis());
+      serviceReferenceDiscipline(assessed_ms);
 #endif
       pps_diagnostic_current.rejections |= PpsRejection::Early;
       // PCPS was already emitted above. Do not update calibration, health or
       // lock streaks for an edge outside the expected pulse window.
       continue;
     }
-    // With no extension-signature fault, other rejected intervals are late.
-    if (anomaly) pps_diagnostic_current.rejections |= PpsRejection::Late;
-    gPpsValidator.observe(cls, pps_dt32_ticks, now_ms);
+    if (anomaly) {
+      pps_diagnostic_current.rejections |= pps_dt32_ticks < prior_ref
+          ? PpsRejection::Early : PpsRejection::Late;
+    }
+    gPpsValidator.observe(cls, pps_dt32_ticks, assessed_ms);
     if (cls == PpsValidator::SampleClass::OK) {
       #if ENABLE_RESTART_BREADCRUMBS
       restartBreadcrumbsNotifyAcceptedPpsSample(cap.seq, cap.edge32, cap.now32, now_ms);
@@ -468,11 +492,9 @@ static uint32_t process_pps(uint8_t budget_remaining) {
     // Exactly one interval-health algorithm serves every source. A managed
     // receiver can resume a corroborated reporting hold on this good edge.
     bool resume = false;
-    uint32_t assessed_ms = now_ms;
 #if GNSS_HAS_RECEIVER
     // Canonical output can cooperatively drain NMEA. Apply a frame's veto
     // before using this sample, without changing the emitted pre-edge row.
-    assessed_ms = platformMillis();
     serviceReferenceDiscipline(assessed_ms);
     resume=referenceObservePps(cap.seq,t,assessed_ms,!anomaly,published);
     serviceReferenceDiscipline(assessed_ms);
@@ -489,6 +511,8 @@ static uint32_t process_pps(uint8_t budget_remaining) {
   }
   // The source gate can change on a pass with no validator sample.
   const uint32_t completed_ms=platformMillis();
+  // A budget-limited pass can leave older captures behind.
+  if (budget_remaining) pps_queue_time_known_ms = completed_ms;
   observePpsDiagnosticTransition(completed_ms);
   return completed_ms;
 }
@@ -498,7 +522,10 @@ static void processTcbLatencyDiagnostics(uint32_t now_ms) {
   static TcbLatencyStats stats[TCB_LATENCY_CHANNELS];
 
   TcbLatencyTraceEvent ev{};
-  while (captureTryPopTcbLatencyTrace(&ev)) {
+  // Each trace can block on UART space while ISRs refill the ring. Leave
+  // unprocessed events queued and return to optical/PPS work every pass.
+  uint8_t budget = TCB_LATENCY_BUDGET_PER_LOOP;
+  while (budget-- && captureTryPopTcbLatencyTrace(&ev)) {
     auto* bucket = (ev.tcb == 2U) ? &stats[2] :
         (ev.edge_kind == TCB_LATENCY_EDGE_TICK) ? &stats[0] : &stats[1];
     bucket->count++;

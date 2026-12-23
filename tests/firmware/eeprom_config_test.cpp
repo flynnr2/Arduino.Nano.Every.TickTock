@@ -27,7 +27,7 @@ void captureResetOptical() { resetCalls.push_back("optical_reset"); }
 void periodAssemblerReset() { resetCalls.push_back("swing_reset"); }
 void referenceBegin() { resetCalls.push_back("reference_begin"); }
 void referenceSettingsChanged(const TunableConfig&,const TunableConfig&) {}
-void emitStatusTunables() { ++tunableReports; resetCalls.push_back("tunables"); }
+void emitActiveSettings() { ++tunableReports; resetCalls.push_back("settings"); }
 void emitStatusSampleConfig() { ++sampleConfigReports; resetCalls.push_back("cfg"); }
 void emitStatusPpsConfig() { ++ppsConfigReports; resetCalls.push_back("pps_cfg"); }
 void printCsvHeader() { ++schemaReports; resetCalls.push_back("sch"); }
@@ -186,7 +186,10 @@ int main() {
      assert(getEepromLoadDiag().sequence==oldSeq);
    }
  }
+ const auto prevSettings=tunableReports;
  set("ppsFastShift","4"); assert(status==StatusCode::Ok);
+ assert(tunableReports==prevSettings+1 && resetCalls.back()=="settings");
+ assert(configSequence()==getEepromLoadDiag().sequence);
  assert(loadConfig(loaded) && loaded.ppsFastShift==4);
  set("ppsMetrologyGraceMs","120000");
  assert(status==StatusCode::InvalidValue && message.find("inactive")!=std::string::npos);
@@ -247,6 +250,24 @@ int main() {
    assert(getEepromLoadDiag().sequence==(migrated ? 100U : 99U));
  }
  EEPROM.cut=-1;
+ // A v6 sequence is outside the CRC. Even when it appears newer, save
+ // and repair must write A and keep the authoritative v7 B byte-for-byte.
+ EEPROM.bytes[6]=201;
+ uint8_t mixed[256]; memcpy(mixed,EEPROM.bytes,256);
+ assert(getEepromLoadDiag().slotA==EepromSlotCode::Legacy);
+ for (bool repair : {false,true}) {
+   for (int cut=0; cut<80; ++cut) {
+     memcpy(EEPROM.bytes,mixed,256); EEPROM.updates=0; EEPROM.cut=cut;
+     assert(loadConfig(loaded) && loaded.seq==100);
+     loaded.opticalBlockedHigh=0;
+     const bool success=repair ? repairEeprom() : saveConfig(loaded);
+     assert(memcmp(EEPROM.bytes+128,mixed+128,128)==0);
+     assert(loadConfig(loaded) && loaded.seq==(success ? 101U : 100U));
+     assert(loaded.opticalBlockedHigh==(success && !repair ? 0 : 1));
+     if (success) assert(getEepromLoadDiag().slotA==EepromSlotCode::Ok);
+   }
+ }
+ EEPROM.cut=-1; memcpy(EEPROM.bytes,mixed,256);
  // Corrupt sequence bytes must fail integrity, not select stale settings.
  assert(migrateEepromConfig()); assert(repairEeprom());
  EEPROM.bytes[6]^=0x40; assert(getEepromLoadDiag().slotA==EepromSlotCode::Crc);
@@ -269,10 +290,11 @@ int main() {
  handleResetCommand(defaults);
  assert(status==StatusCode::Ok && message=="reset,defaults" && loadConfig(loaded));
  std::vector<std::string> expectedReset={"optical_reset", "swing_reset", "pps_reset", "reference_begin", "ack"};
+ expectedReset.push_back("settings");
  expectedReset.push_back("cfg");
  expectedReset.push_back("sch");
  assert(resetCalls==expectedReset);
- assert(tunableReports==oldTunables);
+ assert(tunableReports==oldTunables+1);
  assert(ppsConfigReports==oldPps);
  assert(sampleConfigReports==oldCfg+1 && schemaReports==oldSchemas+1);
  assert(loaded.opticalBlockedHigh==1 && loaded.ppsFastShift==PPS_FAST_SHIFT_DEFAULT);

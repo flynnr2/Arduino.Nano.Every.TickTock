@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 
+uint32_t configSequence();
 TunableConfig getCurrentConfig();
 void applyConfig(const TunableConfig &cfg);
 bool loadConfig(TunableConfig &out);
@@ -30,7 +31,8 @@ enum class EepromSlotCode : uint8_t {
   Lay,
   Crc,
   Sem,
-  Ncm
+  Ncm,
+  Legacy
 };
 
 struct EepromLoadDiag {

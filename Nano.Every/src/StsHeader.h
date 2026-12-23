@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EEPROMConfig.h"
+#include "BufferDiagnosticsConfig.h"
 
 #ifndef BUILD_DIRTY
 #define BUILD_DIRTY -1

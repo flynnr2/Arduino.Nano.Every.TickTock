@@ -146,6 +146,13 @@ when reconstructing the PPS edge. [TCB2 ISR and counter read](../../Nano.Every/s
   `delay()`. This mode requires `DISABLE_ARDUINO_TCB3_TIMEBASE=0`.
 
 Optical and PPS capture timestamps use the TCB0 counter domain in both modes.
+The foreground reader combines the 16-bit timer with a split overflow count.
+The low 16 bits of that count serve the existing 32-bit capture path. Their
+rollover advances the high 32 bits. The atomic reader accounts for a pending
+overflow, including carry, before composing a 64-bit tick value outside the
+critical section. This keeps the runtime clock continuous through tick 2^48
+(about 203.6 days at 16 MHz). Millisecond and microsecond APIs retain their
+usual unsigned 32-bit wrap behaviour.
 
 ## 6) Clock source variants
 

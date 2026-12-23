@@ -12,11 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "Nano.Every" / "src"
 
 
-@pytest.mark.parametrize("target,rmc_policy,latency_diag", [
-    (0, False, 0), (5, False, 0), (5, True, 0), (5, True, 1),
-    (1, True, 1), (2, True, 1), (3, True, 1), (4, True, 1),
+@pytest.mark.parametrize("target,rmc_policy,latency_diag,buffer_diag", [
+    (0, False, 0, 1), (5, False, 0, 1), (5, True, 0, 1), (5, True, 1, 1),
+    (1, True, 1, 1), (2, True, 1, 1), (3, True, 1, 1), (4, True, 1, 1),
+    (5, True, 1, 0),
 ])
-def test_production_pps_processing(tmp_path, target, rmc_policy, latency_diag):
+def test_production_pps_processing(tmp_path, target, rmc_policy, latency_diag, buffer_diag):
     compiler = shutil.which("c++")
     if not compiler:
         pytest.skip("A host C++ compiler is required for firmware regression tests")
@@ -58,6 +59,7 @@ int digitalRead(uint8_t);
     harness = "rmc_pps_runtime_test.cpp" if rmc_policy else "pps_runtime_test.cpp"
     command = [compiler, "-std=c++11", "-O2", "-Werror=format", "-DF_CPU=16000000UL",
                f"-DGNSS_TARGET={target}", "-DENABLE_RESTART_BREADCRUMBS=0",
+               f"-DENABLE_BUFFER_DIAGNOSTICS={buffer_diag}",
                f"-DENABLE_TCB_LATENCY_DIAG={latency_diag}", "-DENABLE_PERIODIC_SERIAL_DIAG_STS=0",
                "-I", str(tmp_path), "-I", str(SRC),
                str(ROOT / "tests" / "firmware" / harness)]

@@ -16,7 +16,7 @@
 #include "SerialParser.h"
 #include "TimingReference.h"
 
-static uint32_t test_ms, seen;
+static uint32_t test_ms, seen, test_tick, test_tick_ms;
 static bool test_reference_allowed = true;
 static uint16_t test_reference_failures = 0;
 static unsigned discarded;
@@ -56,6 +56,9 @@ bool trySendStatusFromOwnedBuffer(FormatBufferOwner owner, StatusCode code, char
   return true;
 }
 uint32_t platformMillis() { return test_ms; }
+uint32_t tcb0NowCoherentMainLoop() {
+  return test_tick + (test_ms - test_tick_ms) * (MAIN_CLOCK_HZ / 1000U);
+}
 uint32_t capturePpsSeen() { return seen; }
 uint32_t captureDroppedPpsEvents() { return 0; }
 void periodAssemblerReset() {}
@@ -89,11 +92,12 @@ static void reset() {
   diagnostic_buffer_owned = false;
   diagnostic_tx_attempts = 0;
   test_ms = 0;
+  test_tick = test_tick_ms = 0;
   startup_output_ready = true;
   test_reference_allowed = true;
   test_reference_failures = 0;
 }
-static void feed(uint64_t tick) {
+static PpsCapture enqueue(uint64_t tick) {
   PpsCapture cap{};
   cap.seq = ++seen;
   cap.edge32 = (uint32_t)tick;
@@ -104,8 +108,15 @@ static void feed(uint64_t tick) {
   cap.cap16 = (uint16_t)tick;
   cap.latency16 = 151;
 #endif
-  test_ms = (uint32_t)(tick * 1000 / Hz);
   queue.push_back(cap);
+  test_tick = cap.edge32;
+  test_tick_ms = (uint32_t)(tick * 1000 / Hz);
+  return cap;
+}
+
+static void feed(uint64_t tick) {
+  const PpsCapture cap = enqueue(tick);
+  test_ms = test_tick_ms;
   process_pps(8);
   servicePpsDiagnostics(test_ms);
   assert(last_pps_processed_ms == test_ms);
@@ -120,6 +131,8 @@ static void feed(uint64_t tick) {
 }
 static uint64_t warm(uint64_t start = 0) {
   reset();
+  // Start a serviced foreground loop at the synthetic clock value.
+  pps_queue_time_known_ms = uint32_t(start * 1000 / Hz);
   for (unsigned i = 0; i <= 70; ++i) feed(start + i * Hz);
   assert(gPpsValidator.isValid());
   assert(gPpsValidator.referenceTicks() == Hz);
@@ -252,29 +265,89 @@ static void testIntervalDiagnostics() {
   }
   assert(ppsDiagnosticFailureMask() == 0 && gPpsValidator.hardGlitches() == 1);
 
-  // Exercise the existing reseed path directly. The live edge filter rejects
-  // these short intervals against the deliberately inflated test reference.
-  PpsValidator validator;
-  const uint32_t startup_interval = PpsValidator::maxOkTicks(Hz);
-  for (unsigned i = 0; i < PpsValidator::startupSeedRequired(); ++i) {
-    validator.observe(PpsValidator::SampleClass::OK, startup_interval, 0);
+}
+
+static void testStartupAndRecovery() {
+  reset();
+  uint64_t unstable = 0;
+  feed(unstable);
+  for (unsigned i = 0; i < 10; ++i) {
+    unstable += (i % 2 ? 95 : 105) * Hz / 100;
+    feed(unstable);
+    assert(!gPpsValidator.referenceTicks() && !gPpsValidator.isValid());
   }
-  for (unsigned i = 0; i < 11000 && validator.referenceTicks() <= Hz + Hz / 2; ++i) {
-    const auto dt = validator.referenceTicks() + PpsValidator::kHardTicks();
-    assert(validator.classify(dt, false) == PpsValidator::SampleClass::OK);
-    validator.observe(PpsValidator::SampleClass::OK, dt, 0);
+
+  reset();
+  feed(0);
+  feed(Hz);
+  feed(2 * Hz);
+  feed(2994 * Hz / 1000);
+  assert(!gPpsValidator.isValid() && gpsStatus == GpsStatus::NO_PPS);
+  for (unsigned sec = 3; sec <= 12; ++sec) feed(sec * Hz);
+  assert(gPpsValidator.referenceTicks() == Hz && gPpsValidator.isValid());
+
+  for (unsigned sec = 13; sec <= 70; ++sec) feed(sec * Hz);
+  assert(gpsStatus == GpsStatus::LOCKED);
+
+  // A coherent but wrong initial cadence can seed the wide nominal band.
+  // Real PPS intervals must recover whether the old reference is high or low.
+  for (uint64_t first : {95 * Hz / 100, 105 * Hz / 100}) {
+    reset();
+    for (unsigned i = 0; i <= PpsValidator::startupSeedRequired(); ++i) feed(i * first);
+    assert(gPpsValidator.referenceTicks() == first && !gPpsValidator.isValid());
+    uint64_t t = PpsValidator::startupSeedRequired() * first;
+    feed(t + Hz);
+    assert(gPpsValidator.referenceTicks() == first);
+    feed(t + Hz + first);
+    assert(gPpsValidator.referenceTicks() == first);
+    t += Hz + first;
+    for (unsigned i = 1; i < PpsValidator::recoverySeedRequired(); ++i) feed(t + i * Hz);
+    // Isolate the reseed from previous rejections in this reporting window.
+    pps_diagnostic_current.rejections = 0;
+    diagnostics.clear();
+    feed(t + PpsValidator::recoverySeedRequired() * Hz);
+    expectDiagnostic(first > Hz ? ",rej=01" : ",rej=02");
+    assert(gPpsValidator.seedDiagnostics().source == PpsValidator::RefSeedSource::RECOVERY);
+    assert(gPpsValidator.referenceTicks() == Hz && !gPpsValidator.isValid());
+    assert(ppsDiagnosticFailureMask() & PpsFailure::RecoveryReseed);
+    for (unsigned i = PpsValidator::recoverySeedRequired() + 1; i <= 65; ++i) feed(t + i * Hz);
+    assert(gPpsValidator.referenceTicks() == Hz && gPpsValidator.isValid());
   }
-  assert(validator.referenceTicks() > Hz + Hz / 2);
-  for (unsigned i = 0; i < PpsValidator::recoverySeedRequired(); ++i) {
-    validator.observe(validator.classify(Hz, false), Hz, 0);
+}
+
+static void testStaleBacklog() {
+  for (const bool wrap : {false, true}) {
+    const uint64_t t = warm();
+    for (unsigned i = 1; i <= 7; ++i) enqueue(t + i * Hz);
+    test_ms += wrap ? uint32_t((1ULL << 32) * 1000 / Hz) + 7500 : 11000;
+    const size_t before = raw.size();
+    process_pps(4);
+    process_pps(4);
+    assert(queue.empty() && raw.size() == before + 7);
+    assert(!pps_primed && !gPpsValidator.isValid());
+    assert(gFreqDiscipliner.state() != FreqDiscipliner::DiscState::ACQUIRE);
+    const uint64_t fresh = test_ms * (Hz / 1000);
+    for (unsigned i = 1; i <= 8; ++i) feed(fresh + i * Hz);
+    assert(pps_primed && gPpsValidator.isValid());
   }
-  assert(validator.referenceTicks() == Hz);
-  assert(validator.diagnosticFailureMask() ==
-         (PpsFailure::RecoveryReseed | PpsFailure::HardGlitchLimit | PpsFailure::AwaitingValidStreak));
-  for (unsigned i = 0; i < PpsValidator::W_RATE; ++i) {
-    validator.observe(PpsValidator::SampleClass::OK, Hz, 0);
-  }
-  assert(validator.isValid() && validator.diagnosticFailureMask() == 0);
+
+  const uint64_t t = warm();
+  enqueue(t + Hz);
+  const PpsCapture fresh = enqueue(t + 4 * Hz);
+  test_ms = test_tick_ms;
+  process_pps(4);
+  assert(raw.back().seq == fresh.seq && pps_primed);
+  assert(gPpsValidator.okStreak() == 0 && !gPpsValidator.isValid());
+
+  // A delayed but still eligible capture carries its remaining freshness.
+  reset();
+  enqueue(0);
+  test_ms = 2000;
+  process_pps(4);
+  assert(pps_primed && last_pps_processed_ms == 0);
+  test_ms = 2201;
+  process_pps(4);
+  assert(!pps_primed && !gPpsValidator.isValid());
 }
 
 static void testDiagnosticDelivery() {
@@ -402,6 +475,8 @@ static void testQueuedRejectionEvidence() {
 int main() {
   testFreshnessDiagnostics();
   testIntervalDiagnostics();
+  testStartupAndRecovery();
+  testStaleBacklog();
   testDiagnosticDelivery();
   testRejectionDiagnostics();
 #if GNSS_HAS_RECEIVER
@@ -520,7 +595,7 @@ int main() {
   // the next valid PPS returns the discipliner to ordinary acquisition.
   t=warm();test_reference_allowed=false;feed(t+Hz);
   assert(gpsStatus==GpsStatus::HOLDOVER && gPpsValidator.isValid());
-  PpsCapture queued{};queued.seq=++seen;queued.edge32=uint32_t(t+2*Hz);queue.push_back(queued);
+  PpsCapture queued=enqueue(t+2*Hz);
   const size_t raw_before=raw.size();const unsigned discarded_before=discarded;
   const auto streak_before=gPpsValidator.okStreak();
   test_reference_allowed=true;test_ms+=1000;process_pps(8);

@@ -653,7 +653,8 @@ reference status
 - [ ] **B1 — Capture startup identity.** Save `build_id`, `schema`, `eep`, CFG
   and SCH records. Match the stamped Git revision, dirty status and feature mask
   to the build manifest and binary hash. Confirm the same identity appears on
-  `emit startup`. Verify that `emit meta` replays CFG/SCH only. `git=unknown`
+  `emit startup`. Verify that `emit meta` also includes `build_id` and the active
+  `settings` before CFG/SCH. `git=unknown`
   or dirty source cannot establish an exact clean revision. Confirm EEPROM
   schema 7 and complete metadata reach the host.
 - [ ] **B2 — Check command replies.** Help and registered values remain

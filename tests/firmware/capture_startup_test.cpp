@@ -72,6 +72,94 @@ static void exerciseQueuePeaks() {
   assert(captureDroppedTcbLatencyTraceEvents() == 0);
 }
 
+static void exerciseIrGap(uint8_t droppedEdges) {
+  periodAssemblerReset();
+  captureResetAndReinit();
+  const auto ticks = [](uint8_t index) { return 120000U + index * 16U; };
+  const auto pushIr = [&](uint8_t index) {
+    assert(transition(ticks(index), (TCB1.EVCTRL & TCB_EDGE_bm) == 0));
+  };
+
+  // Start the full ring with an unused tock, so it can be drained to free one
+  // slot while every pre-gap period remains queued ahead of the marker.
+  EdgeEvent unused{};
+  pushIr(0);
+  assert(captureTryPopEdge(&unused) && unused.type == 0);
+  for (uint8_t i = 1; i < CAPTURE_EDGE_BUFFER_SIZE; ++i) pushIr(i);
+  const uint8_t firstRetained = CAPTURE_EDGE_BUFFER_SIZE + droppedEdges;
+  for (uint8_t i = CAPTURE_EDGE_BUFFER_SIZE; i < firstRetained; ++i) pushIr(i);
+  assert(captureDroppedIrEvents() == droppedEdges);
+  assert(captureTryPopEdge(&unused) && unused.type == 1);
+  pushIr(firstRetained);
+  periodAssemblerProcessEdges();
+
+  uint32_t lastSequence = 0;
+  PeriodRecord row{};
+  for (uint8_t i = 2; i + 4U < CAPTURE_EDGE_BUFFER_SIZE; i += 4) {
+    assert(periodAssemblerTryPeekOldest(&row));
+    if (lastSequence) assert(row.period_seq == lastSequence + 1);
+    lastSequence = row.period_seq;
+    assert(row.edge0_tcb0 == ticks(i) && row.edge1_tcb0 == ticks(i + 1));
+    assert(row.edge2_tcb0 == ticks(i + 2) && row.edge3_tcb0 == ticks(i + 3));
+    assert(row.edge4_tcb0 == ticks(i + 4));
+    assert(periodAssemblerRetireOldest());
+  }
+  assert(!periodAssemblerTryPeekOldest(&row));
+
+  const uint8_t firstTick = firstRetained + (firstRetained & 1U);
+  for (uint8_t i = firstRetained + 1; i <= firstTick + 4U; ++i) {
+    pushIr(i);
+    periodAssemblerProcessEdges();
+    if (i < firstTick + 4U) assert(!periodAssemblerTryPeekOldest(&row));
+  }
+  assert(periodAssemblerTryPeekOldest(&row));
+  assert(row.period_seq == lastSequence + 2);
+  assert(row.edge0_tcb0 == ticks(firstTick) && row.edge1_tcb0 == ticks(firstTick + 1));
+  assert(row.edge2_tcb0 == ticks(firstTick + 2) && row.edge3_tcb0 == ticks(firstTick + 3));
+  assert(row.edge4_tcb0 == ticks(firstTick + 4));
+  assert(periodAssemblerRetireOldest());
+  assert(!periodAssemblerTryPeekOldest(&row));
+  assert(captureDroppedPeriodRecords() == 0);
+}
+
+static void exerciseExtendedTimebase() {
+  constexpr uint64_t oldLimit = UINT64_C(1) << 48;
+  const auto checkTime = [](uint64_t expected) {
+    assert(tcb0NowCoherent64() == expected);
+    assert(tcb0NowCoherentMainLoop() == static_cast<uint32_t>(expected));
+  };
+  const auto serviceOverflow = [] {
+    TCB0_INT_vect();
+    assert(TCB0.INTFLAGS == TCB_CAPT_bm);
+    TCB0.INTFLAGS = 0;  // Emulate hardware write-one-to-clear.
+  };
+
+  tcb0WrapDetected = UINT16_MAX;
+  tcb0Ovf = UINT16_MAX - 1U;
+  TCB0.CNT = 7;
+  TCB0.INTFLAGS = TCB_CAPT_bm;
+  checkTime(oldLimit - 65536U + 7);
+  serviceOverflow();
+  assert(tcb0WrapDetected == UINT16_MAX && tcb0Ovf == UINT16_MAX);
+  checkTime(oldLimit - 65536U + 7);
+
+  TCB0.CNT = UINT16_MAX;
+  checkTime(oldLimit - 1);
+  TCB0.CNT = 3;
+  TCB0.INTFLAGS = TCB_CAPT_bm;
+  checkTime(oldLimit + 3);
+  checkTime(oldLimit + 3);
+  assert(tcb0WrapDetected == UINT16_MAX && tcb0Ovf == UINT16_MAX);
+  serviceOverflow();
+  assert(tcb0WrapDetected == 65536UL && tcb0Ovf == 0);
+  checkTime(oldLimit + 3);
+
+  captureMarkHardwareInitialized();
+  captureResetAndReinit();
+  TCB0.INTFLAGS = 0;  // Emulate hardware write-one-to-clear.
+  checkTime(0);
+}
+
 int main(int argc, char** argv) {
   assert(argc == 4);
   const bool reinit = std::atoi(argv[1]) != 0;
@@ -130,4 +218,7 @@ int main(int argc, char** argv) {
   assert(row.edge2_tcb0 - row.edge1_tcb0 == 500);
   assert(row.edge4_tcb0 - row.edge3_tcb0 == 500);
   exerciseQueuePeaks();
+  exerciseIrGap(1);
+  exerciseIrGap(2);
+  exerciseExtendedTimebase();
 }

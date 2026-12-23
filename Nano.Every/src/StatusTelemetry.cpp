@@ -9,6 +9,8 @@
 #include "SerialParser.h"
 #include "StatusTelemetry.h"
 #include "StsHeader.h"
+#include "TunableRegistry.h"
+#include "TimingReference.h"
 #include "PpsValidator.h"
 #include "FreqDiscipliner.h"
 #include "PendulumCore.h"
@@ -76,14 +78,15 @@ void emitBuildIdentity() {
   const int n = snprintf(line, CSV_PAYLOAD_MAX,
                          "build_id,git=%s,dirty=%s,flags=%04x,pps_utc=%u,stack_canary=%u,gnss_target=" GNSS_TARGET_NAME
 #if ENABLE_GNSS_DIAGNOSTICS && GNSS_HAS_RECEIVER
-                         ",gnss_diag=1",
+                         ",gnss_diag=1,buf=%u",
 #else
-                         ",gnss_diag=0",
+                         ",gnss_diag=0,buf=%u",
 #endif
                          GIT_SHA, StsHeader::dirtyField(),
                          (unsigned int)StsHeader::identityFlags(),
                          (unsigned int)StsHeader::ppsUtcField(),
-                         (unsigned int)StsHeader::stackCanaryField());
+                         (unsigned int)StsHeader::stackCanaryField(),
+                         (unsigned int)ENABLE_BUFFER_DIAGNOSTICS);
   if (n > 0 && n < (int)CSV_PAYLOAD_MAX) {
     sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry,
                              StatusCode::ProgressUpdate, line,
@@ -123,6 +126,7 @@ const char* eepromSlotCodeToStr(EepromSlotCode code) {
     case EepromSlotCode::Lay: return "lay";
     case EepromSlotCode::Crc: return "crc";
     case EepromSlotCode::Sem: return "sem";
+    case EepromSlotCode::Legacy: return "v6";
     case EepromSlotCode::Ncm: return "ncm";
     default: return "ncm";
   }
@@ -345,12 +349,30 @@ void emitStatusSerialDiagnostics() {
   releaseStatusLineBuf();
 }
 
-// REQUIRED protocol replay contract:
-// Always emit these rows even when diagnostics are compiled out.
-// Startup replay also identifies the compiled source/profile independently of
-// verbose diagnostics. Metadata-only replay keeps its existing CFG/SCH scope.
+// Version 1 uses registry order, frozen by the wire regression. Reuse the
+// shared formatter. No second configuration copy or per-setting UART line.
+void emitActiveSettings() {
+  char* line = prepareStatusLineBuf();
+  if (!line) return;
+  int used = snprintf(line, CSV_PAYLOAD_MAX, "settings,1,%lu", (unsigned long)configSequence());
+  for (const TunableDescriptor* it=tunableRegistryBegin(); it!=tunableRegistryEnd(); ++it) {
+    referenceDrainRx();
+    if (used <= 0 || used >= (int)CSV_PAYLOAD_MAX) break;
+    const int n = snprintf(line+used, CSV_PAYLOAD_MAX-used, ",%ld", (long)it->currentValue());
+    if (n <= 0) { used = 0; break; }
+    used += n;
+  }
+  if (used > 0 && used < (int)CSV_PAYLOAD_MAX) {
+    sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry,
+                              StatusCode::ProgressUpdate, line, EmissionReliability::Required);
+  }
+  releaseStatusLineBuf();
+}
+
+// Identity and effective settings precede parser readiness even on late attach.
 void emitStatusProtocolReplayRequired() {
   emitBuildIdentity();
+  emitActiveSettings();
   emitSchemaHeader();
   emitStatusSampleConfig();
 }

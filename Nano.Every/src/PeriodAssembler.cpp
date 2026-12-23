@@ -128,6 +128,12 @@ void periodAssemblerProcessEdges() {
 
   EdgeEvent e;
   while (captureTryPopEdge(&e)) {
+    if (e.type & EDGE_GAP_BEFORE) {
+      // Abandon the partial period and its sequence number. Queued complete
+      // periods remain valid, and the first post-gap tick starts a fresh one.
+      period_state = 0;
+      e.type &= ~EDGE_GAP_BEFORE;
+    }
     // Capture phases are normalised: 0 opens the beam, 1 blocks it.
     // Adjacent periods share edge4/edge0 regardless of electrical polarity.
     switch (period_state) {

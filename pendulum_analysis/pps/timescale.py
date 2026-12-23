@@ -11,6 +11,8 @@ import pandas as pd
 from .witness import capture_witness_status
 
 U32 = 2**32
+# PpsValidator::kHardTicks(), measured in capture ticks, not a percentage.
+PPS_HARD_TICKS = 20_000
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,37 @@ def _phase_fit(ticks, config):
     return frequency, residual
 
 
+def _calibration_gate(delta, contiguous, nominal_hz):
+    """Replay the learned PPS interval gate on contiguous locked raw captures.
+
+    CPS carries state *before* the pulse, never the decision on this interval.
+    At late attach the firmware reference is unknown. Estimate it from the
+    first few adjacent seconds in this run, falling back to the nominal clock
+    when there is too little evidence. Never use a different lock epoch.
+    """
+    accepted = np.zeros(len(delta), dtype=bool)
+    starts = np.flatnonzero(contiguous & ~np.r_[False, contiguous[:-1]])
+    ends = np.flatnonzero(contiguous & ~np.r_[contiguous[1:], False]) + 1
+    for start, end in zip(starts, ends):
+        initial = delta[start:min(start + 5, end)]
+        initial = initial[np.abs(initial - nominal_hz) <= nominal_hz * .05]
+        ref = int(np.median(initial)) if len(initial) >= 3 else round(nominal_hz)
+        # An early extra does not move the Nano's candidate edge. Even if
+        # the following edge is genuine, a fit must never span the extra.
+        pending = 0
+        for i in range(start, end):
+            interval = pending + int(delta[i])
+            error = interval - ref
+            if error < -PPS_HARD_TICKS:
+                pending = interval
+                continue
+            if error <= PPS_HARD_TICKS:
+                accepted[i] = pending == 0
+                ref += error >> 6
+            pending = 0
+    return accepted
+
+
 def build_timescale(raw_pcps, config=None, *, fit_frequency=True):
     config = config or TimescaleConfig()
     d = raw_pcps.reset_index(drop=True)
@@ -102,7 +135,10 @@ def build_timescale(raw_pcps, config=None, *, fit_frequency=True):
     locked = _number(d, "gps_status") == 2
     drop = _number(d, "drop_pps")
     normal = np.isfinite(delta) & (abs(delta-config.nominal_hz) <= config.nominal_hz*.05) & (step == 1)
-    eligible = normal & valid & np.r_[False, valid[:-1]] & locked & np.r_[False, locked[:-1]] & (np.r_[np.nan, np.diff(drop)] == 0)
+    usable = valid & locked
+    contiguous = (usable & np.r_[False, usable[:-1]] & np.isfinite(delta) &
+                  (step == 1) & (np.r_[np.nan, np.diff(drop)] == 0))
+    eligible = normal & _calibration_gate(delta, contiguous, config.nominal_hz)
     f = pd.DataFrame(dict(ticks=ticks, counter_segment=segment, interval_cycles=delta,
                           seq_step=step, cadence_valid=normal, row_valid=valid, locked=locked,
                           calibration_interval_valid=eligible,
@@ -155,6 +191,8 @@ class PpsTimescale:
         self.observations, self.runs, self.config = observations, runs, config
         self.metadata = {**asdict(config), "estimator": "canonical_metrology",
                          "method": "centered local quadratic PPS phase regression",
+                         "calibration_gate": "reconstructed PPS candidate and integer 1/64 reference update",
+                         "calibration_gate_ticks": PPS_HARD_TICKS,
                          "boundary_policy": "truncate windows; require min_points; no gap bridging",
                          "alignment": "unique counter epoch and maximum complete-period hardware-range overlap; multi-epoch overlaps and tied wrap translations rejected",
                          "calibration_runs": len(runs),

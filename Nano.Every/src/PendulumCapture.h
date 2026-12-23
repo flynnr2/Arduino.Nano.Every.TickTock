@@ -4,9 +4,11 @@
 
 #include "Config.h"
 
+constexpr uint8_t EDGE_GAP_BEFORE = 0x80U;
+
 struct EdgeEvent {
   uint32_t ticks;
-  uint8_t  type;
+  uint8_t  type;  // Tick (0) or tock (1), optionally with EDGE_GAP_BEFORE.
 };
 
 struct PpsCapture {

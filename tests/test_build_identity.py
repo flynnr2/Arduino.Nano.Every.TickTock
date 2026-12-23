@@ -17,6 +17,7 @@ SRC = ROOT / "Nano.Every/src"
 # Exercise all stamps with production flags and each feature profile with a clean stamp.
 IDENTITY_WIRE_CASES = [
     pytest.param({}, "0078", 0, id="clean-production"),
+    pytest.param({"ENABLE_BUFFER_DIAGNOSTICS": 0}, "0078", 0, id="stock-core"),
     pytest.param({}, "0078", 1, id="dirty-production"),
     pytest.param({}, "0078", None, id="unstamped-production"),
     pytest.param({"ENABLE_STACK_CANARY_STS": 0}, "0078", 0, id="clean-canary-off"),
@@ -170,7 +171,7 @@ def test_identity_wire_and_replay(tmp_path, defines, flags, dirty):
     ]
     functions += [extract_function(status, signature) for signature in (
         "char* prepareStatusLineBuf()", "void releaseStatusLineBuf()",
-        "void emitBuildIdentity()", "void emitStatusProtocolReplayRequired()",
+        "void emitBuildIdentity()", "void emitActiveSettings()", "void emitStatusProtocolReplayRequired()",
         "void emitStatusBootHeaders()")]
     functions += [extract_function(core, signature) for signature in (
         "void emitStartupNow()", "void emitMetadataNow()")]
@@ -182,6 +183,7 @@ def test_identity_wire_and_replay(tmp_path, defines, flags, dirty):
     subprocess.run([compiler, "-std=c++11", "-O2", "-Wall", "-Werror=format",
                     "-DF_CPU=16000000UL", *options, "-I", str(tmp_path),
                     "-I", str(SRC), str(ROOT / "tests/firmware/build_identity_test.cpp"),
+                    str(SRC / "TunableRegistry.cpp"), str(SRC / "TunablesRuntime.cpp"),
                     "-o", str(binary)], check=True, capture_output=True, text=True)
     wire = subprocess.run([str(binary)], check=True, capture_output=True, text=True).stdout
     git, state = ("unknown", "unknown") if dirty is None else ("0123456789ab", str(dirty))
@@ -190,18 +192,25 @@ def test_identity_wire_and_replay(tmp_path, defines, flags, dirty):
     utc = int(bool(target))
     canary = defines.get("ENABLE_STACK_CANARY_STS", 1)
     identity = (f"STS,PROGRESS_UPDATE,build_id,git={git},dirty={state},flags={flags},"
-                f"pps_utc={utc},stack_canary={canary},gnss_target={target_names[target]},"
-                f"gnss_diag={utc * defines.get('ENABLE_GNSS_DIAGNOSTICS', 1)}\n")
-    assert wire == identity * 3  # boot, explicit protocol replay, requested startup
-    assert len(identity) < 128
+                f"pps_utc={utc},stack_canary={canary},"
+                f"gnss_target={target_names[target]},"
+                f"gnss_diag={utc * defines.get('ENABLE_GNSS_DIAGNOSTICS', 1)},"
+                f"buf={defines.get('ENABLE_BUFFER_DIAGNOSTICS', 1)}\n")
+    settings = ("STS,PROGRESS_UPDATE,settings,1,4294967295,1,0,0,0,600,500,-700000000,700000000,0,"
+                "3,8,50,150,175,600,30,300,900,5,65535,2200,2200,2000,60000,120000\n")
+    assert wire == (identity + settings) * 4  # boot, protocol replay, startup, late attach
+    # The only growth allowed on this compact row is the appended ,buf=N field.
+    assert len(identity) < 128 + len(",buf=1")
     spec = importlib.util.spec_from_file_location("identity_capture", ROOT / "tools/nano_capture.py")
     logger = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(logger)
     out = tmp_path / "capture"
     with logger.Capture(out) as capture:
         capture.feed(wire.encode())
-        assert capture.counts["STS"] == 3 and capture.malformed == 0
+        assert capture.counts["STS"] == 8 and capture.malformed == 0
+        assert capture.firmware_build == identity.strip().split(",", 2)[2]
+        assert capture.settings_report["status"] == settings.strip().split(",", 2)[2]
     with (out / "STS.CSV").open() as stream:
         rows = list(csv.DictReader(stream))
-    assert all(row["family"] == "build_id" and row["raw"] == identity.rstrip("\n")
-               for row in rows)
+    assert [row["family"] for row in rows] == ["build_id", "settings"] * 4
+    assert [row["raw"] for row in rows] == wire.splitlines()

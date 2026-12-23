@@ -152,6 +152,14 @@ module.exports=(async()=>{
  state.nano_tunables={fresh:false,complete:false,state:'partial',values:{},errors:{ppsFastShift:'Synthetic read failure'}};await context.refreshStatus();assert.match(nodes['nano-settings-state'].textContent,/0\/1 Nano values read.*could not be read.*Get parameter/);
  state.nano_tunables.automatic_stopped=true;await context.refreshStatus();assert.match(nodes['nano-settings-state'].textContent,/Automatic reading paused.*protect capture.*Get parameter/);
  state.nano_tunables={fresh:false,state:'waiting',values:{}};await context.refreshStatus();assert.match(nodes['nano-settings-state'].textContent,/Waiting for fresh period and PPS captures/);
+ vm.runInContext("nanoParameters.ppsMetrologyGraceMs={mutable:false,min:1,max:86400000}",context);
+ nodes.action.value='get';nodes.action.onchange();
+ const retired='ppsMetrologyGraceMs';
+ assert.match(nodes.parameter.children.find(option=>option.value===retired).text,/read-only/);
+ nodes.parameter.value=retired;
+ nodes.action.value='set';nodes.action.onchange();
+ assert(!nodes.parameter.children.some(option=>option.value===retired));
+ assert.equal(nodes.parameter.value,'','Never redirect a retired setting to a different write');
  nodes['tab-data'].onclick();await settle();
  const file=nodes['files'].children[0];assert.equal(file.children[0].children[0].textContent,'Pendulum periods');assert.equal(file.children[0].children[1].textContent,'PCSW.CSV');assert.match(file.children[1].textContent,/2026-11-10 12:00:00 UTC.*2026-11-10 13:00:00 UTC.*Enclosing recording segment/);
  assert.equal(context.recordedCoverage({modified:1}),'Coverage not recorded','Modification time is never recording coverage');

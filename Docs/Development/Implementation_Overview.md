@@ -100,8 +100,10 @@ Early rejected captures leave the candidate unchanged, so an extra capture
 between genuine PPS edges does not spoil the following one-second interval.
 Late rejected captures become recovery candidates; a subsequent acceptable
 interval resumes estimation. Early extras bypass validator health and discipliner
-updates, preserving lock/unlock streaks. Late/recovery observations still enter
-health accounting; rejected intervals cannot update frequency estimates.
+updates, preserving lock/unlock streaks. Three consistent raw intervals
+outside the learned window can replace a bad seed in either direction.
+The reseeding interval enters health accounting as a rejection. The new
+reference must qualify again before lock.
 Freshness timeouts reset acquisition health. See the
 [PPS guide](PPS_Discipliner_Guide.md#1-model-overview) for these distinctions.
 
@@ -183,8 +185,9 @@ Responsibilities are intentionally split:
 ### Retained STS contract
 
 Startup and `emit startup` include reset cause and boot sequence, `build_id`,
-`schema`, mirrored `cfg`, EEPROM slot health (`eep`) and active capture schema
-declarations. `emit meta` replays CFG metadata and schemas.
+`settings`, `schema`, mirrored `cfg`, EEPROM slot health (`eep`) and active
+capture schema declarations. `emit meta` replays build identity, effective
+settings, CFG metadata and schemas.
 
 Optional startup records are selected individually:
 

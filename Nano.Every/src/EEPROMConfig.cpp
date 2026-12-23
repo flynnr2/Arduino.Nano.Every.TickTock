@@ -280,17 +280,8 @@ static DecodedRecord readRecordAt(uint8_t addr) {
   out.seq = readU32LE(header + HEADER_OFF_SEQ);
   out.cfg.seq = out.seq;
   out.valid = true;
-  out.code = EepromSlotCode::Ok;
+  out.code = legacy ? EepromSlotCode::Legacy : EepromSlotCode::Ok;
   return out;
-}
-
-static uint8_t pickSaveAddr(bool validA, uint32_t seqA, bool validB, uint32_t seqB) {
-  if (validA && validB) {
-    return isSeqNewer(seqA, seqB) ? EEPROM_SLOT_NANO_B_ADDR : EEPROM_SLOT_NANO_A_ADDR;
-  }
-  if (validA) return EEPROM_SLOT_NANO_B_ADDR;
-  if (validB) return EEPROM_SLOT_NANO_A_ADDR;
-  return EEPROM_SLOT_NANO_A_ADDR;
 }
 
 } // namespace
@@ -311,6 +302,8 @@ const EepromLoadDiag& getEepromLoadDiag() {
   loadConfig(ignored);
   return gLoadDiag;
 }
+
+uint32_t configSequence() { return currentSeq; }
 
 TunableConfig getCurrentConfig() {
   TunableConfig cfg = {};
@@ -362,34 +355,13 @@ bool loadConfig(TunableConfig &out) {
   gLoadDiag.sequence = 0U;
   gLoadDiag.hasSequence = false;
 
-  if (a.valid && !b.valid) {
-    out = a.cfg;
-    currentSeq = a.seq;
-    gLoadDiag.source = 'A';
-    gLoadDiag.sequence = a.seq;
-    gLoadDiag.hasSequence = true;
-    return true;
-  }
-  if (!a.valid && b.valid) {
-    out = b.cfg;
-    currentSeq = b.seq;
-    gLoadDiag.source = 'B';
-    gLoadDiag.sequence = b.seq;
-    gLoadDiag.hasSequence = true;
-    return true;
-  }
-  if (a.valid && b.valid) {
-    if (isSeqNewer(b.seq, a.seq)) {
-      out = b.cfg;
-      currentSeq = b.seq;
-      gLoadDiag.source = 'B';
-      gLoadDiag.sequence = b.seq;
-    } else {
-      out = a.cfg;
-      currentSeq = a.seq;
-      gLoadDiag.source = 'A';
-      gLoadDiag.sequence = a.seq;
-    }
+  if (a.valid || b.valid) {
+    const bool useB = b.valid && (!a.valid || isSeqNewer(b.seq, a.seq));
+    const DecodedRecord& active = useB ? b : a;
+    out = active.cfg;
+    currentSeq = active.seq;
+    gLoadDiag.source = useB ? 'B' : 'A';
+    gLoadDiag.sequence = currentSeq;
     gLoadDiag.hasSequence = true;
     return true;
   }
@@ -410,18 +382,16 @@ static bool saveRecord(TunableConfig cfg, bool force) {
     return false;
   }
 
-  const DecodedRecord a = readRecordAt(EEPROM_SLOT_NANO_A_ADDR);
-  const DecodedRecord b = readRecordAt(EEPROM_SLOT_NANO_B_ADDR);
   if (hasSaved && !force && !gLoadDiag.migrationPending) {
     uint8_t oldPayload[EEPROM_PAYLOAD_SIZE]; encodePayload(saved, oldPayload);
     if (memcmp(payload, oldPayload, EEPROM_PAYLOAD_SIZE) == 0) return true;
   }
-  const uint8_t addr = gLoadDiag.migrationPending ? 128 : pickSaveAddr(a.valid, a.seq, b.valid, b.seq);
-
-  const uint32_t baseSeq = gLoadDiag.migrationPending ? currentSeq
-                        : (a.valid && b.valid) ? (isSeqNewer(a.seq, b.seq) ? a.seq : b.seq)
-                        : (a.valid ? a.seq : (b.valid ? b.seq : currentSeq));
-  const uint32_t nextSeq = baseSeq + 1U;
+  // Only loadConfig ranks records. A legacy sequence is outside its CRC
+  // and must never displace the sole valid current record. Migration always
+  // writes at 128, clear of both v6 slots at 0 and 64.
+  const uint8_t addr = gLoadDiag.migrationPending || gLoadDiag.source == 'A'
+                       ? EEPROM_SLOT_NANO_B_ADDR : EEPROM_SLOT_NANO_A_ADDR;
+  const uint32_t nextSeq = currentSeq + 1U;
 
   uint8_t header[EEPROM_HEADER_SIZE] = {};
   writeU16LE(header + HEADER_OFF_MAGIC, EEPROM_RECORD_MAGIC);
@@ -473,7 +443,6 @@ bool factoryResetConfig(const TunableConfig& defaults) {
 bool repairEeprom() {
   TunableConfig saved;
   if (!loadConfig(saved) || gLoadDiag.writeProtected) return false;
-  const DecodedRecord a=readRecordAt(0), b=readRecordAt(128);
-  if (a.valid && b.valid && a.schema==EEPROM_CONFIG_VERSION_CURRENT && b.schema==EEPROM_CONFIG_VERSION_CURRENT) return true;
+  if (gLoadDiag.slotA == EepromSlotCode::Ok && gLoadDiag.slotB == EepromSlotCode::Ok) return true;
   return saveRecord(saved, true);
 }

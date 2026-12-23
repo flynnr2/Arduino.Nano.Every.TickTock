@@ -223,6 +223,8 @@ static_assert(static_cast<uint32_t>(MAIN_CLOCK_HZ) == static_cast<uint32_t>(F_CP
 /******************************************************************************/
 // Foreground fairness budgets: cap burst draining per loop pass to avoid starving
 // command handling and periodic housekeeping when capture bursts occur.
+constexpr uint8_t TCB_LATENCY_BUDGET_PER_LOOP = 4U;
+
 #ifndef PPS_PROCESS_BUDGET_PER_LOOP
 #define PPS_PROCESS_BUDGET_PER_LOOP 4U
 #endif

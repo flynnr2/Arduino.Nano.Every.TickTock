@@ -68,22 +68,18 @@ const TunableDescriptor REGISTRY[] = {
   TUNABLE(PARAM_PPS_ISR_STALE_MS, "range 1..30000", ppsIsrStaleMs, 1, 30000, Retune),
   TUNABLE(PARAM_PPS_CFG_REEMIT_DELAY_MS, "range 1..65535", ppsConfigReemitDelayMs, 1, 65535, Retune),
   TUNABLE(PARAM_PPS_ACQUIRE_MIN_MS, "range 1..65535", ppsAcquireMinMs, 1, 65535, Retune),
-  TUNABLE(PARAM_PPS_METROLOGY_GRACE_MS, "range 1..86400000", ppsMetrologyGraceMs, 1, 86400000, Retired),
+  TUNABLE(PARAM_PPS_METROLOGY_GRACE_MS, "read-only (retired)", ppsMetrologyGraceMs, 1, 86400000, Retired),
 };
 #undef TUNABLE
 
 } // namespace
 
-void TunableDescriptor::printCurrent(Print& out) const {
-  if (rule == SetRule::Coordinate) {
-    out.print(static_cast<long>(*static_cast<const int32_t*>(runtimeValue)));
-    return;
-  }
-  unsigned long value;
-  if (valueSize == 1) value = *static_cast<const uint8_t*>(runtimeValue);
-  else if (valueSize == 2) value = *static_cast<const uint16_t*>(runtimeValue);
-  else value = *static_cast<const uint32_t*>(runtimeValue);
-  out.print(value);
+int32_t TunableDescriptor::currentValue() const {
+  // All permitted unsigned values fit int32_t. Coordinates are signed.
+  if (rule == SetRule::Coordinate) return *static_cast<const int32_t*>(runtimeValue);
+  if (valueSize == 1) return *static_cast<const uint8_t*>(runtimeValue);
+  if (valueSize == 2) return *static_cast<const uint16_t*>(runtimeValue);
+  return *static_cast<const uint32_t*>(runtimeValue);
 }
 
 bool TunableDescriptor::parseAndSet(const char* value, bool& tuningChanged) const {

@@ -131,6 +131,9 @@ def test_nano_reads_need_no_token_but_changes_still_do(setup):
     assert set(data['settings']) == set(settings_to_dict(settings, redact=True))
     assert set(data['editable']) == HOT_FIELDS
     assert data['nano_parameters'] == NANO_TUNABLES
+    assert client.post('/api/commands', json={'command': 'get ppsMetrologyGraceMs'}).status_code == 202
+    assert client.post('/api/commands', json={'command': 'set ppsMetrologyGraceMs 120000'},
+                       headers=headers()).status_code == 400
     for token in (TOKEN, ''):
         save_settings(config, replace(settings, api_token=token))
         assert client.post('/api/commands', json={'command': 'get ppsFastShift'}).status_code == 202
