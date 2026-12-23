@@ -14,7 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-import time
+from time import sleep
 
 MAX_INVENTORY = 64 * 1024**2
 MAX_HEADER = 64 * 1024
@@ -136,7 +136,7 @@ def ssh_response(command, request):
             stamp = datetime.now(timezone.utc).isoformat()
             print(f'{stamp} Gold storage busy for {selection} (attempt {attempt}/{len(delays)}). '
                   f'Retrying the request in {delay:.1f}s.', file=sys.stderr, flush=True)
-            time.sleep(delay)
+            sleep(delay)
 
 
 @contextmanager

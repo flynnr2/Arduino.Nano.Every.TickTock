@@ -86,7 +86,7 @@ def test_retries_only_busy_requests_and_verifies_in_one_run(tmp_path, monkeypatc
     destination = tmp_path/'encrypted'
     destination.mkdir(mode=0o700)
     delays = []
-    monkeypatch.setattr(gold.time, 'sleep', delays.append)
+    monkeypatch.setattr(gold, 'sleep', delays.append)
     monkeypatch.setattr(gold.random, 'uniform', lambda low, high: 0)
 
     result = gold.backup(command, destination)
@@ -105,7 +105,7 @@ def test_exhausted_active_retry_retains_only_verified_sealed_receipt(tmp_path, m
     destination = tmp_path/'encrypted'
     destination.mkdir(mode=0o700)
     monkeypatch.setattr(gold, 'STORAGE_BUSY_BACKOFF_SECONDS', (5,))
-    monkeypatch.setattr(gold.time, 'sleep', lambda delay: None)
+    monkeypatch.setattr(gold, 'sleep', lambda delay: None)
 
     with pytest.raises(gold.StorageBusy, match='storage still busy for active after 2 attempts'):
         gold.backup(command, destination)
