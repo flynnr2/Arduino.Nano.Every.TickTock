@@ -1,5 +1,7 @@
 'use strict';
 /* Local, bounded canvas plots. Central scaling never changes retained values. */
+const ppsHoldoverColor = '#773da5';
+
 class ObservatoryHistory {
  constructor(request) {
   this.request=request; this.points=[]; this.sessions=[]; this.rangeSeconds=900;
@@ -119,17 +121,28 @@ class ObservatoryHistory {
   const continuity=p=>group && p.continuity ? p.continuity[group] : p.segment;
   if(point.session!==previous.session || continuity(point)==null)return false;
   if(continuity(point)===continuity(previous))return true;
+  if(!point.config_revision ||
+    point.config_revision!==previous.config_revision || !point.recording_session ||
+    point.recording_session!==previous.recording_session || point.source!==previous.source)return false;
+  const before=previous.quality?.timebase,after=point.quality?.timebase;
+  const reasons=point.boundary || [];
+  const delay=point.monotonic-previous.monotonic;
+  if(!Number.isFinite(delay) || delay<=0 || delay>30 ||
+   !['drop_ir','drop_swing'].every(key=>Number.isFinite(point.capture?.[key]) && point.capture[key]===previous.capture?.[key]))return false;
+  // Join a quality-only switch between PPS and its retained calibration.
+  // If the history query skipped an observation here, it may have skipped a gap.
+  if((group==='timing' || group==='motion') && before!==after &&
+   [before,after].every(state=>state==='PPS' || state==='HOLDOVER')){
+   return (continuity(previous)!=null &&
+    (!Number.isInteger(point.id) || !Number.isInteger(previous.id) || point.id===previous.id+1) &&
+    reasons.includes('timebase_changed') &&
+    reasons.every(r=>['timebase_changed','utc_quality_changed','observation_delay','environment_quality_changed'].includes(r) ||
+     (group==='timing' && r==='motion_changed')));
+  }
   // Older persisted observations have only a shared segment. Permit narrowly
   // identified diagnostic boundaries with matching measurement provenance.
-  if(point.continuity || previous.continuity || !point.config_revision ||
-    point.config_revision!==previous.config_revision || !point.recording_session ||
-    point.recording_session!==previous.recording_session || point.source!==previous.source ||
-    point.quality?.timebase!==previous.quality?.timebase)return false;
-  const reasons=point.boundary || [];
-  if(!reasons.length || !reasons.every(r=>['utc_quality_changed','observation_gap'].includes(r)))return false;
-  const delay=point.monotonic-previous.monotonic;
-  return Number.isFinite(delay) && delay>0 && delay<=30 &&
-   ['drop_ir','drop_swing'].every(key=>Number.isFinite(point.capture?.[key]) && point.capture[key]===previous.capture?.[key]);
+  return !point.continuity && !previous.continuity && before===after && reasons.length>0 &&
+   reasons.every(r=>['utc_quality_changed','observation_gap'].includes(r));
  }
  motionValue(point,key){return this.learning(point,'motion') && !this.el('show-startup-estimates').checked ? null : point[key];}
  learning(point,name){return Boolean(point.quality?.[`${name}_learning`]);}
@@ -150,7 +163,7 @@ class ObservatoryHistory {
   const liveLabel=this.daysSelected?`Live range · last ${this.rangeSeconds/86400} ${this.rangeSeconds===86400?'day':'days'}`:'Live range';
   this.el('history-live').textContent=this.loading?(this.data?'Previous plot · loading':'Loading history'):this.live?liveLabel:'Historical range';
   this.el('timing-chart-title').textContent=rate?'300-period mean · Gain / loss':'300-period mean · Full period';this.el('timing-chart-unit').textContent=rate?(hourly?'seconds/hour':'seconds/day'):'seconds';
-  this.el('history-learning-note').textContent=this.el('show-startup-estimates').checked?'Dashed: startup estimates or PPS holdover':'Startup estimates hidden · dashed: PPS holdover';
+  this.el('history-learning-note').textContent=this.el('show-startup-estimates').checked?'Startup estimates also dashed':'Startup estimates hidden';
   this.el('history-scale-note').textContent=this.el('chart-scale').value==='full'?'Full range: all visible readings set the vertical scale.':'Central 98%: readings outside the central range appear as triangles in the top/bottom margins, with gaps in the line. Hover for original readings or choose Full range. Traces with fewer than 100 readings use their full range.';
   this.el('history-provenance').textContent=`${elapsed?'Axis: elapsed monotonic observation time within the selected session.':'Axis: Pi observation time; cross-session ordering is uncertain when host UTC is unverified. Wall-clock corrections create boundaries.'} These are sampled display estimates, not exact Nano event UTC. Historical rates retain each point’s recorded target and estimator identity. History uses the recorded 300-period means. Calibration method changes create segment boundaries. Environmental association does not establish causation.`;
   const coordinates=this.points.map(point=>this.axisValue(point)).filter(Number.isFinite);
@@ -159,8 +172,8 @@ class ObservatoryHistory {
   const timingValue=(point,horizon)=>this.timingValue(point,horizon,rate,hourly);
   const hiddenStartup=this.points.some(p=>this.learning(p,'window') && !p.gap_reason && Number.isFinite(p[rate?'window_rate_s_day':'window_period_s'])) && !this.el('show-startup-estimates').checked;
   const specs=[
-   {id:'timing-chart',continuity:'timing',zero:rate,flatPad:rate?(hourly?.1/24:.1):.000001,emptyMessage:hiddenStartup?'Startup estimates hidden':null,series:[{color:'#356fa0',name:'Period mean',value:p=>timingValue(p,'window'),learning:p=>this.learning(p,'window') || p.quality?.timebase==='HOLDOVER'}]},
-   ...['velocity','amplitude'].map(metric=>({id:`${metric}-chart`,continuity:'motion',minPad:metric==='velocity'?.01:.0001,decimals:metric==='velocity'?2:4,emptyMessage:'No settled motion estimates; enable startup estimates while the window fills',series:['tick','tock'].map((side,i)=>({color:i?'#bb7541':'#497eae',value:p=>this.motionValue(p,`${side}_${metric}_${metric==='velocity'?'mm_s':'deg'}`),learning:p=>this.learning(p,'motion') || p.quality?.timebase==='HOLDOVER'}))})),
+   {id:'timing-chart',continuity:'timing',zero:rate,flatPad:rate?(hourly?.1/24:.1):.000001,emptyMessage:hiddenStartup?'Startup estimates hidden':null,series:[{color:'#356fa0',holdoverColor:ppsHoldoverColor,name:'Period mean',value:p=>timingValue(p,'window'),learning:p=>this.learning(p,'window')}]},
+   ...['velocity','amplitude'].map(metric=>({id:`${metric}-chart`,continuity:'motion',minPad:metric==='velocity'?.01:.0001,decimals:metric==='velocity'?2:4,emptyMessage:'No settled motion estimates; enable startup estimates while the window fills',series:['tick','tock'].map((side,i)=>({color:i?'#bb7541':'#497eae',holdoverColor:i?'#a62c59':ppsHoldoverColor,value:p=>this.motionValue(p,`${side}_${metric}_${metric==='velocity'?'mm_s':'deg'}`),learning:p=>this.learning(p,'motion')}))})),
    {id:'density-chart',environment:true,minPad:.0001,decimals:6,series:[{color:'#217c65',value:p=>p.density_kg_m3}]},
    {id:'temperature-chart',continuity:'sht4x',environment:true,minPad:.05,decimals:2,series:[{color:'#b86d3e',value:p=>p.temperature_C}]},
    {id:'pressure-chart',continuity:'bmp280',environment:true,minPad:.1,decimals:2,series:[{color:'#547e99',value:p=>p.pressure_hPa}]},
@@ -191,19 +204,31 @@ class ObservatoryHistory {
   for(let i=0;i<=ticks;i++){const value=this.domain[0]+(this.domain[1]-this.domain[0])*i/ticks;ctx.textAlign=i===0?'left':i===ticks?'right':'center';ctx.fillText(this.formatTime(value),x(value),height-10);}
   ctx.save();ctx.beginPath();ctx.rect(left,top,w,h);ctx.clip();
   for(const series of spec.series){
-   let previous=null;ctx.strokeStyle=series.color;ctx.fillStyle=series.color;ctx.lineWidth=1.8;
+   let previous=null,holdoverDistance=0;ctx.lineWidth=1.8;
    for(const point of this.points){const value=invalid(point)?null:series.value(point),time=this.axisValue(point);
     // Keep off-range indicators separate from the trace so their markers cannot
     // add stems or overlap ordinary neighbours.
-    if(!Number.isFinite(value)||!Number.isFinite(time)||value!==cap(value)){previous=null;continue;}
+    if(!Number.isFinite(value)||!Number.isFinite(time)||value!==cap(value)){previous=null;holdoverDistance=0;continue;}
     const px=x(time),py=y(value),learning=Boolean(series.learning?.(point));
-    // A line is permitted only within an explicitly shared continuity segment.
-    if(previous && this.joinable(previous.point,point,spec) && time>previous.time){ctx.setLineDash(learning||previous.learning?[5,4]:(series.dash||[]));ctx.beginPath();ctx.moveTo(previous.x,previous.y);ctx.lineTo(px,py);ctx.stroke();}
-    else{ctx.beginPath();ctx.arc(px,py,2,0,Math.PI*2);ctx.fill();}
-    previous={x:px,y:py,time,point,learning};
+    const holdover=Boolean(series.holdoverColor && point.quality?.timebase==='HOLDOVER');
+    const joined=previous && time>previous.time && this.joinable(previous.point,point,spec);
+    const holdoverLine=joined && (holdover || previous.holdover);
+    if(!holdoverLine)holdoverDistance=0;
+    if(joined){
+     ctx.strokeStyle=holdoverLine?series.holdoverColor:series.color;
+     ctx.setLineDash(holdoverLine || learning || previous.learning?[5,4]:(series.dash||[]));
+     ctx.lineDashOffset=-holdoverDistance;
+     ctx.beginPath();ctx.moveTo(previous.x,previous.y);ctx.lineTo(px,py);ctx.stroke();
+     if(holdoverLine)holdoverDistance+=Math.hypot(px-previous.x,py-previous.y);
+    }
+    if(!joined || holdover!==previous.holdover){
+     ctx.fillStyle=holdover?series.holdoverColor:series.color;
+     ctx.beginPath();ctx.arc(px,py,2,0,Math.PI*2);ctx.fill();
+    }
+    previous={x:px,y:py,time,point,learning,holdover};
    }
   }
-  ctx.setLineDash([]);
+  ctx.setLineDash([]);ctx.lineDashOffset=0;
   if(this.el('chart-axis').value!=='elapsed')for(const event of this.data?.operator_context?.events||[]){
    const stamp=Date.parse(event.receipt_utc)/1000;if(stamp<this.domain[0]||stamp>this.domain[1])continue;
    ctx.save();ctx.strokeStyle='#a78b52';ctx.setLineDash(event.approximate?[2,5]:[4,3]);ctx.beginPath();ctx.moveTo(x(stamp),top);ctx.lineTo(x(stamp),height-bottom);ctx.stroke();ctx.restore();
