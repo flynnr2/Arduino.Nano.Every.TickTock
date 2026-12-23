@@ -353,19 +353,24 @@ def _capture_motion(settings, output, address, duration, threshold, stop):
     from .motion_recording import MotionRecording
 
     continuous = duration is None
-    if settings.sensor_bus != 1:
-        raise ValueError('Motion logging requires the coordinated sensor bus (I²C bus 1)')
-    if address not in ADDRESSES or address in {settings.sht4x_address, settings.bmp280_address}:
-        raise ValueError('Choose an unused SEN0405 address (0x18 or 0x19) on the sensor bus')
-    if settings.sensor_bus == settings.oled_bus and address == settings.oled_address:
-        raise ValueError('The SEN0405 address conflicts with the OLED on the sensor bus')
+    bus = settings.motion_bus
+    shares_sensors = settings.sensors_enabled and bus == settings.sensor_bus
+    shares_oled = settings.oled_enabled and bus == settings.oled_bus
+    if bus != 1 and (shares_sensors or shares_oled):
+        raise ValueError('An I²C motion bus other than bus 1 must be dedicated to the accelerometer')
+    if address not in ADDRESSES:
+        raise ValueError('Choose an SEN0405 address of 0x18 or 0x19')
+    if shares_sensors and address in {settings.sht4x_address, settings.bmp280_address}:
+        raise ValueError('The SEN0405 address conflicts with an environmental sensor on its bus')
+    if shares_oled and address == settings.oled_address:
+        raise ValueError('The SEN0405 address conflicts with the OLED on its bus')
     output = output.resolve()
     for managed in (settings.data_dir, settings.archive_dir, settings.runtime_dir):
         if managed is not None and (output.is_relative_to(managed.resolve())
                                     or (continuous and managed.resolve().is_relative_to(output))):
             raise ValueError('Choose a motion output directory outside the managed station directories')
 
-    lock = settings.runtime_dir / f'motion-i2c-{settings.sensor_bus}-{address:02x}.lock'
+    lock = settings.runtime_dir / f'motion-i2c-{bus}-{address:02x}.lock'
     with _sensor_owner(lock):
         if continuous:
             output.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -377,11 +382,11 @@ def _capture_motion(settings, output, address, duration, threshold, stop):
             output.mkdir(mode=0o700)
             reserve_bytes = None
         with MotionRecording(output, threshold, daily=continuous, min_free_bytes=reserve_bytes) as recorder:
-            recorder.event('start', time.time(), bus=settings.sensor_bus, address=address,
+            recorder.event('start', time.time(), bus=bus, address=address,
                            model='LIS2DW12', sample_rate_hz=100, full_scale_g=2,
                            threshold_mg=threshold, duration_seconds=duration)
             with _ordered_writer(recorder) as enqueue:
-                _record(BusCoordinator(settings.sensor_bus, owner='motion'), address, duration, enqueue, stop)
+                _record(BusCoordinator(bus, owner='motion'), address, duration, enqueue, stop)
             if not recorder.samples and not continuous:
                 raise OSError('The accelerometer produced no usable samples')
             recorder.event('stop', time.time(), samples=recorder.samples,

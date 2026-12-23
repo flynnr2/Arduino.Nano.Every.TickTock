@@ -1,12 +1,20 @@
 # SEN0405 motion logging
 
 The Pi installer enables the motion logger at boot. It samples the SEN0405
-three-axis accelerometer at 100 Hz alongside optical clock capture, using
-the shared bus-1 I²C recovery lock. It checks the LIS2DW12 identity before
-configuring the device and retries if the sensor is temporarily unavailable.
+three-axis accelerometer at 100 Hz alongside optical clock capture. The
+`motion_bus` setting defaults to bus 1, which uses the shared I²C recovery lock.
+The logger checks the LIS2DW12 identity before configuring the device and
+retries if the sensor is temporarily unavailable.
 The `motion_address` setting defaults to decimal 25 (`0x19`).
 Use decimal 24 (`0x18`) for the alternate address. Set `motion_enabled`
 to `false` to opt out on an installation without a motion sensor.
+
+On a Pi Zero 2 W with the HAT ID pins and camera interface available, set
+`dtparam=i2c_vc=on` in `/boot/firmware/config.txt` to enable I²C-0 at boot.
+Wire SDA to GPIO 0 (physical pin 27) and SCL to GPIO 1 (physical pin 28), and
+set `motion_bus` to `0` in the station configuration. An alternate motion bus
+must be dedicated to the accelerometer. Bus-1 recovery still serves the OLED
+and environmental sensors on I²C-1.
 
 ## Continuous recordings
 

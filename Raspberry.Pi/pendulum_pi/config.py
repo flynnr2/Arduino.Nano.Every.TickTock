@@ -54,6 +54,7 @@ class Settings:
     motion_enabled: bool = True
     sensor_bus: int = 1
     oled_bus: int = 1
+    motion_bus: int = 1
     bmp280_address: int = 0x77
     sht4x_address: int = 0x44
     oled_address: int = 0x3D
@@ -84,7 +85,7 @@ def validate(settings: Settings) -> Settings:
         "pps_holdover_seconds": (5, 86400),
         "history_retention_days": (1, 3650), "history_max_mb": (8, 4096),
         "sensor_interval_seconds": (0.2, 60), "sensor_stale_seconds": (1, 300),
-        "sensor_bus": (0, 255), "oled_bus": (0, 255),
+        "sensor_bus": (0, 255), "oled_bus": (0, 255), "motion_bus": (0, 255),
         "bmp280_address": (0x76, 0x77), "sht4x_address": (0x44, 0x46),
         "oled_address": (0x3C, 0x3D), "oled_contrast": (0, 255),
         "motion_address": (0x18, 0x19),
