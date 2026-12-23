@@ -34,6 +34,7 @@ import time
 
 SNAPSHOT_BUSY_EXIT = 75
 SNAPSHOT_BUSY_BACKOFF_SECONDS = 30
+REUSE_INDEX_MAX_BYTES = 16 * 1024**2
 
 
 def ssh_command(host, helper, *, compression=False, verbose=False):
@@ -111,12 +112,12 @@ class HashWriter:
         return result
 
 
-def atomic_json(path, value):
+def atomic_json(path, value, *, indent=2):
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as stream:
             temporary = Path(stream.name)
-            stream.write(json.dumps(value, indent=2) + '\n')
+            stream.write(json.dumps(value, indent=indent) + '\n')
         temporary.replace(path)
     finally:
         if temporary is not None:
@@ -211,7 +212,7 @@ class ClosedCache:
         if not self.index.exists():
             return {}
         if (self.index.is_symlink() or not stat.S_ISREG(self.index.stat().st_mode)
-                or self.index.stat().st_size > 16 * 1024**2):
+                or self.index.stat().st_size > REUSE_INDEX_MAX_BYTES):
             raise ValueError('Invalid recording cache index')
         index = json.loads(self.index.read_text())
         if not isinstance(index, dict) or len(index) > 100000:
@@ -251,7 +252,8 @@ class ClosedCache:
                         temporary.replace(target)
                     finally:
                         temporary.unlink(missing_ok=True)
-        atomic_json(self.index, index)
+        # Match the wire representation that bounded_cache_index budgets.
+        atomic_json(self.index, index, indent=None)
         atomic_json(self.capabilities, {'application_files': 1})
         # This directory contains disposable derived copies only. Every saved
         # restic snapshot is already standalone and never references the cache.
@@ -266,7 +268,7 @@ def bounded_cache_index(entries):
     result = {}; size = 1024  # Reserve the wire envelope and separators.
     for name, item in entries.items():
         cost = len(json.dumps({name: item}).encode()) + 2
-        if len(result) == 100000 or size + cost > 16 * 1024**2:
+        if len(result) == 100000 or size + cost > REUSE_INDEX_MAX_BYTES:
             break
         result[name] = item; size += cost
     return result

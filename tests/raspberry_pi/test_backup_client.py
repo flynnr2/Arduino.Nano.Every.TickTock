@@ -673,6 +673,37 @@ def test_cache_index_caps_large_inventories_without_disabling_all_reuse():
     assert len(json.dumps({'version':1, 'reuse':bounded}).encode()) <= 16 * 1024**2
 
 
+def test_cache_update_keeps_its_bounded_index_readable(tmp_path, monkeypatch):
+    limit = 64 * 1024
+    monkeypatch.setattr(backup, 'REUSE_INDEX_MAX_BYTES', limit)
+    destination = tmp_path / 'destination'
+    destination.mkdir()
+    cache = backup.ClosedCache(destination, 'synthetic-pi')
+    digest = hashlib.sha256(b'').hexdigest()
+    (cache.objects / digest).write_bytes(b'')
+    tree = tmp_path / 'verified'
+    tree.mkdir()
+    entries = [
+        {'path': f'archive/session/segment-{number:06}/ANALYSIS.jsonl.gz',
+         'bytes': 0, 'sha256': digest, 'kind': 'early-immutable-recording'}
+        for number in range(650)
+    ]
+    (tree / 'BACKUP-MANIFEST.json').write_text(json.dumps({'entries': entries}))
+    (tree / 'BACKUP-BASELINE.json').write_text('{}')
+    for entry in entries:
+        path = tree / entry['path']
+        path.parent.mkdir(parents=True)
+        path.touch()
+
+    cache.update(tree)
+
+    stored = json.loads(cache.index.read_bytes())
+    assert len(json.dumps(stored, indent=2).encode()) > limit
+    assert cache.index.stat().st_size <= limit
+    assert 0 < len(stored) < len(entries)
+    assert cache.available() == stored
+
+
 def test_readback_stream_counts_bytes_and_rejects_process_failure():
     import subprocess
     import sys
