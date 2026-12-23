@@ -5,6 +5,12 @@
 #include <Arduino.h>
 
 uint32_t configSequence();
+constexpr uint8_t PPS_CHECKPOINT_SLOTS = 3;
+// Refreshed at boot and after each write attempt.
+uint8_t validPpsCheckpoints();
+// Zero means no compatible checkpoint. Only use the result as a filter seed.
+uint32_t loadPpsCheckpointHz();
+bool savePpsCheckpointHz(uint32_t hz);
 TunableConfig getCurrentConfig();
 void applyConfig(const TunableConfig &cfg);
 bool loadConfig(TunableConfig &out);

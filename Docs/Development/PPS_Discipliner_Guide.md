@@ -69,7 +69,12 @@ q <- q - step if error < 0, otherwise q + step
 f = floor((q + 32768) / 65536)
 ```
 
-`q` starts at nominal frequency × 65,536 on reset. Fast and slow use
+On reset, both trackers start at the latest valid
+[EEPROM checkpoint](Firmware_Updates.md#automatic-pps-frequency-checkpoint)
+in whole Hz × 65,536, falling back to nominal frequency × 65,536. The
+validator starts empty and the discipliner enters `FREE_RUN`. Fresh PPS
+samples must satisfy the ordinary acquisition dwell and lock conditions.
+Fast and slow use
 `ppsFastShift` and `ppsSlowShift` respectively. Both update only when PPS is
 valid and the accepted sample class is `OK`. Truncating the unsigned error
 magnitude makes positive and negative corrections symmetric, while retained

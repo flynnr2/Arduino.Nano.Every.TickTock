@@ -42,12 +42,185 @@ void set(const char* name, const char* value) {
  std::vector<char> n(name, name+strlen(name)+1), v(value, value+strlen(value)+1);
  handleSetCommand(n.data(), v.data());
 }
+
+namespace {
+constexpr int checkpointBase = 208;
+constexpr int checkpointStride = 16;
+constexpr int checkpointSlots = 3;
+constexpr int checkpointSequence = 2;
+constexpr int checkpointDelta = 3;
+constexpr int checkpointCrc = 5;
+constexpr int checkpointCommit = 7;
+constexpr uint32_t nominalHz = MAIN_CLOCK_HZ;
+
+void testCheckpointSaveCuts(int target, uint32_t oldHz, uint32_t newHz) {
+ uint8_t before[sizeof EEPROM.bytes];
+ memcpy(before, EEPROM.bytes, sizeof before);
+ EEPROM.updates = 0;
+ EEPROM.cut = 10000;
+ assert(savePpsCheckpointHz(newHz));
+ const int completeSave = EEPROM.updates;
+ assert(completeSave > 0);
+
+ // Interrupt every update, including invalidation and the final commit.
+ for (int cut = 0; cut < completeSave; ++cut) {
+   memcpy(EEPROM.bytes, before, sizeof before);
+   assert(loadPpsCheckpointHz() == oldHz);
+   EEPROM.updates = 0;
+   EEPROM.cut = cut;
+   assert(!savePpsCheckpointHz(newHz));
+   assert(!NVMCTRL.STATUS && EEPROM.pendingAddress == -1);
+   assert(loadPpsCheckpointHz() == oldHz);
+   assert(memcmp(EEPROM.bytes, before, target) == 0);
+   const int end = target + checkpointStride;
+   assert(memcmp(EEPROM.bytes + end, before + end, sizeof before - end) == 0);
+
+   EEPROM.cut = -1;
+   assert(savePpsCheckpointHz(newHz));
+   assert(loadPpsCheckpointHz() == newHz);
+ }
+}
+
+void testPreviousSettingsImage() {
+ // Synthetic schema 7 record from the pre-checkpoint 49989c7 encoder.
+ const uint8_t record[] = {
+   0x45, 0x50, 0x07, 0x36, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00,
+   0x5d, 0xab, 0xa5, 0x00, 0x00, 0x00, 0x04, 0x0a, 0x11, 0x00,
+   0x7e, 0x00, 0xc9, 0x00, 0xf5, 0x01, 0x4d, 0x01, 0xe8, 0x03,
+   0x0e, 0x07, 0x18, 0x79, 0x3f, 0x08, 0x81, 0x08, 0xf2, 0x03,
+   0x0e, 0x76, 0xe8, 0xe5, 0x04, 0x00, 0x00, 0x01, 0x02, 0x01,
+   0xdc, 0x05, 0x00, 0x00, 0x33, 0x00, 0x00, 0x00, 0xd0, 0xbe,
+   0x54, 0xff, 0xa0, 0xd0, 0x09, 0x00, 0xeb, 0x32, 0xa4, 0xf8,
+ };
+ EEPROM.reset();
+ memcpy(EEPROM.bytes, record, sizeof record);
+ TunableConfig cfg;
+ assert(loadConfig(cfg) && cfg.seq == 1 && !loadPpsCheckpointHz());
+ assert(cfg.ppsFastShift == 4 && cfg.ppsSlowShift == 10);
+ assert(cfg.ppsBlendLoPpm == 17 && cfg.ppsBlendHiPpm == 126);
+ assert(cfg.ppsLockRppm == 201 && cfg.ppsLockMadTicks == 501);
+ assert(cfg.ppsUnlockRppm == 333 && cfg.ppsUnlockMadTicks == 1000);
+ assert(cfg.ppsLockCount == 14 && cfg.ppsUnlockCount == 7);
+ assert(cfg.ppsHoldoverMs == 31000 && cfg.ppsStaleMs == 2111 && cfg.ppsIsrStaleMs == 2177);
+ assert(cfg.ppsConfigReemitDelayMs == 1010 && cfg.ppsAcquireMinMs == 30222);
+ assert(cfg.ppsMetrologyGraceMs == 321000 && cfg.opticalBlockedHigh == 0);
+ assert(cfg.receiverProfile == 1 && cfg.receiverTimingMode == 2 && cfg.externalPpsQualified == 1);
+ assert(cfg.surveyMinSeconds == 1500 && cfg.positionAccuracyCm == 51);
+ assert(cfg.fixedXcm == -11223344 && cfg.fixedYcm == 643232 && cfg.fixedZcm == -123456789);
+ assert(savePpsCheckpointHz(nominalHz + 5));
+ assert(!memcmp(EEPROM.bytes, record, sizeof record));
+ EEPROM.reset();
+ assert(saveConfig(cfg) && !memcmp(EEPROM.bytes, record, sizeof record));
+}
+
+void testCheckpointRedundancy() {
+ EEPROM.reset();
+ assert(loadPpsCheckpointHz() == 0 && validPpsCheckpoints() == 0);
+ for (int i = 1; i <= checkpointSlots; ++i) {
+   assert(savePpsCheckpointHz(nominalHz));
+   assert(validPpsCheckpoints() == i);
+   assert(loadPpsCheckpointHz() == nominalHz && validPpsCheckpoints() == i);
+ }
+
+ // Lose the middle record. The next rotating address would normally be A.
+ EEPROM.bytes[checkpointBase + checkpointStride + checkpointCrc] ^= 1;
+ assert(loadPpsCheckpointHz() == nominalHz && validPpsCheckpoints() == 2);
+ const auto firstSequence = EEPROM.bytes[checkpointBase + checkpointSequence];
+ assert(savePpsCheckpointHz(nominalHz));
+ assert(EEPROM.bytes[checkpointBase + checkpointSequence] == firstSequence);
+ assert(validPpsCheckpoints() == 3);
+ assert(loadPpsCheckpointHz() == nominalHz && validPpsCheckpoints() == 3);
+
+ // A failed overwrite can reduce redundancy during a run, before any reboot.
+ EEPROM.updates = 0;
+ EEPROM.cut = 1;
+ assert(!savePpsCheckpointHz(nominalHz + 4));
+ assert(validPpsCheckpoints() == 2);
+ EEPROM.cut = -1;
+ assert(savePpsCheckpointHz(nominalHz) && validPpsCheckpoints() == 3);
+}
+
+void testPpsCheckpoints(const TunableConfig& cfg) {
+ EEPROM.reset();
+ TunableConfig loaded;
+ assert(!loadConfig(loaded));
+ assert(loadPpsCheckpointHz() == 0);
+ EEPROM.cut = 10000;
+ assert(!savePpsCheckpointHz(0));
+ assert(!savePpsCheckpointHz(nominalHz - 20001));
+ assert(!savePpsCheckpointHz(nominalHz + 20001));
+ assert(EEPROM.updates == 0);
+ EEPROM.cut = -1;
+
+ testCheckpointSaveCuts(checkpointBase, 0, nominalHz - 20000);
+ assert(savePpsCheckpointHz(nominalHz + 20000));
+ assert(loadPpsCheckpointHz() == nominalHz + 20000);
+ assert(savePpsCheckpointHz(nominalHz));
+ assert(loadPpsCheckpointHz() == nominalHz);
+ testCheckpointSaveCuts(checkpointBase, nominalHz, nominalHz + 1);
+
+ // A bad sequence, payload, CRC or commit must leave the older record usable.
+ for (int offset : {checkpointSequence, checkpointDelta, checkpointCrc, checkpointCommit}) {
+   EEPROM.bytes[checkpointBase + offset] ^= 0x40;
+   assert(loadPpsCheckpointHz() == nominalHz);
+   EEPROM.bytes[checkpointBase + offset] ^= 0x40;
+   assert(loadPpsCheckpointHz() == nominalHz + 1);
+ }
+
+ // A matching CRC cannot make an out-of-range frequency valid.
+ uint8_t* newest = EEPROM.bytes + checkpointBase;
+ uint8_t original[checkpointStride];
+ memcpy(original, newest, sizeof original);
+ newest[checkpointDelta] = 20001 & 0xff;
+ newest[checkpointDelta + 1] = 20001 >> 8;
+ const uint16_t crc = computeCRC16(newest, checkpointCrc);
+ newest[checkpointCrc] = crc & 0xff;
+ newest[checkpointCrc + 1] = crc >> 8;
+ assert(loadPpsCheckpointHz() == nominalHz);
+ memcpy(newest, original, sizeof original);
+ assert(loadPpsCheckpointHz() == nominalHz + 1);
+
+ // Exercise all three addresses through sequence rollover, with multiple saves
+ // between reloads so both in-memory and recovered journal positions are used.
+ uint8_t sequence = newest[checkpointSequence];
+ for (int i = 0; i < 260; ++i) {
+   const uint32_t hz = nominalHz + 2 + i;
+   assert(savePpsCheckpointHz(hz));
+   const int slot = (i + 1) % checkpointSlots;
+   assert(EEPROM.bytes[checkpointBase + slot * checkpointStride + checkpointSequence] == ++sequence);
+   if (i % 4 == 3) assert(loadPpsCheckpointHz() == hz);
+ }
+
+ uint8_t checkpoints[checkpointStride * checkpointSlots];
+ memcpy(checkpoints, EEPROM.bytes + checkpointBase, sizeof checkpoints);
+ assert(saveConfig(cfg) && repairEeprom());
+ assert(memcmp(checkpoints, EEPROM.bytes + checkpointBase, sizeof checkpoints) == 0);
+ assert(loadConfig(loaded) && loaded.ppsFastShift == cfg.ppsFastShift);
+ assert(getEepromLoadDiag().loadedSchema == EEPROM_CONFIG_VERSION_CURRENT);
+ uint8_t settings[checkpointBase];
+ memcpy(settings, EEPROM.bytes, sizeof settings);
+ assert(savePpsCheckpointHz(nominalHz - 123));
+ assert(loadPpsCheckpointHz() == nominalHz - 123);
+ assert(memcmp(EEPROM.bytes, settings, sizeof settings) == 0);
+
+ for (int i = 0; i < checkpointSlots; ++i) {
+   EEPROM.bytes[checkpointBase + i * checkpointStride + checkpointCommit] = 0;
+ }
+ assert(loadPpsCheckpointHz() == 0);
+ assert(loadConfig(loaded) && loaded.ppsFastShift == cfg.ppsFastShift);
+}
+}
+
 int main() {
  static_assert(!opticalEdgeRising(true,0) && opticalEdgeRising(true,1), "blocked HIGH");
  static_assert(opticalEdgeRising(false,0) && !opticalEdgeRising(false,1), "blocked LOW");
  EEPROM.reset(); Tunables::restoreDefaults();
  TunableConfig cfg=getCurrentConfig(), loaded;
  assert(validateConfig(cfg));
+ testPreviousSettingsImage();
+ testCheckpointRedundancy();
+ testPpsCheckpoints(cfg);
+ EEPROM.reset();
  // Both Flash and EEPROM busy flags must defer every mapped read while RX
  // service continues. The fake commits writes only when that service completes.
  for (uint8_t busy : {NVMCTRL_FBUSY_bm, NVMCTRL_EEBUSY_bm,
@@ -209,10 +382,13 @@ int main() {
  }
  EEPROM.cut=-1; memcpy(EEPROM.bytes,beforeReset,256);
  // Future schemas are read-only until an explicit factory reset.
+ assert(loadPpsCheckpointHz() == 0 && savePpsCheckpointHz(nominalHz - 123));
  EEPROM.bytes[2]=99;
  uint8_t future[256]; memcpy(future,EEPROM.bytes,256);
  assert(!saveConfig(cfg) && !repairEeprom());
  assert(memcmp(future,EEPROM.bytes,256)==0 && getEepromLoadDiag().writeProtected);
+ assert(loadPpsCheckpointHz() == 0);
+ assert(!savePpsCheckpointHz(nominalHz) && memcmp(future,EEPROM.bytes,256)==0);
  assert(factoryResetConfig(cfg)); assert(loadConfig(loaded));
  assert(!getEepromLoadDiag().writeProtected);
  // A committed future schema at the legacy second address must also block
@@ -222,6 +398,7 @@ int main() {
  memcpy(future,EEPROM.bytes,256);
  assert(!saveConfig(cfg) && !repairEeprom() && getEepromLoadDiag().writeProtected);
  assert(memcmp(future,EEPROM.bytes,256)==0);
+ assert(!savePpsCheckpointHz(nominalHz) && memcmp(future,EEPROM.bytes,256)==0);
  assert(factoryResetConfig(cfg) && loadConfig(loaded));
  assert(!getEepromLoadDiag().writeProtected);
  // Protection also applies when a good current record exists at address 128.
@@ -231,6 +408,7 @@ int main() {
  memcpy(future,EEPROM.bytes,256);
  assert(loadConfig(loaded) && getEepromLoadDiag().writeProtected);
  assert(!saveConfig(cfg) && memcmp(future,EEPROM.bytes,256)==0);
+ assert(!savePpsCheckpointHz(nominalHz) && memcmp(future,EEPROM.bytes,256)==0);
  // v6 migration preserves both original slots until the new journal commits.
  EEPROM.reset(); assert(saveConfig(cfg));
  EEPROM.bytes[2]=6; EEPROM.bytes[3]=30; EEPROM.bytes[4]=1; EEPROM.bytes[5]=1;
@@ -239,12 +417,20 @@ int main() {
  memcpy(EEPROM.bytes+64,EEPROM.bytes,46);
  // The second legacy record is newer; migration must continue its sequence.
  EEPROM.bytes[64+6]=99; EEPROM.bytes[64+7]=0; EEPROM.bytes[64+8]=0; EEPROM.bytes[64+9]=0;
+ assert(loadConfig(loaded) && getEepromLoadDiag().migrationPending);
+ assert(loadPpsCheckpointHz() == 0);
+ uint8_t legacySettings[checkpointBase]; memcpy(legacySettings,EEPROM.bytes,sizeof legacySettings);
+ assert(savePpsCheckpointHz(nominalHz - 123));
+ assert(memcmp(EEPROM.bytes,legacySettings,sizeof legacySettings)==0);
  uint8_t legacy[256]; memcpy(legacy,EEPROM.bytes,256);
  for (int cut=0;cut<80;++cut) {
    memcpy(EEPROM.bytes,legacy,256); EEPROM.updates=0; EEPROM.cut=cut;
    assert(loadConfig(loaded) && loaded.opticalBlockedHigh==1 && loaded.receiverProfile==0);
    const bool migrated=migrateEepromConfig();
    assert(memcmp(EEPROM.bytes,legacy,128)==0);
+   assert(memcmp(EEPROM.bytes+checkpointBase,legacy+checkpointBase,
+                 sizeof legacy-checkpointBase)==0);
+   assert(loadPpsCheckpointHz() == nominalHz - 123);
    assert(loadConfig(loaded) && loaded.ppsFastShift==cfg.ppsFastShift);
    assert(getEepromLoadDiag().migrationPending==!migrated);
    assert(getEepromLoadDiag().sequence==(migrated ? 100U : 99U));

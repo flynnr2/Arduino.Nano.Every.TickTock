@@ -14,6 +14,8 @@ static uint8_t sharedFormatBufOwner = 0;
 static std::vector<std::string> lines;
 static std::vector<EmissionReliability> reliabilities;
 static EepromLoadDiag loadDiag;
+uint8_t validPpsCheckpoints() { return loadDiag.writeProtected ? 0 : 3; }
+uint32_t ppsCheckpointHz() { return loadDiag.writeProtected ? 0 : 16000005; }
 
 const EepromLoadDiag& getEepromLoadDiag() { return loadDiag; }
 

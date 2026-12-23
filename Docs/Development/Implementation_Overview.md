@@ -140,8 +140,11 @@ Use the actual validator class, validity, foreground `now_ms`, anomaly flag,
 reset events and effective tunables to replay the ordinary state path. PCPS
 captures omit queue timing and timeout calls. The Python helper models ordinary
 Q16 updates and transitions; it has no input for the GNSS next-edge holdover
-recovery signal. Call `reset(nominal_hz)` on runtime resets and update `config`
-when tunables change. Cross-language tests compare ordinary paths with C++.
+recovery signal. On a reset, use `reset(pps_hz or nominal_hz)` with the
+[checkpoint](Firmware_Updates.md#automatic-pps-frequency-checkpoint) in effect
+at that reset. The startup `eep` line reports `pps_hz`. A later replay reports
+the latest saved value, which can change during a run. Update `config` when
+tunables change. Cross-language tests compare ordinary paths with C++.
 
 The shared TCB0 counter continues free-running. The host calibrates period
 measurements from captured PPS and optical edge timestamps.

@@ -37,6 +37,34 @@ bool ppsHealthValid() { return gPpsValidator.isValid(); }
 static PpsEdgeFilter gPpsEdgeFilter;
 static FreqDiscipliner gFreqDiscipliner;
 
+// A checkpoint seeds only the frequency filters. All PPS evidence starts fresh.
+static uint32_t savedPpsHz;
+static uint32_t lastCheckpointAttemptMs;
+static uint16_t cleanLockedEdges;
+constexpr uint32_t checkpointIntervalMs = 3600000UL;
+
+uint32_t ppsCheckpointHz() { return savedPpsHz; }
+
+static void resetFrequencyTracking() {
+  cleanLockedEdges = 0;
+  gFreqDiscipliner.reset(savedPpsHz ? savedPpsHz : MAIN_CLOCK_HZ);
+}
+
+static void checkpointLockedFrequency(uint32_t now) {
+  // The first locked edge anchors the next 1,200 qualified one-second intervals.
+  constexpr uint16_t requiredEdges = 1201;
+  if (cleanLockedEdges < requiredEdges) ++cleanLockedEdges;
+  if (cleanLockedEdges < requiredEdges ||
+      elapsed32(now, lastCheckpointAttemptMs) < checkpointIntervalMs) return;
+
+  const uint32_t hz = gFreqDiscipliner.slow();
+  const uint32_t change = hz > savedPpsHz ? hz - savedPpsHz : savedPpsHz - hz;
+  if (validPpsCheckpoints() == PPS_CHECKPOINT_SLOTS && change < 4) return;
+  // Bound retries even if a cell fails verification.
+  lastCheckpointAttemptMs = now;
+  if (savePpsCheckpointHz(hz)) savedPpsHz = hz;
+}
+
 static bool metadata_reemit_pending = false;
 static bool startup_output_ready = false;
 static bool startup_replay_requested = false;
@@ -174,6 +202,7 @@ static void updateGpsStatus() {
 #if GNSS_HAS_RECEIVER
 static void serviceReferenceDiscipline(uint32_t now) {
   if (referenceTakeDisciplineLoss(now)) {
+    cleanLockedEdges = 0;
     gFreqDiscipliner.observe(PpsValidator::SampleClass::GAP,false,MAIN_CLOCK_HZ,now,true);
     updateGpsStatus();
   }
@@ -198,6 +227,7 @@ static void servicePpsFreshness(uint32_t now_ms, uint16_t isr_timeout, uint16_t 
   restartBreadcrumbsSetFlag(RESTART_BC_FLAG_PPS_STALE);
 #endif
   stagePpsDiagnosticEvidence();
+  cleanLockedEdges = 0;
   pps_primed = false;
   gPpsValidator.reset();
 #if GNSS_HAS_RECEIVER
@@ -227,8 +257,11 @@ void resetRuntimeStateAfterTunablesChange() {
 #endif
   captureResetAndReinit();
   periodAssemblerReset();
+  savedPpsHz = loadPpsCheckpointHz();
+  // With an existing record, allow a full hour after reboot before writing.
+  lastCheckpointAttemptMs = savedPpsHz ? 0 : uint32_t(0U - checkpointIntervalMs);
   gPpsValidator.reset();
-  gFreqDiscipliner.reset((uint32_t)MAIN_CLOCK_HZ);
+  resetFrequencyTracking();
   pps_primed = false;
   pps_seen_prev = 0;
   last_pps_isr_change_ms = 0;
@@ -345,7 +378,7 @@ void resetPpsRuntimeAfterSettingsChange() {
   captureDiscardPendingPps();
   pps_primed=false;
   gPpsValidator.reset();
-  gFreqDiscipliner.reset((uint32_t)MAIN_CLOCK_HZ);
+  resetFrequencyTracking();
   gpsStatus=GpsStatus::NO_PPS;
   last_pps_processed_ms=0;
   last_pps_isr_change_ms=now;
@@ -469,6 +502,7 @@ static uint32_t process_pps(uint8_t budget_remaining) {
     const PpsValidator::SampleClass cls = filtered.cls;
     const bool anomaly = (cls != PpsValidator::SampleClass::OK);
     if (filtered.early_extra) {
+      cleanLockedEdges = 0;
 #if GNSS_HAS_RECEIVER
       referencePpsDiscontinuity();
       serviceReferenceDiscipline(assessed_ms);
@@ -506,6 +540,11 @@ static uint32_t process_pps(uint8_t budget_remaining) {
         ;
     gFreqDiscipliner.observe(cls,pps_valid,pps_dt32_ticks,assessed_ms,anomaly,resume);
     updateGpsStatus();
+    if (gpsStatus == GpsStatus::LOCKED && !anomaly && !gFreqDiscipliner.unlockStreak()) {
+      checkpointLockedFrequency(assessed_ms);
+    } else {
+      cleanLockedEdges = 0;
+    }
     stagePpsDiagnosticEvidence(pps_dt32_ticks,uint8_t(cls));
     observePpsDiagnosticTransition(assessed_ms,true);
   }

@@ -89,8 +89,8 @@ def test_firmware_serialization_round_trips_through_host(tmp_path, options, fw_v
         f"STS,PROGRESS_UPDATE,schema,sts=5,eeprom=7,css=canonical_swing_v2,cps={pps_schema}",
         expected_cfg_status,
         expected_cfg,
-        "STS,PROGRESS_UPDATE,eep,src=A,a=ok,b=crc,seq=4294967295,sch=7,loaded=6,migrate=1,protected=0",
-        "STS,PROGRESS_UPDATE,eep,src=D,a=mag,b=ncm,seq=-,sch=7,loaded=0,migrate=0,protected=1",
+        "STS,PROGRESS_UPDATE,eep,src=A,a=ok,b=crc,seq=4294967295,sch=7,loaded=6,migrate=1,protected=0,pps_hz=16000005,pps_slots=3",
+        "STS,PROGRESS_UPDATE,eep,src=D,a=mag,b=ncm,seq=-,sch=7,loaded=0,migrate=0,protected=1,pps_hz=0,pps_slots=0",
     ]
     compact = pps_schema == "canonical_pps_v2"
     if compact:
