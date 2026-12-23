@@ -5,7 +5,9 @@
 #include <Arduino.h>
 
 uint32_t configSequence();
-// Boot scans the independent frequency journal after loading the settings.
+constexpr uint8_t PPS_CHECKPOINT_SLOTS = 3;
+// Refreshed at boot and after each write attempt.
+uint8_t validPpsCheckpoints();
 // Zero means no compatible checkpoint. Only use the result as a filter seed.
 uint32_t loadPpsCheckpointHz();
 bool savePpsCheckpointHz(uint32_t hz);

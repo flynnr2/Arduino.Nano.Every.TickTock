@@ -235,10 +235,14 @@ unsupported settings schemas inhibit checkpoint loading and writing.
 
 The first save uses the rounded slow frequency after 1,200 consecutive clean
 one-second intervals in lock (about 20 minutes). Rejected edges, loss of
-discipline, an unlock streak or a PPS reset restart that count. Later writes
-require a change of at least 4 Hz (0.25 ppm) from the saved value. Attempts
-are at least an hour apart, including after a failed verification. A boot
-with a saved value waits at least an hour before another attempt.
+discipline, an unlock streak or a PPS reset restart that count. Each eligible
+save fills an empty or invalid slot first, even at a steady frequency. With
+continuous clean lock and an empty journal, the three saves occur about
+20, 80 and 140 minutes after lock. Once all three slots are valid, a new
+save requires a change of at least 4 Hz (0.25 ppm) from the latest saved
+frequency. Attempts are at least an hour apart, including after a failed
+verification. A boot with a saved value waits at least an hour before
+another attempt.
 
 The journal rotates through 16-byte slots at 208, 224 and 240. Each uses
 eight bytes in order, with multibyte integers little-endian. The `P1` tag,
@@ -249,10 +253,12 @@ Boot ignores incomplete records, CRC failures and offsets outside ±20,000 Hz.
 The settings sequence is independent. Settings repair and default restoration
 preserve the oscillator checkpoint.
 
-To check a first upgrade, send `emit startup` and read `pps_hz` in the `eep`
-line. Zero means no valid checkpoint. Repeat after 20 minutes of continuous
-lock and record the saved frequency. After a power cycle, check for the same
-frequency and fresh PPS acquisition. Both frequency trackers use this seed,
+Send `emit startup` and check the `eep` line. The `pps_hz` field gives the
+latest saved frequency and `pps_slots` counts valid copies at boot or after
+the latest write attempt. Both start at zero on an empty journal. Check
+that `pps_slots` reaches 3 even when `pps_hz` stays steady. After a power
+cycle, check for the same frequency and fresh PPS acquisition. Both
+frequency trackers use this seed,
 including after the receiver's startup reset. The Nano still reports captured
 timer ticks. The Pi calculates its own calibration from qualified PPS edges.
 

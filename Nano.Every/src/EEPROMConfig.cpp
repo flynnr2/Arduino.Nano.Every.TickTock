@@ -301,7 +301,6 @@ namespace {
 // V1 uses eight bytes: tag, sequence, signed Hz offset, CRC16, commit.
 constexpr uint8_t checkpointBase = 208;
 constexpr uint8_t checkpointStride = 16;
-constexpr uint8_t checkpointCount = 3;
 constexpr uint8_t checkpointCrc = 5;
 constexpr uint8_t checkpointCommit = 7;
 constexpr uint16_t checkpointTag = 0x3150; // P1, external 16 MHz clock
@@ -309,39 +308,50 @@ constexpr uint16_t maxOffsetHz = 20000;
 constexpr bool checkpointSupported = USE_EXTCLK_MAIN && MAIN_CLOCK_HZ == 16000000UL;
 static_assert(EEPROM_SLOT_NANO_B_ADDR + EEPROM_HEADER_SIZE + EEPROM_PAYLOAD_SIZE <= checkpointBase,
               "EEPROM settings overlap frequency journal");
-static_assert(checkpointBase + checkpointCount * checkpointStride <= 256,
+static_assert(checkpointBase + PPS_CHECKPOINT_SLOTS * checkpointStride <= 256,
               "EEPROM frequency journal exceeds ATmega4809 capacity");
 
 uint8_t checkpointSequence;
+uint8_t validCheckpoints;
 uint8_t nextCheckpointAddress = checkpointBase;
 
 uint8_t followingCheckpoint(uint8_t address) {
-  constexpr uint8_t last = checkpointBase + (checkpointCount - 1) * checkpointStride;
+  constexpr uint8_t last = checkpointBase + (PPS_CHECKPOINT_SLOTS - 1) * checkpointStride;
   return address == last ? checkpointBase : address + checkpointStride;
 }
 } // namespace
 
+uint8_t validPpsCheckpoints() { return validCheckpoints; }
+
 uint32_t loadPpsCheckpointHz() {
+  validCheckpoints = 0;
+  uint8_t firstMissing = 0;
   checkpointSequence = 0;
   nextCheckpointAddress = checkpointBase;
   if (!checkpointSupported || gLoadDiag.writeProtected) return 0;
 
   uint32_t newestHz = 0;
-  for (uint8_t i = 0; i < checkpointCount; ++i) {
+  for (uint8_t i = 0; i < PPS_CHECKPOINT_SLOTS; ++i) {
     const uint8_t address = checkpointBase + i * checkpointStride;
     uint8_t bytes[checkpointCommit + 1];
     eepromReadBytes(address, bytes, sizeof bytes);
+    const int16_t offset = int16_t(readU16LE(bytes + 3));
     if (bytes[checkpointCommit] != EEPROM_COMMITTED_MARKER ||
         readU16LE(bytes) != checkpointTag ||
-        readU16LE(bytes + checkpointCrc) != computeCRC16(bytes, checkpointCrc)) continue;
-    const int16_t offset = int16_t(readU16LE(bytes + 3));
-    if (offset < -int16_t(maxOffsetHz) || offset > int16_t(maxOffsetHz)) continue;
-    // At most three consecutive sequences are live, including across 255 -> 0.
+        readU16LE(bytes + checkpointCrc) != computeCRC16(bytes, checkpointCrc) ||
+        offset < -int16_t(maxOffsetHz) || offset > int16_t(maxOffsetHz)) {
+      if (!firstMissing) firstMissing = address;
+      continue;
+    }
+    ++validCheckpoints;
+    // Rank valid records across sequence rollover, including 255 -> 0.
     if (newestHz && int8_t(bytes[2] - checkpointSequence) <= 0) continue;
     newestHz = MAIN_CLOCK_HZ + offset;
     checkpointSequence = bytes[2];
     nextCheckpointAddress = followingCheckpoint(address);
   }
+  // Restore redundancy before rotating over any valid record.
+  if (firstMissing) nextCheckpointAddress = firstMissing;
   return newestHz;
 }
 
@@ -355,12 +365,12 @@ bool savePpsCheckpointHz(uint32_t hz) {
   writeU16LE(bytes + checkpointCrc, computeCRC16(bytes, checkpointCrc));
 
   const uint8_t marker = nextCheckpointAddress + checkpointCommit;
-  if (!setMarker(marker, EEPROM_UNCOMMITTED_MARKER) ||
-      !writeVerified(nextCheckpointAddress, bytes, sizeof bytes) ||
-      !setMarker(marker, EEPROM_COMMITTED_MARKER)) return false;
-  checkpointSequence = bytes[2];
-  nextCheckpointAddress = followingCheckpoint(nextCheckpointAddress);
-  return true;
+  const bool committed = setMarker(marker, EEPROM_UNCOMMITTED_MARKER) &&
+                         writeVerified(nextCheckpointAddress, bytes, sizeof bytes) &&
+                         setMarker(marker, EEPROM_COMMITTED_MARKER);
+  // A failed write may have invalidated a previously good slot.
+  loadPpsCheckpointHz();
+  return committed;
 }
 
 const EepromLoadDiag& getEepromLoadDiag() {

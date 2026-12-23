@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include "Config.h"
+#include "EEPROMConfig.h"
 #include "DiagnosticEventQueue.h"
 #include "PendulumProtocol.h"
 #include "PendulumCapture.h"
@@ -80,10 +81,15 @@ void emitStartupNow() {}
 static unsigned saveAttempts;
 static bool writeSucceeds;
 static uint32_t storedHz;
+static uint8_t storedCopies;
+uint8_t validPpsCheckpoints() { return storedCopies; }
 uint32_t loadPpsCheckpointHz() { return storedHz; }
 bool savePpsCheckpointHz(uint32_t hz) {
   ++saveAttempts;
-  if (writeSucceeds) storedHz = hz;
+  if (writeSucceeds) {
+    storedHz = hz;
+    if (storedCopies < PPS_CHECKPOINT_SLOTS) ++storedCopies;
+  }
   return writeSucceeds;
 }
 
@@ -514,35 +520,42 @@ static void testFrequencyCheckpoint() {
   assert(!gFreqDiscipliner.lockStreak() && !gFreqDiscipliner.holdoverAgeMs());
   seconds(30, initial);
   assert(gpsStatus == GpsStatus::ACQUIRING);
-  seconds(3569, initial - 4);
-  assert(saveAttempts == 1 && gFreqDiscipliner.slow() == initial - 4);
-  seconds(1, initial - 4);
-  assert(saveAttempts == 2 && storedHz == initial - 4);
-  seconds(3700, initial - 1);
-  assert(saveAttempts == 2 && gFreqDiscipliner.slow() == initial - 1);
+  // A perfectly steady clock still fills both remaining slots, one per hour.
+  seconds(3569, initial);
+  assert(saveAttempts == 1 && storedCopies == 1);
+  seconds(1, initial);
+  assert(saveAttempts == 2 && storedCopies == 2 && storedHz == initial);
+  seconds(3599, initial);
+  assert(saveAttempts == 2);
+  seconds(1, initial);
+  assert(saveAttempts == 3 && storedCopies == 3 && storedHz == initial);
+  seconds(3600, initial);
+  seconds(1200, initial - 3);
+  assert(saveAttempts == 3 && gFreqDiscipliner.slow() == initial - 3);
 
   // Loss near a due save must clear the qualifying history.
   test_ms += 3000;
   process_pps(8);
   assert(!cleanLockedEdges && gpsStatus != GpsStatus::LOCKED);
   tick += 3 * Hz;
-  seconds(1200, initial);
-  assert(saveAttempts == 2);
+  seconds(1200, initial - 4);
+  assert(saveAttempts == 3);
   writeSucceeds = false;
-  seconds(100, initial);
-  assert(saveAttempts == 3 && ppsCheckpointHz() == initial - 4);
+  seconds(100, initial - 4);
+  assert(saveAttempts == 4 && ppsCheckpointHz() == initial);
   writeSucceeds = true;
-  seconds(3600, initial);
-  assert(saveAttempts == 4 && storedHz == initial);
+  seconds(3600, initial - 4);
+  assert(saveAttempts == 5 && storedHz == initial - 4);
 
   // Unsigned elapsed time preserves the throttle across millis() rollover.
   lastCheckpointAttemptMs = UINT32_MAX - 15000;
-  gFreqDiscipliner.reset(initial + 4);
+  gFreqDiscipliner.reset(initial);
   checkpointLockedFrequency(lastCheckpointAttemptMs + 3599999U);
-  assert(saveAttempts == 4);
+  assert(saveAttempts == 5);
   checkpointLockedFrequency(lastCheckpointAttemptMs + 3600000U);
-  assert(saveAttempts == 5 && storedHz == initial + 4);
+  assert(saveAttempts == 6 && storedHz == initial);
   storedHz = 0;
+  storedCopies = 0;
 }
 
 int main() {

@@ -113,6 +113,33 @@ void testPreviousSettingsImage() {
  assert(saveConfig(cfg) && !memcmp(EEPROM.bytes, record, sizeof record));
 }
 
+void testCheckpointRedundancy() {
+ EEPROM.reset();
+ assert(loadPpsCheckpointHz() == 0 && validPpsCheckpoints() == 0);
+ for (int i = 1; i <= checkpointSlots; ++i) {
+   assert(savePpsCheckpointHz(nominalHz));
+   assert(validPpsCheckpoints() == i);
+   assert(loadPpsCheckpointHz() == nominalHz && validPpsCheckpoints() == i);
+ }
+
+ // Lose the middle record. The next rotating address would normally be A.
+ EEPROM.bytes[checkpointBase + checkpointStride + checkpointCrc] ^= 1;
+ assert(loadPpsCheckpointHz() == nominalHz && validPpsCheckpoints() == 2);
+ const auto firstSequence = EEPROM.bytes[checkpointBase + checkpointSequence];
+ assert(savePpsCheckpointHz(nominalHz));
+ assert(EEPROM.bytes[checkpointBase + checkpointSequence] == firstSequence);
+ assert(validPpsCheckpoints() == 3);
+ assert(loadPpsCheckpointHz() == nominalHz && validPpsCheckpoints() == 3);
+
+ // A failed overwrite can reduce redundancy during a run, before any reboot.
+ EEPROM.updates = 0;
+ EEPROM.cut = 1;
+ assert(!savePpsCheckpointHz(nominalHz + 4));
+ assert(validPpsCheckpoints() == 2);
+ EEPROM.cut = -1;
+ assert(savePpsCheckpointHz(nominalHz) && validPpsCheckpoints() == 3);
+}
+
 void testPpsCheckpoints(const TunableConfig& cfg) {
  EEPROM.reset();
  TunableConfig loaded;
@@ -191,6 +218,7 @@ int main() {
  TunableConfig cfg=getCurrentConfig(), loaded;
  assert(validateConfig(cfg));
  testPreviousSettingsImage();
+ testCheckpointRedundancy();
  testPpsCheckpoints(cfg);
  EEPROM.reset();
  // Both Flash and EEPROM busy flags must defer every mapped read while RX

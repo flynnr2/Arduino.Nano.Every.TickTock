@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include "Config.h"
+#include "EEPROMConfig.h"
 #include "DiagnosticEventQueue.h"
 #include "FreqDiscipliner.h"
 #include "PendulumCapture.h"
@@ -83,6 +84,7 @@ void sendStatus(StatusCode,const char*,EmissionReliability) {}
 void emitMetadataNow() {}
 void emitStartupNow() {}
 
+uint8_t validPpsCheckpoints() { return 0; }
 uint32_t loadPpsCheckpointHz() { return 0; }
 bool savePpsCheckpointHz(uint32_t) { assert(false); return false; }
 

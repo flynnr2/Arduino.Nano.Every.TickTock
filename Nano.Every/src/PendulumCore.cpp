@@ -59,7 +59,7 @@ static void checkpointLockedFrequency(uint32_t now) {
 
   const uint32_t hz = gFreqDiscipliner.slow();
   const uint32_t change = hz > savedPpsHz ? hz - savedPpsHz : savedPpsHz - hz;
-  if (change < 4) return;
+  if (validPpsCheckpoints() == PPS_CHECKPOINT_SLOTS && change < 4) return;
   // Bound retries even if a cell fails verification.
   lastCheckpointAttemptMs = now;
   if (savePpsCheckpointHz(hz)) savedPpsHz = hz;

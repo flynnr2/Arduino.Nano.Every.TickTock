@@ -474,14 +474,14 @@ void emitEepromLoadStatus() {
   }
   const int n = snprintf(line,
                          CSV_PAYLOAD_MAX,
-                         "eep,src=%c,a=%s,b=%s,seq=%s,sch=%u,loaded=%u,migrate=%u,protected=%u,pps_hz=%lu",
+                         "eep,src=%c,a=%s,b=%s,seq=%s,sch=%u,loaded=%u,migrate=%u,protected=%u,pps_hz=%lu,pps_slots=%u",
                          d.source,
                          eepromSlotCodeToStr(d.slotA),
                          eepromSlotCodeToStr(d.slotB),
                          sequence,
                          (unsigned int)d.schema, (unsigned)d.loadedSchema,
                          (unsigned)d.migrationPending, (unsigned)d.writeProtected,
-                         (unsigned long)ppsCheckpointHz());
+                         (unsigned long)ppsCheckpointHz(), (unsigned)validPpsCheckpoints());
   if (n > 0) {
     sendStatusFromOwnedBuffer(FormatBufferOwner::StatusTelemetry,
                               StatusCode::ProgressUpdate,
