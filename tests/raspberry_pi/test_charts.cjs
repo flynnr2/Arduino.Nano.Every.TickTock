@@ -124,16 +124,19 @@ function historyView(points,metric='rate',unit='day'){
   return elements[id];
  };
  for(const id of ['timing-chart','velocity-chart','amplitude-chart','temperature-chart','pressure-chart','density-chart','humidity-chart']){
-  const labels=[],strokes=[],markers=[],paths=[];let dash=[],path=[],closed=false;
-  const drawing={scale(){},save(){},restore(){},rect(){},clip(){},arc(){},
-   fill(){if(closed)markers.push([...path]);},closePath(){closed=true;},beginPath(){path=[];closed=false;},
+  const labels=[],strokes=[],markers=[],paths=[],colors=[],dashOffsets=[],dots=[];
+  let dash=[],path=[],closed=false,circle=null;
+  const drawing={scale(){},save(){},restore(){},rect(){},clip(){},arc(x,y){circle=[x,y];},
+   fill(){if(closed)markers.push([...path]);if(circle)dots.push({position:circle,color:this.fillStyle});},
+   closePath(){closed=true;},beginPath(){path=[];closed=false;circle=null;},
    moveTo(x,y){path.push([x,y]);},lineTo(x,y){path.push([x,y]);},
    fillText(value){labels.push(value);},setLineDash(value){dash=Array.from(value);},
-   stroke(){if(this.strokeStyle==='#356fa0'){strokes.push([...dash]);paths.push([...path]);}}};
-  elements[id]={clientWidth:600,clientHeight:200,getContext:()=>drawing};drawings[id]={labels,strokes,markers,paths};
+   stroke(){if(this.lineWidth===1.8){strokes.push([...dash]);paths.push([...path]);colors.push(this.strokeStyle);dashOffsets.push(this.lineDashOffset);}}};
+  elements[id]={clientWidth:600,clientHeight:200,getContext(){drawing.lineWidth=1;return drawing;}};
+  drawings[id]={labels,strokes,markers,paths,colors,dashOffsets,dots};
  }
  chart.formatTime=String;
- const render=()=>{for(const d of Object.values(drawings)){d.labels.length=0;d.strokes.length=0;d.markers.length=0;d.paths.length=0;}chart.render();};
+ const render=()=>{for(const d of Object.values(drawings))for(const records of Object.values(d))records.length=0;chart.render();};
  return {chart,elements,drawings,render};
 }
 const settled=time=>point(time,{window_period_s:2.00002+time*1e-7,window_rate_s_day:-.8-time*.01,
@@ -150,7 +153,7 @@ for(const [metric,unit] of [['period','day'],['rate','day'],['rate','hour']]){
  assert.notDeepEqual(hiddenTicks,view.drawings['timing-chart'].labels.slice(0,4),'Opt-in restores startup scale');
  assert.deepEqual(view.drawings['timing-chart'].strokes,[[],[5,4],[5,4],[]],'Opt-in restores dashed learning transitions');
  assert.deepEqual(environment,view.drawings['temperature-chart'].labels,'Environment readings and scale stay visible');
- assert.match(view.elements['history-learning-note'].textContent,/startup estimates or PPS holdover/);
+ assert.match(view.elements['history-learning-note'].textContent,/Startup estimates also dashed/);
  view.elements['show-startup-estimates'].checked=false;view.render();
  assert.deepEqual(hiddenTicks,view.drawings['timing-chart'].labels.slice(0,4),'Turning the control off restores settled scale');
 }
@@ -158,8 +161,53 @@ const filling=historyView([warm]);filling.render();
 assert.ok(filling.drawings['timing-chart'].labels.includes('Startup estimates hidden'),'All-learning range explains the empty chart');
 const noTarget=historyView([{...warm,window_rate_s_day:null}]);noTarget.render();
 assert.ok(noTarget.drawings['timing-chart'].labels.includes('No rate values — a recorded target is required'),'Unset target keeps its own explanation');
-const holding=historyView([settled(0),{...settled(1),quality:{window_learning:false,timebase:'HOLDOVER'}}]);holding.render();
-assert.deepEqual(holding.drawings['timing-chart'].strokes,[[5,4]],'Holdover stays visible and dashed without opting into startup estimates');
+const ppsPoint=(time,segment,timebase='PPS',boundary=[])=>({...settled(time),id:time+1,segment,
+ monotonic:100+time,source:'serial',recording_session:'recording',config_revision:'config',
+ continuity:{timing:segment,motion:segment,sht4x:'sht'},boundary,capture:{drop_ir:0,drop_swing:0},
+ quality:{window_learning:false,motion_learning:false,timebase},tick_velocity_mm_s:162,tock_velocity_mm_s:163,
+ tick_amplitude_deg:2.38,tock_amplitude_deg:2.39});
+const holdoverPoints=[
+ ppsPoint(0,'a'),ppsPoint(1,'a'),ppsPoint(2,'b','HOLDOVER',['timebase_changed','utc_quality_changed']),
+ ppsPoint(3,'b','HOLDOVER'),ppsPoint(4,'c','PPS',['timebase_changed']),ppsPoint(5,'c'),
+];
+for(const [metric,unit] of [['period','day'],['rate','day'],['rate','hour']]){
+ const holding=historyView(holdoverPoints,metric,unit);holding.render();
+ const timing=holding.drawings['timing-chart'];
+ assert.deepEqual(timing.strokes,[[],[5,4],[5,4],[5,4],[]],'Holdover is continuous and dashed through both transitions');
+ assert.deepEqual(timing.colors,['#356fa0','#773da5','#773da5','#773da5','#356fa0']);
+ assert.deepEqual(timing.dots.map(dot=>dot.position[0]),[0,2,4].map(holding.chart.plots[0].x),'Both transition dots remain');
+ assert(timing.dashOffsets[2]<0 && timing.dashOffsets[3]<timing.dashOffsets[2],'Dash phase continues across observations');
+ for(const id of ['velocity-chart','amplitude-chart']){
+  const motion=holding.drawings[id];
+  assert.deepEqual(motion.colors,['#497eae','#773da5','#773da5','#773da5','#497eae',
+   '#bb7541','#a62c59','#a62c59','#a62c59','#bb7541'],'Both motion traces keep distinct holdover colours');
+  assert.equal(motion.dots.length,6);
+ }
+ assert(holding.drawings['temperature-chart'].strokes.every(dash=>!dash.length),'Sensor traces remain solid');
+}
+const enterHoldover=holdoverPoints[2];
+for(const [label,change] of [
+ ['capture loss',{boundary:['timebase_changed','capture_loss']}],
+ ['estimator reset',{boundary:['timebase_changed','estimator_reset']}],
+ ['settings change',{config_revision:'new'}],
+ ['restart',{session:'new'}],
+ ['recording session change',{recording_session:'new'}],
+ ['clock correction',{boundary:['timebase_changed','wall_clock_correction']}],
+ ['stale readings',{gap_reason:'stale'}],
+ ['missing metric',{window_period_s:null}],
+ ['long observation gap',{monotonic:140}],
+ ['omitted observation',{id:10}],
+ ['changed drop counter',{capture:{drop_ir:1,drop_swing:0}}],
+ ['missing timebase boundary',{boundary:['utc_quality_changed']}],
+]){
+ const view=historyView([holdoverPoints[1],{...enterHoldover,...change}],'period');view.render();
+ assert.equal(view.drawings['timing-chart'].strokes.length,0,`Holdover must leave the ${label} gap visible`);
+}
+for(const nullable of [null,undefined]){
+ const legacyHoldover=holdoverPoints.map(p=>({...p,continuity:nullable}));
+ const view=historyView(legacyHoldover);view.render();
+ assert.equal(view.drawings['timing-chart'].strokes.length,5,'Legacy history preserves holdover continuity');
+}
 const html=fs.readFileSync(path.join(staticDirectory,'index.html'),'utf8');
 assert.match(html,/<label class="startup-control"><input id="show-startup-estimates" type="checkbox">Show startup estimates<\/label>/,'Startup control is labelled and unchecked by default');
 // Toggling a seven-day view must not submit more history/environment jobs.

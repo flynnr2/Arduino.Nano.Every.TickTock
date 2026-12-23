@@ -72,7 +72,7 @@
       <button type="submit">Apply range</button>
     </form>
     <form id="history-custom" class="custom-range" hidden><label>Start (local time)<input id="history-start" type="datetime-local" required></label><label>End (local time)<input id="history-end" type="datetime-local" required></label><button type="submit">Apply range</button></form>
-    <div class="chart-actions"><div class="legend"><span class="legend-window">Period mean</span><span id="history-learning-note">Startup estimates hidden · dashed: PPS holdover</span></div><div><button id="zoom-in" type="button">Zoom in</button><button id="reset-zoom" type="button">Reset zoom</button><button id="return-live" type="button">Return to live</button></div></div>
+    <div class="chart-actions"><div class="legend"><span class="legend-window">Period mean</span><span class="legend-holdover">PPS holdover</span><span id="history-learning-note">Startup estimates hidden</span></div><div><button id="zoom-in" type="button">Zoom in</button><button id="reset-zoom" type="button">Reset zoom</button><button id="return-live" type="button">Return to live</button></div></div>
     <p id="history-clean-boundary" class="caption"></p><p id="history-state" class="muted" role="status">Loading retained observations…</p>
     <p id="history-scale-note" class="caption"></p>
 
