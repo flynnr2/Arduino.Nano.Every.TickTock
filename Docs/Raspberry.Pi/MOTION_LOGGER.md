@@ -19,6 +19,9 @@ also writes the final partial minute.
 
 Use the gzip chunks to review individual samples, `minute-summary.csv` for
 RMS and peaks, and `events.jsonl` for device errors and FIFO overrun timings.
+The event log includes live lock-holder observations after sustained contention.
+Use the [bus lock diagnostics](I2C_RECOVERY.md#lock-hold-diagnostics) to match
+those observations and completed holds to an overrun's drain interval.
 Continuous mode saves all samples and skips duplicate threshold clips. The
 summary's error and overrun totals count from the process's start, including
 any earlier days in that process.

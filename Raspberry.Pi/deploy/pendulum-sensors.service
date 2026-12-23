@@ -24,7 +24,7 @@ UMask=0027
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/pendulum /run/pendulum /run/pendulum-i2c
+ReadWritePaths=/var/lib/pendulum /run/pendulum /run/pendulum-i2c /var/lib/pendulum-i2c/clients
 
 [Install]
 WantedBy=multi-user.target

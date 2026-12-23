@@ -1,7 +1,10 @@
 # Shared I²C bus recovery
 
-The OLED, SHT4x and BMP280 share hardware bus 1 on GPIO2/SDA and
-GPIO3/SCL. The unprivileged peripheral workers notify
+The OLED, SEN0405 accelerometer, SHT4x and BMP280 share hardware bus 1 on
+GPIO2/SDA and GPIO3/SCL. The OLED and motion logger each have their own service.
+One environmental sensor service handles both the SHT4x and BMP280. All three
+services use the same exclusive file lock as the recovery service. The
+unprivileged peripheral workers notify
 `pendulum-i2c-recovery.service` of failures. This root-owned helper alone can
 detach and restore the controller using its fixed bus configuration. Serial
 acquisition runs separately.
@@ -113,6 +116,25 @@ systemctl status pendulum-i2c-recovery pendulum-sensors pendulum-motion pendulum
 journalctl -u pendulum-i2c-recovery -n 30
 sudo cat /run/pendulum-i2c/status.json
 ```
+
+## Lock hold diagnostics
+
+The bus clients and recovery service measure holds of at least 50 ms with the
+monotonic clock. They publish the device or service label, PID, boot ID and hold
+interval after releasing the lock. The per-owner logs under
+`/var/lib/pendulum-i2c/clients` and `/var/lib/pendulum-i2c/recovery` each retain a
+current JSONL file and one 256 KiB rotation. The recovery log directory is owned
+by root. Publishing is best effort and skips a missing diagnostics directory.
+
+After three busy polls, the motion recording's writer samples the kernel lock
+table and records a visible holder as an `i2c_lock_owner` event. It repeats
+roughly once per second during continued contention. These events identify the
+PID and systemd unit when visible. The observation time can differ from the
+failed poll, and a series of observations shows sightings of a holder without
+establishing a continuous hold. A completed hold has measured start and end
+times in the per-owner log. To investigate a FIFO overrun, compare the hold or
+observation with `previous_drain_monotonic_ms` and `drain_monotonic_ms` on the
+same boot. The hold and observation fields ending in `_ns` use nanoseconds.
 
 ## Hardware acceptance
 
