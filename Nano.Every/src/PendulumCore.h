@@ -10,6 +10,7 @@ void pendulumSetup();
 void pendulumLoop();
 uint8_t ppsReferenceStatus();
 bool ppsHealthValid();
+uint32_t ppsCheckpointHz();
 void resetRuntimeStateAfterTunablesChange();
 void resetPpsRuntimeAfterSettingsChange();
 void emitMetadataNow();

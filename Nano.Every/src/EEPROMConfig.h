@@ -5,6 +5,10 @@
 #include <Arduino.h>
 
 uint32_t configSequence();
+// Boot scans the independent frequency journal after loading the settings.
+// Zero means no compatible checkpoint. Only use the result as a filter seed.
+uint32_t loadPpsCheckpointHz();
+bool savePpsCheckpointHz(uint32_t hz);
 TunableConfig getCurrentConfig();
 void applyConfig(const TunableConfig &cfg);
 bool loadConfig(TunableConfig &out);

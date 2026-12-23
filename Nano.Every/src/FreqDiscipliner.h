@@ -8,7 +8,7 @@ class FreqDiscipliner {
 public:
   enum class DiscState : uint8_t { FREE_RUN = 0, ACQUIRE = 1, DISCIPLINED = 2, HOLDOVER = 3 };
 
-  void reset(uint32_t f_cpu_nominal);
+  void reset(uint32_t initial_hz);
   void observe(PpsValidator::SampleClass cls, bool pps_valid, uint32_t n_k, uint32_t now_ms, bool had_recent_anomaly,
                bool resume_reference_hold = false);
 

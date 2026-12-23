@@ -83,6 +83,9 @@ void sendStatus(StatusCode,const char*,EmissionReliability) {}
 void emitMetadataNow() {}
 void emitStartupNow() {}
 
+uint32_t loadPpsCheckpointHz() { return 0; }
+bool savePpsCheckpointHz(uint32_t) { assert(false); return false; }
+
 #include "pps_runtime_under_test.inc"
 
 static std::string sentence(const std::string& fields) {

@@ -225,6 +225,37 @@ durable across reboot after success, including when an older saved record had
 a higher sequence. Reset also clears optical partial state and resets PPS
 runtime acquisition. Confirm slot diagnostics after reset or repair.
 
+### Automatic PPS frequency checkpoint
+
+The external 16 MHz build reads the newest valid frequency checkpoint at
+startup. Existing schema 7 installations need no conversion or setup command.
+Schema 6 settings migrate automatically as above. Empty or invalid checkpoints
+give a nominal 16 MHz start. Internal-clock builds skip this journal, and
+unsupported settings schemas inhibit checkpoint loading and writing.
+
+The first save uses the rounded slow frequency after 1,200 consecutive clean
+one-second intervals in lock (about 20 minutes). Rejected edges, loss of
+discipline, an unlock streak or a PPS reset restart that count. Later writes
+require a change of at least 4 Hz (0.25 ppm) from the saved value. Attempts
+are at least an hour apart, including after a failed verification. A boot
+with a saved value waits at least an hour before another attempt.
+
+The journal rotates through 16-byte slots at 208, 224 and 240. Each uses
+eight bytes in order, with multibyte integers little-endian. The `P1` tag,
+8-bit wrapping sequence and signed 16-bit offset from 16 MHz are protected
+by CRC16. A final commit byte follows the CRC. Each write invalidates the
+destination, verifies the body, then publishes and verifies the commit.
+Boot ignores incomplete records, CRC failures and offsets outside ±20,000 Hz.
+The settings sequence is independent. Settings repair and default restoration
+preserve the oscillator checkpoint.
+
+To check a first upgrade, send `emit startup` and read `pps_hz` in the `eep`
+line. Zero means no valid checkpoint. Repeat after 20 minutes of continuous
+lock and record the saved frequency. After a power cycle, check for the same
+frequency and fresh PPS acquisition. Both frequency trackers use this seed,
+including after the receiver's startup reset. The Nano still reports captured
+timer ticks. The Pi calculates its own calibration from qualified PPS edges.
+
 ### GNSS reception during settings and status output
 
 Every mapped EEPROM read, including update's read-before-compare and commit

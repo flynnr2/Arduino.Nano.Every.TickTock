@@ -77,6 +77,16 @@ bool sendCanonicalPpsSample(const CanonicalPpsSample& cap) {
 void emitMetadataNow() {}
 void emitStartupNow() {}
 
+static unsigned saveAttempts;
+static bool writeSucceeds;
+static uint32_t storedHz;
+uint32_t loadPpsCheckpointHz() { return storedHz; }
+bool savePpsCheckpointHz(uint32_t hz) {
+  ++saveAttempts;
+  if (writeSucceeds) storedHz = hz;
+  return writeSucceeds;
+}
+
 #include "pps_runtime_under_test.inc"
 
 static const uint64_t Hz = MAIN_CLOCK_HZ;
@@ -472,7 +482,71 @@ static void testQueuedRejectionEvidence() {
 }
 #endif
 
+static void testFrequencyCheckpoint() {
+  reset();
+  writeSucceeds = true;
+  assert(!ppsCheckpointHz() && gFreqDiscipliner.slow() == Hz);
+  uint64_t tick = 0;
+  auto seconds = [&](unsigned count, uint32_t rate) {
+    for (unsigned i = 0; i < count; ++i) {
+      tick += rate;
+      feed(tick);
+    }
+  };
+  const uint32_t initial = Hz + 12;
+  seconds(100, initial);
+  assert(gpsStatus == GpsStatus::LOCKED);
+  seconds(1100, initial);
+  // A spurious extra edge restarts the clean interval even if lock survives.
+  feed(tick + Hz / 4);
+  seconds(1200, initial);
+  assert(!saveAttempts);
+  seconds(1, initial);
+  assert(saveAttempts == 1 && storedHz == initial && ppsCheckpointHz() == initial);
+
+  // A reboot and the GNSS startup reset both retain the seed but need new PPS.
+  reset();
+  tick = 0;
+  assert(gFreqDiscipliner.fast() == initial && gFreqDiscipliner.slow() == initial);
+  resetPpsRuntimeAfterSettingsChange();
+  assert(gFreqDiscipliner.applied() == initial && gFreqDiscipliner.fast() == initial);
+  assert(gpsStatus == GpsStatus::NO_PPS && !gPpsValidator.isValid());
+  assert(!gFreqDiscipliner.lockStreak() && !gFreqDiscipliner.holdoverAgeMs());
+  seconds(30, initial);
+  assert(gpsStatus == GpsStatus::ACQUIRING);
+  seconds(3569, initial - 4);
+  assert(saveAttempts == 1 && gFreqDiscipliner.slow() == initial - 4);
+  seconds(1, initial - 4);
+  assert(saveAttempts == 2 && storedHz == initial - 4);
+  seconds(3700, initial - 1);
+  assert(saveAttempts == 2 && gFreqDiscipliner.slow() == initial - 1);
+
+  // Loss near a due save must clear the qualifying history.
+  test_ms += 3000;
+  process_pps(8);
+  assert(!cleanLockedEdges && gpsStatus != GpsStatus::LOCKED);
+  tick += 3 * Hz;
+  seconds(1200, initial);
+  assert(saveAttempts == 2);
+  writeSucceeds = false;
+  seconds(100, initial);
+  assert(saveAttempts == 3 && ppsCheckpointHz() == initial - 4);
+  writeSucceeds = true;
+  seconds(3600, initial);
+  assert(saveAttempts == 4 && storedHz == initial);
+
+  // Unsigned elapsed time preserves the throttle across millis() rollover.
+  lastCheckpointAttemptMs = UINT32_MAX - 15000;
+  gFreqDiscipliner.reset(initial + 4);
+  checkpointLockedFrequency(lastCheckpointAttemptMs + 3599999U);
+  assert(saveAttempts == 4);
+  checkpointLockedFrequency(lastCheckpointAttemptMs + 3600000U);
+  assert(saveAttempts == 5 && storedHz == initial + 4);
+  storedHz = 0;
+}
+
 int main() {
+  testFrequencyCheckpoint();
   testFreshnessDiagnostics();
   testIntervalDiagnostics();
   testStartupAndRecovery();

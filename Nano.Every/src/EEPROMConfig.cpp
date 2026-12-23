@@ -28,22 +28,6 @@ constexpr uint8_t HEADER_OFF_RESERVED1 = 14;
 constexpr uint8_t HEADER_OFF_RESERVED2 = 15;
 constexpr uint8_t EEPROM_HEADER_SIZE = 16;
 
-constexpr uint8_t PAYLOAD_OFF_FAST_SHIFT = 0;
-constexpr uint8_t PAYLOAD_OFF_SLOW_SHIFT = 1;
-constexpr uint8_t PAYLOAD_OFF_BLEND_LO = 2;
-constexpr uint8_t PAYLOAD_OFF_BLEND_HI = 4;
-constexpr uint8_t PAYLOAD_OFF_LOCK_RPPM = 6;
-constexpr uint8_t PAYLOAD_OFF_LOCK_MAD = 8;
-constexpr uint8_t PAYLOAD_OFF_UNLOCK_RPPM = 10;
-constexpr uint8_t PAYLOAD_OFF_UNLOCK_MAD = 12;
-constexpr uint8_t PAYLOAD_OFF_LOCK_COUNT = 14;
-constexpr uint8_t PAYLOAD_OFF_UNLOCK_COUNT = 15;
-constexpr uint8_t PAYLOAD_OFF_HOLDOVER_MS = 16;
-constexpr uint8_t PAYLOAD_OFF_STALE_MS = 18;
-constexpr uint8_t PAYLOAD_OFF_ISR_STALE_MS = 20;
-constexpr uint8_t PAYLOAD_OFF_CFG_REEMIT_MS = 22;
-constexpr uint8_t PAYLOAD_OFF_ACQUIRE_MIN_MS = 24;
-constexpr uint8_t PAYLOAD_OFF_METROLOGY_GRACE_MS = 26;
 constexpr uint8_t LEGACY_PAYLOAD_SIZE = 30;
 constexpr uint8_t EEPROM_PAYLOAD_SIZE = 54;
 
@@ -88,61 +72,66 @@ static __attribute__((noinline)) uint32_t readU32LE(const uint8_t* in) {
        | ((uint32_t)in[3] << 24);
 }
 
-static void encodePayload(const TunableConfig& cfg, uint8_t* payloadOut) {
-  writeU32LE(payloadOut + 50, (uint32_t)cfg.fixedZcm);
-  writeU32LE(payloadOut + 46, (uint32_t)cfg.fixedYcm);
-  writeU32LE(payloadOut + 42, (uint32_t)cfg.fixedXcm);
-  writeU32LE(payloadOut + 38, (uint32_t)cfg.positionAccuracyCm);
-  writeU32LE(payloadOut + 34, (uint32_t)cfg.surveyMinSeconds);
-  payloadOut[33] = cfg.externalPpsQualified;
-  payloadOut[32] = cfg.receiverTimingMode;
-  payloadOut[31] = cfg.receiverProfile;
-  payloadOut[30] = cfg.opticalBlockedHigh;
-  payloadOut[PAYLOAD_OFF_FAST_SHIFT] = cfg.ppsFastShift;
-  payloadOut[PAYLOAD_OFF_SLOW_SHIFT] = cfg.ppsSlowShift;
-  writeU16LE(payloadOut + PAYLOAD_OFF_BLEND_LO, cfg.ppsBlendLoPpm);
-  writeU16LE(payloadOut + PAYLOAD_OFF_BLEND_HI, cfg.ppsBlendHiPpm);
-  writeU16LE(payloadOut + PAYLOAD_OFF_LOCK_RPPM, cfg.ppsLockRppm);
-  writeU16LE(payloadOut + PAYLOAD_OFF_LOCK_MAD, cfg.ppsLockMadTicks);
-  writeU16LE(payloadOut + PAYLOAD_OFF_UNLOCK_RPPM, cfg.ppsUnlockRppm);
-  writeU16LE(payloadOut + PAYLOAD_OFF_UNLOCK_MAD, cfg.ppsUnlockMadTicks);
-  payloadOut[PAYLOAD_OFF_LOCK_COUNT] = cfg.ppsLockCount;
-  payloadOut[PAYLOAD_OFF_UNLOCK_COUNT] = cfg.ppsUnlockCount;
-  writeU16LE(payloadOut + PAYLOAD_OFF_HOLDOVER_MS, cfg.ppsHoldoverMs);
-  writeU16LE(payloadOut + PAYLOAD_OFF_STALE_MS, cfg.ppsStaleMs);
-  writeU16LE(payloadOut + PAYLOAD_OFF_ISR_STALE_MS, cfg.ppsIsrStaleMs);
-  writeU16LE(payloadOut + PAYLOAD_OFF_CFG_REEMIT_MS, cfg.ppsConfigReemitDelayMs);
-  writeU16LE(payloadOut + PAYLOAD_OFF_ACQUIRE_MIN_MS, cfg.ppsAcquireMinMs);
-  writeU32LE(payloadOut + PAYLOAD_OFF_METROLOGY_GRACE_MS, cfg.ppsMetrologyGraceMs);
+// Explicit on-device field order. Offsets locate individual integer fields
+// in RAM, so padding, seq and crc16 never enter the payload. Sharing this map
+// between the two directions keeps the AVR codec small enough for all targets.
+struct PayloadField {
+  uint8_t offset;
+  uint8_t width;
+};
+
+#define FIELD(name) {offsetof(TunableConfig, name), sizeof(TunableConfig::name)}
+constexpr PayloadField payloadFields[] = {
+  FIELD(ppsFastShift), FIELD(ppsSlowShift),
+  FIELD(ppsBlendLoPpm), FIELD(ppsBlendHiPpm),
+  FIELD(ppsLockRppm), FIELD(ppsLockMadTicks),
+  FIELD(ppsUnlockRppm), FIELD(ppsUnlockMadTicks),
+  FIELD(ppsLockCount), FIELD(ppsUnlockCount),
+  FIELD(ppsHoldoverMs), FIELD(ppsStaleMs), FIELD(ppsIsrStaleMs),
+  FIELD(ppsConfigReemitDelayMs), FIELD(ppsAcquireMinMs), FIELD(ppsMetrologyGraceMs),
+  // Schema 7 appends the optical and receiver fields to the v6 prefix.
+  FIELD(opticalBlockedHigh), FIELD(receiverProfile), FIELD(receiverTimingMode),
+  FIELD(externalPpsQualified), FIELD(surveyMinSeconds), FIELD(positionAccuracyCm),
+  FIELD(fixedXcm), FIELD(fixedYcm), FIELD(fixedZcm)
+};
+#undef FIELD
+
+constexpr size_t payloadSize(size_t count) {
+  return count ? payloadFields[count - 1].width + payloadSize(count - 1) : 0;
+}
+static_assert(payloadSize(16) == LEGACY_PAYLOAD_SIZE, "v6 payload size");
+static_assert(payloadSize(sizeof payloadFields / sizeof payloadFields[0]) == EEPROM_PAYLOAD_SIZE,
+              "v7 payload size");
+
+// Reversing a big-endian integer works in either direction.
+static void copyLittleEndianField(uint8_t* dst, const uint8_t* src, uint8_t width) {
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  for (uint8_t i = 0; i < width; ++i) dst[i] = src[width - 1 - i];
+#else
+  memcpy(dst, src, width);
+#endif
 }
 
-static void decodePayload(const uint8_t* payload, TunableConfig& cfgOut, bool legacy) {
-  cfgOut = {};
-  cfgOut.fixedZcm = legacy ? 0 : (int32_t)readU32LE(payload + 50);
-  cfgOut.fixedYcm = legacy ? 0 : (int32_t)readU32LE(payload + 46);
-  cfgOut.fixedXcm = legacy ? 0 : (int32_t)readU32LE(payload + 42);
-  cfgOut.positionAccuracyCm = legacy ? 500 : (uint32_t)readU32LE(payload + 38);
-  cfgOut.surveyMinSeconds = legacy ? 600 : (uint32_t)readU32LE(payload + 34);
-  cfgOut.externalPpsQualified = legacy ? 0 : payload[33];
-  cfgOut.receiverTimingMode = legacy ? 0 : payload[32];
-  cfgOut.receiverProfile = legacy ? 0 : payload[31];
-  cfgOut.opticalBlockedHigh = legacy ? 1 : payload[30];
-  cfgOut.ppsFastShift = payload[PAYLOAD_OFF_FAST_SHIFT];
-  cfgOut.ppsSlowShift = payload[PAYLOAD_OFF_SLOW_SHIFT];
-  cfgOut.ppsBlendLoPpm = readU16LE(payload + PAYLOAD_OFF_BLEND_LO);
-  cfgOut.ppsBlendHiPpm = readU16LE(payload + PAYLOAD_OFF_BLEND_HI);
-  cfgOut.ppsLockRppm = readU16LE(payload + PAYLOAD_OFF_LOCK_RPPM);
-  cfgOut.ppsLockMadTicks = readU16LE(payload + PAYLOAD_OFF_LOCK_MAD);
-  cfgOut.ppsUnlockRppm = readU16LE(payload + PAYLOAD_OFF_UNLOCK_RPPM);
-  cfgOut.ppsUnlockMadTicks = readU16LE(payload + PAYLOAD_OFF_UNLOCK_MAD);
-  cfgOut.ppsLockCount = payload[PAYLOAD_OFF_LOCK_COUNT];
-  cfgOut.ppsUnlockCount = payload[PAYLOAD_OFF_UNLOCK_COUNT];
-  cfgOut.ppsHoldoverMs = readU16LE(payload + PAYLOAD_OFF_HOLDOVER_MS);
-  cfgOut.ppsStaleMs = readU16LE(payload + PAYLOAD_OFF_STALE_MS);
-  cfgOut.ppsIsrStaleMs = readU16LE(payload + PAYLOAD_OFF_ISR_STALE_MS);
-  cfgOut.ppsConfigReemitDelayMs = readU16LE(payload + PAYLOAD_OFF_CFG_REEMIT_MS);
-  cfgOut.ppsAcquireMinMs = readU16LE(payload + PAYLOAD_OFF_ACQUIRE_MIN_MS);
-  cfgOut.ppsMetrologyGraceMs = readU32LE(payload + PAYLOAD_OFF_METROLOGY_GRACE_MS);
+static void encodePayload(const TunableConfig& cfg, uint8_t* payload) {
+  for (const auto& field : payloadFields) {
+    const uint8_t* value = reinterpret_cast<const uint8_t*>(&cfg) + field.offset;
+    copyLittleEndianField(payload, value, field.width);
+    payload += field.width;
+  }
+}
+
+static void decodePayload(const uint8_t* payload, TunableConfig& cfg, bool legacy) {
+  cfg = {};
+  cfg.opticalBlockedHigh = 1;
+  cfg.positionAccuracyCm = 500;
+  cfg.surveyMinSeconds = 600;
+  const uint8_t* end = payload + (legacy ? LEGACY_PAYLOAD_SIZE : EEPROM_PAYLOAD_SIZE);
+  for (const auto& field : payloadFields) {
+    if (payload == end) break;
+    uint8_t* value = reinterpret_cast<uint8_t*>(&cfg) + field.offset;
+    copyLittleEndianField(value, payload, field.width);
+    payload += field.width;
+  }
 }
 
 } // namespace
@@ -216,10 +205,20 @@ static void eepromReadBytes(uint8_t addr, uint8_t* out, uint8_t len) {
   }
 }
 
-static void eepromUpdateBytes(uint8_t addr, const uint8_t* src, uint8_t len) {
-  for (uint8_t i = 0; i < len; ++i) {
-    eepromUpdateByte((int)addr + (int)i, src[i]);
+// Both journals publish only after the inactive record passes readback.
+static bool setMarker(uint8_t address, uint8_t value) {
+  eepromUpdateByte(address, value);
+  return eepromReadByte(address) == value;
+}
+
+static bool writeVerified(uint8_t address, const uint8_t* bytes, uint8_t length) {
+  for (uint8_t i = 0; i < length; ++i) {
+    eepromUpdateByte(address + i, bytes[i]);
   }
+  for (uint8_t i = 0; i < length; ++i) {
+    if (eepromReadByte(address + i) != bytes[i]) return false;
+  }
+  return true;
 }
 
 static uint16_t recordCrc(uint8_t* header, const uint8_t* payload, uint8_t len) {
@@ -295,6 +294,73 @@ uint16_t computeCRC16(const uint8_t* data, size_t len) {
     }
   }
   return crc;
+}
+
+namespace {
+// Three 16-byte slots above both v7 records and the legacy migration area.
+// V1 uses eight bytes: tag, sequence, signed Hz offset, CRC16, commit.
+constexpr uint8_t checkpointBase = 208;
+constexpr uint8_t checkpointStride = 16;
+constexpr uint8_t checkpointCount = 3;
+constexpr uint8_t checkpointCrc = 5;
+constexpr uint8_t checkpointCommit = 7;
+constexpr uint16_t checkpointTag = 0x3150; // P1, external 16 MHz clock
+constexpr uint16_t maxOffsetHz = 20000;
+constexpr bool checkpointSupported = USE_EXTCLK_MAIN && MAIN_CLOCK_HZ == 16000000UL;
+static_assert(EEPROM_SLOT_NANO_B_ADDR + EEPROM_HEADER_SIZE + EEPROM_PAYLOAD_SIZE <= checkpointBase,
+              "EEPROM settings overlap frequency journal");
+static_assert(checkpointBase + checkpointCount * checkpointStride <= 256,
+              "EEPROM frequency journal exceeds ATmega4809 capacity");
+
+uint8_t checkpointSequence;
+uint8_t nextCheckpointAddress = checkpointBase;
+
+uint8_t followingCheckpoint(uint8_t address) {
+  constexpr uint8_t last = checkpointBase + (checkpointCount - 1) * checkpointStride;
+  return address == last ? checkpointBase : address + checkpointStride;
+}
+} // namespace
+
+uint32_t loadPpsCheckpointHz() {
+  checkpointSequence = 0;
+  nextCheckpointAddress = checkpointBase;
+  if (!checkpointSupported || gLoadDiag.writeProtected) return 0;
+
+  uint32_t newestHz = 0;
+  for (uint8_t i = 0; i < checkpointCount; ++i) {
+    const uint8_t address = checkpointBase + i * checkpointStride;
+    uint8_t bytes[checkpointCommit + 1];
+    eepromReadBytes(address, bytes, sizeof bytes);
+    if (bytes[checkpointCommit] != EEPROM_COMMITTED_MARKER ||
+        readU16LE(bytes) != checkpointTag ||
+        readU16LE(bytes + checkpointCrc) != computeCRC16(bytes, checkpointCrc)) continue;
+    const int16_t offset = int16_t(readU16LE(bytes + 3));
+    if (offset < -int16_t(maxOffsetHz) || offset > int16_t(maxOffsetHz)) continue;
+    // At most three consecutive sequences are live, including across 255 -> 0.
+    if (newestHz && int8_t(bytes[2] - checkpointSequence) <= 0) continue;
+    newestHz = MAIN_CLOCK_HZ + offset;
+    checkpointSequence = bytes[2];
+    nextCheckpointAddress = followingCheckpoint(address);
+  }
+  return newestHz;
+}
+
+bool savePpsCheckpointHz(uint32_t hz) {
+  if (!checkpointSupported || gLoadDiag.writeProtected ||
+      hz < MAIN_CLOCK_HZ - maxOffsetHz || hz > MAIN_CLOCK_HZ + maxOffsetHz) return false;
+  uint8_t bytes[checkpointCommit];
+  writeU16LE(bytes, checkpointTag);
+  bytes[2] = checkpointSequence + 1;
+  writeU16LE(bytes + 3, uint16_t(hz - MAIN_CLOCK_HZ));
+  writeU16LE(bytes + checkpointCrc, computeCRC16(bytes, checkpointCrc));
+
+  const uint8_t marker = nextCheckpointAddress + checkpointCommit;
+  if (!setMarker(marker, EEPROM_UNCOMMITTED_MARKER) ||
+      !writeVerified(nextCheckpointAddress, bytes, sizeof bytes) ||
+      !setMarker(marker, EEPROM_COMMITTED_MARKER)) return false;
+  checkpointSequence = bytes[2];
+  nextCheckpointAddress = followingCheckpoint(nextCheckpointAddress);
+  return true;
 }
 
 const EepromLoadDiag& getEepromLoadDiag() {
@@ -407,19 +473,11 @@ static bool saveRecord(TunableConfig cfg, bool force) {
 
   // Invalidate FIRST, before changing even a sequence/header byte. The other
   // valid slot remains untouched if power fails or this slot cannot be written.
-  eepromUpdateByte((int)addr + HEADER_OFF_COMMITTED, EEPROM_UNCOMMITTED_MARKER);
-  if (eepromReadByte((int)addr + HEADER_OFF_COMMITTED) != EEPROM_UNCOMMITTED_MARKER) return false;
-  eepromUpdateBytes(addr, header, EEPROM_HEADER_SIZE);
-  eepromUpdateBytes((uint8_t)(addr + EEPROM_HEADER_SIZE), payload, EEPROM_PAYLOAD_SIZE);
-  // Verify every byte before publishing the new record.
-  for (uint8_t i = 0; i < EEPROM_HEADER_SIZE; ++i) {
-    if (eepromReadByte((int)addr + i) != header[i]) return false;
-  }
-  for (uint8_t i = 0; i < EEPROM_PAYLOAD_SIZE; ++i) {
-    if (eepromReadByte((int)addr + EEPROM_HEADER_SIZE + i) != payload[i]) return false;
-  }
-  eepromUpdateByte((int)addr + (int)HEADER_OFF_COMMITTED, EEPROM_COMMITTED_MARKER);
-  if (eepromReadByte((int)addr + HEADER_OFF_COMMITTED) != EEPROM_COMMITTED_MARKER) return false;
+  const uint8_t marker = addr + HEADER_OFF_COMMITTED;
+  if (!setMarker(marker, EEPROM_UNCOMMITTED_MARKER) ||
+      !writeVerified(addr, header, EEPROM_HEADER_SIZE) ||
+      !writeVerified(addr + EEPROM_HEADER_SIZE, payload, EEPROM_PAYLOAD_SIZE) ||
+      !setMarker(marker, EEPROM_COMMITTED_MARKER)) return false;
   currentSeq = nextSeq;
   return true;
 }

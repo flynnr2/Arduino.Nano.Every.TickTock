@@ -49,13 +49,13 @@ static uint32_t mad_from_residuals(const int32_t* residuals, uint8_t n) {
 
 } // namespace
 
-void FreqDiscipliner::reset(uint32_t f_cpu_nominal) {
+void FreqDiscipliner::reset(uint32_t initial_hz) {
   state_ = DiscState::FREE_RUN;
-  f_fast_ = f_cpu_nominal;
-  f_slow_ = f_cpu_nominal;
-  f_hat_ = f_cpu_nominal;
-  fast_q16_ = (uint64_t)f_cpu_nominal << 16;
-  slow_q16_ = (uint64_t)f_cpu_nominal << 16;
+  f_fast_ = initial_hz;
+  f_slow_ = initial_hz;
+  f_hat_ = initial_hz;
+  fast_q16_ = (uint64_t)initial_hz << 16;
+  slow_q16_ = (uint64_t)initial_hz << 16;
   r_ppm_ = 0;
   mad_legacy_ticks_ = 0;
   res_head_ = 0;
@@ -66,7 +66,7 @@ void FreqDiscipliner::reset(uint32_t f_cpu_nominal) {
   acq_start_ms_ = 0;
   holdover_start_ms_ = 0;
   holdover_age_ms_ = 0;
-  last_good_slow_ = f_cpu_nominal;
+  last_good_slow_ = initial_hz;
 }
 
 void FreqDiscipliner::observe(PpsValidator::SampleClass cls, bool pps_valid, uint32_t n_k, uint32_t now_ms, bool had_recent_anomaly, bool resume_reference_hold) {
