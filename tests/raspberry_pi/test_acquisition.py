@@ -207,7 +207,7 @@ def test_acquisition_snapshot_reports_processing_frontier_and_pending_capture(ac
     snapshot = app.snapshot()
     assert snapshot['capture_state'] == 'processing_backlog'
     assert snapshot['capture_stale']
-    assert snapshot['capture_processing_lag_seconds'] == 12
+    assert snapshot['capture_processing_lag_seconds'] == pytest.approx(12)
     assert snapshot['last_enqueued_capture_age_seconds'] == 0
     assert snapshot['last_processed_input_monotonic'] == accepted
 
