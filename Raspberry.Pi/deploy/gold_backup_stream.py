@@ -49,7 +49,12 @@ REQUEST_LIMIT = 4096
 METADATA_LIMIT = 512 * 1024
 INVENTORY_LIMIT = 64 * 1024**2
 STORAGE_LOCK_WAIT_SECONDS = 15
+STORAGE_BUSY_EXIT = 75
 ACTIVE_NAMES = inventory.GOLD_NAMES - {'archive.json', 'manifest.json'} - {name for name in inventory.GOLD_NAMES if name.endswith('.gz')}
+
+
+class StorageBusy(Exception):
+    """The backup request could not acquire its storage lock in time."""
 
 
 def read_request(source):
@@ -95,7 +100,7 @@ def backup_storage_lock(root, *, exclusive=False):
             except BlockingIOError:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise
+                    raise StorageBusy(f'storage lock remained busy after {STORAGE_LOCK_WAIT_SECONDS} seconds') from None
                 time.sleep(min(.25, remaining))
         yield
 
@@ -318,6 +323,9 @@ def main():
             signal.alarm(0)
         serve(settings, request, sys.stdout.buffer)
         sys.stdout.buffer.flush()
+    except StorageBusy as error:
+        print(f'Gold backup: {error}', file=sys.stderr, flush=True)
+        raise SystemExit(STORAGE_BUSY_EXIT) from None
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         raise SystemExit(f'Gold backup: {error}') from None
 

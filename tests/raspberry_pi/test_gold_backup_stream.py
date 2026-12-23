@@ -8,6 +8,7 @@ import io
 import json
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -92,16 +93,23 @@ def test_sealed_stream_waits_for_an_in_progress_archive_publication(station, mon
     assert len(delays) == 1
 
 
-def test_backup_storage_lock_gives_up_when_the_writer_stays_busy(station, monkeypatch):
-    def always_busy(*args, **kwargs):
-        raise BlockingIOError('storage writer is active')
-
+def test_backup_request_exits_busy_without_a_header_when_the_writer_stays_locked(station, monkeypatch):
+    response = io.BytesIO()
+    diagnostics = io.StringIO()
+    monkeypatch.setattr(server, 'sys', SimpleNamespace(
+        argv=[str(SCRIPT)],
+        stdin=SimpleNamespace(buffer=io.BytesIO(b'{"op":"active"}\n')),
+        stdout=SimpleNamespace(buffer=response),
+        stderr=diagnostics,
+    ))
+    monkeypatch.setattr(server, 'load_settings', lambda path: station)
     clock = iter((0, server.STORAGE_LOCK_WAIT_SECONDS))
-    monkeypatch.setattr(server, 'storage_lock', always_busy)
     monkeypatch.setattr(server.time, 'monotonic', lambda: next(clock))
-    with pytest.raises(BlockingIOError, match='storage writer is active'):
-        with server.backup_storage_lock(station.archive_dir):
-            pytest.fail('The storage lock was never acquired')
+    with storage.storage_lock(station.data_dir), pytest.raises(SystemExit) as result:
+        server.main()
+    assert result.value.code == 75
+    assert response.getvalue() == b''
+    assert diagnostics.getvalue() == 'Gold backup: storage lock remained busy after 15 seconds\n'
 
 
 def test_legacy_stream_uses_its_exact_installed_inventory_module(tmp_path, monkeypatch):

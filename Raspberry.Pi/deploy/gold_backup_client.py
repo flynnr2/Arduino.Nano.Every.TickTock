@@ -8,10 +8,13 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import re
 import stat
 import subprocess
+import sys
 import tempfile
+from time import sleep
 
 MAX_INVENTORY = 64 * 1024**2
 MAX_HEADER = 64 * 1024
@@ -19,10 +22,16 @@ MAX_PACKAGE = 1024**4
 ID_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/segment-[0-9]{6,12}')
 SHA_PATTERN = re.compile(r'[0-9a-f]{64}')
 DATA_FILES = {'RAW.jsonl', 'PCPS.CSV', 'PCSW.CSV', 'STS.CSV', 'PI.CSV', 'SUMMARY.CSV'}
+STORAGE_BUSY_EXIT = 75  # Matches the full backup helper's transient status.
+STORAGE_BUSY_BACKOFF_SECONDS = (5, 10, 20, 30, 30)
 
 
 class AlreadyReceived(Exception):
     """Stop an active-package stream after recognizing its committed receipt."""
+
+
+class StorageBusy(ValueError):
+    """The Pi could not select files before starting its response."""
 
 
 def sha(value):
@@ -113,11 +122,38 @@ def validate_header(value, request):
 
 @contextmanager
 def ssh_response(command, request):
+    selection = request.get('id', request['op'])
+    delays = (*STORAGE_BUSY_BACKOFF_SECONDS, None)
+    for attempt, backoff in enumerate(delays, 1):
+        try:
+            with ssh_attempt(command, request) as response:
+                yield response
+            return
+        except StorageBusy as error:
+            if backoff is None:
+                raise StorageBusy(f'Pi storage still busy for {selection} after {attempt} attempts') from error
+            delay = backoff + random.uniform(0, 2)
+            stamp = datetime.now(timezone.utc).isoformat()
+            print(f'{stamp} Gold storage busy for {selection} (attempt {attempt}/{len(delays)}). '
+                  f'Retrying the request in {delay:.1f}s.', file=sys.stderr, flush=True)
+            sleep(delay)
+
+
+@contextmanager
+def ssh_attempt(command, request):
     child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
         with child.stdin as request_stream:
             request_stream.write(json.dumps(request, separators=(',', ':')).encode() + b'\n')
         with child.stdout as response_stream:
+            # A busy helper exits before emitting any bytes. Once it starts a
+            # response, keep the normal protocol and verification failure paths.
+            if not response_stream.peek(1):
+                code = child.wait(timeout=15)
+                if code == STORAGE_BUSY_EXIT:
+                    raise StorageBusy('Pi storage lock wait expired')
+                if code:
+                    raise subprocess.CalledProcessError(code, command)
             yield response_stream
             if response_stream.read(1):
                 raise ValueError('Unexpected bytes after gold backup response')
