@@ -89,7 +89,7 @@ def test_motion_trial_reads_fifo_under_lock_and_reopens_after_recovery(tmp_path,
         monotonic_ns=lambda: round(seconds * 1_000_000_000),
         time_ns=lambda: epoch_ns, time=lambda: epoch_ns / 1_000_000_000,
     ))
-    monkeypatch.setattr(motion, 'BusCoordinator', lambda number: coordinator)
+    monkeypatch.setattr(motion, 'BusCoordinator', lambda number, *, owner: coordinator)
     monkeypatch.setattr(motion, '_sensor_opener', lambda _, address: lambda: motion.LIS2DW12(Bus(), address))
     monkeypatch.setattr(motion, 'struct', SimpleNamespace(iter_unpack=decode))
     runtime = tmp_path / 'run'
@@ -175,7 +175,7 @@ def test_continuous_logger_retries_and_preserves_chunks_on_exit(tmp_path, monkey
             raise OSError('sensor unavailable during startup')
         return sensor
 
-    monkeypatch.setattr(motion, 'BusCoordinator', lambda _: Coordinator())
+    monkeypatch.setattr(motion, 'BusCoordinator', lambda number, *, owner: Coordinator())
     monkeypatch.setattr(motion, '_sensor_opener', lambda *_: open_sensor)
     monkeypatch.setattr(motion, 'notify_watchdog', lambda: watchdog.append(elapsed_ms))
     monkeypatch.setattr(motion, 'time', SimpleNamespace(
@@ -227,7 +227,7 @@ def test_fifo_overrun_records_poll_delay_contention_and_read_timing(monkeypatch)
             nonlocal attempts, clock_ms
             attempts += 1
             clock_ms += 3
-            if attempts in (2, 3):
+            if attempts in (2, 3, 4):
                 raise motion.BusBusy()
             yield 'stable'
 
@@ -258,24 +258,45 @@ def test_fifo_overrun_records_poll_delay_contention_and_read_timing(monkeypatch)
         monotonic_ns=lambda: clock_ms * 1_000_000, time_ns=lambda: 1_798_000_000_000_000_000,
     ))
 
-    motion._record(Coordinator(), 0x19, 2, lambda rows, event: batches.append((rows, event)), Stop())
+    motion._record(Coordinator(), 0x19, 2, lambda rows=(), event=None: batches.append((rows, event)), Stop())
 
-    recovered, next_read = [(rows, event) for rows, event in batches if event]
+    snapshot, recovered, next_read = [(rows, event) for rows, event in batches if event]
+    assert snapshot == ((), ('i2c_lock_owner', 1_798_000_000.420, {
+        'busy_polls': 3, 'poll_monotonic_ms': 420,
+    }))
     rows, (kind, when, fields) = recovered
     assert kind == 'fifo_overrun'
-    assert when == 1_798_000_000.421
+    assert when == 1_798_000_000.476
     assert rows[0][2] == 4
     assert fields == {
         'generation': 1, 'lost_samples_at_least': 1, 'fifo_level': 32,
         'timing': {
-            'since_previous_drain_ms': 431, 'bus_busy_polls': 2, 'max_poll_lateness_ms': 250,
+            'previous_drain_monotonic_ms': 7, 'drain_monotonic_ms': 493,
+            'since_previous_drain_ms': 486, 'bus_busy_polls': 3, 'max_poll_lateness_ms': 250,
             'max_bus_prepare_ms': 3, 'previous_fifo_read_ms': 4, 'fifo_read_ms': 18,
         },
     }
     assert next_read[1][2]['timing'] == {
+        'previous_drain_monotonic_ms': 493, 'drain_monotonic_ms': 548,
         'since_previous_drain_ms': 55, 'bus_busy_polls': 0, 'max_poll_lateness_ms': 0,
         'max_bus_prepare_ms': 3, 'previous_fifo_read_ms': 18, 'fifo_read_ms': 2,
     }
+
+
+def test_ordered_writer_records_live_lock_owner_as_a_sample(monkeypatch):
+    records = []
+    recorder = SimpleNamespace(event=lambda *args, **fields: records.append((args, fields)))
+    observation = {'pid': 123, 'unit': 'pendulum-oled.service', 'observed_monotonic_ns': 422_000_000}
+    monkeypatch.setattr(motion, 'observe_lock_owner', lambda path: observation)
+    monkeypatch.setattr(motion, 'boot_id', lambda: 'test-boot')
+    monkeypatch.setattr(motion, 'time', SimpleNamespace(time=lambda: 1_798_000_000.422))
+
+    with motion._ordered_writer(recorder) as enqueue:
+        enqueue(event=('i2c_lock_owner', 1_798_000_000.420, {'busy_polls': 3, 'poll_monotonic_ms': 420}))
+
+    assert records == [(('i2c_lock_owner', 1_798_000_000.422), {
+        **observation, 'boot_id': 'test-boot', 'busy_polls': 3, 'poll_monotonic_ms': 420,
+    })]
 
 
 def test_motion_trial_polls_during_minute_compression(tmp_path, monkeypatch):
@@ -328,7 +349,7 @@ def test_motion_trial_polls_during_minute_compression(tmp_path, monkeypatch):
         time_ns=lambda: 119_950_000_000,
         time=lambda: 119.95,
     ))
-    monkeypatch.setattr(motion, 'BusCoordinator', lambda number: Coordinator())
+    monkeypatch.setattr(motion, 'BusCoordinator', lambda number, *, owner: Coordinator())
     monkeypatch.setattr(motion, '_sensor_opener', lambda *_: lambda: sensor)
     monkeypatch.setattr(recording, '_write_chunk', slow_first_write)
     runtime = tmp_path / 'run'

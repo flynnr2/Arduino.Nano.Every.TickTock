@@ -282,7 +282,7 @@ def run():
                     backend = PiBus1()
                     recovery.backend = backend
                 if backend is not None and (not started or recovery.due(requested, now)):
-                    with bus_lock(RECOVERY_DIR):
+                    with bus_lock(RECOVERY_DIR, owner='recovery'):
                         if not started:
                             recovery.startup()
                             started = True

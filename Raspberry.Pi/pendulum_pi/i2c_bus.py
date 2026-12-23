@@ -5,8 +5,10 @@ import os
 from pathlib import Path
 import socket
 import time
+from time import monotonic_ns
 
 from .common import read_json
+from .i2c_diagnostics import LONG_HOLD_NS, record_lock_hold
 
 RECOVERY_DIR = Path('/run/pendulum-i2c')
 
@@ -20,23 +22,33 @@ class BusSuspended(OSError):
 
 
 @contextmanager
-def bus_lock(directory):
+def bus_lock(directory, *, owner=None):
     # Deployment creates this file in a root-owned directory. Never replace it:
     # flock must refer to the same inode in every worker and service restart.
     fd = os.open(directory / 'bus-1.lock', os.O_RDWR | os.O_NOFOLLOW)
+    acquired = released = None
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise BusBusy() from exc
-        yield
+        if owner is not None:
+            acquired = monotonic_ns()
+        try:
+            yield
+        finally:
+            if acquired is not None:
+                released = monotonic_ns()
     finally:
         os.close(fd)
+        if released is not None and released - acquired >= LONG_HOLD_NS:
+            record_lock_hold(owner, acquired, released)
 
 
 class BusCoordinator:
-    def __init__(self, number):
+    def __init__(self, number, *, owner=None):
         self.number = number
+        self.owner = owner
         self.status = {}
 
     def refresh(self):
@@ -54,7 +66,7 @@ class BusCoordinator:
             return
         with ExitStack() as stack:
             try:
-                stack.enter_context(bus_lock(RECOVERY_DIR))
+                stack.enter_context(bus_lock(RECOVERY_DIR, owner=self.owner))
             except FileNotFoundError:
                 # Manual/non-systemd installs retain ordinary driver retries.
                 # Install/start recovery with both peripheral workers stopped.

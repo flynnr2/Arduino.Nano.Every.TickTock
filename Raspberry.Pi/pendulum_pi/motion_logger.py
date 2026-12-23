@@ -12,8 +12,10 @@ import struct
 from threading import Event
 import time
 
-from .common import notify_watchdog
+from . import i2c_bus
+from .common import boot_id, notify_watchdog
 from .i2c_bus import BusBusy, BusCoordinator, BusSuspended
+from .i2c_diagnostics import observe_lock_owner
 
 ADDRESSES = (0x18, 0x19)
 DEFAULT_ADDRESS = 0x19
@@ -28,6 +30,8 @@ DEVICE_RETRY_SECONDS = 5
 WATCHDOG_INTERVAL_MS = 5000
 NO_SAMPLE_LIMIT_MS = 15_000
 CLOCK_STEP_LIMIT_MS = 1000
+FIRST_OWNER_PROBE_POLL = 3
+OWNER_PROBE_POLL_INTERVAL = 20
 
 WHO_AM_I = 0x0F
 LIS2DW12_ID = 0x44
@@ -148,11 +152,17 @@ def _ordered_writer(recorder):
         try:
             if event is not None:
                 kind, stamp, fields = event
-                if kind == 'i2c_error':
-                    recorder.read_errors += 1
-                elif kind == 'fifo_overrun':
-                    recorder.fifo_overruns += 1
-                recorder.event(kind, stamp, **fields)
+                if kind == 'i2c_lock_owner':
+                    owner = observe_lock_owner(i2c_bus.RECOVERY_DIR / 'bus-1.lock')
+                    if owner is not None:
+                        recorder.event(kind, time.time(), **fields, **owner, boot_id=boot_id())
+                else:
+                    if kind == 'i2c_error':
+                        recorder.read_errors += 1
+                    elif kind == 'fifo_overrun':
+                        recorder.fifo_overruns += 1
+                        fields = dict(fields, boot_id=boot_id())
+                    recorder.event(kind, stamp, **fields)
             for row in rows:
                 recorder.sample(row)
         except Exception:
@@ -219,6 +229,10 @@ def _record(coordinator, address, duration, enqueue, stop):
             except BusBusy:
                 bus_busy_polls += 1
                 bus_acquired_ms = time.monotonic_ns() // 1_000_000
+                if bus_busy_polls % OWNER_PROBE_POLL_INTERVAL == FIRST_OWNER_PROBE_POLL:
+                    enqueue(event=('i2c_lock_owner', (epoch_start_ms + bus_acquired_ms - started_ms) / 1000, {
+                        'busy_polls': bus_busy_polls, 'poll_monotonic_ms': bus_acquired_ms,
+                    }))
                 # Recovery needs our cached FD closed before it can unbind.
                 if sensor is not None and coordinator.refresh().get('blocked'):
                     sensor.bus.deinit()
@@ -263,6 +277,8 @@ def _record(coordinator, address, duration, enqueue, stop):
                         'generation': generation, 'lost_samples_at_least': 1,
                         'fifo_level': len(points),
                         'timing': {
+                            'previous_drain_monotonic_ms': last_fifo_finished_ms,
+                            'drain_monotonic_ms': fifo_finished_ms,
                             'since_previous_drain_ms': (fifo_finished_ms - last_fifo_finished_ms
                                                         if last_fifo_finished_ms is not None else None),
                             'bus_busy_polls': bus_busy_polls,
@@ -365,7 +381,7 @@ def _capture_motion(settings, output, address, duration, threshold, stop):
                            model='LIS2DW12', sample_rate_hz=100, full_scale_g=2,
                            threshold_mg=threshold, duration_seconds=duration)
             with _ordered_writer(recorder) as enqueue:
-                _record(BusCoordinator(settings.sensor_bus), address, duration, enqueue, stop)
+                _record(BusCoordinator(settings.sensor_bus, owner='motion'), address, duration, enqueue, stop)
             if not recorder.samples and not continuous:
                 raise OSError('The accelerometer produced no usable samples')
             recorder.event('stop', time.time(), samples=recorder.samples,

@@ -397,7 +397,7 @@ def test_oled_prepares_frames_outside_bus_lock(tmp_path, monkeypatch):
             locked = False
 
     coordinator = SimpleNamespace(status={}, refresh=lambda: {'generation': generation()}, transaction=transaction)
-    monkeypatch.setattr(peripherals, 'BusCoordinator', lambda _: coordinator)
+    monkeypatch.setattr(peripherals, 'BusCoordinator', lambda number, *, owner: coordinator)
     monkeypatch.setattr(peripherals.time, 'monotonic', lambda: clock[0])
     monkeypatch.setattr(results, 'saved_status', read_status)
     monkeypatch.setattr(peripherals, '_oled_factory', factory)

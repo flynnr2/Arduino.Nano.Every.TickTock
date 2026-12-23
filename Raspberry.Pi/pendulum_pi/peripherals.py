@@ -110,7 +110,7 @@ class SensorChannel:
 
     def poll(self, settings, now, factory=None, clock=None):
         if self.coordinator is None:
-            self.coordinator = BusCoordinator(settings.sensor_bus)
+            self.coordinator = BusCoordinator(settings.sensor_bus, owner=self.name)
         if not self._observe_recovery(self.coordinator.refresh(), now):
             return
         if now < self.next_attempt:
@@ -253,7 +253,7 @@ def run_oled(settings, stop=None):
         atomic_json(path, {"updated_monotonic": time.monotonic(), "ok": False, "error": "disabled"})
         return
     bus = oled = None
-    coordinator = BusCoordinator(settings.oled_bus)
+    coordinator = BusCoordinator(settings.oled_bus, owner='oled')
     generation = None
     view = OledView()
     started = None
