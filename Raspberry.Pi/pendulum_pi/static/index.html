@@ -183,7 +183,31 @@
     <details><summary>Closed recording sets</summary><p class="muted">Each package preserves set boundaries and includes manifests and an index identifying missing or expired files. Check the archive for data no longer retained here.</p><button id="refresh-catalogue" type="button">Refresh sets</button><div class="table-scroll"><table><thead><tr><th>Set</th><th>Host UTC coverage</th><th>Retained size</th><th>Archive</th></tr></thead><tbody id="catalogue"></tbody></table></div><button type="button" id="more-catalogue" hidden>Load more sets</button><p id="catalogue-error" role="status"></p></details>
   </div></details><details class="panel disclosure" id="panel-recorded-files"><summary>Recorded files</summary><div class="disclosure-body"><div class="section-heading"><div><p class="muted">Names below explain each file’s contents. Coverage comes from recording metadata, not the last-changed time; it describes host receipt times, not verified event UTC. Downloads are a snapshot of complete lines when the request starts. Acquisition continues.</p></div><button type="button" id="refresh-files">Refresh</button></div>
     <nav id="file-path" aria-label="Log folders"></nav><div class="table-scroll"><table><thead><tr><th>Recording / file</th><th>Host UTC coverage</th><th>Size</th><th>Last changed</th><th></th></tr></thead><tbody id="files"></tbody></table></div><button type="button" id="more-files" hidden>Load more</button><p id="files-error" role="status"></p>
-  </div></details></section><section id="view-health" class="dashboard-view" role="tabpanel" aria-labelledby="tab-health" hidden><details class="panel disclosure" id="panel-capture-status"><summary>Capture &amp; recording status</summary><div class="disclosure-body"><section class="status-strip" aria-label="Capture and recording status">
+  </div></details></section><section id="view-health" class="dashboard-view" role="tabpanel" aria-labelledby="tab-health" hidden>
+  <section class="panel service-inventory" aria-labelledby="service-inventory-heading">
+    <div class="service-inventory-header">
+      <div>
+        <h2 id="service-inventory-heading">Pi services</h2>
+        <p id="service-inventory-sampled" class="muted"></p>
+      </div>
+      <button id="refresh-service-inventory" type="button" aria-label="Refresh Pi services">Refresh</button>
+    </div>
+    <p id="service-inventory-notice" class="muted" role="status">Waiting for service status.</p>
+    <table id="service-inventory-table" role="table" aria-labelledby="service-inventory-heading" aria-describedby="service-inventory-note" hidden>
+      <thead role="rowgroup"><tr role="row">
+        <th role="columnheader" scope="col">Service</th>
+        <th role="columnheader" scope="col">State</th>
+        <th role="columnheader" scope="col">Installed revision</th>
+        <th role="columnheader" scope="col">Uptime</th>
+        <th role="columnheader" scope="col">Restarts</th>
+        <th role="columnheader" scope="col">Last successful operation</th>
+        <th role="columnheader" scope="col">Backlog</th>
+      </tr></thead>
+      <tbody id="service-inventory-rows" role="rowgroup"></tbody>
+    </table>
+    <p id="service-inventory-note" class="caption" hidden>Uptime and automatic restarts are reported by systemd. A dash indicates unavailable or unreported information.</p>
+  </section>
+  <details class="panel disclosure" id="panel-capture-status"><summary>Capture &amp; recording status</summary><div class="disclosure-body"><section class="status-strip" aria-label="Capture and recording status">
     <div><span class="status-label">Recording</span><strong id="recording">—</strong><span id="session">No session</span></div>
     <div><span class="status-label">Capture freshness</span><strong id="freshness">Waiting</strong><span id="capture-age">No accepted measurement yet</span></div>
     <div><span class="status-label">Measurement timebase</span><strong id="timebase">Unknown</strong><span id="timebase-note">Nano PPS calibration</span></div>

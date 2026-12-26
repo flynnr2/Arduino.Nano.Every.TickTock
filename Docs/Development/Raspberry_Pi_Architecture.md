@@ -42,6 +42,11 @@ retrospective saved-view worker is retired; historical computations are offline.
   The worker prunes at most 2,048 expired snapshots per tick. At startup
   and after bus recovery, it discards the first BMP280 conversion and waits
   at least 100 ms before publishing a fresh pressure reading.
+- `pendulum-motion` records SEN0405 case motion independently of Nano receipt
+  and environmental sampling. The motion and sensor services can each stay on
+  their own verified release during a full application update. Only a change
+  affecting a recorder requires replacing it. The installer excludes preserved
+  services from both the activation and rollback lifecycle commands.
 - `pendulum-analyze` follows `ANALYSIS.jsonl` in recording order. It owns the PPS
   clock, 300-period mean, causal forecast and history. Results, complete model
   state and replay offsets are saved in one SQLite transaction per batch.
@@ -52,6 +57,8 @@ retrospective saved-view worker is retired; historical computations are offline.
   Detailed response preparation and viewing stay offline; `/api/response` is
   absent and returns 404. Existing restricted configuration/command interfaces
   remain available, and downloads remain bounded.
+  The Health tab reads a separate cached service inventory. One unprivileged
+  background probe covers station workers, timed jobs, gpsd and chrony.
 - `pendulum-oled` reads the same saved measurements and current health.
 - `pendulum-storage` compresses, archives and retires completed segments only
   after analysis has acknowledged their committed journal frontier.

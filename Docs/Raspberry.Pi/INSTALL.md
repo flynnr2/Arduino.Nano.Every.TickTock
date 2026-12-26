@@ -181,6 +181,12 @@ analysis/web contract. Changed analysis must still match its reviewed additive
 observer contract; identical analysis is allowed. Arbitrary producer changes do
 not gain selective deployment permission from the registry.
 
+The `analyze` route can update a compatible observer without restarting the
+dashboard. The `oled` route covers display code and fonts. For shared peripheral
+code the live planner compares verified source to separate display functions
+from sensor sampling. The offline planner cannot inspect function bodies.
+Unknown shared changes require a full release.
+
 Compatible changes to sensor sampling and motion recording can use `sensors`,
 `motion`, or a combined route such as `web-sensors-motion`. Use the exact route
 from the plan. These workers use the full recovery backup policy. Check their
@@ -194,6 +200,19 @@ The live plan reports `capture_mode`. With `preserve`, even a full update leaves
 For `handover` or `restart`, schedule a recording gap and explicitly add
 `--allow-capture-gap` to the full activation command. The installer checks
 the raw runtime again under its installation lock.
+
+A full live plan also reports `recorder_modes` for `sensors` and `motion`.
+An unchanged running recorder stays on its verified release through activation
+and rollback. Its service override and receipt identify that release even after
+the shared environment moves. Keep every referenced release on disk. Check
+**Health → Pi services** for each installed revision, uptime, automatic restarts,
+most recent successful operation and any processing backlog.
+
+When the plan says `restart`, schedule an interruption for that recorder and
+add `--allow-sensors-gap` or `--allow-motion-gap` to the full activation
+command. These options are independent of `--allow-capture-gap`. A selective
+route explicitly names the workers it will replace. Review those interruptions
+before authorising the route. The backup policy still applies.
 
 Other component impact is still reported precisely. ThingSpeak changes currently
 require the full installer even though the publisher is the affected component;
@@ -282,7 +301,7 @@ was enabled and its existing key receipt remains valid. No reboot is required.
 The original real `/opt/pendulum/venv`, if present, is moved intact into the
 protected rollback directory. On activation failure the installer restores the
 old environment pointer, installed revision records, configuration and units,
-then restarts the units that were previously active. If restoration fails it
+then restarts the affected units that were previously active. If restoration fails it
 stops managed services and prints the recovery path explicitly. This protects
 application installation; it cannot reverse database migrations performed by a
 new worker after startup. Keep the verified recovery snapshot for state recovery.

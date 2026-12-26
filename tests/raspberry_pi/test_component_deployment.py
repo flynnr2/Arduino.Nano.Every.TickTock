@@ -60,7 +60,10 @@ def test_source_path(staged, canonical):
     ('pi/pendulum_pi/thingspeak.py', 'full', ['thingspeak'], 'full'),
     ('pi/pendulum_pi/motion_logger.py', 'motion', ['motion'], 'full'),
     ('pi/pendulum_pi/motion_recording.py', 'motion', ['motion'], 'full'),
-    ('pi/pendulum_pi/peripherals.py', 'sensors', ['sensors'], 'full'),
+    ('pi/pendulum_pi/peripherals.py', 'full', ['sensors', 'oled'], 'full'),
+    ('pi/pendulum_pi/font5x7.py', 'oled', ['oled'], 'none'),
+    ('pi/pendulum_pi/service_health.py', 'web', ['web'], 'component'),
+    ('pi/pendulum_pi/analysis.py', 'analyze', ['analyze'], 'full'),
     ('pi/pendulum_pi/sensor_history.py', 'full', list(deployment.SERVICE_NAMES), 'full'),
     ('pi/pendulum_pi/time_health.py', 'full', ['acquire', 'analyze', 'oled', 'web', 'thingspeak'], 'full'),
     ('pi/pendulum_pi/arbitrary_new_module.py', 'full', list(deployment.SERVICE_NAMES), 'full'),
@@ -71,7 +74,7 @@ def test_component_routes_preserve_lifecycle_and_backup_policies(path, route, af
     assert plan['affected_services'] == affected
     assert plan['backup_policy'] == backup
     assert plan['backup_requirements']['policy'] == backup
-    scopes = (['configuration', 'logbook'] if path.endswith('/web.py') else ['logbook']) if backup == 'component' else []
+    scopes = (['configuration', 'logbook'] if path.endswith(('/web.py', '/service_health.py')) else ['logbook']) if backup == 'component' else []
     assert plan['backup_requirements']['scopes'] == scopes
     expected = list(deployment.SERVICE_NAMES) if route == 'full' else affected
     assert plan['restart_services'] == expected
@@ -145,69 +148,99 @@ def test_mixed_sources_union_runtime_ownership_without_validation_dependencies()
     assert 'analysis-contracts' not in plan['components']
 
 
-@pytest.mark.parametrize('extra,route,targets', [
-    (None, 'sensors-motion', ['sensors', 'motion']),
-    ('static/live.js', 'web-sensors-motion', ['web', 'sensors', 'motion']),
-    ('logbook.py', 'analysis-web-sensors-motion', ['analyze', 'web', 'sensors', 'motion']),
-])
-def test_worker_routes_combine_without_mapping_to_full(extra, route, targets):
-    baseline, candidate = changed('pi/pendulum_pi/peripherals.py')
-    candidate['source']['pi/pendulum_pi/motion_recording.py'] = entry('b')
-    if extra:
-        candidate['source']['pi/pendulum_pi/' + extra] = entry('b')
-    plan = deployment.plan_deployment(baseline, candidate)
-    assert plan['route'] == route
-    assert plan['restart_services'] == targets
-    assert {'raw', 'acquire', 'i2c-recovery', 'storage', 'oled'} <= set(plan['protected_services'])
-    assert plan['capture_interruption'] is False
-
-
-def test_worker_sources_are_compared_with_each_active_release():
-    baseline, sensors = changed('pi/pendulum_pi/peripherals.py')
-    candidate = copy.deepcopy(sensors)
-    candidate['source']['pi/pendulum_pi/motion_logger.py'] = entry('c')
-    plan = deployment.plan_deployment(baseline, candidate, {'sensors': sensors})
-    assert plan['route'] == 'motion'
-    assert plan['affected_services'] == plan['restart_services'] == ['motion']
-    assert plan['service_revisions']['sensors'] == sensors['source_revision']
-
-
-@pytest.mark.parametrize('edit,accepted', [
-    ('sensor', True), ('oled', False), ('snapshot', False), ('installed_mismatch', False),
-])
-def test_sensor_contract_keeps_oled_and_publication_format_fixed(tmp_path, edit, accepted):
-    original = (DEPLOY.parent / 'pendulum_pi/peripherals.py').read_text()
-    edits = {
-        'sensor': ('values = {"pressure_hPa": pressure}', 'values = {"pressure_hPa": round(pressure, 2)}'),
-        'oled': ('next_attempt = last_good + 1', 'next_attempt = last_good + 2'),
-        'snapshot': ('"updated_utc": utc_now()', '"updated_utc": None'),
-        'installed_mismatch': ('return bus, sensor', 'return None, sensor'),
-    }
-    before, after = edits[edit]
-    modified = original.replace(before, after)
-    assert modified != original
-    inventory_name = 'lib/python3.11/site-packages/pendulum_pi/peripherals.py'
-
-    def release(label, text):
+@pytest.fixture
+def release_source(tmp_path):
+    def write(label, filename, text):
+        source = 'pi/pendulum_pi/' + filename
+        inventory_name = 'lib/python3.11/site-packages/pendulum_pi/' + filename
         root = tmp_path / label
         installed = root / 'venv' / inventory_name
-        installed.parent.mkdir(parents=True)
+        installed.parent.mkdir(parents=True, exist_ok=True)
         installed.write_text(text)
         digest = {'sha256': hashlib.sha256(text.encode()).hexdigest(), 'size': len(text.encode())}
         contents = manifest(label)
-        contents['source'][deployment.SENSOR_SOURCE] = digest.copy()
+        contents['source'][source] = digest.copy()
         contents['environment'][inventory_name] = digest.copy()
         return root, contents
 
-    old, old_inventory = release('a', original)
-    new, new_inventory = release('b', modified)
-    if edit == 'installed_mismatch':
-        new_inventory['environment'][inventory_name] = entry('c')
-    if accepted:
-        deployment.sensor_contract(old, new, old_inventory, new_inventory)
-    else:
-        with pytest.raises(ValueError, match='Peripherals differ|canonical source'):
-            deployment.sensor_contract(old, new, old_inventory, new_inventory)
+    return write
+
+
+SENSOR_EDIT = ('values = {"pressure_hPa": pressure}', 'values = {"pressure_hPa": round(pressure, 2)}')
+OLED_EDIT = ('next_attempt = last_good + 1', 'next_attempt = last_good + 2')
+
+
+@pytest.mark.parametrize('extra,route,targets', [
+    (None, 'sensors-motion-oled', ['sensors', 'motion', 'oled']),
+    ('static/live.js', 'web-sensors-motion-oled', ['web', 'sensors', 'motion', 'oled']),
+    ('analysis.py', 'analyze-sensors-motion-oled', ['analyze', 'sensors', 'motion', 'oled']),
+    ('logbook.py', 'analysis-web-sensors-motion-oled', ['analyze', 'web', 'sensors', 'motion', 'oled']),
+])
+def test_worker_routes_combine_without_mapping_to_full(release_source, extra, route, targets):
+    original = (DEPLOY.parent / 'pendulum_pi/peripherals.py').read_text()
+    old_root, old = release_source('a', 'peripherals.py', original)
+    new_root, new = release_source('b', 'peripherals.py', original.replace(*SENSOR_EDIT).replace(*OLED_EDIT))
+    new['source']['pi/pendulum_pi/motion_recording.py'] = entry('b')
+    if extra:
+        new['source']['pi/pendulum_pi/' + extra] = entry('b')
+    plan = deployment.plan_deployment(old, new, source_releases={'producer': old_root, 'candidate': new_root})
+    assert plan['route'] == route
+    assert plan['restart_services'] == targets
+    assert {'raw', 'acquire', 'i2c-recovery', 'storage'} <= set(plan['protected_services'])
+    assert plan['capture_interruption'] is False
+
+
+def test_worker_sources_are_compared_with_each_active_release(release_source):
+    original = (DEPLOY.parent / 'pendulum_pi/peripherals.py').read_text()
+    old_root, old = release_source('a', 'peripherals.py', original)
+    sensors_root, sensors = release_source('b', 'peripherals.py', original.replace(*SENSOR_EDIT))
+    new_root, new = release_source('c', 'peripherals.py', original.replace(*SENSOR_EDIT).replace(*OLED_EDIT))
+    new['source']['pi/pendulum_pi/motion_logger.py'] = entry('c')
+    plan = deployment.plan_deployment(old, new, {'sensors': sensors},
+                                      source_releases={'producer': old_root, 'candidate': new_root,
+                                                       'sensors': sensors_root})
+    assert plan['route'] == 'motion-oled'
+    assert plan['affected_services'] == plan['restart_services'] == ['motion', 'oled']
+    assert plan['service_revisions']['sensors'] == sensors['source_revision']
+
+
+@pytest.mark.parametrize('edit,route', [
+    (SENSOR_EDIT, 'sensors'),
+    (OLED_EDIT, 'oled'),
+    (('"updated_utc": utc_now()', '"updated_utc": None'), 'full'),
+    (('return bus, sensor', 'return None, sensor'), 'full'),
+])
+def test_shared_peripherals_changes_require_verified_worker_body(release_source, edit, route):
+    original = (DEPLOY.parent / 'pendulum_pi/peripherals.py').read_text()
+    modified = original.replace(*edit)
+    assert modified != original
+    old_root, old = release_source('a', 'peripherals.py', original)
+    new_root, new = release_source('b', 'peripherals.py', modified)
+    if edit[0] == 'return bus, sensor':
+        # Recorded source, installed inventory and file bytes need to agree.
+        new['environment']['lib/python3.11/site-packages/pendulum_pi/peripherals.py'] = entry('c')
+    plan = deployment.plan_deployment(old, new, source_releases={'producer': old_root, 'candidate': new_root})
+    assert plan['route'] == route
+    if route != 'full':
+        assert plan['restart_services'] == [route]
+        assert {'raw', 'acquire'} <= set(plan['protected_services'])
+
+
+@pytest.mark.parametrize('edit,route', [
+    (("raise ValueError('Expected a 128x64", "raise ValueError('Expected a 128×64"), 'oled'),
+    (('import math', 'import math\nprint("import side effect")'), 'full'),
+])
+def test_oled_display_changes_preserve_sensor_imports(release_source, edit, route):
+    original = (DEPLOY.parent / 'pendulum_pi/oled.py').read_text()
+    updated = original.replace(*edit)
+    assert updated != original
+    old_root, old = release_source('a', 'oled.py', original)
+    new_root, new = release_source('b', 'oled.py', updated)
+    plan = deployment.plan_deployment(old, new, source_releases={'producer': old_root, 'candidate': new_root})
+    assert plan['route'] == route
+    if route == 'oled':
+        assert {'raw', 'acquire', 'sensors', 'motion'} <= set(plan['protected_services'])
+        assert plan['backup_policy'] == 'none'
 
 
 @pytest.mark.parametrize('section,path', [
@@ -413,7 +446,7 @@ def resolve(service, state):
                                       **{key: state[key] for key in ('root', 'config', 'units', 'verify')})
 
 
-@pytest.mark.parametrize('service', ['web', 'analyze', 'sensors', 'motion'])
+@pytest.mark.parametrize('service', ['web', 'analyze', 'sensors', 'motion', 'oled'])
 def test_verified_active_service_release(provenance, service):
     state = provenance(service)
     assert resolve(service, state) == (state['release'], state['current'], str(state['drop']))

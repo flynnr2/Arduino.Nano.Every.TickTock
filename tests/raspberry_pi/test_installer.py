@@ -18,7 +18,8 @@ def test_installer_check_remains_read_only():
     assert 'No changes made.' in result.stdout
 
 
-def run_cutover(tmp_path, fail_start, motion_enabled, fail_drain, raw_mode, allow_capture_gap):
+def run_cutover(tmp_path, fail_start, motion_enabled, fail_drain, raw_mode, allow_capture_gap,
+                preserved=(), allow_recorders=True):
     """Run the installer cutover and its exit handler against temporary paths."""
     source = SCRIPT.read_text()
     declarations = source[source.index('SERVICES=('):source.index('\nROOT=')]
@@ -42,10 +43,26 @@ cutover=0 storage_was_active=0 old_venv='' old_venv_kind=absent venv_swapped=0 b
 raw_cutover=0 raw_was_active=0 raw_enabled_state=''
 skip_recovery_backup=1
 allow_capture_gap=$ALLOW_CAPTURE_GAP
+allow_sensors_gap=$ALLOW_RECORDERS allow_motion_gap=$ALLOW_RECORDERS
 source_revision=synthetic
 active_units=() enabled_units=() runtime_enabled_units=()
 failed_start=0
 python3() {
+    if [[ $1 == "$SCRIPT_DIR/recorder_release.py" ]]; then
+        for name in sensors motion; do
+            if [[ " $PRESERVED " == *" $name "* ]]; then
+                echo "$name preserve"
+                echo pinned > "$4/$name.conf"
+                echo receipt > "$4/$name.json"
+                ln -s "$ROOT/releases/baseline/manifest.json" "$4/$name.manifest"
+            elif [[ $name == motion ]]; then
+                echo "$name start"
+            else
+                echo "$name restart"
+            fi
+        done
+        return 0
+    fi
     [[ $1 == "$SCRIPT_DIR/raw_release.py" ]] || return 99
     printf '%s\n' "$RAW_MODE"
 }
@@ -70,7 +87,9 @@ systemctl() {
                 return 3
             fi ;;
         show)
-            if [[ $3 == --property=ActiveState ]]; then
+            if [[ $3 == --property=InvocationID ]]; then
+                printf '%032d\n' 42
+            elif [[ $3 == --property=ActiveState ]]; then
                 printf '%s\n' inactive
             elif [[ ($2 == pendulum-motion.service || $2 == pendulum-raw.service) && ! -f etc/systemd/system/$2 ]]; then
                 printf '%s\n' not-found
@@ -122,27 +141,31 @@ trap cleanup EXIT
         ['bash', '-c', prelude + shell],
         env=dict(os.environ, HOST_ROOT=str(tmp_path), HOST_PYTHON=sys.executable,
                  DEPLOY=str(DEPLOY), FAIL_START=str(int(fail_start)), FAIL_DRAIN=str(int(fail_drain)),
+                 PRESERVED=" ".join(preserved), ALLOW_RECORDERS=str(int(allow_recorders)),
                  RAW_MODE=raw_mode, ALLOW_CAPTURE_GAP=str(int(allow_capture_gap)),
                  MOTION_STATE='enabled' if motion_enabled else 'disabled'),
         cwd=tmp_path, capture_output=True, text=True,
     )
 
 
-@pytest.mark.parametrize('fail_start,motion_enabled,fail_drain,raw_mode,allow_capture_gap', [
-    pytest.param(False, True, False, 'preserve', False, id='success'),
-    pytest.param(False, False, False, 'preserve', False, id='motion-disabled'),
-    pytest.param(True, True, False, 'preserve', False, id='rollback'),
-    pytest.param(False, True, True, 'preserve', False, id='storage-shutdown-failed'),
-    pytest.param(False, True, False, 'handover', False, id='handover-refused'),
-    pytest.param(False, True, False, 'restart', False, id='restart-refused'),
-    pytest.param(False, True, False, 'handover', True, id='handover-authorized'),
-    pytest.param(False, True, False, 'restart', True, id='restart-authorized'),
-    pytest.param(True, True, False, 'restart', True, id='raw-rollback'),
-    pytest.param(True, True, False, 'handover', True, id='handover-rollback'),
-    pytest.param(False, True, False, 'start', False, id='raw-first-start'),
+@pytest.mark.parametrize('fail_start,motion_enabled,fail_drain,raw_mode,allow_capture_gap,preserved', [
+    pytest.param(False, True, False, 'preserve', False, ('sensors', 'motion'), id='protect-all'),
+    pytest.param(True, True, False, 'preserve', False, ('sensors', 'motion'), id='protect-all-rollback'),
+    pytest.param(False, True, False, 'preserve', False, ('motion',), id='protect-motion'),
+    pytest.param(False, True, False, 'preserve', False, (), id='success'),
+    pytest.param(False, False, False, 'preserve', False, (), id='motion-disabled'),
+    pytest.param(True, True, False, 'preserve', False, (), id='rollback'),
+    pytest.param(False, True, True, 'preserve', False, (), id='storage-shutdown-failed'),
+    pytest.param(False, True, False, 'handover', False, (), id='handover-refused'),
+    pytest.param(False, True, False, 'restart', False, (), id='restart-refused'),
+    pytest.param(False, True, False, 'handover', True, (), id='handover-authorized'),
+    pytest.param(False, True, False, 'restart', True, (), id='restart-authorized'),
+    pytest.param(True, True, False, 'restart', True, (), id='raw-rollback'),
+    pytest.param(True, True, False, 'handover', True, (), id='handover-rollback'),
+    pytest.param(False, True, False, 'start', False, (), id='raw-first-start'),
 ])
 def test_full_activation_reunifies_services_and_preserves_rollback(
-        tmp_path, fail_start, motion_enabled, fail_drain, raw_mode, allow_capture_gap):
+        tmp_path, fail_start, motion_enabled, fail_drain, raw_mode, allow_capture_gap, preserved):
     root = tmp_path / 'opt'
     baseline = root / 'releases/baseline'
     candidate = root / 'releases/candidate'
@@ -165,7 +188,7 @@ def test_full_activation_reunifies_services_and_preserves_rollback(
     tmpfiles.parent.mkdir(parents=True)
     tmpfiles.write_text('synthetic previous tmpfiles\n')
     overrides = {}
-    for service, label in (('web', 'web'), ('analyze', 'analysis'), ('sensors', 'sensors'), ('motion', 'motion')):
+    for service, label in (('web', 'web'), ('analyze', 'analysis'), ('sensors', 'sensors'), ('motion', 'motion'), ('oled', 'oled')):
         dropin = units / f'pendulum-{service}.service.d/90-pendulum-{label}-release.conf'
         dropin.parent.mkdir(parents=True)
         dropin.write_text(f'synthetic {label} override\n')
@@ -182,7 +205,9 @@ def test_full_activation_reunifies_services_and_preserves_rollback(
         raw.write_text('synthetic previous raw unit\n')
         raw_venv.symlink_to(baseline / 'venv')
 
-    result = run_cutover(tmp_path, fail_start, motion_enabled, fail_drain, raw_mode, allow_capture_gap)
+    for name in preserved:
+        (units / f'pendulum-{name}.service').write_text('original unit')
+    result = run_cutover(tmp_path, fail_start, motion_enabled, fail_drain, raw_mode, allow_capture_gap, preserved)
     if raw_mode in {'handover', 'restart'} and not allow_capture_gap:
         assert result.returncode == 1, result.stderr
         assert 'pass --allow-capture-gap with --activate' in result.stderr
@@ -206,12 +231,21 @@ def test_full_activation_reunifies_services_and_preserves_rollback(
             assert dropin.read_bytes() == saved_dropin.read_bytes()
             assert receipt.read_bytes() == saved_receipt.read_bytes()
             assert pointer.resolve() == baseline / 'manifest.json'
+        elif label in preserved:
+            assert dropin.read_text().strip() == 'pinned'
+            assert receipt.read_text().strip() == 'receipt'
+            assert pointer.resolve() == baseline / 'manifest.json'
         else:
             assert not dropin.exists()
             assert not receipt.exists()
             assert not pointer.is_symlink()
 
     commands = [line.split() for line in (tmp_path / 'systemctl.log').read_text().splitlines()]
+    for name in preserved:
+        assert (units / f'pendulum-{name}.service').read_text() == 'original unit'
+        assert not any(call[0] in ('stop', 'start', 'enable', 'disable', 'restart')
+                       and {f'pendulum-{name}', f'pendulum-{name}.service'}.intersection(call[1:])
+                       for call in commands)
     raw_lifecycle = [call for call in commands if call[0] in ('stop', 'start', 'enable', 'disable')
                      and raw.name in call[1:]]
     if raw_mode == 'preserve':
@@ -248,16 +282,26 @@ def test_full_activation_reunifies_services_and_preserves_rollback(
     motion = units / 'pendulum-motion.service'
     for action in ('enable', 'start'):
         assert any(call[0] == action and recovery.stem in call[1:] for call in commands)
-        assert any(call[0] == action and motion.stem in call[1:] for call in commands) == motion_enabled
+        assert any(call[0] == action and motion.stem in call[1:] for call in commands) == (motion_enabled and 'motion' not in preserved)
     expected_recovery = rollback / 'units' / recovery.name if fail_start else DEPLOY / recovery.name
     assert recovery.read_bytes() == expected_recovery.read_bytes()
-    if fail_start:
+    if 'motion' in preserved:
+        assert motion.read_text() == 'original unit'
+    elif fail_start:
         assert not motion.exists()
         assert 'Previous installation restored.' in result.stderr
     else:
         assert motion.read_bytes() == (DEPLOY / motion.name).read_bytes()
-        assert (['is-active', '--quiet', motion.stem] in commands) == motion_enabled
+        assert (['is-active', '--quiet', motion.stem] in commands) == (motion_enabled and 'motion' not in preserved)
         assert (['disable', motion.name] in commands) == (not motion_enabled)
+
+
+def test_running_recorder_requires_independent_gap_approval(tmp_path):
+    (tmp_path / 'opt/releases/candidate/venv').mkdir(parents=True)
+    result = run_cutover(tmp_path, False, True, False, 'preserve', True, allow_recorders=False)
+    assert result.returncode == 1
+    assert '--allow-sensors-gap' in result.stderr
+    assert not (tmp_path / 'systemctl.log').exists()
 
 
 @pytest.fixture

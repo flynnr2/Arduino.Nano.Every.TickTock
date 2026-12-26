@@ -97,7 +97,7 @@ COMPONENTS = {
         dashboard=("tests/raspberry_pi/test_dashboard.cjs",),
     ),
     "pi-web": dict(
-        paths=("Raspberry.Pi/pendulum_pi/web.py",),
+        paths=("Raspberry.Pi/pendulum_pi/web.py", "Raspberry.Pi/pendulum_pi/service_health.py"),
         requires=("pi",), python=(), dashboard=(),
     ),
     "pi-static": dict(
@@ -202,6 +202,11 @@ COMPONENTS = {
         requires=("pi",), dashboard=(),
         python=("tests/raspberry_pi/test_peripherals.py", "tests/raspberry_pi/test_sensor_history.py"),
     ),
+    "pi-oled": dict(
+        paths=("Raspberry.Pi/pendulum_pi/oled.py", "Raspberry.Pi/pendulum_pi/font5x7.py"),
+        requires=("pi",), dashboard=(),
+        python=("tests/raspberry_pi/test_peripherals.py", "tests/raspberry_pi/test_oled_transfer.py"),
+    ),
     "pi-platform": dict(
         paths=(), requires=(), dashboard=(),
         python=("tests/raspberry_pi/test_backup_schedule.py", "tests/raspberry_pi/test_macos_backup_run.py"),
@@ -266,12 +271,13 @@ SERVICE_NAMES = ("i2c-recovery", "raw", "acquire", "analyze", "sensors", "motion
 DEPLOYMENT_ROUTES = {
     "none": dict(targets=(), restarts=()),
     "web": dict(targets=("web",), restarts=("web",)),
+    "analyze": dict(targets=("analyze",), restarts=("analyze",)),
     "analysis-web": dict(targets=("analyze", "web"), restarts=("analyze", "web")),
     "full": dict(targets=SERVICE_NAMES, restarts=SERVICE_NAMES),
 }
-for _route in ("none", "web", "analysis-web"):
-    for _count in (1, 2):
-        for _workers in combinations(("sensors", "motion"), _count):
+for _route in ("none", "web", "analyze", "analysis-web"):
+    for _count in (1, 2, 3):
+        for _workers in combinations(("sensors", "motion", "oled"), _count):
             _name = "-".join((_route, *_workers) if _route != "none" else _workers)
             _targets = (*DEPLOYMENT_ROUTES[_route]["targets"], *_workers)
             DEPLOYMENT_ROUTES[_name] = dict(targets=_targets, restarts=_targets)
@@ -285,12 +291,14 @@ for _name in ("pi", "recording-format"):
     COMPONENTS[_name]["deployment"] = dict(services=SERVICE_NAMES, route="full")
 for _name in ("pi-web", "pi-static", "pi-history", "logbook-ui"):
     COMPONENTS[_name]["deployment"] = dict(services=("web",), route="web")
-for _name in ("logbook", "pi-runtime-context", "pi-analysis-runtime"):
+for _name in ("logbook", "pi-runtime-context"):
     COMPONENTS[_name]["deployment"] = dict(services=("analyze", "web"), route="analysis-web")
+COMPONENTS["pi-analysis-runtime"]["deployment"] = dict(services=("analyze",), route="analyze")
 COMPONENTS["pi-runtime-density"]["deployment"] = dict(services=("analyze", "web"), route="full")
 COMPONENTS["pi-motion"]["deployment"] = dict(services=("motion",), route="motion")
 COMPONENTS["pi-motion-unit"]["deployment"] = dict(services=("motion",), route="full")
 COMPONENTS["pi-sensors"]["deployment"] = dict(services=("sensors",), route="sensors")
+COMPONENTS["pi-oled"]["deployment"] = dict(services=("oled",), route="oled")
 COMPONENTS["pi-thingspeak"]["deployment"] = dict(services=("thingspeak",), route="full")
 COMPONENTS["pi-time-health"]["deployment"] = dict(
     services=("acquire", "analyze", "oled", "web", "thingspeak"), route="full")
@@ -315,6 +323,7 @@ for _definition in COMPONENTS.values():
 for _name in ("pi-static", "logbook-ui", "pi-runtime-context"):
     COMPONENTS[_name]["backup"] = dict(policy="none", scopes=())
 COMPONENTS["logbook"]["backup"] = dict(policy="component", scopes=("logbook",))
+COMPONENTS["pi-oled"]["backup"] = dict(policy="none", scopes=())
 COMPONENTS["pi-web"]["backup"] = dict(policy="component", scopes=("configuration", "logbook"))
 del _definition, _name
 

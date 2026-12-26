@@ -32,6 +32,7 @@ from .exports import (DOWNLOAD_CHUNK_BYTES, DownloadPacer, ExportError, catalogu
 from .storage import storage_lock
 from .history import SERIES as HISTORY_SERIES, query_history
 from .results import saved_status
+from .service_health import ServiceHealth
 from .logbook import (LogbookError, connection_context, create_event, get_event,
                       list_events, revise_event)
 from pendulum_analysis.operator_context import (
@@ -161,6 +162,7 @@ def create_app(config_path: str | Path) -> Flask:
     downloads = threading.BoundedSemaphore(2)
     download_pacer = DownloadPacer()
     history_queries = threading.BoundedSemaphore(2)
+    service_health = ServiceHealth(config_path)
 
     def settings():
         return load_settings(config_path)
@@ -407,6 +409,10 @@ def create_app(config_path: str | Path) -> Flask:
                                and not data.get("config_error") and not logging.get("error")
                                and (not recording_expected or logging.get("active")))
         return jsonify(data)
+
+    @app.get('/api/health/services')
+    def services():
+        return jsonify(service_health.snapshot())
 
     @app.get('/api/history')
     def history():

@@ -15,6 +15,7 @@ from component_deployment import (DEPLOYMENT_ROUTES, fingerprint, installed_stat
 from backup_rules import check_recovery, recovery_status
 from raw_release import RAW_UNIT, capture_change, capture_gap, raw_inputs_changed
 from release_manifest import verify
+import recorder_release
 from source_revision import source_revision
 
 DEPLOY = Path(__file__).resolve().parent
@@ -98,7 +99,20 @@ def backup_next_step(requirements, status):
 def live_plan(release, revision):
     state = installed_state(root=ROOT, config=CONFIG, units=UNITS, verify=verify)
     candidate = verify(release, revision)
-    plan = plan_deployment(state['producer'], candidate, state['active'])
+    if 'releases' in state:
+        current = recorder_release.compare_active(state)
+        sources = dict(state['releases'], producer=state['producer_release'], candidate=release)
+        for service in recorder_release.RECORDERS:
+            if current.get(service) is state['producer']:
+                sources[service] = state['producer_release']
+        plan = plan_deployment(state['producer'], candidate, current, source_releases=sources)
+        for service, actual in state['active'].items():
+            plan['service_revisions'][service] = actual['source_revision']
+            plan['inventory_fingerprints'][service] = fingerprint(actual)
+        for reason in plan['reasons']:
+            reason['current_revision'] = plan['service_revisions'][reason['service']]
+    else:
+        plan = plan_deployment(state['producer'], candidate, state['active'])
     plan = source_contract(plan, state, release, candidate)
     raw_paths = (ROOT / 'raw-venv', UNITS / RAW_UNIT)
     if RAW_UNIT in candidate['deployment'] or any(path.exists() or path.is_symlink() for path in raw_paths):
@@ -108,6 +122,14 @@ def live_plan(release, revision):
             plan['inventory_fingerprints']['raw'] = fingerprint(raw)
             return raw
         report_capture_mode(plan, capture_change(ROOT, UNITS, candidate, verify=verify_raw))
+    if plan['route'] == 'full' and 'releases' in state:
+        modes = recorder_release.actions(state, release, candidate, root=ROOT, units=UNITS, config=CONFIG)
+        plan['recorder_modes'] = modes
+        for service, mode in modes.items():
+            if mode == 'preserve':
+                plan['restart_services'].remove(service)
+                plan['protected_services'].append(service)
+        finalize_plan(plan)
     # Receipt availability is live status, not an inventory/plan fingerprint:
     # taking the requested backup must not invalidate an otherwise identical plan.
     requirements = plan['backup_requirements']
@@ -133,6 +155,9 @@ def main(argv=None):
     parser.add_argument('--route', choices=tuple(DEPLOYMENT_ROUTES), help='required reviewed scope for activation')
     parser.add_argument('--allow-capture-gap', action='store_true',
                         help='authorize raw capture handover or restart during explicit full activation')
+    for name in recorder_release.RECORDERS:
+        parser.add_argument(f'--allow-{name}-gap', action='store_true',
+                            help=f'authorize an interruption to {name} during full activation')
     parser.add_argument('--expect-plan', help='optionally require a previously reviewed plan ID')
     parser.add_argument('--baseline-manifest', type=Path, help='offline producer manifest; planning only')
     parser.add_argument('--candidate-manifest', type=Path, help='offline candidate manifest; planning only')
@@ -141,6 +166,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.allow_capture_gap and (not args.activate or args.route != 'full'):
         parser.error('--allow-capture-gap requires --activate --route full')
+    approved = {s for s in recorder_release.RECORDERS if getattr(args, f'allow_{s}_gap')}
+    if approved and (not args.activate or args.route != 'full'):
+        parser.error('Recorder gap options require --activate --route full')
     offline = args.baseline_manifest is not None or args.candidate_manifest is not None or args.service_manifest
     if offline:
         if (args.baseline_manifest is None or args.candidate_manifest is None or args.release or
@@ -195,6 +223,9 @@ def main(argv=None):
                 raise ValueError('Full activation requires install.sh; its --check is not an activation preflight')
             if plan.get('capture_mode') in {'handover', 'restart'} and not args.allow_capture_gap:
                 raise ValueError('This full activation requires an explicitly authorized raw capture gap')
+            for service, action in plan.get('recorder_modes', {}).items():
+                if action == 'restart' and service not in approved:
+                    raise ValueError(f'This full activation requires --allow-{service}-gap')
             # The full installer owns this same lock and its unchanged recovery
             # gate. Release ours before handing over; it re-verifies the release.
         else:
@@ -204,6 +235,7 @@ def main(argv=None):
                                capture_guard=True, **route_args)
             return
     command = ['bash', str(DEPLOY / 'install.sh'), '--revision', revision, '--activate', args.release]
+    command.extend(f'--allow-{name}-gap' for name in sorted(approved))
     if args.allow_capture_gap:
         command.append('--allow-capture-gap')
     subprocess.run(command, check=True)
