@@ -745,8 +745,14 @@ def _retire_segments(settings, root, entries, archive_root, now, *, stop=None):
                 cleanup_sessions.add(directory.parent)
             except (OSError, ValueError, KeyError, sqlite3.Error) as error:
                 errors.append(f'{directory.name}: {error}')
+    # The last consumed Nano position lives in this manifest. Its archived
+    # recording members can expire normally while enrichment is offline.
+    checkpoint = _read(root / 'nano-session.json', {})
     for directory, state in entries:
         _check_stop(stop)
+        if (directory.parent.name == checkpoint.get('session')
+                and directory.name == f"segment-{checkpoint['segment']:06d}"):
+            continue
         if now - _seconds(state['closed_utc']) < settings.summary_retention_days * 86400:
             continue
         if not state['files'] or not all(record.get('expired') for record in state['files'].values()):

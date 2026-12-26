@@ -1,6 +1,8 @@
 """Shared source ownership, validation consumers, and bounded deployment impact."""
 from __future__ import annotations
 
+from itertools import combinations
+
 
 SUITES = ("analysis", "firmware", "capture", "historical", "pi", "tooling", "publication")
 FIRMWARE_TESTS = {
@@ -106,6 +108,10 @@ COMPONENTS = {
         paths=("Raspberry.Pi/pendulum_pi/history.py",),
         requires=("pi",), python=(), dashboard=(),
     ),
+    "pi-analysis-runtime": dict(
+        paths=("Raspberry.Pi/pendulum_pi/analysis.py",),
+        requires=("pi",), python=(), dashboard=(),
+    ),
     "pi-runtime-context": dict(
         paths=("pendulum_analysis/operator_context.py",), requires=("analysis", "pi"), python=(), dashboard=(),
     ),
@@ -182,11 +188,19 @@ COMPONENTS = {
         dashboard=("tests/raspberry_pi/test_motion.cjs", "tests/raspberry_pi/test_charts.cjs"),
     ),
     "pi-motion": dict(
-        paths=("Raspberry.Pi/pendulum_pi/motion_logger.py", "Raspberry.Pi/pendulum_pi/motion_recording.py",
-               "Raspberry.Pi/deploy/pendulum-motion.service"),
+        paths=("Raspberry.Pi/pendulum_pi/motion_logger.py", "Raspberry.Pi/pendulum_pi/motion_recording.py"),
         requires=("pi",), dashboard=(),
         python=("tests/raspberry_pi/test_motion_logger.py", "tests/raspberry_pi/test_motion_recording.py",
                 "tests/raspberry_pi/test_i2c_deploy.py", "tests/raspberry_pi/test_installer.py"),
+    ),
+    "pi-motion-unit": dict(
+        paths=("Raspberry.Pi/deploy/pendulum-motion.service",),
+        requires=("pi-motion",), dashboard=(), python=(),
+    ),
+    "pi-sensors": dict(
+        paths=("Raspberry.Pi/pendulum_pi/peripherals.py",),
+        requires=("pi",), dashboard=(),
+        python=("tests/raspberry_pi/test_peripherals.py", "tests/raspberry_pi/test_sensor_history.py"),
     ),
     "pi-platform": dict(
         paths=(), requires=(), dashboard=(),
@@ -248,13 +262,20 @@ def validation_owners(path):
 
 
 # Bare systemd service names; the optional publisher may be absent or disabled.
-SERVICE_NAMES = ("i2c-recovery", "acquire", "analyze", "sensors", "motion", "oled", "web", "storage", "thingspeak")
+SERVICE_NAMES = ("i2c-recovery", "raw", "acquire", "analyze", "sensors", "motion", "oled", "web", "storage", "thingspeak")
 DEPLOYMENT_ROUTES = {
     "none": dict(targets=(), restarts=()),
     "web": dict(targets=("web",), restarts=("web",)),
     "analysis-web": dict(targets=("analyze", "web"), restarts=("analyze", "web")),
     "full": dict(targets=SERVICE_NAMES, restarts=SERVICE_NAMES),
 }
+for _route in ("none", "web", "analysis-web"):
+    for _count in (1, 2):
+        for _workers in combinations(("sensors", "motion"), _count):
+            _name = "-".join((_route, *_workers) if _route != "none" else _workers)
+            _targets = (*DEPLOYMENT_ROUTES[_route]["targets"], *_workers)
+            DEPLOYMENT_ROUTES[_name] = dict(targets=_targets, restarts=_targets)
+del _route, _count, _workers, _name, _targets
 
 # Validation dependency expansion does not grant deployment permissions. Only
 # the source-owning component supplies deployment impact for a changed file.
@@ -264,10 +285,12 @@ for _name in ("pi", "recording-format"):
     COMPONENTS[_name]["deployment"] = dict(services=SERVICE_NAMES, route="full")
 for _name in ("pi-web", "pi-static", "pi-history", "logbook-ui"):
     COMPONENTS[_name]["deployment"] = dict(services=("web",), route="web")
-for _name in ("logbook", "pi-runtime-context"):
+for _name in ("logbook", "pi-runtime-context", "pi-analysis-runtime"):
     COMPONENTS[_name]["deployment"] = dict(services=("analyze", "web"), route="analysis-web")
 COMPONENTS["pi-runtime-density"]["deployment"] = dict(services=("analyze", "web"), route="full")
-COMPONENTS["pi-motion"]["deployment"] = dict(services=("motion",), route="full")
+COMPONENTS["pi-motion"]["deployment"] = dict(services=("motion",), route="motion")
+COMPONENTS["pi-motion-unit"]["deployment"] = dict(services=("motion",), route="full")
+COMPONENTS["pi-sensors"]["deployment"] = dict(services=("sensors",), route="sensors")
 COMPONENTS["pi-thingspeak"]["deployment"] = dict(services=("thingspeak",), route="full")
 COMPONENTS["pi-time-health"]["deployment"] = dict(
     services=("acquire", "analyze", "oled", "web", "thingspeak"), route="full")

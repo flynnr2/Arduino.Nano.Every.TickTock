@@ -13,6 +13,7 @@ sys.dont_write_bytecode = True
 from component_deployment import (DEPLOYMENT_ROUTES, fingerprint, installed_state,
                                   plan_deployment, release_path, _registry)
 from backup_rules import check_recovery, recovery_status
+from raw_release import RAW_UNIT, capture_change, capture_gap, raw_inputs_changed
 from release_manifest import verify
 from source_revision import source_revision
 
@@ -38,24 +39,41 @@ def source_contract(plan, state, release, candidate):
             activator = backend('logbook')
             activator.compatible(state['producer'], candidate)
             activator.analysis_contract(state['producer_release'], release, state['producer'], candidate)
+        elif plan['route'] not in {'none', 'full'}:
+            backend('logbook').component_contract(plan['route'], state, release, candidate)
     except (ValueError, KeyError, OSError, SyntaxError) as error:
         # Report a broader requirement; activation below requires the caller to
         # explicitly name the planned route, so this cannot silently widen scope.
-        plan.update(route='full', restart_services=list(DEPLOYMENT_ROUTES['full']['restarts']),
-                    protected_services=[], capture_interruption=True,
-                    backup_policy='full')
-        plan['full_reasons'] = sorted({*plan['full_reasons'], 'Selective contract rejected: ' + str(error)})
+        require_full(plan, 'Selective contract rejected: ' + str(error))
     plan['contract_status'] = {
-        'none': 'verified_inventory_match',
-        'web': 'source_compatible_live_preflight_required',
-        'analysis-web': 'source_compatible_live_preflight_required',
-        'full': 'full_installer_required',
-    }[plan['route']]
+        'none': 'verified_inventory_match', 'full': 'full_installer_required',
+    }.get(plan['route'], 'source_compatible_live_preflight_required')
+    return finalize_plan(plan)
+
+
+def require_full(plan, reason):
+    plan.update(route='full', restart_services=list(DEPLOYMENT_ROUTES['full']['restarts']),
+                protected_services=[], capture_interruption=True, contract_status='full_installer_required')
+    plan['full_reasons'] = sorted({*plan['full_reasons'], reason})
+
+
+def finalize_plan(plan):
     plan['backup_requirements'] = _registry.backup_requirements(plan.get('components', ()), route=plan['route'])
     plan['backup_policy'] = plan['backup_requirements']['policy']
     plan.pop('plan_id', None)
     plan['plan_id'] = fingerprint(plan)
     return plan
+
+
+def report_capture_mode(plan, mode):
+    if mode != 'preserve' and plan['route'] != 'full':
+        require_full(plan, 'Raw capture lifecycle change requires the full installer')
+    plan['capture_mode'] = mode
+    plan['capture_interruption'] = capture_gap(mode)
+    if mode == 'preserve' and plan['route'] == 'full':
+        plan['restart_services'].remove('raw')
+        plan['protected_services'] = ['raw']
+    return finalize_plan(plan)
 
 
 def backup_next_step(requirements, status):
@@ -82,6 +100,14 @@ def live_plan(release, revision):
     candidate = verify(release, revision)
     plan = plan_deployment(state['producer'], candidate, state['active'])
     plan = source_contract(plan, state, release, candidate)
+    raw_paths = (ROOT / 'raw-venv', UNITS / RAW_UNIT)
+    if RAW_UNIT in candidate['deployment'] or any(path.exists() or path.is_symlink() for path in raw_paths):
+        def verify_raw(release):
+            raw = verify(release)
+            plan['service_revisions']['raw'] = raw['source_revision']
+            plan['inventory_fingerprints']['raw'] = fingerprint(raw)
+            return raw
+        report_capture_mode(plan, capture_change(ROOT, UNITS, candidate, verify=verify_raw))
     # Receipt availability is live status, not an inventory/plan fingerprint:
     # taking the requested backup must not invalidate an otherwise identical plan.
     requirements = plan['backup_requirements']
@@ -105,12 +131,16 @@ def main(argv=None):
     parser.add_argument('--release', help='prepared release ID on this Pi')
     parser.add_argument('--revision', help='committed source revision matching the checkout and release')
     parser.add_argument('--route', choices=tuple(DEPLOYMENT_ROUTES), help='required reviewed scope for activation')
+    parser.add_argument('--allow-capture-gap', action='store_true',
+                        help='authorize raw capture handover or restart during explicit full activation')
     parser.add_argument('--expect-plan', help='optionally require a previously reviewed plan ID')
     parser.add_argument('--baseline-manifest', type=Path, help='offline producer manifest; planning only')
     parser.add_argument('--candidate-manifest', type=Path, help='offline candidate manifest; planning only')
     parser.add_argument('--service-manifest', action='append', default=[], metavar='SERVICE=FILE',
                         help='offline active service manifest; does not certify live provenance')
     args = parser.parse_args(argv)
+    if args.allow_capture_gap and (not args.activate or args.route != 'full'):
+        parser.error('--allow-capture-gap requires --activate --route full')
     offline = args.baseline_manifest is not None or args.candidate_manifest is not None or args.service_manifest
     if offline:
         if (args.baseline_manifest is None or args.candidate_manifest is None or args.release or
@@ -122,7 +152,12 @@ def main(argv=None):
             if not separator or service in active:
                 parser.error('Use unique SERVICE=FILE active manifest arguments')
             active[service] = read_manifest(Path(filename))
-        plan = plan_deployment(read_manifest(args.baseline_manifest), read_manifest(args.candidate_manifest), active)
+        baseline = read_manifest(args.baseline_manifest)
+        candidate = read_manifest(args.candidate_manifest)
+        plan = plan_deployment(baseline, candidate, active)
+        raw = active.get('raw', baseline)
+        if all(RAW_UNIT in manifest['deployment'] for manifest in (raw, candidate)):
+            report_capture_mode(plan, 'restart' if raw_inputs_changed(raw, candidate) else 'preserve')
         plan['mode'] = 'offline_inventory_plan_only'
         print(json.dumps(plan, indent=2))
         return
@@ -158,14 +193,20 @@ def main(argv=None):
         if plan['route'] == 'full':
             if args.check:
                 raise ValueError('Full activation requires install.sh; its --check is not an activation preflight')
+            if plan.get('capture_mode') in {'handover', 'restart'} and not args.allow_capture_gap:
+                raise ValueError('This full activation requires an explicitly authorized raw capture gap')
             # The full installer owns this same lock and its unchanged recovery
             # gate. Release ours before handing over; it re-verifies the release.
         else:
             activator = backend('web' if plan['route'] == 'web' else 'logbook')
-            activator.activate(release, revision, check_only=args.check, recovery_check=recovery_check)
+            route_args = {} if plan['route'] == 'web' else {'route': plan['route']}
+            activator.activate(release, revision, check_only=args.check, recovery_check=recovery_check,
+                               capture_guard=True, **route_args)
             return
-    subprocess.run(['bash', str(DEPLOY / 'install.sh'), '--revision', revision,
-                    '--activate', args.release], check=True)
+    command = ['bash', str(DEPLOY / 'install.sh'), '--revision', revision, '--activate', args.release]
+    if args.allow_capture_gap:
+        command.append('--allow-capture-gap')
+    subprocess.run(command, check=True)
 
 
 if __name__ == '__main__':

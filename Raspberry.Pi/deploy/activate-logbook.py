@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Activate the additive logbook in immutable analysis/web environments only."""
+"""Activate reviewed combinations of analysis, web, sensor and motion releases."""
 import argparse
 import ast
 from contextlib import closing
@@ -22,7 +22,9 @@ import time
 sys.dont_write_bytecode = True
 from release_manifest import verify, verify_backup_status
 from source_revision import source_revision
-from component_deployment import dispatch_legacy
+from component_deployment import (DEPLOYMENT_ROUTES, dispatch_legacy, override_state, override_text,
+                                  sensor_contract, service_label, service_paths, service_release,
+                                  worker_source)
 
 _spec = importlib.util.spec_from_file_location('_logbook_web_helpers', Path(__file__).with_name('activate-web.py'))
 web = importlib.util.module_from_spec(_spec)
@@ -32,6 +34,9 @@ WEB, STORAGE, DROPIN, ID = web.WEB, web.STORAGE, web.DROPIN, web.ID
 ANALYSIS = 'pendulum-analyze.service'
 ANALYSIS_DROPIN = '90-pendulum-analysis-release.conf'
 TARGETS = (ANALYSIS, WEB)
+SENSORS = 'pendulum-sensors.service'
+WORKER_IMPORTS = {SENSORS: ('pendulum_pi.peripherals', 'pendulum_pi.sensor_history'),
+                  web.MOTION: ('pendulum_pi.motion_logger', 'pendulum_pi.motion_recording')}
 systemctl, digest, atomic_bytes = web.systemctl, web.digest, web.atomic_bytes
 _activation_started = 0.0
 
@@ -44,7 +49,7 @@ def _shared():
 
 
 def allowed_source(name):
-    return web.web_source(name) or name in {
+    return web.web_source(name) or worker_source(name) or name in {
         'pi/pendulum_pi/analysis.py', 'pi/pendulum_pi/logbook.py',
         'runtime/pendulum_analysis/operator_context.py',
         'pi/pendulum_analysis/operator_context.py'}
@@ -149,20 +154,17 @@ def analysis_contract(baseline_release, release, baseline, candidate):
 
 
 def dropin_text(release, service=WEB):
-    if service in (WEB, 'web'):
-        _shared()
-        return web.dropin_text(release)
-    if service not in (ANALYSIS, 'analyze'):
-        raise ValueError('Only analysis and web may receive logbook release overrides')
-    return ('# Managed by activate-logbook.py; full activation removes this override.\n'
-            '[Service]\nExecStart=\n'
-            f'ExecStart={release}/venv/bin/python -I -m pendulum_pi analyze --config {CONFIG}\n')
+    return override_text(release, service_name(service), CONFIG)
 
 
-def snapshot(baseline_release):
+def service_name(unit):
+    return unit.removeprefix('pendulum-').removesuffix('.service')
+
+
+def snapshot(baseline_release, targets=TARGETS):
     return {unit: web.stable_unit_properties(systemctl(
         'show', unit, '--property=MainPID,InvocationID,ActiveState,ExecMainStartTimestampMonotonic,ExecStart'))
-        for unit in web.producer_units(baseline_release) if unit != ANALYSIS}
+        for unit in (*web.producer_units(baseline_release), WEB) if unit not in targets}
 
 
 def storage_override_snapshot(baseline_release):
@@ -346,43 +348,7 @@ def checkpoint_logbook():
 
 
 def paths_for(service):
-    name = 'analysis' if service == ANALYSIS else 'web'
-    override = UNITS / (service + '.d') / (ANALYSIS_DROPIN if service == ANALYSIS else DROPIN)
-    return override, ROOT / (name + '-activation.json'), ROOT / (name + '-installed-manifest.json')
-
-
-def prior_state(service, baseline):
-    override, receipt, pointer = paths_for(service)
-    directory = override.parent
-    for path in (directory, override, receipt):
-        if path.is_symlink():
-            raise ValueError('Unexpected symlink in targeted activation metadata')
-    if directory.exists() and any(path != override for path in directory.iterdir()):
-        raise ValueError('Unmanaged target service overrides must be reviewed first')
-    if pointer.exists() and not pointer.is_symlink():
-        raise ValueError('Target manifest pointer must be a symlink')
-    temporary = pointer.with_suffix('.next')
-    if temporary.exists() or temporary.is_symlink():
-        raise ValueError('Unexpected pending target manifest pointer')
-    state = (override.read_bytes() if override.exists() else None,
-             receipt.read_bytes() if receipt.exists() else None,
-             os.readlink(pointer) if pointer.is_symlink() else None)
-    if any(item is not None for item in state):
-        if any(item is None for item in state):
-            raise ValueError('Incomplete previous targeted activation provenance')
-        prior = json.loads(state[1])
-        release_id = prior.get('release_id')
-        if not isinstance(release_id, str) or not ID.fullmatch(release_id):
-            raise ValueError('Invalid previous targeted release ID')
-        prior_release = ROOT / 'releases' / release_id
-        revision_key = 'analysis_revision' if service == ANALYSIS else 'web_revision'
-        if (state[2] != str(prior_release / 'manifest.json') or
-                state[0] != dropin_text(prior_release, service).encode() or
-                prior.get('producer_revision') != baseline['source_revision'] or
-                prior.get('manifest_sha256') != digest(prior_release / 'manifest.json')):
-            raise ValueError('Previous target provenance does not match its override')
-        verify(prior_release, prior[revision_key])
-    return state
+    return service_paths(service_name(service), root=ROOT, units=UNITS)
 
 
 def validate_paths(release):
@@ -394,7 +360,7 @@ def validate_paths(release):
 
 
 def persist_rollback(prior, checkpoint, release, baseline_release, config_hash):
-    directory = ROOT / 'logbook-rollbacks'
+    directory = ROOT / ('logbook-rollbacks' if tuple(prior) == TARGETS else 'component-rollbacks')
     directory.mkdir(mode=0o700, exist_ok=True)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
@@ -402,7 +368,7 @@ def persist_rollback(prior, checkpoint, release, baseline_release, config_hash):
     target = Path(tempfile.mkdtemp(prefix='activation-', dir=directory))
     saved = {}
     for service, state in prior.items():
-        name = 'analysis' if service == ANALYSIS else 'web'
+        name = service_label(service_name(service))
         saved[service] = {'manifest_pointer': state[2]}
         for index, kind in enumerate(('override', 'receipt')):
             filename = name + '-' + kind
@@ -421,8 +387,50 @@ def persist_rollback(prior, checkpoint, release, baseline_release, config_hash):
     return target
 
 
-def activate(release, revision, *, check_only=False, recovery_check=None):
+def component_contract(route, state, release, candidate):
+    compatible(state['producer'], candidate)
+    targets = DEPLOYMENT_ROUTES[route]['targets']
+    for unit in WORKER_IMPORTS:
+        if service_name(unit) in targets and not (state['producer_release'] / 'deployment' / unit).is_file():
+            raise ValueError(f'Target must be provisioned by a full installation: {unit}')
+    if 'analyze' in targets:
+        analysis_contract(state['producer_release'], release, state['producer'], candidate)
+    if 'sensors' in targets:
+        sensor_contract(state['releases']['sensors'], release, state['active']['sensors'], candidate)
+
+
+def worker_ready(service, release):
+    web.loaded_release_command(release, service_name(service))
+    if service == SENSORS:
+        from capture_continuity import document, paths
+        runtime, _ = paths(CONFIG)
+        started = float(systemctl('show', service, '--property=ExecMainStartTimestampMonotonic', '--value')) / 1e6
+        for attempt in range(10):
+            try:
+                status = document(runtime / 'sensors.json')
+                updated = status['updated_monotonic']
+                fields = ('temperature_C', 'pressure_hPa', 'humidity_pct')
+                devices = (status['sht4x'], status['bmp280'])
+                if (0 < started <= updated and 0 <= time.monotonic() - updated <= 5
+                        and all(status[key] is None or type(status[key]) in (int, float)
+                                and math.isfinite(status[key]) for key in fields)
+                        and all(isinstance(device, dict) and type(device.get('ok')) is bool
+                                and 'last_good_monotonic' in device for device in devices)
+                        and not status.get('history_error')):
+                    return
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            if attempt < 9:
+                time.sleep(.5)
+        raise ValueError('Sensors did not publish fresh compatible status after activation')
+
+
+def activate(release, revision, *, check_only=False, recovery_check=None,
+             route='analysis-web', capture_guard=False):
     global _activation_started
+    if route in {'none', 'full', 'web'} or route not in DEPLOYMENT_ROUTES:
+        raise ValueError('Invalid multi-service activation scope')
+    targets = tuple(f'pendulum-{service}.service' for service in DEPLOYMENT_ROUTES[route]['targets'])
     config_hash = validate_paths(release)
     baseline_path = (ROOT / 'installed-manifest.json').resolve(strict=True)
     baseline_release = baseline_path.parent
@@ -431,43 +439,76 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
     if (ROOT / 'venv').resolve(strict=True) != baseline_release / 'venv':
         raise ValueError('Shared producer environment differs from installed manifest')
     baseline, candidate = verify(baseline_release), verify(release, revision)
-    compatible(baseline, candidate)
-    analysis_contract(baseline_release, release, baseline, candidate)
+    units = (*web.producer_units(baseline_release), WEB)
+    if set(targets) - set(units):
+        raise ValueError('Target services must be provisioned by a full installation')
+    managed = tuple(unit for unit in units if unit in (*TARGETS, *WORKER_IMPORTS))
+    active = {service_name(unit): service_release(service_name(unit), baseline_release, baseline,
+                                                 root=ROOT, config=CONFIG, units=UNITS, verify=verify)
+              for unit in managed}
+    component_contract(route, dict(producer=baseline, producer_release=baseline_release,
+                                   active={name: state[1] for name, state in active.items()},
+                                   releases={name: state[0] for name, state in active.items()}),
+                       release, candidate)
     receipt = backup_receipt() if recovery_check is None else None
     recovery = recovery_check() if recovery_check is not None else None
-    capture_before = capture_snapshot()
-    before = snapshot(baseline_release)
+    if capture_guard:
+        from capture_continuity import capture_progress as durable_progress, capture_snapshot as durable_snapshot
+        capture_before = durable_snapshot(CONFIG)
+    else:
+        capture_before = capture_snapshot()
+    before = snapshot(baseline_release, targets)
     storage_before = storage_override_snapshot(baseline_release)
-    prior = {service: prior_state(service, baseline) for service in TARGETS}
+    def metadata(services):
+        return {unit: override_state(service_name(unit), root=ROOT, units=UNITS) for unit in services}
+    protected = tuple(unit for unit in managed if unit not in targets)
+    protected_before = metadata(protected)
+    prior = metadata(targets)
     pointers_before = {name: (ROOT / name).read_bytes() for name in ('source-revision.txt', 'requirements-installed.txt')}
+    raw_pointer = ROOT / 'raw-venv'
+    raw_before = os.readlink(raw_pointer) if web.RAW in units else None
     def unchanged():
-        return (digest(CONFIG) == config_hash and snapshot(baseline_release) == before and
+        return (digest(CONFIG) == config_hash and snapshot(baseline_release, targets) == before and
+                metadata(protected) == protected_before and
                 storage_override_snapshot(baseline_release) == storage_before and
                 (ROOT / 'venv').resolve(strict=True) == baseline_release / 'venv' and
                 (ROOT / 'installed-manifest.json').resolve(strict=True) == baseline_path and
+                (raw_before is None or os.readlink(raw_pointer) == raw_before) and
                 all((ROOT / name).read_bytes() == value for name, value in pointers_before.items()))
-    for unit in (*web.producer_units(baseline_release), WEB):
+    settings = json.loads(CONFIG.read_text())
+    disabled = {unit for unit, key in ((SENSORS, 'sensors_enabled'), (web.MOTION, 'motion_enabled'))
+                if settings.get(key) is False}
+    running = tuple(unit for unit in targets if unit not in disabled)
+    for unit in units:
         installed = UNITS / unit
         if installed.is_symlink() or installed.read_bytes() != (baseline_release / 'deployment' / unit).read_bytes():
             raise ValueError('Installed unit differs from producer baseline: ' + unit)
         drops = systemctl('show', unit, '--property=DropInPaths', '--value').split()
-        expected = ([str(paths_for(unit)[0])] if unit in TARGETS and prior[unit][0] is not None else [])
+        active_release = active.get(service_name(unit))
+        expected = [active_release[2]] if active_release and active_release[2] else []
+        if expected and (capture_guard or unit not in targets):
+            web.loaded_release_command(active_release[0], service_name(unit))
         if unit == STORAGE:
             expected = storage_before['dropins']
         if drops != expected or systemctl('show', unit, '--property=NeedDaemonReload', '--value') != 'no':
             raise ValueError('Loaded service has unexpected drop-ins or pending changes: ' + unit)
-        # The motion worker can be inactive when station settings opt out.
-        if unit != web.MOTION:
+        if unit in disabled:
+            if unit in targets and systemctl('show', unit, '--property=ActiveState', '--value') != 'inactive':
+                raise ValueError(f'Disabled target must be inactive before activation: {unit}')
+        elif unit != web.MOTION or unit in running:
             systemctl('is-active', '--quiet', unit)
     subprocess.run([str(release / 'venv/bin/python'), '-I', '-m', 'pip', 'check'], check=True)
+    imports = {ANALYSIS: ('pendulum_pi.analysis', 'pendulum_pi.logbook'),
+               WEB: ('pendulum_pi.web', 'pendulum_pi.history'), **WORKER_IMPORTS}
+    modules = ', '.join(name for unit in targets for name in imports[unit])
     subprocess.run(['runuser', '-u', 'pendulum', '--', str(release / 'venv/bin/python'), '-I', '-c',
-                    'import pendulum_pi.web, pendulum_pi.analysis, pendulum_pi.logbook; '
+                    f'import {modules}; '
                     'from pendulum_pi.config import load_settings, validate; '
                     f'validate(load_settings({str(CONFIG)!r}))'], check=True)
-    if not unchanged():
+    if not unchanged() or metadata(targets) != prior:
         raise ValueError('Configuration or protected producer identity changed during preflight')
     if check_only:
-        print('Targeted logbook preflight passed. No files or services changed.')
+        print(f'Targeted {route} preflight passed.')
         if receipt is not None:
             print(f'Existing recovery snapshot boundary: {receipt["snapshot_boundary_utc"]}\n'
                   f'Existing recovery verified: {receipt["verified_utc"]} (no full-cutover age gate)')
@@ -476,15 +517,16 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
         return
     if recovery_check is not None:
         recovery = recovery_check()
-    checkpoint = (checkpoint_logbook() if receipt is not None or recovery['policy'] == 'full' or 'logbook' in recovery['required_scopes']
+    checkpoint = (checkpoint_logbook() if ANALYSIS in targets and
+                  (receipt is not None or recovery['policy'] == 'full' or 'logbook' in recovery['required_scopes'])
                   else {'state': 'not_required'})
-    if not unchanged():
+    if not unchanged() or metadata(targets) != prior:
         raise ValueError('Configuration or protected producer identity changed during logbook checkpoint')
     rollback = persist_rollback(prior, checkpoint, release, baseline_release, config_hash)
     activated = datetime.now(timezone.utc).isoformat()
     states = {}
-    for service in TARGETS:
-        name = 'analysis' if service == ANALYSIS else 'web'
+    for service in targets:
+        name = service_label(service_name(service))
         states[service] = {'schema': 1, 'release_id': release.name, name + '_revision': revision,
             'producer_revision': baseline['source_revision'], 'config_sha256': config_hash,
             'manifest_sha256': digest(release / 'manifest.json'), 'activated_utc': activated}
@@ -497,14 +539,17 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
         if recovery is not None:
             states[service]['recovery'] = recovery
     cutover = False
+    restarted = []
     try:
         if recovery_check is not None:
             recovery = recovery_check()
             for state in states.values():
                 state['recovery'] = recovery
+        if not unchanged() or metadata(targets) != prior:
+            raise ValueError('Protected producer or target metadata changed before cutover')
         cutover = True
         _activation_started = time.monotonic()
-        for service in TARGETS:
+        for service in targets:
             override = paths_for(service)[0]
             override.parent.mkdir(mode=0o755, exist_ok=True)
             atomic_bytes(override, dropin_text(release, service).encode())
@@ -512,30 +557,39 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
         if not unchanged():
             raise ValueError('Protected producer or storage settings changed during daemon-reload')
         # Stop/restart no other service: acquisition keeps recording throughout.
-        for service in TARGETS:
+        for service in running:
+            restarted.append(service)
             systemctl('restart', service)
             systemctl('is-active', '--quiet', service)
-        identities = {service: systemctl('show', service, '--property=MainPID,InvocationID') for service in TARGETS}
+        identities = {service: systemctl('show', service, '--property=MainPID,InvocationID,ActiveState') for service in targets}
         time.sleep(3)
-        for service in TARGETS:
+        for service in running:
             systemctl('is-active', '--quiet', service)
-            if systemctl('show', service, '--property=MainPID,InvocationID') != identities[service]:
+        for service in targets:
+            if systemctl('show', service, '--property=MainPID,InvocationID,ActiveState') != identities[service]:
                 raise ValueError('Target service restarted during its activation check')
-        analysis_ready(release)
-        web_ready(release)
-        capture_after = capture_progress(capture_before)
+        readiness = {ANALYSIS: analysis_ready, WEB: web_ready}
+        for service in running:
+            if service in readiness:
+                readiness[service](release)
+            else:
+                worker_ready(service, release)
+        for service in disabled.intersection(targets):
+            web.loaded_release_command(release, service_name(service))
         if not unchanged():
             raise ValueError('Protected service identity or configuration changed during activation')
         verify(baseline_release)
         verify(release, revision)
+        capture_after = (durable_progress(CONFIG, capture_before) if capture_guard else capture_progress(capture_before))
         if not unchanged():
             raise ValueError('Protected producer changed during final release verification')
-        for service in TARGETS:
+        for service in running:
             systemctl('is-active', '--quiet', service)
-            if systemctl('show', service, '--property=MainPID,InvocationID') != identities[service]:
+        for service in targets:
+            if systemctl('show', service, '--property=MainPID,InvocationID,ActiveState') != identities[service]:
                 raise ValueError('Target service identity changed before provenance publication')
-        states[ANALYSIS]['capture_progress'] = {'before': capture_before, 'after': capture_after}
-        for service in TARGETS:
+        for service in targets:
+            states[service]['capture_progress'] = {'before': capture_before, 'after': capture_after}
             _, target_receipt, pointer = paths_for(service)
             atomic_bytes(target_receipt, (json.dumps(states[service], indent=2, sort_keys=True) + '\n').encode())
             temporary = pointer.with_suffix('.next')
@@ -544,7 +598,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
     except BaseException:
         if cutover:
             failures = []
-            for service in TARGETS:
+            for service in targets:
                 override, target_receipt, pointer = paths_for(service)
                 operations = [(pointer.with_suffix('.next'), None),
                               (override, prior[service][0]), (target_receipt, prior[service][1])]
@@ -566,7 +620,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
                 systemctl('daemon-reload')
             except (OSError, subprocess.CalledProcessError) as error:
                 failures.append(str(error))
-            for service in TARGETS:
+            for service in restarted:
                 try:
                     systemctl('restart', service)
                     systemctl('is-active', '--quiet', service)
@@ -574,10 +628,10 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
                     failures.append(str(error))
             if failures:
                 raise RuntimeError(f'Targeted rollback incomplete; preserved recovery files: {rollback}. ' + '; '.join(failures))
-            print('Targeted activation failed; prior analysis/web commands and provenance restored. '
+            print('Targeted activation failed; prior commands and provenance restored. '
                   f'Preserved recovery files: {rollback}. Shared environment and other services were not changed.', file=sys.stderr)
         raise
-    print(f'Analysis and web installed revision: {revision}\nProducer baseline revision: {baseline["source_revision"]}\n'
+    print(f'{route} installed revision: {revision}\nProducer baseline revision: {baseline["source_revision"]}\n'
           f'Logbook checkpoint: {json.dumps(checkpoint, sort_keys=True)}\n' +
           ('Existing recovery verification: ' + receipt['verified_utc'] + ' (no full-cutover age gate)\n'
            if receipt is not None else 'Component recovery evidence: ' + json.dumps(recovery, sort_keys=True) + '\n') +

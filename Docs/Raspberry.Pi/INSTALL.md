@@ -24,10 +24,9 @@
    installation, leave the Pi’s GNSS UART leads disconnected until step 4.
 2. [Clone through Git](#get-committed-source-through-git), check the installer,
    then [prepare a release](#prepare-without-interrupting-capture).
-3. Verify recovery evidence and [activate the release](#verify-recovery-then-activate-the-full-application).
-   When updating an existing installation, review the
-   [component plan](#select-a-component-deployment) to see whether a narrower
-   update can preserve capture.
+3. For updates, follow the [component plan](#select-a-component-deployment)
+   printed by preparation. For a first install, verify recovery evidence and
+   [activate the release](#verify-recovery-then-activate-the-full-application).
 4. [Set the Nano USB device](#check-and-adjust-configuration). If using GNSS
    for Pi UTC, shut down the Pi to finish the UART wiring, then commission
    [GNSS timekeeping](TIMEKEEPING.md).
@@ -130,7 +129,7 @@ above, then inspect its deployment plan before activating anything:
 sudo python3 Raspberry.Pi/deploy/deploy-components.py --release RELEASE_ID --revision REVIEWED_COMMIT --plan
 ```
 
-The default action is also planning. It reads verified producer, web and analysis
+The default action is planning. It reads verified producer and per-service
 manifests and the supported service override receipts. It compares candidate
 source and installed runtime inventories against each service's actual release,
 including services already advanced beyond the producer baseline. A Git checkout
@@ -181,6 +180,20 @@ and restarts only web. Logbook backend/context changes may use the established
 analysis/web contract. Changed analysis must still match its reviewed additive
 observer contract; identical analysis is allowed. Arbitrary producer changes do
 not gain selective deployment permission from the registry.
+
+Compatible changes to sensor sampling and motion recording can use `sensors`,
+`motion`, or a combined route such as `web-sensors-motion`. Use the exact route
+from the plan. These workers use the full recovery backup policy. Check their
+installed releases in `/opt/pendulum/sensors-activation.json` and
+`/opt/pendulum/motion-activation.json` when overrides are active. Selective
+activation checks for fresh, committed PPS and swing sequences and stable loss
+counters across the switch. The worker rolls back if verification fails.
+
+The live plan reports `capture_mode`. With `preserve`, even a full update leaves
+`pendulum-raw` attached to the Nano. The enrichment worker catches up from disk.
+For `handover` or `restart`, schedule a recording gap and explicitly add
+`--allow-capture-gap` to the full activation command. The installer checks
+the raw runtime again under its installation lock.
 
 Other component impact is still reported precisely. ThingSpeak changes currently
 require the full installer even though the publisher is the affected component;
@@ -238,7 +251,7 @@ Its snapshot boundary and verification must both be within the last hour and
 belong to this host. Refresh the active recording tail before cutover. The
 receipt certifies only the selected snapshot boundary.
 
-Preparation prints the release ID and exact activation command:
+Use the prepared release ID for a full installation:
 
 ```sh
 sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --activate RELEASE_ID
@@ -395,7 +408,9 @@ cat /opt/pendulum/source-revision.txt
 readlink -f /opt/pendulum/venv
 sudo /opt/pendulum/venv/bin/python -m pip check
 sudo python3 Raspberry.Pi/deploy/release_manifest.py verify /opt/pendulum/releases/RELEASE_ID
-systemctl is-active pendulum-acquire pendulum-analyze pendulum-sensors pendulum-oled pendulum-web pendulum-storage pendulum-i2c-recovery
+readlink -f /opt/pendulum/raw-venv
+cat /opt/pendulum/raw-venv/../source-revision.txt
+systemctl is-active pendulum-raw pendulum-acquire pendulum-analyze pendulum-sensors pendulum-oled pendulum-web pendulum-storage pendulum-i2c-recovery
 ```
 
 `/opt/pendulum/installed-manifest.json` identifies the producer baseline source,
@@ -420,11 +435,12 @@ sudo systemctl restart pendulum-web
 sudo journalctl -u pendulum-web -n 50 --no-pager
 ```
 
-Restarting web/sensors/OLED leaves acquisition running. Restarting acquisition or
-rebooting creates a recording gap. To stop recording before removing power:
+Restarting `pendulum-acquire` pauses enrichment while `pendulum-raw` continues
+recording. Restarting the raw service or rebooting can create a capture gap.
+To stop recording before removing power:
 
 ```sh
-sudo systemctl stop pendulum-acquire
+sudo systemctl stop pendulum-raw pendulum-acquire
 sudo poweroff
 ```
 
@@ -437,7 +453,7 @@ The Pi configuration starts with `serial_port` set to `/dev/serial0`, which the
 USB and identify its device with `ls -l /dev/serial/by-id/`. In the configuration
 edit below, set `serial_port` to the Nano’s observed path and `baudrate` to
 `115200`. Use the [USB device checks](HARDWARE_TESTS.md#2-os-and-peripheral-discovery)
-if the device does not appear. Restart `pendulum-acquire` after validation.
+if the device does not appear. Restart `pendulum-raw` after validation.
 
 Use the [timekeeping guide](TIMEKEEPING.md) to configure gpsd for the receiver's
 UART baud. The fresh-host helper defaults to 9600. For Nano-owned Adafruit
@@ -487,7 +503,7 @@ Keep `data_dir` under `/var/lib/pendulum` and `runtime_dir` at `/run/pendulum` w
 
 The dashboard can change the settings marked **Live** in the
 [configuration reference](CONFIGURATION.md). For other settings, restart the
-affected services. For example, restart `pendulum-acquire` after changing the
+affected services. For example, restart `pendulum-raw` after changing the
 Nano USB device or `pendulum-web` after changing the listener. Coordinate all
 workers when moving shared paths and record any acquisition gap.
 
@@ -554,9 +570,9 @@ Keep that terminal open and browse to `http://127.0.0.1:8080/`. An authenticated
 ## Check service health
 
 ```sh
-systemctl status pendulum-acquire pendulum-analyze pendulum-sensors \
+systemctl status pendulum-raw pendulum-acquire pendulum-analyze pendulum-sensors \
   pendulum-motion pendulum-oled pendulum-web pendulum-storage pendulum-i2c-recovery --no-pager
-journalctl -u pendulum-acquire -u pendulum-analyze -u pendulum-sensors \
+journalctl -u pendulum-raw -u pendulum-acquire -u pendulum-analyze -u pendulum-sensors \
   -u pendulum-motion -u pendulum-oled -u pendulum-web -u pendulum-storage \
   -u pendulum-i2c-recovery -n 100 --no-pager
 ```
@@ -564,7 +580,7 @@ journalctl -u pendulum-acquire -u pendulum-analyze -u pendulum-sensors \
 Use `sudo` for the journal if your SSH account cannot read it. Follow acquisition messages while connecting hardware:
 
 ```sh
-sudo journalctl -u pendulum-acquire -f
+sudo journalctl -u pendulum-raw -u pendulum-acquire -f
 ```
 
 A running process does not prove valid capture. In the dashboard, check source **serial**, fresh capture, validated metadata, active recording, sensor/OLED health and advancing counters. Demo and replay are explicitly labelled and do not validate physical hardware.

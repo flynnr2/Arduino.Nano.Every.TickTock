@@ -17,7 +17,7 @@ import urllib.request
 
 from release_manifest import verify
 from source_revision import source_revision
-from component_deployment import (service_release, dispatch_legacy,
+from component_deployment import (service_release, dispatch_legacy, override_state, service_paths, worker_source,
                                   compatible_build_platform, generated_dependency_policy)
 
 ROOT = Path('/opt/pendulum')
@@ -26,6 +26,7 @@ UNITS = Path('/etc/systemd/system')
 WEB = 'pendulum-web.service'
 STORAGE = 'pendulum-storage.service'
 MOTION = 'pendulum-motion.service'
+RAW = 'pendulum-raw.service'
 DROPIN = '90-pendulum-web-release.conf'
 PRODUCERS = tuple('pendulum-' + name + '.service' for name in
                   ('i2c-recovery', 'acquire', 'analyze', 'sensors', 'oled', 'storage'))
@@ -51,7 +52,11 @@ def regular_file_inventory(entry):
             type(entry['size']) is int and entry['size'] >= 0)
 
 
-def compatible(baseline, candidate, *, allowed_source=web_source,
+def web_release_source(name):
+    return web_source(name) or worker_source(name)
+
+
+def compatible(baseline, candidate, *, allowed_source=web_release_source,
                build_prefixes=(('pi/build/lib/', 'pi/'),)):
     """Default deny every packaged source/config/unit/dependency change outside web."""
     if (baseline['python'] != candidate['python'] or
@@ -163,10 +168,28 @@ def stable_unit_properties(properties):
 
 
 def producer_units(baseline_release):
-    """Include continuous motion when the full installer has provisioned it."""
-    if (baseline_release / 'deployment' / MOTION).is_file():
-        return (*PRODUCERS, MOTION)
-    return PRODUCERS
+    """Include independent capture and motion when provisioned."""
+    return (*PRODUCERS, *(unit for unit in (RAW, MOTION)
+                         if (baseline_release / 'deployment' / unit).is_file()))
+
+
+def protected_override(service, baseline_release, baseline):
+    release, _, drop = service_release(service, baseline_release, baseline,
+                                       root=ROOT, config=CONFIG, units=UNITS, verify=verify)
+    if drop is not None:
+        loaded_release_command(release, service)
+    return drop
+
+
+def loaded_release_command(release, service):
+    unit = f'pendulum-{service}.service'
+    command = systemctl('show', unit, '--property=ExecStart', '--value')
+    interpreter = str(release / 'venv/bin/python')
+    if (f'path={interpreter} ;' not in command or
+            f'argv[]={interpreter} -I -m pendulum_pi {service} --config {CONFIG} ;' not in command or
+            systemctl('show', unit, '--property=NeedDaemonReload', '--value') != 'no'):
+        label = 'analysis' if service == 'analyze' else service
+        raise ValueError(f'Loaded {label} command differs from its verified release override')
 
 
 def snapshot(baseline_release):
@@ -286,7 +309,7 @@ def validate_paths(release):
     return config_hash
 
 
-def activate(release, revision, *, check_only=False, recovery_check=None):
+def activate(release, revision, *, check_only=False, recovery_check=None, capture_guard=False):
     config_hash = validate_paths(release)
     baseline_path = (ROOT / 'installed-manifest.json').resolve(strict=True)
     baseline_release = baseline_path.parent
@@ -296,82 +319,72 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
         raise ValueError('Shared producer environment differs from the installed manifest')
     baseline = verify(baseline_release)
     candidate = verify(release, revision)
-    directory = UNITS / (WEB + '.d')
-    override = directory / DROPIN
-    receipt = ROOT / 'web-activation.json'
-    pointer = ROOT / 'web-installed-manifest.json'
-    existing = sorted(directory.iterdir()) if directory.exists() else []
-    if any(path != override for path in existing):
-        raise ValueError('Unmanaged web service overrides must be reviewed first')
-    previous_override = override.read_bytes() if override.exists() else None
-    previous_receipt = receipt.read_bytes() if receipt.exists() else None
-    previous_pointer = os.readlink(pointer) if pointer.is_symlink() else None
-    temporary = ROOT / 'web-installed-manifest.next'
-    if temporary.exists() or temporary.is_symlink():
-        raise ValueError('Unexpected pending web manifest pointer')
-    if receipt.is_symlink() or (pointer.exists() and not pointer.is_symlink()) or override.is_symlink():
-        raise ValueError('Unexpected web provenance or override path')
-    web_baseline = baseline
-    if any(value is not None for value in (previous_override, previous_receipt, previous_pointer)):
-        if any(value is None for value in (previous_override, previous_receipt, previous_pointer)):
-            raise ValueError('Incomplete previous web activation provenance')
-        prior = json.loads(previous_receipt)
-        prior_release = ROOT / 'releases' / prior['release_id']
-        if (not ID.fullmatch(prior['release_id']) or
-                previous_pointer != str(prior_release / 'manifest.json') or
-                previous_override != dropin_text(prior_release).encode() or
-                prior['producer_revision'] != baseline['source_revision'] or
-                prior['manifest_sha256'] != digest(prior_release / 'manifest.json')):
-            raise ValueError('Previous web activation provenance does not match its override')
-        web_baseline = verify(prior_release, prior['web_revision'])
-    # An established analysis release is a protected producer, not a reason to
-    # restart it. Its complete provenance and loaded override must both agree.
-    def analysis_state():
-        state = service_release('analyze', baseline_release, baseline,
-                                root=ROOT, config=CONFIG, units=UNITS, verify=verify)
-        receipt = ROOT / 'analysis-activation.json'
-        return (*state, receipt.read_bytes() if receipt.exists() else None)
-    analysis_before = analysis_state()
+    override, receipt, pointer = service_paths('web', root=ROOT, units=UNITS)
+    temporary = pointer.with_suffix('.next')
+    previous = override_state('web', root=ROOT, units=UNITS)
+    previous_override, previous_receipt, previous_pointer = previous
+    web_release, web_baseline, web_drop = service_release('web', baseline_release, baseline, root=ROOT,
+                                                         config=CONFIG, units=UNITS, verify=verify)
+    if capture_guard and web_drop:
+        loaded_release_command(web_release, 'web')
+    protected = {'pendulum-' + service + '.service': protected_override(service, baseline_release, baseline)
+                 for service in ('analyze', 'sensors', 'motion')}
+    def protected_metadata():
+        return {service: override_state(service, root=ROOT, units=UNITS)
+                for service in ('analyze', 'sensors', 'motion')}
+    metadata_before = protected_metadata()
     compatible(web_baseline, candidate)
     recovery = recovery_check() if recovery_check is not None else None
     storage_before = storage_override_snapshot(baseline_release)
+    if capture_guard:
+        from capture_continuity import capture_progress, capture_snapshot
+        capture_before = capture_snapshot(CONFIG)
     # Require known unit bytes. The only producer override allowed is the
     # established archive write grant; no command/environment changes are allowed.
-    for unit in (*producer_units(baseline_release), WEB):
+    producers = producer_units(baseline_release)
+    for unit in (*producers, WEB):
         if (UNITS / unit).is_symlink() or (UNITS / unit).read_bytes() != (baseline_release / 'deployment' / unit).read_bytes():
             raise ValueError(f'Installed unit differs from producer baseline: {unit}')
         drops = systemctl('show', unit, '--property=DropInPaths', '--value').split()
         expected = [str(override)] if unit == WEB and previous_override is not None else []
-        if unit == 'pendulum-analyze.service' and analysis_before[2] is not None:
-            expected = [analysis_before[2]]
-            command = systemctl('show', unit, '--property=ExecStart', '--value')
-            interpreter = str(analysis_before[0] / 'venv/bin/python')
-            if (f'path={interpreter} ;' not in command or
-                    f'argv[]={interpreter} -I -m pendulum_pi analyze --config {CONFIG} ;' not in command or
-                    systemctl('show', unit, '--property=NeedDaemonReload', '--value') != 'no'):
-                raise ValueError('Loaded analysis command differs from its verified release override')
+        if protected.get(unit):
+            expected = [protected[unit]]
         if unit == STORAGE:
             expected = storage_before['dropins']
-        if drops != expected:
+        if drops != expected or capture_guard and systemctl('show', unit, '--property=NeedDaemonReload', '--value') != 'no':
             raise ValueError(f'Loaded service has unexpected drop-ins: {unit}')
     before = snapshot(baseline_release)
+    raw_pointer = ROOT / 'raw-venv'
+    raw_before = os.readlink(raw_pointer) if RAW in producers else None
+    def unchanged():
+        return (digest(CONFIG) == config_hash and snapshot(baseline_release) == before and
+                protected_metadata() == metadata_before and storage_override_snapshot(baseline_release) == storage_before and
+                (ROOT / 'venv').resolve(strict=True) == baseline_release / 'venv' and
+                (ROOT / 'installed-manifest.json').resolve(strict=True) == baseline_path and
+                (raw_before is None or os.readlink(raw_pointer) == raw_before))
+    settings = json.loads(CONFIG.read_text())
     for unit in ('pendulum-acquire.service', 'pendulum-analyze.service', 'pendulum-sensors.service', 'pendulum-storage.service'):
+        if unit == 'pendulum-sensors.service' and settings.get('sensors_enabled') is False:
+            continue
         systemctl('is-active', '--quiet', unit)
+    if RAW in producers:
+        systemctl('is-active', '--quiet', RAW)
     systemctl('is-active', '--quiet', WEB)
     subprocess.run([str(release / 'venv/bin/python'), '-I', '-m', 'pip', 'check'], check=True)
     # Imports only; do not construct the app or invoke any recording command.
     subprocess.run(['runuser', '-u', 'pendulum', '--', str(release / 'venv/bin/python'), '-I', '-c',
                     'import pendulum_pi.web, pendulum_pi.history; from pendulum_pi.config import load_settings, validate; '
                     f'validate(load_settings({str(CONFIG)!r}))'], check=True)
-    if (digest(CONFIG) != config_hash or snapshot(baseline_release) != before or analysis_state() != analysis_before or
-            storage_override_snapshot(baseline_release) != storage_before):
+    if not unchanged() or override_state('web', root=ROOT, units=UNITS) != previous:
         raise ValueError('Configuration or producer service identity changed during preflight')
     if check_only:
         print('Web-only preflight passed. No files or services changed.')
         return
     if recovery_check is not None:
         recovery = recovery_check()
-    directory.mkdir(mode=0o755, exist_ok=True)
+    if not unchanged() or override_state('web', root=ROOT, units=UNITS) != previous:
+        raise ValueError('Configuration or service metadata changed before web cutover')
+    override.parent.mkdir(mode=0o755, exist_ok=True)
     new_receipt = {'schema': 1, 'release_id': release.name, 'web_revision': revision,
                    'producer_revision': baseline['source_revision'], 'config_sha256': config_hash,
                    'manifest_sha256': digest(release / 'manifest.json'),
@@ -379,13 +392,17 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
     if recovery is not None:
         new_receipt['recovery'] = recovery
     cutover = False
+    restarted = False
     try:
         cutover = True
         atomic_bytes(override, dropin_text(release).encode())
         systemctl('daemon-reload')
         if storage_override_snapshot(baseline_release) != storage_before:
             raise ValueError('Storage override or effective settings changed during daemon-reload')
+        if not unchanged():
+            raise ValueError('Protected service identity changed during daemon-reload')
         # This is the only service lifecycle operation in the successful path.
+        restarted = True
         systemctl('restart', WEB)
         systemctl('is-active', '--quiet', WEB)
         web_identity = systemctl('show', WEB, '--property=MainPID,InvocationID')
@@ -394,11 +411,15 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
         if systemctl('show', WEB, '--property=MainPID,InvocationID') != web_identity:
             raise ValueError('Web service restarted during its activation check')
         web_ready(release)
-        if (snapshot(baseline_release) != before or digest(CONFIG) != config_hash or analysis_state() != analysis_before or
-                storage_override_snapshot(baseline_release) != storage_before):
-            raise ValueError('Producer service identity or configuration changed during web activation')
         verify(baseline_release)
         verify(release, revision)
+        if capture_guard:
+            new_receipt['capture_progress'] = {'before': capture_before, 'after': capture_progress(CONFIG, capture_before)}
+        if not unchanged():
+            raise ValueError('Producer service identity or configuration changed during web activation')
+        systemctl('is-active', '--quiet', WEB)
+        if systemctl('show', WEB, '--property=MainPID,InvocationID') != web_identity:
+            raise ValueError('Web service identity changed before provenance publication')
         atomic_bytes(receipt, (json.dumps(new_receipt, indent=2, sort_keys=True) + '\n').encode())
         temporary.symlink_to(release / 'manifest.json')
         os.replace(temporary, pointer)
@@ -417,7 +438,8 @@ def activate(release, revision, *, check_only=False, recovery_check=None):
             if previous_pointer is not None:
                 pointer.symlink_to(previous_pointer)
             systemctl('daemon-reload')
-            systemctl('restart', WEB)
+            if restarted:
+                systemctl('restart', WEB)
             print('Web activation failed; restored the prior web command. Producer services were not restarted.', file=sys.stderr)
         raise
     print(f'Web installed revision: {revision}\nProducer baseline revision: {baseline["source_revision"]}\n'

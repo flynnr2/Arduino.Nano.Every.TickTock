@@ -58,7 +58,10 @@ def test_source_path(staged, canonical):
     ('pi/pendulum_pi/logbook.py', 'analysis-web', ['analyze', 'web'], 'component'),
     ('runtime/pendulum_analysis/operator_context.py', 'analysis-web', ['analyze', 'web'], 'none'),
     ('pi/pendulum_pi/thingspeak.py', 'full', ['thingspeak'], 'full'),
-    ('pi/pendulum_pi/motion_logger.py', 'full', ['motion'], 'full'),
+    ('pi/pendulum_pi/motion_logger.py', 'motion', ['motion'], 'full'),
+    ('pi/pendulum_pi/motion_recording.py', 'motion', ['motion'], 'full'),
+    ('pi/pendulum_pi/peripherals.py', 'sensors', ['sensors'], 'full'),
+    ('pi/pendulum_pi/sensor_history.py', 'full', list(deployment.SERVICE_NAMES), 'full'),
     ('pi/pendulum_pi/time_health.py', 'full', ['acquire', 'analyze', 'oled', 'web', 'thingspeak'], 'full'),
     ('pi/pendulum_pi/arbitrary_new_module.py', 'full', list(deployment.SERVICE_NAMES), 'full'),
 ])
@@ -140,6 +143,71 @@ def test_mixed_sources_union_runtime_ownership_without_validation_dependencies()
     assert set(plan['components']) == {'logbook-ui', 'logbook'}
     assert plan['affected_services'] == ['analyze', 'web']
     assert 'analysis-contracts' not in plan['components']
+
+
+@pytest.mark.parametrize('extra,route,targets', [
+    (None, 'sensors-motion', ['sensors', 'motion']),
+    ('static/live.js', 'web-sensors-motion', ['web', 'sensors', 'motion']),
+    ('logbook.py', 'analysis-web-sensors-motion', ['analyze', 'web', 'sensors', 'motion']),
+])
+def test_worker_routes_combine_without_mapping_to_full(extra, route, targets):
+    baseline, candidate = changed('pi/pendulum_pi/peripherals.py')
+    candidate['source']['pi/pendulum_pi/motion_recording.py'] = entry('b')
+    if extra:
+        candidate['source']['pi/pendulum_pi/' + extra] = entry('b')
+    plan = deployment.plan_deployment(baseline, candidate)
+    assert plan['route'] == route
+    assert plan['restart_services'] == targets
+    assert {'raw', 'acquire', 'i2c-recovery', 'storage', 'oled'} <= set(plan['protected_services'])
+    assert plan['capture_interruption'] is False
+
+
+def test_worker_sources_are_compared_with_each_active_release():
+    baseline, sensors = changed('pi/pendulum_pi/peripherals.py')
+    candidate = copy.deepcopy(sensors)
+    candidate['source']['pi/pendulum_pi/motion_logger.py'] = entry('c')
+    plan = deployment.plan_deployment(baseline, candidate, {'sensors': sensors})
+    assert plan['route'] == 'motion'
+    assert plan['affected_services'] == plan['restart_services'] == ['motion']
+    assert plan['service_revisions']['sensors'] == sensors['source_revision']
+
+
+@pytest.mark.parametrize('edit,accepted', [
+    ('sensor', True), ('oled', False), ('snapshot', False), ('installed_mismatch', False),
+])
+def test_sensor_contract_keeps_oled_and_publication_format_fixed(tmp_path, edit, accepted):
+    original = (DEPLOY.parent / 'pendulum_pi/peripherals.py').read_text()
+    edits = {
+        'sensor': ('values = {"pressure_hPa": pressure}', 'values = {"pressure_hPa": round(pressure, 2)}'),
+        'oled': ('next_attempt = last_good + 1', 'next_attempt = last_good + 2'),
+        'snapshot': ('"updated_utc": utc_now()', '"updated_utc": None'),
+        'installed_mismatch': ('return bus, sensor', 'return None, sensor'),
+    }
+    before, after = edits[edit]
+    modified = original.replace(before, after)
+    assert modified != original
+    inventory_name = 'lib/python3.11/site-packages/pendulum_pi/peripherals.py'
+
+    def release(label, text):
+        root = tmp_path / label
+        installed = root / 'venv' / inventory_name
+        installed.parent.mkdir(parents=True)
+        installed.write_text(text)
+        digest = {'sha256': hashlib.sha256(text.encode()).hexdigest(), 'size': len(text.encode())}
+        contents = manifest(label)
+        contents['source'][deployment.SENSOR_SOURCE] = digest.copy()
+        contents['environment'][inventory_name] = digest.copy()
+        return root, contents
+
+    old, old_inventory = release('a', original)
+    new, new_inventory = release('b', modified)
+    if edit == 'installed_mismatch':
+        new_inventory['environment'][inventory_name] = entry('c')
+    if accepted:
+        deployment.sensor_contract(old, new, old_inventory, new_inventory)
+    else:
+        with pytest.raises(ValueError, match='Peripherals differ|canonical source'):
+            deployment.sensor_contract(old, new, old_inventory, new_inventory)
 
 
 @pytest.mark.parametrize('section,path', [
@@ -345,7 +413,7 @@ def resolve(service, state):
                                       **{key: state[key] for key in ('root', 'config', 'units', 'verify')})
 
 
-@pytest.mark.parametrize('service', ['web', 'analyze'])
+@pytest.mark.parametrize('service', ['web', 'analyze', 'sensors', 'motion'])
 def test_verified_active_service_release(provenance, service):
     state = provenance(service)
     assert resolve(service, state) == (state['release'], state['current'], str(state['drop']))

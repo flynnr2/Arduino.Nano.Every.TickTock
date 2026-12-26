@@ -48,7 +48,7 @@ data_dir/
         └── ...
 ```
 
-A new acquisition service run gets a unique session. Reconnection, capture
+An enrichment restart resumes the saved session in a new segment. Reconnection, capture
 sequence restart/reordering, changed metadata and recovery from receiver queue
 overflow can create further sessions. Each session has an independent receiver
 monotonic time origin. `last_session.json` links successive sessions; it is a
@@ -422,13 +422,21 @@ under an unverified contract. Identical metadata replays are idempotent. Changed
 or invalid metadata and unknown tags require recovery; a malformed capture row
 is rejected individually. No Nano reset is sent merely to rejoin its stream.
 
-There is a bounded **8192-event** receive queue by default while the application
-runs. It helps absorb temporary disk stalls, but is not a durable spool. Queue
-overflow is counted, marks a continuity break and forces metadata recovery.
-Measurements arriving while the Pi is rebooting, disconnected or otherwise not
-receiving are lost. **Nothing buffers them across a Pi reboot, and the receiver
-does not fabricate or backfill them.** It records the available interruption
-and recovery evidence; it cannot know every missing measurement's timestamp.
+The serial reader has a bounded **8192-event** memory queue by default.
+While logging is enabled, `pendulum-raw` commits the original bytes, fragment
+flags, connection generation, boot identity, receipt clocks and measurement
+settings to `nano-inbox.sqlite3`. The database can grow to 128 MiB plus SQLite
+sidecars. The enrichment worker writes `RAW.jsonl` and the associated files,
+then publishes `nano_cursor` in the segment manifest with the committed lengths.
+The raw service reclaims only acknowledged rows. An enrichment restart resumes
+at that position. A logging pause sends live observations through a volatile
+local socket and excludes them from the inbox.
+
+Journal pressure or disk failure can eventually fill the receive queue.
+Overflow is counted and forces metadata recovery. Bytes arriving during a
+Pi reboot or physical disconnection can be lost, as can the uncommitted tail
+on power loss. Retained receipts use their original boot and timestamps for
+sensor association. Expired or missing sensor history leaves empty cells.
 
 A serial reconnect or ambiguous command outcome does not authorize retrying a
 Nano mutation. An uncertain acknowledgement timeout blocks further dispatch
@@ -454,8 +462,8 @@ recording, exposes an error, and closes the current segment; the application
 tries to open a new segment after a delay when storage permits. The separate storage worker can expire verified archived files under the
 configured retention/budget policy. Sole unarchived copies are preserved. See
 [storage lifecycle and archive setup](STORAGE.md). Serial reception and loss
-accounting can continue while disk recording is unavailable, but missed disk
-records are not replayed later.
+accounting continue while the inbox has space. The enrichment worker retries
+from the last committed recording position after storage recovers.
 
 Keep `RAW.jsonl`, `STS.CSV`, `PI.CSV` and the manifest with the measurements when
 investigating a problem. If the runtime/status location itself becomes

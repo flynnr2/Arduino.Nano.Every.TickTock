@@ -6,25 +6,34 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SOURCE_DIR=$(cd -- "$SCRIPT_DIR/.." && pwd)
 source "$SCRIPT_DIR/thingspeak-setup.sh"
 SERVICES=(pendulum-i2c-recovery pendulum-acquire pendulum-analyze pendulum-sensors pendulum-motion pendulum-oled pendulum-web pendulum-storage)
+RAW_UNIT=pendulum-raw.service
 RETIRED_UNITS=(pendulum-views.service)
 THINGSPEAK_UNITS=(pendulum-thingspeak.timer pendulum-thingspeak.service)
 MANAGED_UNITS=("${SERVICES[@]/%/.service}" "${RETIRED_UNITS[@]}" "${THINGSPEAK_UNITS[@]}")
+COMPONENT_OVERRIDES=(web:web analyze:analysis sensors:sensors motion:motion)
+RELEASE_RECORDS=(source-revision.txt requirements-installed.txt installed-manifest.json)
+for override in "${COMPONENT_OVERRIDES[@]}"; do
+    label=${override#*:}
+    RELEASE_RECORDS+=("$label-activation.json" "$label-installed-manifest.json")
+done
 ROOT=/opt/pendulum
 usage() {
     cat <<'EOF'
 Usage: sudo bash Raspberry.Pi/deploy/install.sh [--revision COMMIT] [--prepare-only]
        sudo bash Raspberry.Pi/deploy/install.sh --prepare-only --upgrade-dependencies [--revision COMMIT]
-       sudo bash Raspberry.Pi/deploy/install.sh --activate RELEASE_ID [--revision COMMIT] [--skip-recovery-backup]
+       sudo bash Raspberry.Pi/deploy/install.sh --activate RELEASE_ID [--revision COMMIT] [--skip-recovery-backup] [--allow-capture-gap]
        sudo bash Raspberry.Pi/deploy/install.sh --install-prerequisites
        bash Raspberry.Pi/deploy/install.sh --check
 
-Build a fresh versioned environment without interrupting capture, then activate.
+Build a verified release. On existing stations, preparation prints the component plan command.
 --prepare-only builds and validates only; never runs apt or changes services.
 --upgrade-dependencies requires --prepare-only and resolves newer compatible Python
   dependencies in a fresh environment; the previous baseline is retained for review.
 --activate verifies the prepared release and a fresh root-owned recovery receipt
   at /var/lib/pendulum/backup-status.json (snapshot and verification both within the last hour).
-It waits for storage maintenance to finish and verifies its exit before stopping capture.
+It waits for storage maintenance to finish and verifies its exit before service changes.
+--allow-capture-gap requires --activate and is required to replace running legacy
+  acquisition or change the independently installed raw capture release.
 --skip-recovery-backup requires --activate and an explicit operator waiver;
   skips only the backup gate and records the waiver with the rollback baseline.
 The motion logger starts by default unless disabled in the station configuration.
@@ -40,7 +49,7 @@ check_inputs() {
     bash -n "$SCRIPT_DIR/install.sh"
     bash -n "$SCRIPT_DIR/enable-thingspeak.sh"
     bash -n "$SCRIPT_DIR/thingspeak-setup.sh"
-    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/drain-storage.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SOURCE_DIR/../scripts/components.py"
+    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/raw_release.py" "$SCRIPT_DIR/capture_continuity.py" "$SCRIPT_DIR/drain-storage.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SOURCE_DIR/../scripts/components.py"
     python3 "$SCRIPT_DIR/runtime_support.py" "$SOURCE_DIR/.." --check
     python3 - "$SOURCE_DIR" <<'PY'
 import ast
@@ -65,6 +74,11 @@ for action in ('acquire', 'analyze', 'sensors', 'motion', 'oled', 'web', 'storag
     expected = f'/opt/pendulum/venv/bin/python -m pendulum_pi {action} --config /var/lib/pendulum/config.json'
     if config.get('Service', 'ExecStart', fallback='') != expected:
         raise SystemExit(f'Invalid ExecStart: {unit.name}')
+raw = ConfigParser(interpolation=None, strict=False)
+raw.read(root / 'deploy/pendulum-raw.service')
+if raw.get('Service', 'ExecStart', fallback='') != '/opt/pendulum/raw-venv/bin/python -m pendulum_pi.raw_capture --config /var/lib/pendulum/config.json':
+    raise SystemExit('Invalid raw capture command')
+ast.parse((root / 'pendulum_pi/raw_capture.py').read_text())
 recovery = ConfigParser(interpolation=None, strict=False)
 recovery.read(root / 'deploy/pendulum-i2c-recovery.service')
 if recovery.get('Service', 'ExecStart', fallback='') != '/opt/pendulum/venv/bin/python -I -m pendulum_pi.i2c_recovery':
@@ -124,6 +138,7 @@ check_only=0
 activate=''
 prerequisites=0
 skip_recovery_backup=0
+allow_capture_gap=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --help|-h) usage; exit 0 ;;
@@ -132,6 +147,7 @@ while [[ $# -gt 0 ]]; do
         --prepare-only) prepare_only=1; shift ;;
         --install-prerequisites) prerequisites=1; shift ;;
         --skip-recovery-backup) skip_recovery_backup=1; shift ;;
+        --allow-capture-gap) allow_capture_gap=1; shift ;;
         --revision|--activate)
             [[ $# -ge 2 && -n $2 ]] || { usage >&2; exit 2; }
             if [[ $1 == --revision ]]; then expected_revision=$2; else activate=$2; fi
@@ -146,6 +162,10 @@ while [[ $# -gt 0 ]]; do
 done
 if ((skip_recovery_backup)) && [[ -z $activate || $prepare_only -ne 0 || $prerequisites -ne 0 || $check_only -ne 0 ]]; then
     echo '--skip-recovery-backup requires --activate and cannot be combined with preparation, prerequisites or --check.' >&2
+    exit 2
+fi
+if ((allow_capture_gap)) && [[ -z $activate || $prepare_only -ne 0 || $prerequisites -ne 0 || $check_only -ne 0 ]]; then
+    echo '--allow-capture-gap requires --activate and cannot be combined with preparation, prerequisites or --check.' >&2
     exit 2
 fi
 if ((upgrade_dependencies)) && [[ $prepare_only -ne 1 || $prerequisites -ne 0 || $check_only -ne 0 || -n $activate ]]; then
@@ -183,6 +203,9 @@ old_venv=''
 old_venv_kind=absent
 venv_swapped=0
 baseline_moved=0
+raw_cutover=0
+raw_was_active=0
+raw_enabled_state=''
 rollback=''
 active_units=()
 enabled_units=()
@@ -195,7 +218,7 @@ cleanup() {
     if ((result != 0 && cutover)); then
         echo 'Activation failed; restoring the previous environment, units and configuration.' >&2
         systemctl stop "${MANAGED_UNITS[@]}" >/dev/null 2>&1 || true
-        local restore_ok=1 item
+        local restore_ok=1 item label override
         rm -f -- "$ROOT/venv.next"
         if ((venv_swapped || baseline_moved)); then
             rm -f -- "$ROOT/venv"
@@ -204,27 +227,42 @@ cleanup() {
                 directory) mv -- "$old_venv" "$ROOT/venv" || restore_ok=0 ;;
             esac
         fi
-        for item in source-revision.txt requirements-installed.txt installed-manifest.json web-activation.json web-installed-manifest.json analysis-activation.json analysis-installed-manifest.json; do
+        for item in "${RELEASE_RECORDS[@]}"; do
             rm -f -- "$ROOT/$item"
             if [[ -e $rollback/$item || -L $rollback/$item ]]; then cp -a -- "$rollback/$item" "$ROOT/$item" || restore_ok=0; fi
         done
-        rm -f -- /etc/systemd/system/pendulum-web.service.d/90-pendulum-web-release.conf
-        if [[ -f $rollback/web-release.conf ]]; then
-            install -d -m 0755 /etc/systemd/system/pendulum-web.service.d
-            cp -p -- "$rollback/web-release.conf" /etc/systemd/system/pendulum-web.service.d/90-pendulum-web-release.conf || restore_ok=0
+        if ((raw_cutover)); then
+            if [[ $(systemctl show "$RAW_UNIT" --property=LoadState --value) != not-found ]]; then
+                systemctl stop "$RAW_UNIT" || restore_ok=0
+            fi
+            if [[ -e /etc/systemd/system/$RAW_UNIT ]]; then systemctl disable "$RAW_UNIT" || restore_ok=0; fi
+            rm -f -- "/etc/systemd/system/$RAW_UNIT" || restore_ok=0
+            rm -f -- "$ROOT/raw-venv.next" "$ROOT/raw-venv" || restore_ok=0
+            if [[ -L $rollback/raw-venv ]]; then cp -a -- "$rollback/raw-venv" "$ROOT/raw-venv" || restore_ok=0; fi
+            if [[ -f $rollback/units/$RAW_UNIT ]]; then cp -a -- "$rollback/units/$RAW_UNIT" "/etc/systemd/system/$RAW_UNIT" || restore_ok=0; fi
+            case "$raw_enabled_state" in
+                enabled) enabled_units+=("$RAW_UNIT");;
+                enabled-runtime) runtime_enabled_units+=("$RAW_UNIT");;
+            esac
+            if ((raw_was_active)); then active_units+=("$RAW_UNIT"); fi
         fi
-        rm -f -- /etc/systemd/system/pendulum-analyze.service.d/90-pendulum-analysis-release.conf
-        if [[ -f $rollback/analysis-release.conf ]]; then
-            install -d -m 0755 /etc/systemd/system/pendulum-analyze.service.d
-            cp -p -- "$rollback/analysis-release.conf" /etc/systemd/system/pendulum-analyze.service.d/90-pendulum-analysis-release.conf || restore_ok=0
-        fi
+        for item in "${COMPONENT_OVERRIDES[@]}"; do
+            label=${item#*:}
+            override=/etc/systemd/system/pendulum-${item%:*}.service.d/90-pendulum-$label-release.conf
+            rm -f -- "$override" || restore_ok=0
+            if [[ -e $rollback/$label-release.conf || -L $rollback/$label-release.conf ]]; then
+                install -d -m 0755 "${override%/*}" || restore_ok=0
+                cp -a -- "$rollback/$label-release.conf" "$override" || restore_ok=0
+            fi
+        done
         for item in "${MANAGED_UNITS[@]}"; do
             rm -f -- "/etc/systemd/system/$item"
             if [[ -e $rollback/units/$item || -L $rollback/units/$item ]]; then cp -a -- "$rollback/units/$item" "/etc/systemd/system/$item" || restore_ok=0; fi
         done
         if [[ -f $rollback/config.json ]]; then cp -p -- "$rollback/config.json" /var/lib/pendulum/config.json || restore_ok=0
         else rm -f -- /var/lib/pendulum/config.json; fi
-        if [[ -f $rollback/pendulum.conf ]]; then cp -p -- "$rollback/pendulum.conf" /etc/tmpfiles.d/pendulum.conf || restore_ok=0; fi
+        if [[ -f $rollback/pendulum.conf ]]; then cp -p -- "$rollback/pendulum.conf" /etc/tmpfiles.d/pendulum.conf || restore_ok=0
+        else rm -f -- /etc/tmpfiles.d/pendulum.conf || restore_ok=0; fi
         systemctl daemon-reload || restore_ok=0
         systemctl disable "${MANAGED_UNITS[@]}" >/dev/null 2>&1 || true
         if ((${#enabled_units[@]})); then systemctl enable "${enabled_units[@]}" || restore_ok=0; fi
@@ -233,10 +271,13 @@ cleanup() {
             systemctl start "${active_units[@]}" || restore_ok=0
             for item in "${active_units[@]}"; do systemctl is-active --quiet "$item" || restore_ok=0; done
         fi
-        if ((restore_ok)); then echo 'Previous installation restored. The recording gap requires review.' >&2
+        if ((restore_ok)); then
+            echo 'Previous installation restored.' >&2
+            if [[ $raw_mode == handover || $raw_mode == restart ]]; then echo 'Review the capture gap in the recording.' >&2; fi
         else
             systemctl stop "${MANAGED_UNITS[@]}" >/dev/null 2>&1 || true
-            echo "ROLLBACK BLOCKED: services stopped; recover using $rollback and the preserved environment $old_venv." >&2
+            if ((raw_cutover)); then systemctl stop "$RAW_UNIT" >/dev/null 2>&1 || true; fi
+            echo "ROLLBACK BLOCKED: affected services stopped. Recover using $rollback and the preserved environment $old_venv." >&2
         fi
     elif ((result != 0 && storage_was_active)) && ! systemctl is-active --quiet pendulum-storage.service; then
         if systemctl start pendulum-storage.service && systemctl is-active --quiet pendulum-storage.service; then
@@ -260,6 +301,7 @@ if [[ -z $activate ]]; then
     # Only byte-identical shared runtime modules; scientific analysis stays offline.
     python3 "$SCRIPT_DIR/runtime_support.py" "$SOURCE_DIR/.." "$staging/runtime"
     for service in "${SERVICES[@]}"; do cp "$SCRIPT_DIR/$service.service" "$release/deployment/"; done
+    cp "$SCRIPT_DIR/$RAW_UNIT" "$release/deployment/"
     for unit in "${THINGSPEAK_UNITS[@]}"; do cp "$SCRIPT_DIR/$unit" "$release/deployment/"; done
     cp "$SCRIPT_DIR/pendulum.conf" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/runtime_support.py" "$release/deployment/"
     # Capture the current runtime drivers/frameworks for every update. Apply the
@@ -281,7 +323,7 @@ if [[ -z $activate ]]; then
     "$release/venv/bin/python" -m pip wheel ${dependency_constraints[@]+"${dependency_constraints[@]}"} --wheel-dir "$release/wheels" "$staging/pi[hardware]" "$staging/runtime"
     "$release/venv/bin/python" -m pip install --no-index --find-links "$release/wheels" 'pendulum-pi[hardware]' pendulum-runtime-support
     "$release/venv/bin/python" -m pip check
-    "$release/venv/bin/python" -I -c 'import pendulum_pi.web, pendulum_pi.service, pendulum_analysis.air_density, pendulum_analysis.operator_context; import importlib.util; assert all(importlib.util.find_spec(name) is None for name in ("numpy", "scipy", "obspy"))'
+    "$release/venv/bin/python" -I -c 'import pendulum_pi.web, pendulum_pi.service, pendulum_pi.raw_capture, pendulum_analysis.air_density, pendulum_analysis.operator_context; import importlib.util; assert all(importlib.util.find_spec(name) is None for name in ("numpy", "scipy", "obspy"))'
     chmod -R a+rX "$release/venv" "$release/wheels"
     "$release/venv/bin/python" -I "$SCRIPT_DIR/release_manifest.py" create "$release" --revision "$source_revision" --source "$staging"
     chmod 0644 "$release/manifest.json" "$release/source-revision.txt" "$release/requirements-installed.txt" "$release/deployment/"*
@@ -321,12 +363,35 @@ if sys.argv[2]:
 (release / 'config.json').chmod(0o600)
 PY
 fi
-if ((prepare_only)); then
+existing_station=0
+if [[ -e $ROOT/venv || -L $ROOT/venv || -L $ROOT/raw-venv ||
+      -e /etc/systemd/system/pendulum-acquire.service ]]; then
+    existing_station=1
+fi
+if ((prepare_only)) || [[ -z $activate && $existing_station -eq 1 ]]; then
     echo "Prepared release: $release_id"
-    echo 'Capture and system services have not been changed. Verify a fresh recovery backup, then activate:'
-    echo "sudo bash Raspberry.Pi/deploy/install.sh --revision $source_revision --activate $release_id"
+    if ((existing_station)); then
+        echo 'Review the component deployment plan before choosing a recovery backup and activation route.'
+        echo "sudo python3 Raspberry.Pi/deploy/deploy-components.py --revision $source_revision --release $release_id"
+    else
+        echo 'Verify a fresh recovery backup, then activate the prepared release.'
+        echo "sudo bash Raspberry.Pi/deploy/install.sh --revision $source_revision --activate $release_id"
+    fi
     exit 0
 fi
+select_raw_action() {
+    raw_mode=$(python3 "$SCRIPT_DIR/raw_release.py" "$release" --root "$ROOT")
+    case "$raw_mode" in
+        handover|restart)
+            if ((!allow_capture_gap)); then
+                echo "Raw capture requires a $raw_mode. Review the recording gap and pass --allow-capture-gap with --activate to proceed." >&2
+                exit 1
+            fi ;;
+        start|preserve) ;;
+        *) echo "Unexpected raw capture action: $raw_mode" >&2; exit 1 ;;
+    esac
+}
+select_raw_action
 validate_candidate_settings() {
 "$release/venv/bin/python" -I - "$release" <<'PY'
 import hashlib
@@ -355,11 +420,15 @@ for group in pendulum dialout i2c; do getent group "$group" >/dev/null || groupa
 id pendulum >/dev/null 2>&1 || useradd --system --gid pendulum --home-dir /var/lib/pendulum --no-create-home --shell /usr/sbin/nologin pendulum
 usermod --append --groups dialout,i2c pendulum
 install -d -m 0750 -o pendulum -g pendulum /var/lib/pendulum /var/lib/pendulum/data
-runuser -u pendulum -- "$release/venv/bin/python" -I -c 'import pendulum_pi.web, pendulum_pi.service, pendulum_analysis.air_density, pendulum_analysis.operator_context'
+runuser -u pendulum -- "$release/venv/bin/python" -I -c 'import pendulum_pi.web, pendulum_pi.service, pendulum_pi.raw_capture, pendulum_analysis.air_density, pendulum_analysis.operator_context'
 rollback="$ROOT/rollback-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 install -d -m 0700 "$rollback" "$rollback/units"
 if ((skip_recovery_backup)); then
     printf 'Operator waived recovery backup for revision %s at %s\n' "$source_revision" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$rollback/recovery-backup-waiver.txt"
+fi
+printf '%s\n' "$raw_mode" > "$rollback/raw-capture-action.txt"
+if [[ $raw_mode == handover || $raw_mode == restart ]]; then
+    printf 'Operator authorized raw capture %s for revision %s at %s\n' "$raw_mode" "$source_revision" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$rollback/capture-gap-waiver.txt"
 fi
 for unit in "${MANAGED_UNITS[@]}"; do
     [[ ! -e /etc/systemd/system/$unit && ! -L /etc/systemd/system/$unit ]] || cp -a "/etc/systemd/system/$unit" "$rollback/units/"
@@ -372,13 +441,20 @@ for unit in "${MANAGED_UNITS[@]}"; do
         enabled-runtime) runtime_enabled_units+=("$unit");;
     esac
 done
-for item in source-revision.txt requirements-installed.txt installed-manifest.json web-activation.json web-installed-manifest.json analysis-activation.json analysis-installed-manifest.json; do
+for item in "${RELEASE_RECORDS[@]}"; do
     [[ ! -e $ROOT/$item && ! -L $ROOT/$item ]] || cp -a "$ROOT/$item" "$rollback/"
 done
-web_override=/etc/systemd/system/pendulum-web.service.d/90-pendulum-web-release.conf
-[[ ! -e $web_override ]] || cp -p -- "$web_override" "$rollback/web-release.conf"
-analysis_override=/etc/systemd/system/pendulum-analyze.service.d/90-pendulum-analysis-release.conf
-[[ ! -e $analysis_override ]] || cp -p -- "$analysis_override" "$rollback/analysis-release.conf"
+if [[ $raw_mode == restart ]]; then
+    cp -a "$ROOT/raw-venv" "$rollback/"
+    cp -a "/etc/systemd/system/$RAW_UNIT" "$rollback/units/"
+    if systemctl is-active --quiet "$RAW_UNIT"; then raw_was_active=1; fi
+    raw_enabled_state=$(systemctl is-enabled "$RAW_UNIT" 2>/dev/null || true)
+fi
+for item in "${COMPONENT_OVERRIDES[@]}"; do
+    label=${item#*:}
+    override=/etc/systemd/system/pendulum-${item%:*}.service.d/90-pendulum-$label-release.conf
+    [[ ! -e $override && ! -L $override ]] || cp -a -- "$override" "$rollback/$label-release.conf"
+done
 [[ ! -f /var/lib/pendulum/config.json ]] || cp -p /var/lib/pendulum/config.json "$rollback/config.json"
 [[ ! -f /etc/tmpfiles.d/pendulum.conf ]] || cp -p /etc/tmpfiles.d/pendulum.conf "$rollback/pendulum.conf"
 if [[ -L $ROOT/venv ]]; then old_venv_kind=symlink; old_venv=$(readlink "$ROOT/venv")
@@ -391,6 +467,18 @@ printf '%s\n' "$old_venv_kind" "$old_venv" > "$rollback/previous-environment.txt
 "$release/venv/bin/python" -I "$SCRIPT_DIR/drain-storage.py" /var/lib/pendulum/config.json
 validate_candidate_settings >/dev/null
 if ((!skip_recovery_backup)); then check_recovery_backup; fi
+if [[ $raw_mode == preserve ]]; then
+    raw_invocation=$(systemctl show "$RAW_UNIT" --property=InvocationID --value)
+    systemctl is-active --quiet "$RAW_UNIT"
+fi
+if [[ $raw_mode == start ]]; then
+    # A legacy worker could have started while storage drained.
+    legacy_state=$(systemctl show pendulum-acquire.service --property=ActiveState --value)
+    if [[ $legacy_state != inactive && $legacy_state != failed ]]; then
+        echo 'Legacy capture started during preflight. Review the recording gap and retry with --allow-capture-gap.' >&2
+        exit 1
+    fi
+fi
 cutover=1
 thingspeak_stop_for_upgrade
 loaded_units=()
@@ -399,10 +487,12 @@ for unit in "${MANAGED_UNITS[@]}"; do
     [[ $(systemctl show "$unit" --property=LoadState --value) == not-found ]] || loaded_units+=("$unit")
 done
 if ((${#loaded_units[@]})); then systemctl stop "${loaded_units[@]}"; fi
-# A full activation reunifies all service versions. Its rollback restores the
-# prior web/analysis overrides and provenance if the full cutover does not complete.
-rm -f -- "$web_override" "$ROOT/web-activation.json" "$ROOT/web-installed-manifest.json"
-rm -f -- "$analysis_override" "$ROOT/analysis-activation.json" "$ROOT/analysis-installed-manifest.json"
+# Reunify the enrichment and reader services. Raw capture retains its own release.
+for item in "${COMPONENT_OVERRIDES[@]}"; do
+    label=${item#*:}
+    rm -f -- "/etc/systemd/system/pendulum-${item%:*}.service.d/90-pendulum-$label-release.conf" \
+        "$ROOT/$label-activation.json" "$ROOT/$label-installed-manifest.json"
+done
 # Capture the final configuration after its web writer has stopped. Refuse a
 # candidate prepared against different settings; rollback preserves the latest.
 [[ ! -f /var/lib/pendulum/config.json ]] || cp -p /var/lib/pendulum/config.json "$rollback/config.json"
@@ -414,6 +504,13 @@ mv -Tf "$ROOT/venv.next" "$ROOT/venv"
 venv_swapped=1
 for item in source-revision.txt requirements-installed.txt; do ln -sfn "$release/$item" "$ROOT/$item"; done
 ln -sfn "$release/manifest.json" "$ROOT/installed-manifest.json"
+if [[ $raw_mode != preserve ]]; then
+    raw_cutover=1
+    if [[ $raw_mode == restart ]]; then systemctl stop "$RAW_UNIT"; fi
+    ln -s "$release/venv" "$ROOT/raw-venv.next"
+    mv -Tf "$ROOT/raw-venv.next" "$ROOT/raw-venv"
+    install -m 0644 -o root -g root "$release/deployment/$RAW_UNIT" "/etc/systemd/system/$RAW_UNIT"
+fi
 install -m 0600 -o pendulum -g pendulum "$release/config.json" /var/lib/pendulum/config.json
 install -m 0644 -o root -g root "$release/deployment/pendulum.conf" /etc/tmpfiles.d/pendulum.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/pendulum.conf
@@ -422,6 +519,10 @@ for unit in "${THINGSPEAK_UNITS[@]}"; do install -m 0644 -o root -g root "$relea
 systemctl disable "${RETIRED_UNITS[@]}" >/dev/null 2>&1 || true
 for unit in "${RETIRED_UNITS[@]}"; do rm -f "/etc/systemd/system/$unit"; done
 systemctl daemon-reload
+if [[ $raw_mode != preserve ]]; then
+    systemctl enable "$RAW_UNIT"
+    systemctl start "$RAW_UNIT"
+fi
 start_services=()
 for service in "${SERVICES[@]}"; do
     if [[ $service == pendulum-motion && $motion_state == disabled ]]; then
@@ -433,11 +534,17 @@ done
 systemctl enable "${start_services[@]}"
 systemctl start "${start_services[@]}"
 sleep 3
+systemctl is-active --quiet "$RAW_UNIT"
+if [[ $raw_mode == preserve && $(systemctl show "$RAW_UNIT" --property=InvocationID --value) != "$raw_invocation" ]]; then
+    echo 'Raw capture restarted during activation. Inspect the recorded sequence and loss counters.' >&2
+    exit 1
+fi
 for service in "${start_services[@]}"; do systemctl is-active --quiet "$service"; done
 cutover=0
 thingspeak_resume_after_upgrade
 printf '%s\n' "Installed release: $release_id" \
     "Started station services (continuous motion logging: $motion_state)." \
     "Installed file/source/dependency record: $ROOT/installed-manifest.json" \
+    "Raw capture release: $(readlink "$ROOT/raw-venv")" \
     "Preserved rollback baseline: $rollback" \
     'Verify fresh recording counters, environment samples and local dashboard separately.'

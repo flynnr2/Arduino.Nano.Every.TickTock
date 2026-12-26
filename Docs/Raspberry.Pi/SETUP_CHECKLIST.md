@@ -187,6 +187,6 @@ Application deployment is covered separately in [INSTALL.md](INSTALL.md).
 - [ ] Install OS prerequisites explicitly if needed, then use `--prepare-only` to build a fresh environment while capture continues.
 - [ ] Verify an off-device recovery snapshot and refresh its active recording tail. Physical spare-Pi restore remains a separate acceptance check.
 - [ ] Activate the printed release ID only after the fresh recovery receipt is present.
-- [ ] Verify the installed manifest/revision, six application services and I²C helper, fresh Nano and environment recording counters, and the dashboard. Record the capture gap.
+- [ ] Verify the installed manifest/revision, raw recorder, enrichment, other enabled services and I²C helper, fresh Nano and environment recording counters, and the dashboard. Record the capture gap.
 
 See [installation and recovery](INSTALL.md) for commands and rollback limits.

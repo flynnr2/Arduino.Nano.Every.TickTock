@@ -22,22 +22,24 @@ from .forecast import MODEL as FORECAST_MODEL, VERSION as FORECAST_VERSION, HALF
 from .gps_health import GPSHealthCollector
 from .time_health import UTCHealthCollector
 from .protocol import Contract, ContractChanged, ProtocolError, decode, decode_pps_utc, sequence_step
+from .journal_reader import JournalReader, latest_segment
 from .recording import Recorder
 from .results import capture_processing_status
 from .timing_diagnostics import TimingDiagnostics, TRANSITIONS
 from .transport import Reader
 
 
-def environment_snapshot(settings, now: float | None = None, source='serial') -> dict:
+def environment_snapshot(settings, now: float | None = None, source='serial', *, receipt_boot=None) -> dict:
     if source == 'demo':
         return {'temperature_C': 21.5, 'humidity_pct': 48.0, 'pressure_hPa': 1013.25,
                 'simulated': True, 'sht4x': {'ok': True}, 'bmp280': {'ok': True}}
     result = read_json(settings.runtime_dir / 'sensors.json', {})
     result = dict(result) if isinstance(result, dict) else {}
-    if now is not None and result.get('updated_monotonic', float('-inf')) > now:
+    if now is not None and (receipt_boot is not None or not result
+                            or result.get('updated_monotonic', float('-inf')) > now):
         from .sensor_history import as_of
         try:
-            result = as_of(settings, now)
+            result = as_of(settings, now, receipt_boot=receipt_boot)
         except (OSError, ValueError, sqlite3.Error):
             result = {}
     # The independent sensor writer can publish while this file is being read.
@@ -66,7 +68,7 @@ class Acquisition:
         self.reader = reader or Reader(settings)
         self.diagnostic_stage = Stage()
         self.settings.runtime_dir.mkdir(parents=True, exist_ok=True)
-        self.recorder = Recorder(settings)
+        self.recorder = Recorder(settings, journal=isinstance(self.reader, JournalReader))
         self.contract = Contract()
         self.time_health = UTCHealthCollector()
         self.gps_health = GPSHealthCollector()
@@ -77,11 +79,13 @@ class Acquisition:
         self.previous_seq = {}
         self.previous_drops = {}
         self.generation = 0
+        self.boot_id = boot_id()
+        self.receipt_boot = self.boot_id
+        self.deferred_session = None
         self.last_queue_drops = 0
         self.last_line_mono = self.last_capture_mono = self.last_processed_input_mono = None
         self.last_swing_received_monotonic = self.last_pps_received_monotonic = None
         self.start_mono = time.monotonic()
-        self.boot_id = boot_id()
         self.diagnostics = AcquisitionDiagnostics(settings.runtime_dir, self.boot_id,
             self.diagnostic_stage, self.recorder.diagnostic_stage, self.reader.diagnostic_stage)
         self.config_error = None
@@ -104,7 +108,11 @@ class Acquisition:
         self.last_capture_mono = None
         self.last_swing_received_monotonic = self.last_pps_received_monotonic = None
         self.commands.interrupted(reason)
-        if new_session:
+        if new_session and self.recorder.journal_pending:
+            # A schema/sequence error may be detected after writing the raw
+            # line. Close only when that same line's cursor is ready to commit.
+            self.deferred_session = reason
+        elif new_session:
             self.recorder.start(reason)
         else:
             self.recorder.finish_pps_utc()
@@ -126,6 +134,7 @@ class Acquisition:
             return
         if event.kind != 'line':
             return
+        self.recorder.journal_pending = bool(event.journal_id)
         self.counters['lines'] += 1
         self.last_line_mono = event.mono
         self.recorder.raw(event.raw, event.mono, event.epoch, fragment=event.fragment)
@@ -224,7 +233,9 @@ class Acquisition:
         else:
             self.last_pps_received_monotonic = event.mono
         with self.diagnostic_stage.operation('environment_as_of'):
-            environment = environment_snapshot(self.settings, now=event.mono, source=self.reader.source)
+            previous_boot = event.receipt_boot if event.receipt_boot != self.boot_id else None
+            environment = environment_snapshot(self.settings, now=event.mono, source=self.reader.source,
+                                               receipt_boot=previous_boot)
         # Never attach an environmental sample obtained after this capture arrived.
         if self.reader.source != 'demo':
             for device, names in (('sht4x', ('temperature_C', 'humidity_pct')), ('bmp280', ('pressure_hPa',))):
@@ -235,12 +246,20 @@ class Acquisition:
         if not self.recorder.capture(tag, values, environment, event.mono, event.epoch):
             self.counters[('storage_lost_' if self.settings.logging_enabled else 'not_logged_disabled_') + tag] += 1
         self.counters['receiver_queue_drops'] = self.reader.dropped_events
+        # A collector sampled after receipt cannot describe the earlier UTC clock.
+        if previous_boot:
+            time_health = dict(status='unavailable', source='unknown', fresh=False,
+                               error='The receipt belongs to an earlier boot')
+        elif event.journal_id:
+            time_health = self.time_health.snapshot(now=event.mono)
+        else:
+            time_health = self.time_health.snapshot()
         context = {'version': 1, 'tag': tag, 'values': dict(values),
                    'nominal_hz': self.contract.nominal_hz, 'mono': event.mono, 'epoch': event.epoch,
-                   'boot_id': self.boot_id, 'source': self.reader.source,
+                   'boot_id': event.receipt_boot or self.boot_id, 'source': self.reader.source,
                    'logging': self.recorder.snapshot(), 'counters': dict(self.counters),
-                   'environment': environment, 'time_health': self.time_health.snapshot(),
-                   'settings': {key: getattr(self.settings, key) for key in
+                   'environment': environment, 'time_health': time_health,
+                   'settings': event.measurement_settings or {key: getattr(self.settings, key) for key in
                                 ('target_period_s', 'pps_holdover_seconds', 'forecast_cycle_length')}}
         if not self.recorder.analysis_input(context):
             self.counters['analysis_input_lost'] = self.counters.get('analysis_input_lost', 0) + 1
@@ -272,6 +291,9 @@ class Acquisition:
         try:
             updated = load_settings(self.config_path)
             self.settings = replace(self.settings, **{key: getattr(updated, key) for key in HOT_FIELDS})
+            if isinstance(self.reader, JournalReader):
+                # Follow the serial owner's pause boundary in receipt order.
+                self.settings = replace(self.settings, logging_enabled=self.recorder.settings.logging_enabled)
             self.recorder.settings = self.settings
             self.config_error = None
             self._record_display_configuration()
@@ -327,7 +349,7 @@ class Acquisition:
         dropped = self.reader.dropped_events
         if dropped != self.last_queue_drops:
             self.recover('receiver_queue_overflow')
-            self.recorder.event('receiver.loss', 'queue_drops', dropped - self.last_queue_drops,
+            self.recorder.event('receiver.loss', 'queue_drops', max(0, dropped - self.last_queue_drops),
                                 f'total_bytes={self.reader.dropped_bytes}')
             self.last_queue_drops = dropped
         # Optional configuration reads yield to the primary capture stream. Wait
@@ -336,7 +358,11 @@ class Acquisition:
                                for received, limit in (
                                    (self.last_swing_received_monotonic, 5),
                                    (self.last_pps_received_monotonic, 3)))
-        self.commands.poll(self.contract.ready and self.generation == self.reader.generation,
+        # Historical replies cannot acknowledge a new live command.
+        caught_up = not isinstance(self.reader, JournalReader) or (
+            self.reader.events.empty() and self.reader.connected and self.reader.raw_error is None
+            and self.reader.position >= (self.reader.raw_last_id or 0))
+        self.commands.poll(caught_up and self.contract.ready and self.generation == self.reader.generation,
                            generation=self.generation, automatic_readback=captures_flowing)
         snapshot = self.snapshot()
         with self.diagnostic_stage.operation('publish_status'):
@@ -376,8 +402,66 @@ class Acquisition:
                 pass
             self.stop.wait(1)
 
+    def start_recording(self):
+        resume = latest_segment(self.settings.data_dir) if isinstance(self.reader, JournalReader) else None
+        if not resume:
+            self.recorder.start(f'service_start_{self.reader.source}')
+            return
+        cursor = resume['nano_cursor']
+        self.reader.identity = cursor['identity']
+        self.reader.position = cursor['id']
+        self.receipt_boot = cursor['boot']
+        self.generation = cursor['generation']
+        self.contract = Contract(**cursor['contract'])
+        if self.contract.ready:
+            self.reader.mark_ready(self.generation)
+        self.previous_seq = dict(cursor['previous_seq'])
+        self.previous_drops = {(tag, key): value for tag, key, value in cursor['drops']}
+        self.counters.update(cursor['counters'])
+        self.last_queue_drops = self.counters.get('receiver_queue_drops', 0)
+        self.reader.dropped_events = self.last_queue_drops
+        self.recorder.start('enrichment_resumed', self.contract.snapshot(), resume=resume)
+        timing = resume.get('capture_timing', {})
+        self.recorder.firmware_build = timing.get('firmware_build')
+        self.recorder.settings_report = timing.get('last_settings_report')
+        self.recorder.reference_status = timing.get('last_reference_report')
+
+    def consume(self, event):
+        if isinstance(self.reader, JournalReader) and bool(event.journal_id) != self.settings.logging_enabled:
+            self.settings = replace(self.settings, logging_enabled=bool(event.journal_id))
+            self.recorder.settings = self.settings
+            self.recorder.last_attempt = float('-inf')
+            self.recorder.tick(input_mono=event.mono)
+        if not event.journal_id:
+            self.process(event)
+            return
+        if not self.recorder.active:
+            raise RuntimeError('Nano backlog retained until recording is available')
+        try:
+            if event.receipt_boot != self.receipt_boot:
+                self.recover('receiver_boot_changed')
+                self.generation = 0
+                self.receipt_boot = event.receipt_boot
+            self.recorder.origin = min(self.recorder.origin, event.mono)
+            self.process(event)
+            if not self.recorder.active:
+                raise RuntimeError('Recording failed, retaining uncommitted Nano input')
+            self.recorder.nano_cursor = dict(
+                identity=self.reader.identity, id=event.journal_id, boot=event.receipt_boot,
+                generation=event.generation, contract=self.contract.snapshot(),
+                previous_seq=dict(self.previous_seq), counters=dict(self.counters),
+                drops=[[tag, key, value] for (tag, key), value in self.previous_drops.items()])
+            self.recorder.journal_pending = False
+            if self.deferred_session:
+                self.recorder.start(self.deferred_session, self.contract.snapshot())
+                self.deferred_session = None
+        except BaseException as error:
+            # A partial output must never be committed by the shutdown handler.
+            self.recorder.abort_input(error)
+            raise
+
     def run(self):
-        # Lock ownership prevents two processes opening one UART or receiving the same command.
+        # Only one process may advance the output frontier or accept a command.
         with (self.settings.runtime_dir / 'acquisition.lock').open('a') as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -385,7 +469,7 @@ class Acquisition:
                 raise RuntimeError('another acquisition service owns this runtime directory') from error
             receiver_health = threading.Thread(target=self.receiver_health, name="receiver-health", daemon=True)
             receiver_health.start()
-            self.recorder.start(f'service_start_{self.reader.source}')
+            self.start_recording()
             self._record_display_configuration()
             try:
                 self.time_health.start()
@@ -404,18 +488,21 @@ class Acquisition:
                         # A producer may enqueue just as the wait times out.
                         self.periodic(input_mono=idle_mono)
                     else:
-                        self.process(event)
+                        self.consume(event)
                         self.periodic(input_mono=event.mono)
+                        if event.journal_id and self.recorder.error:
+                            raise RuntimeError(self.recorder.error)
             finally:
                 self.stop.set()
                 self.reader.stop.set()
                 if self.reader.ident is not None:
                     self.reader.join(timeout=3)
-                # Process already received complete rows during graceful shutdown.
-                while not self.reader.events.empty():
+                # Journal rows stay pending for the next consumer. Drain only
+                # ephemeral sources, which have no replay position.
+                while not isinstance(self.reader, JournalReader) and not self.reader.events.empty():
                     self.process(self.reader.events.get_nowait())
                 self.commands.interrupted('acquisition stopped')
-                self.recorder.event('service', 'stop', '', 'Graceful shutdown; next start opens a new session')
+                self.recorder.event('service', 'stop', '', 'Graceful shutdown')
                 self.recorder.close()
                 self.time_health.close()
                 self.gps_health.close()
@@ -424,7 +511,7 @@ class Acquisition:
 
 
 def run_acquisition(settings, config_path, source='serial', replay=None, pace=0, loop=False):
-    reader = Reader(settings, source, replay, pace, loop)
+    reader = JournalReader(settings) if source == 'serial' else Reader(settings, source, replay, pace, loop)
     app = Acquisition(settings, config_path, reader)
     if threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGINT, signal.SIGTERM):

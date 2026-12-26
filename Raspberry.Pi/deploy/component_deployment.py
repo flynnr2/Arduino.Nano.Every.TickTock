@@ -7,6 +7,7 @@ backup gates, service lifecycle and rollback.
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib.util
 import json
@@ -25,6 +26,49 @@ SERVICE_NAMES = _registry.SERVICE_NAMES
 DEPLOYMENT_ROUTES = _registry.DEPLOYMENT_ROUTES
 source_owners = _registry.source_owners
 ID = re.compile(r'[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z-[0-9]+')
+OVERRIDE_SCRIPTS = {'web': 'activate-web.py', 'analyze': 'activate-logbook.py',
+                    'sensors': 'activate-logbook.py', 'motion': 'activate-logbook.py'}
+WORKER_COMPONENTS = frozenset({'pi-sensors', 'pi-motion'})
+SENSOR_SOURCE = 'pi/pendulum_pi/peripherals.py'
+
+
+def worker_source(name):
+    """The packaged source allowlist for I2C worker releases."""
+    path = source_path(name)
+    return path is not None and any(path in COMPONENTS[owner]['paths'] for owner in WORKER_COMPONENTS)
+
+
+def sensor_contract(old_release, release, old, candidate):
+    """Keep the shared OLED code and sensor publication format fixed."""
+    def comparable_tree(root, manifest):
+        paths = [name for name in manifest['environment']
+                 if name.endswith('/site-packages/pendulum_pi/peripherals.py')]
+        if len(paths) != 1:
+            raise ValueError('Exactly one installed peripherals source is required')
+        installed = manifest['environment'][paths[0]]
+        if not regular(installed) or installed != manifest['source'].get(SENSOR_SOURCE):
+            raise ValueError('Installed peripherals source must match its canonical source')
+        tree = ast.parse((root / 'venv' / paths[0]).read_text())
+        fixed = []
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in {'_sensor_factory', 'run_sensors'}:
+                # The worker body may change. Keep definition-time behavior fixed.
+                node.body = [ast.Pass()]
+            elif isinstance(node, ast.ClassDef) and node.name == 'SensorChannel':
+                for method in node.body:
+                    if isinstance(method, ast.FunctionDef) and method.name == 'poll':
+                        method.body = [ast.Pass()]
+            elif (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id == 'BMP280_SETTLING_SECONDS'
+                    and isinstance(node.value, ast.Constant)
+                    and type(node.value.value) in {int, float}):
+                node.value = ast.Constant(value=0)
+            fixed.append(node)
+        return [ast.dump(node, include_attributes=False) for node in fixed]
+
+    if comparable_tree(old_release, old) != comparable_tree(release, candidate):
+        raise ValueError('Peripherals differ outside the approved sensor worker code')
 
 
 def fingerprint(value):
@@ -229,13 +273,12 @@ def plan_deployment(baseline, candidate, active=None):
         route = 'full'
     elif not affected:
         route = 'none'
-    elif routes <= {'web'} and affected <= {'web'}:
-        route = 'web'
-    elif routes <= {'web', 'analysis-web'} and affected <= {'analyze', 'web'}:
-        route = 'analysis-web'
     else:
-        route = 'full'
-        blockers.add('The affected services have no approved selective activation contract')
+        targets = {target for name in routes for target in DEPLOYMENT_ROUTES[name]['targets']}
+        route = next((name for name, definition in DEPLOYMENT_ROUTES.items()
+                      if set(definition['targets']) == targets and affected <= targets), 'full')
+        if route == 'full':
+            blockers.add('The affected services have no approved selective activation contract')
     if 'full' in routes:
         blockers.add('Affected components require the existing full installer')
     policy = DEPLOYMENT_ROUTES[route]
@@ -247,7 +290,7 @@ def plan_deployment(baseline, candidate, active=None):
         affected_services=[service for service in SERVICE_NAMES if service in affected],
         restart_services=list(policy['restarts']),
         protected_services=[service for service in SERVICE_NAMES if service not in policy['restarts']],
-        optional_services=['thingspeak'], capture_interruption='acquire' in policy['restarts'],
+        optional_services=['thingspeak'], capture_interruption='raw' in policy['restarts'],
         backup_policy=_registry.backup_requirements(components, route=route)['policy'],
         backup_requirements=_registry.backup_requirements(components, route=route),
         reasons=reasons, full_reasons=sorted(blockers),
@@ -269,46 +312,63 @@ def release_path(root, name):
     return path
 
 
-def override_text(release, service, config):
-    if service == 'web':
-        comment, action = 'activate-web.py', 'web'
-    elif service == 'analyze':
-        comment, action = 'activate-logbook.py', 'analyze'
-    else:
-        raise ValueError('No established release override contract for service: ' + service)
-    return (f'# Managed by {comment}; full activation removes this override.\n'
-            '[Service]\nExecStart=\n'
-            f'ExecStart={release}/venv/bin/python -I -m pendulum_pi {action} --config {config}\n')
+def service_label(service):
+    if service not in OVERRIDE_SCRIPTS:
+        raise ValueError('Unsupported service override: ' + service)
+    return 'analysis' if service == 'analyze' else service
 
 
-def service_release(service, baseline_release, baseline, *, root, config, units, verify):
-    """Resolve only supported, complete and internally consistent overrides."""
-    label = 'analysis' if service == 'analyze' else service
-    if service not in {'web', 'analyze'}:
-        raise ValueError('Unsupported service override')
-    drop = '90-pendulum-' + ('analysis' if service == 'analyze' else 'web') + '-release.conf'
+def service_paths(service, *, root, units):
+    label = service_label(service)
     directory = units / f'pendulum-{service}.service.d'
-    override = directory / drop
-    receipt = root / f'{label}-activation.json'
-    pointer = root / f'{label}-installed-manifest.json'
+    return (directory / f'90-pendulum-{label}-release.conf',
+            root / f'{label}-activation.json',
+            root / f'{label}-installed-manifest.json')
+
+
+def override_text(release, service, config):
+    service_label(service)
+    return (f'# Managed by {OVERRIDE_SCRIPTS[service]}; full activation removes this override.\n'
+            '[Service]\nExecStart=\n'
+            f'ExecStart={release}/venv/bin/python -I -m pendulum_pi {service} --config {config}\n')
+
+
+def override_state(service, *, root, units):
+    """Capture rollback bytes and reject unmanaged or interrupted cutovers."""
+    override, receipt, pointer = service_paths(service, root=root, units=units)
+    directory = override.parent
     if directory.is_symlink() or override.is_symlink() or receipt.is_symlink():
         raise ValueError(f'Unexpected symlink in {service} activation metadata')
     if directory.exists() and any(path != override for path in directory.iterdir()):
         raise ValueError(f'Unmanaged {service} service overrides must be reviewed first')
-    present = [path.exists() or path.is_symlink() for path in (override, receipt, pointer)]
-    if not any(present):
+    temporary = pointer.with_suffix('.next')
+    if temporary.exists() or temporary.is_symlink():
+        raise ValueError(f'Unexpected pending {service} manifest pointer')
+    if pointer.exists() and not pointer.is_symlink():
+        raise ValueError(f'The {service} manifest pointer must be a symlink')
+    return (override.read_bytes() if override.exists() else None,
+            receipt.read_bytes() if receipt.exists() else None,
+            os.readlink(pointer) if pointer.is_symlink() else None)
+
+
+def service_release(service, baseline_release, baseline, *, root, config, units, verify):
+    """Resolve only supported, complete and internally consistent overrides."""
+    label = service_label(service)
+    override, _, _ = service_paths(service, root=root, units=units)
+    drop, receipt, pointer = override_state(service, root=root, units=units)
+    if all(value is None for value in (drop, receipt, pointer)):
         return baseline_release, baseline, None
-    if not all(present) or not pointer.is_symlink():
+    if any(value is None for value in (drop, receipt, pointer)):
         raise ValueError(f'Incomplete previous {service} activation provenance')
-    prior = json.loads(receipt.read_text())
+    prior = json.loads(receipt)
     if not isinstance(prior, dict):
         raise ValueError(f'Invalid {service} activation receipt')
     revision = prior.get(f'{label}_revision')
     if not isinstance(revision, str) or not re.fullmatch(r'[a-f0-9]{40}', revision):
         raise ValueError(f'Missing or invalid {service} activation revision')
     release = release_path(root, prior.get('release_id'))
-    if (os.readlink(pointer) != str(release / 'manifest.json') or
-            override.read_bytes() != override_text(release, service, config).encode() or
+    if (pointer != str(release / 'manifest.json') or
+            drop != override_text(release, service, config).encode() or
             prior.get('producer_revision') != baseline['source_revision'] or
             prior.get('manifest_sha256') != hashlib.sha256((release / 'manifest.json').read_bytes()).hexdigest()):
         raise ValueError(f'Previous {service} activation provenance does not match its override')
@@ -327,13 +387,13 @@ def installed_state(*, root, config, units, verify):
         raise ValueError('Installed manifest must identify a versioned producer release')
     if (root / 'venv').resolve(strict=True) != baseline_release / 'venv':
         raise ValueError('Shared producer environment differs from installed manifest')
-    unknown = [path.name for path in root.glob('*-activation.json')
-               if path.name not in {'web-activation.json', 'analysis-activation.json'}]
+    known = {service_paths(service, root=root, units=units)[1].name for service in OVERRIDE_SCRIPTS}
+    unknown = [path.name for path in root.glob('*-activation.json') if path.name not in known]
     if unknown:
         raise ValueError('Unrecognised active service provenance: ' + ', '.join(sorted(unknown)))
     baseline = verify(baseline_release)
     active, releases = {}, {}
-    for service in ('web', 'analyze'):
+    for service in OVERRIDE_SCRIPTS:
         release, manifest, _ = service_release(
             service, baseline_release, baseline, root=root, config=config, units=units, verify=verify)
         active[service], releases[service] = manifest, release
