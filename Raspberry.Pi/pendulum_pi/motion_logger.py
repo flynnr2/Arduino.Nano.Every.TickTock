@@ -45,10 +45,34 @@ FIFO_OVERRUN = 0x40
 FIFO_LEVEL_MASK = 0x3F
 FIFO_CAPACITY = 32
 FIFO_FRAMES_PER_READ = 5
+FIFO_NEAR_MISS_LEVEL = 24
+FIFO_HEALTH_WINDOW_MS = 60_000
 
 
 class UnexpectedDevice(ValueError):
     """The address responded with a different device identity."""
+
+
+class FifoHealth:
+    """Summarize sampled FIFO occupancy and bound near-miss logging."""
+
+    def __init__(self, started_ms):
+        self.started_ms = started_ms
+        self.polls = self.near_miss_polls = self.overrun_polls = 0
+        self.high_water_level = -1
+        self.high_water = None
+
+    def report(self, end_ms, host_epoch):
+        return ('fifo_high_water', host_epoch, {
+            'window_start_monotonic_ms': self.started_ms,
+            'window_end_monotonic_ms': end_ms,
+            'fifo_capacity': FIFO_CAPACITY,
+            'near_miss_level': FIFO_NEAR_MISS_LEVEL,
+            'polls': self.polls,
+            'near_miss_polls': self.near_miss_polls,
+            'overrun_polls': self.overrun_polls,
+            'high_water': self.high_water,
+        })
 
 
 class LIS2DW12:
@@ -159,8 +183,9 @@ def _ordered_writer(recorder):
                 else:
                     if kind == 'i2c_error':
                         recorder.read_errors += 1
-                    elif kind == 'fifo_overrun':
-                        recorder.fifo_overruns += 1
+                    elif kind in ('fifo_overrun', 'fifo_near_miss', 'fifo_high_water'):
+                        if kind == 'fifo_overrun':
+                            recorder.fifo_overruns += 1
                         fields = dict(fields, boot_id=boot_id())
                     recorder.event(kind, stamp, **fields)
             for row in rows:
@@ -202,6 +227,7 @@ def _record(coordinator, address, duration, enqueue, stop):
     last_fifo_finished_ms = None
     last_fifo_read_ms = None
     bus_busy_polls = max_poll_lateness_ms = max_bus_prepare_ms = 0
+    health = FifoHealth(started_ms)
     try:
         while not stop.is_set():
             poll_started_ms = time.monotonic_ns() // 1_000_000
@@ -269,13 +295,21 @@ def _record(coordinator, address, duration, enqueue, stop):
                 # Each signed 14-bit value is left-justified in its register pair.
                 points = [(x >> 2, y >> 2, z >> 2) for x, y, z in struct.iter_unpack('<hhh', data)]
                 fifo_read_ms = fifo_finished_ms - fifo_started_ms
-                if overrun:
-                    if sequence:
-                        sequence += 1  # At least one sample was lost, exact count unknown.
-                    # Timing is measured on the poller and written by the ordered worker.
-                    event = ('fifo_overrun', (epoch_start_ms + poll_ms - started_ms) / 1000, {
-                        'generation': generation, 'lost_samples_at_least': 1,
-                        'fifo_level': len(points),
+                host_epoch = (epoch_start_ms + poll_ms - started_ms) / 1000
+                if poll_ms - health.started_ms >= FIFO_HEALTH_WINDOW_MS:
+                    if health.polls:
+                        enqueue(event=health.report(poll_ms, host_epoch))
+                    health = FifoHealth(poll_ms)
+                level = len(points)
+                near_miss = not overrun and level >= FIFO_NEAR_MISS_LEVEL
+                first_near_miss = near_miss and not health.near_miss_polls
+                health.polls += 1
+                health.near_miss_polls += near_miss
+                health.overrun_polls += overrun
+                if level > health.high_water_level or overrun or first_near_miss:
+                    # Keep building and writing diagnostic records off the bus lock.
+                    snapshot = {
+                        'generation': generation, 'fifo_level': level,
                         'timing': {
                             'previous_drain_monotonic_ms': last_fifo_finished_ms,
                             'drain_monotonic_ms': fifo_finished_ms,
@@ -287,7 +321,17 @@ def _record(coordinator, address, duration, enqueue, stop):
                             'previous_fifo_read_ms': last_fifo_read_ms,
                             'fifo_read_ms': fifo_read_ms,
                         },
-                    })
+                    }
+                    if level > health.high_water_level:
+                        health.high_water_level = level
+                        health.high_water = dict(snapshot, host_epoch=host_epoch, overrun=overrun)
+                    if overrun:
+                        if sequence:
+                            sequence += 1  # At least one sample was lost, exact count unknown.
+                        event = ('fifo_overrun', host_epoch, dict(snapshot, lost_samples_at_least=1))
+                    elif first_near_miss:
+                        event = ('fifo_near_miss', host_epoch, dict(snapshot, fifo_capacity=FIFO_CAPACITY,
+                                                                  near_miss_level=FIFO_NEAR_MISS_LEVEL))
                 last_fifo_finished_ms, last_fifo_read_ms = fifo_finished_ms, fifo_read_ms
                 bus_busy_polls = max_poll_lateness_ms = max_bus_prepare_ms = 0
             rows = []
@@ -331,6 +375,9 @@ def _record(coordinator, address, duration, enqueue, stop):
             next_poll_ms = wait_started_ms + round(wait_seconds * 1000)
             if stop.wait(wait_seconds):
                 break
+        if health.polls:
+            end_ms = time.monotonic_ns() // 1_000_000
+            enqueue(event=health.report(end_ms, (epoch_start_ms + end_ms - started_ms) / 1000))
     finally:
         if sensor is not None:
             sensor.bus.deinit()

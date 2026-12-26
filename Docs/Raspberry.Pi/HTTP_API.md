@@ -42,8 +42,11 @@ The supplied server uses six request threads, at most 24 connections, backlog
 24, a 30-second channel timeout, an 8 KiB request-body limit and a 16 KiB request-header
 limit. Application semaphores allow two combined archive/individual downloads
 and two concurrent history queries per web process. They return `429`
-when occupied. The channel timeout is not a promise that every computation or
-stream finishes within 30 seconds. Configuration saves and command submissions use a thread lock and the
+when occupied. The two download routes share a 512 KiB/s source-byte budget per
+web process. Reads are paced before streaming or compressing each chunk.
+Status, catalogue and file browsing remain independent of that budget. The
+channel timeout is not a promise that every computation or stream finishes
+within 30 seconds. Configuration saves and command submissions use a thread lock and the
 shared runtime file `web-mutation.lock`.
 
 ## Route inventory
