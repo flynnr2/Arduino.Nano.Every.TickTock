@@ -681,3 +681,17 @@ def test_archive_only_replay_can_expire_after_local_segment_retired(tmp_path, mo
     assert status['replay_expired_segments'] == 1
     assert {path.name for path in replay.iterdir()} == {'archive.json'}
     assert {path.name: path.read_bytes() for path in nano.iterdir()} == original_archive
+
+
+def test_retirement_keeps_latest_nano_checkpoint_until_replaced(tmp_path):
+    config = archive_settings(tmp_path)
+    first, _ = segment(config, age=2000)
+    pointer = config.data_dir / 'nano-session.json'
+    pointer.write_text(json.dumps(dict(session=first.parent.name, segment=1)))
+    assert not storage.maintain_storage(config, now=NOW)['errors']
+    assert (first / 'manifest.json').exists()
+    second, _ = segment(config, number=2, age=2000)
+    pointer.write_text(json.dumps(dict(session=second.parent.name, segment=2)))
+    assert not storage.maintain_storage(config, now=NOW)['errors']
+    assert not first.exists()
+    assert (second / 'manifest.json').exists()

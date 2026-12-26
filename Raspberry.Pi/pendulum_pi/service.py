@@ -68,7 +68,7 @@ class Acquisition:
         self.reader = reader or Reader(settings)
         self.diagnostic_stage = Stage()
         self.settings.runtime_dir.mkdir(parents=True, exist_ok=True)
-        self.recorder = Recorder(settings)
+        self.recorder = Recorder(settings, journal=isinstance(self.reader, JournalReader))
         self.contract = Contract()
         self.time_health = UTCHealthCollector()
         self.gps_health = GPSHealthCollector()

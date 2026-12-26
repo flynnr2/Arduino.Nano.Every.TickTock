@@ -69,7 +69,10 @@ Analysis and web services have lower scheduling priority than capture. All servi
 The inbox uses SQLite WAL and FULL synchronization. A durable segment manifest
 pairs the consumed inbox position with committed output lengths, metadata,
 sequence counters, monotonic origin and pending PPS labels. Only then can the
-serial owner reclaim those input rows. On restart the worker resumes in a new
+serial owner reclaim those input rows. The dedicated `nano-session.json` pointer
+keeps this manifest discoverable through rollback and retention. When restoring
+an earlier database snapshot, the writer allocates new receipt IDs above the
+last committed output position. On restart the worker resumes in a new
 segment of the same recording session and replays any pending input. A changed
 connection or boot starts a fresh continuity interval. Commands never replay.
 The inbox has a 128 MiB database limit, plus SQLite sidecars. A prolonged

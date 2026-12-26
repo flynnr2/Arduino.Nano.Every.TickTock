@@ -225,3 +225,26 @@ def test_failed_enrichment_retains_uncommitted_input(tmp_path, monkeypatch):
     resumed.recorder.close()
     assert read_json(settings.runtime_dir / ACK)['id'] == 2
     assert len((resumed.recorder.path / 'RAW.jsonl').read_text().splitlines()) == 1
+
+
+@pytest.mark.parametrize('earlier_rows', [0, 2])
+def test_restored_inbox_allocates_after_committed_outputs(tmp_path, earlier_rows):
+    settings = Settings(data_dir=tmp_path / 'data', runtime_dir=tmp_path / 'runtime', min_free_mb=0)
+    with closing(open_journal(settings)) as db:
+        identity, = db.execute('SELECT identity FROM journal').fetchone()
+        if earlier_rows:
+            append(db, [Input('line', b'old')] * earlier_rows, 'old', settings)
+    worker = Acquisition(settings, reader=JournalReader(settings))
+    worker.reader.identity = identity
+    worker.start_recording()
+    worker.consume(Input('line', b'STS,OK\n', generation=1, journal_id=7, receipt_boot=worker.boot_id))
+    worker.recorder.close()
+    # A temporary rollback to the legacy service updates only its own pointer.
+    atomic_json(settings.data_dir / 'last_session.json', {'session': 'legacy'})
+    resumed = Acquisition(settings, reader=JournalReader(settings))
+    resumed.start_recording()
+    assert resumed.reader.position == 7
+    resumed.recorder.close()
+    with closing(open_journal(settings)) as db:
+        append(db, [Input('line', b'new')], 'new', settings)
+        assert db.execute('SELECT id FROM events WHERE raw=?', (b'new',)).fetchone() == (8,)

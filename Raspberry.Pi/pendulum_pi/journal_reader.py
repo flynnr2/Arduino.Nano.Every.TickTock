@@ -9,26 +9,20 @@ import sqlite3
 import time
 
 from .common import read_json
-from .raw_capture import CONTROL, DATABASE, LIVE, STATUS
+from .raw_capture import CONTROL, DATABASE, LIVE, STATUS, checkpoint_manifest
 from .transport import Input, Reader
 
 
 def latest_segment(data):
-    session = read_json(data / 'last_session.json', {}).get('session')
-    if not session:
+    manifest = checkpoint_manifest(data)
+    if not manifest or 'nano_cursor' not in manifest:
         return None
-    directory = data / session
-    segments = sorted(directory.glob('segment-*'), reverse=True)
-    for segment in segments:
-        path = segment / 'manifest.json'
-        if path.exists():
-            manifest = json.loads(path.read_text())
-            if manifest['session'] != session:
-                raise ValueError('Journal checkpoint belongs to a different session')
-            if 'nano_cursor' in manifest:
-                manifest['last_segment'] = int(segments[0].name.split('-')[1])
-                return manifest
-    return None
+    # A failed opening may have reserved another segment directory without
+    # committing its manifest. Never append to an abandoned tail.
+    directory = data / manifest['session']
+    manifest['last_segment'] = max(int(path.name[8:]) for path in directory.glob('segment-*')
+                                   if path.name[8:].isdigit())
+    return manifest
 
 
 class JournalReader(Reader):

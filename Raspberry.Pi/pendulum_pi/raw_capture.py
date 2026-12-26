@@ -25,8 +25,21 @@ CONTROL = 'nano-control.sock'
 LIVE = 'nano-monitor.sock'
 STATUS = 'nano-receiver.json'
 ACK = 'nano-consumed.json'
+CHECKPOINT = 'nano-session.json'
 MEASUREMENT_FIELDS = ('target_period_s', 'pps_holdover_seconds', 'forecast_cycle_length')
 JOURNAL_MIB = 128
+
+
+def checkpoint_manifest(data):
+    """Find the replay boundary even after a legacy recorder ran during rollback."""
+    pointer = read_json(data / CHECKPOINT)
+    if not pointer:
+        return None
+    directory = data / pointer['session'] / f"segment-{pointer['segment']:06d}"
+    manifest = json.loads((directory / 'manifest.json').read_text())
+    if (manifest['session'], manifest['segment']) != (pointer['session'], pointer['segment']):
+        raise ValueError('Nano checkpoint manifest identity mismatch')
+    return manifest
 
 
 def open_journal(settings):
@@ -44,6 +57,16 @@ def open_journal(settings):
             id INTEGER PRIMARY KEY AUTOINCREMENT, boot TEXT, kind TEXT, raw BLOB,
             mono REAL, epoch REAL, generation INTEGER, fragment INTEGER,
             command_id TEXT, detail TEXT, settings TEXT)''')
+        # A restored backup can pair an earlier SQLite snapshot with later
+        # committed outputs. Never allocate a new receipt below that frontier.
+        manifest = checkpoint_manifest(settings.data_dir)
+        cursor = (manifest or {}).get('nano_cursor')
+        if cursor and cursor['identity'] == db.execute('SELECT identity FROM journal').fetchone()[0]:
+            row = db.execute("SELECT seq FROM sqlite_sequence WHERE name='events'").fetchone()
+            if row is None:
+                db.execute("INSERT INTO sqlite_sequence(name,seq) VALUES ('events',?)", (cursor['id'],))
+            elif row[0] < cursor['id']:
+                db.execute("UPDATE sqlite_sequence SET seq=? WHERE name='events'", (cursor['id'],))
     return db
 
 

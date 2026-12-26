@@ -22,7 +22,7 @@ from .common import atomic_json, read_json, utc_now
 from .config import Settings, settings_to_dict
 from .measurement_csv import ENV_FIELDS, MEASURED_FIELDS, SCHEMA, format_receipt, header
 from .protocol import CPS_DIAGNOSTIC_FIELDS, PPS_UTC_CAPABILITY
-from .raw_capture import ACK
+from .raw_capture import ACK, CHECKPOINT
 from .summaries import MinuteSummaries, SUMMARY_FIELDS
 
 PCSW_FIELDS = header('CSW')
@@ -79,7 +79,8 @@ def _scan_space(path, result):
 
 
 class Recorder:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, *, journal=False):
+        self.journal = journal
         self.settings = settings
         self.diagnostic_stage = Stage()
         self.origin = time.monotonic()
@@ -287,6 +288,9 @@ class Recorder:
         self.handles['RAW.jsonl'] = (self.path / 'RAW.jsonl').open('xb', buffering=0)
         self.handles[ANALYSIS_INPUT] = (self.path / ANALYSIS_INPUT).open('xb', buffering=0)
         self._manifest()
+        if self.journal:
+            self._charge_storage(atomic_json(self.settings.data_dir / CHECKPOINT,
+                                            {'session': self.session, 'segment': self.segment}, durable=True))
         self._charge_storage(atomic_json(self.settings.data_dir / 'last_session.json',
                                         {'session': self.session}, durable=True))
         self.last_sync = time.monotonic()
