@@ -5,9 +5,15 @@ stream, **environmental capture** samples the air around the clock, and
 **case motion** measures vibration of the case. An update to the dashboard,
 display or calculations can leave all three collecting evidence.
 
+[Service index](#what-runs-on-the-pi) ·
+[Full release impact](#which-changes-require-a-full-release) ·
+[Selective updates](#changes-that-can-use-a-smaller-release) ·
+[Restart effects](#what-a-restart-interrupts) ·
+[Check a plan](#how-to-check-a-proposed-release)
+
 ## Process map
 
-Solid arrows show measurements and saved data. Dotted arrows show
+PPS means pulse per second. Solid arrows show measurements and saved data. Dotted arrows show
 monitoring and hardware support. The three green boxes are the recorders.
 
 ```mermaid
@@ -65,57 +71,128 @@ flowchart LR
 ## What runs on the Pi
 
 The standard station has ten continuous Pendulum services, two scheduled jobs
-and two supporting time services. Motion, sensors, the display and publishing
-depend on station configuration.
+and two time services. The table describes the normal roles. **Health → Pi
+services** shows the live state, installed revision and uptime of each one.
+The two jobs have matching `.timer` units and normally sit idle between runs.
 
-### Recording and processing
+| Service                 | What it does                                                              | During a full Pi application release          |
+| ----------------------- | ------------------------------------------------------------------------- | --------------------------------------------- |
+| `pendulum-raw`          | Owns the Nano serial port and saves timestamped bytes and fragments.      | Preserved unless its inputs change            |
+| `pendulum-sensors`      | Records SHT4x temperature and humidity and BMP280 pressure.               | Preserved unless its inputs change            |
+| `pendulum-motion`       | Records SEN0405 case vibration, minute summaries and triggered clips.     | Preserved unless its inputs change            |
+| `pendulum-acquire`      | Validates Nano data, joins sensor readings and writes recording segments. | Restarts and replays pending receipts         |
+| `pendulum-analyze`      | Saves PPS timing, the 300-period mean, forecasts and history.             | Restarts and catches up from disk             |
+| `pendulum-web`          | Serves the dashboard, Health tab, logbook, controls and downloads.        | Restarts                                      |
+| `pendulum-oled`         | Displays saved measurements and station health locally.                   | Restarts if enabled                           |
+| `pendulum-storage`      | Compresses, archives and retires completed segments after analysis.       | Finishes its current pass, then restarts      |
+| `pendulum-i2c-recovery` | Recovers the bus used by sensors, the accelerometer and the OLED.         | Restarts                                      |
+| `pendulum-health`       | Records host and reboot diagnostics.                                      | Managed separately                            |
+| `pendulum-thingspeak`   | Publishes the latest eligible saved point approximately hourly.           | Pauses, then resumes if enabled and validated |
+| `pendulum-clock-save`   | Saves a minimum time for the next boot every 15 minutes.                  | Managed separately                            |
+| `gpsd`                  | Reads the GNSS receiver's time messages.                                  | Managed separately                            |
+| `chrony`                | Keeps Pi time using GNSS and GPIO PPS with network time as fallback.      | Managed separately                            |
 
-- **`pendulum-raw`** owns the Nano serial port. With logging enabled, it
-  timestamps incoming lines and fragments and commits them to a local SQLite
-  inbox. It runs from an independently selected release.
-- **`pendulum-sensors`** records SHT4x temperature and humidity and BMP280
-  pressure in `sensor-history.sqlite3`. Each reading carries a timestamp so an
-  enrichment delay does not attach a later reading to an earlier observation.
-- **`pendulum-motion`** records the SEN0405 accelerometer separately. Its
-  compressed sample files, minute summaries and triggered clips describe
-  movement of the case. The Nano's optical measurements describe the pendulum.
-- **`pendulum-acquire`** validates the Nano protocol and sequence numbers,
-  handles command acknowledgements and joins the most recent eligible sensor
-  readings from the same boot at or before receipt. It writes coordinated raw,
-  pulse-per-second (PPS), swing and analysis files. The saved position advances
-  only after the output files are committed.
-- **`pendulum-analyze`** processes committed analysis input in order. It saves
-  the PPS clock estimate, 300-period mean, forecast, sampled history and its
-  position in the input so it can catch up after a restart.
+The Nano measures optical swings. The accelerometer measures movement of
+the clock case. They produce separate recordings. With logging enabled,
+`pendulum-raw` writes to a durable inbox. Enrichment uses the latest eligible
+reading in `sensor-history.sqlite3` from the same boot at or before each
+receipt. It acknowledges inbox entries only after committing the corresponding
+output. Analysis saves its input position alongside its results.
 
-### Display, maintenance and diagnostics
+The web service takes a cached, read-only inventory when Health is open.
+The separate `pendulum-health` service records host diagnostics. Storage
+maintenance and [off-device recovery backups](BACKUP.md) also run separately.
+For the independent system clock setup, see [timekeeping](TIMEKEEPING.md).
 
-- **`pendulum-web`** serves the dashboard, history, logbook, configuration,
-  Nano controls, downloads and Health tab. It reads saved calculations and
-  current status. Viewing Health triggers a cached, read-only service check.
-- **`pendulum-oled`** shows the saved measurements and current health on the
-  clock's local display.
-- **`pendulum-storage`** compresses, archives and retires completed recording
-  segments after analysis has consumed the relevant input. An off-device
-  [recovery backup](BACKUP.md) is a separate operation.
-- **`pendulum-i2c-recovery`** coordinates recovery of the shared bus used by
-  environmental sensors, the accelerometer and the OLED. A physical bus fault
-  can affect multiple devices even when their processes stay up.
-- **`pendulum-health`** saves host diagnostics to investigate stalls and
-  reboots. The web service builds the Health tab's service inventory.
+## Which changes require a full release?
 
-### Scheduled jobs and timekeeping
+**A full release replaces the shared application. Each recorder has a separate
+restart decision.** Even a full release can leave all three streams running.
+The dashboard can briefly disappear and calculated values can lag while
+enrichment and analysis catch up.
 
-- **`pendulum-thingspeak.timer`** starts the optional **`pendulum-thingspeak`**
-  job approximately hourly. It publishes the latest eligible saved point.
-  The next invocation tries the latest point if an upload fails.
-- **`pendulum-clock-save.timer`** starts **`pendulum-clock-save`** shortly
-  after boot and every 15 minutes. It saves a validated lower bound for the
-  next boot's system clock.
-- **`gpsd`** receives GNSS time messages. **`chrony`** synchronises the Pi
-  clock using GNSS time and GPIO PPS, with network time as fallback. These
-  services affect host timestamps. The Nano retains its own measurement
-  counters. See [timekeeping](TIMEKEEPING.md).
+The following examples assume one change at a time, all three recorders
+running and no other differences in their installed code, dependencies, units
+or settings. **Restart** means the running service would be interrupted if
+approved. Plan for possible missing samples. **Keep** means the installer
+leaves that process running. File names refer to
+[`Raspberry.Pi/pendulum_pi`](../../Raspberry.Pi/pendulum_pi) unless stated otherwise.
+
+| Change requiring the full installer                                                                                           | Raw Nano | Environment | Case motion |
+| ----------------------------------------------------------------------------------------------------------------------------- | -------- | ----------- | ----------- |
+| Enrichment or output files, e.g. `service.py`, `journal_reader.py`, `recording.py`, `measurement_csv.py`                      | Keep     | Keep        | Keep        |
+| Calculations outside the selective rules, e.g. `analysis.py`, `forecast.py`, `results.py`, `pendulum_analysis/air_density.py` | Keep     | Keep        | Keep        |
+| Storage, export or publishing, e.g. `storage.py`, `exports.py`, `thingspeak.py`                                               | Keep     | Keep        | Keep        |
+| Pi time/GPS reporting or bus recovery alone, e.g. `time_health.py`, `gps_health.py`, `i2c_recovery.py`                        | Keep     | Keep        | Keep        |
+| Non-recorder application units, the ThingSpeak timer or a web dependency such as Flask                                        | Keep     | Keep        | Keep        |
+| `raw_capture.py`, `transport.py`, `protocol.py`, `commands.py`, `acquisition_diagnostics.py`, pyserial or the raw unit        | Restart  | Keep        | Keep        |
+| `sensor_history.py`, `rating.py`, BMP280 or SHT4x driver code, or the sensors unit                                            | Keep     | Restart     | Keep        |
+| Shared `peripherals.py` changes outside the selective rules, or `oled.py` changes outside display function bodies             | Keep     | Restart     | Keep        |
+| Motion service unit, or a changed motion recorder bundled with a full release                                                 | Keep     | Keep        | Restart     |
+| `__main__.py`, `i2c_bus.py`, `i2c_diagnostics.py` or shared bus driver code such as Blinka                                    | Keep     | Restart     | Restart     |
+| `__init__.py`, `common.py`, `config.py` or the recorded Python interpreter/version                                            | Restart  | Restart     | Restart     |
+
+The installer compares files and interpreter metadata. Even a comment-only
+edit in a shared file such as `common.py` can therefore affect all three.
+For a mixed release, combine the affected recorders. For example, a storage
+change plus a motion logger change uses the full installer and interrupts
+only motion. A bus helper restart leaves the recording processes running,
+although a physical bus fault can disrupt several devices.
+
+Changes to packaged dependencies, incompatible platform changes, unclassified
+packaged files or a rejected selective compatibility check also require a
+full plan. The recorder comparison determines the actual interruption in
+each case. Missing or inconsistent installation evidence can block deployment
+entirely. A full installation requires no Pi reboot.
+
+### Changes that can use a smaller release
+
+| Compatible change                                                                                      | Planned route  | Recording interruption |
+| ------------------------------------------------------------------------------------------------------ | -------------- | ---------------------- |
+| Documentation or tests alone, with identical packaged inputs                                           | `none`         | None                   |
+| Dashboard assets, `web.py`, `service_health.py` or `history.py`                                        | `web`          | None                   |
+| OLED fonts or display function bodies, including verified display-only changes in `peripherals.py`     | `oled`         | None                   |
+| `analysis.py` with unchanged program structure or the specifically supported logbook observer addition | `analyze`      | None                   |
+| `logbook.py` or approved report helpers in `pendulum_analysis/operator_context.py`                     | `analysis-web` | None                   |
+| Sensor factory, sampling loop, channel polling or BMP280 settling delay in `peripherals.py`            | `sensors`      | Environment only       |
+| `motion_logger.py` or `motion_recording.py`                                                            | `motion`       | Case motion only       |
+
+Compatible routes can combine. The `web-sensors-motion` route replaces the
+dashboard and both I²C recorders while Nano capture continues. The route
+explicitly names the workers being replaced.
+
+Three files with similar names have different effects.
+
+- `static/motion.js` changes a dashboard chart. Only web needs to restart.
+- `motion.py` calculates optical motion from Nano measurements. It requires
+  the full installer and can keep all three recorders running.
+- `motion_logger.py` records the accelerometer. A selective update restarts
+  case motion alone.
+
+Similarly, `environmental.py` performs analysis and can use the full
+installer with all recorders preserved. Changing `sensor_history.py` affects
+the environmental recorder itself.
+
+**Check the backup policy separately.** A `history.py` update can require a
+full recovery backup while restarting only web. Selective sensor and motion
+updates also require full recovery evidence. See the
+[release and backup rules](INSTALL.md#select-a-component-deployment).
+
+### Settings and work outside a release
+
+Editing the station's `config.json` and changing the packaged `config.py`
+module have different effects. On a full activation the installer compares
+each I²C recorder's previous release settings with the candidate settings.
+
+- **Environment** checks enablement, bus, sampling interval and both sensor addresses.
+- **Case motion** checks enablement, bus, accelerometer address, archive directory and free-space reserve.
+- **Both** check the data and runtime directories. Moving shared directories
+  also requires coordinating all users, including the raw recorder.
+
+The Nano release comparison checks its packaged runtime and unit. Follow
+the [configuration guide](CONFIGURATION.md) for startup-only settings such
+as the serial port. A port change, unplugging or flashing the Nano, disabling
+logging or rebooting the Pi can interrupt recording outside the release process.
 
 ## What a restart interrupts
 
@@ -145,27 +222,52 @@ SQLite support files. A long outage can exhaust that limit or the disk reserve.
 Sensor history is bounded by both time and size, so an old reading may no
 longer be available when replay reaches it.
 
-## What changes during a release
+## How to check a proposed release
 
-1. **Prepare from merged Git source.** Preparation builds and verifies a new
-   release while the existing services run. Pulling the source on its own
-   leaves the installed services unchanged.
-2. **Review the live plan.** Compare `affected_services`, `restart_services`
-   and `protected_services`. Compatible changes can target web, analysis, OLED,
-   sensors or motion individually or in combinations. The planner checks
-   shared peripheral code to distinguish OLED drawing from sensor sampling.
-   Shared or unrecognised changes can require a full installation.
-3. **Check each recorder.** The live plan reports `capture_mode` for the Nano
-   and, on full installs, `recorder_modes` for sensors and motion. Unchanged
-   recorders stay on their verified releases through activation and rollback.
-   Explicitly approved full-install interruptions use `--allow-capture-gap`,
-   `--allow-sensors-gap` and `--allow-motion-gap` independently. A targeted
-   route names the workers being replaced. Recovery evidence is a separate
-   requirement. Follow the [installation guide](INSTALL.md#select-a-component-deployment).
-4. **Verify the result.** A dashboard-only release should change the web
-   service's revision and uptime. Raw capture, environmental sampling and
-   motion recording should keep their original start times. Check advancing
-   PPS and swing sequences, fresh sensor readings and new motion files.
+After preparing a release from merged Git source, run this read-only command
+from the repository root on the Pi. Substitute the prepared release ID and the
+reviewed Git revision. Pulling source or preparing a release leaves the
+installed services running.
+
+```sh
+sudo python3 Raspberry.Pi/deploy/deploy-components.py \
+  --release RELEASE_ID --revision REVIEWED_COMMIT --plan
+```
+
+1. Read `route` and `full_reasons`. The live plan compares verified files with
+   **each service's installed release**. A Git diff alone misses previous
+   selective updates. The offline planner cannot separate shared sensor and
+   OLED code from file hashes alone.
+2. Compare `restart_services` and `protected_services`. The
+   `affected_services` list describes code ownership. A full installer also
+   restarts supporting services. On selective routes, check for `motion`
+   and `sensors` in the restart list.
+3. On a full plan, check all three rows below. **`capture_interruption`
+   covers the Nano only.** It can be false while motion or environmental
+   recording will pause.
+
+| Recorder    | Live plan field          | Value requiring gap approval   | Full activation option |
+| ----------- | ------------------------ | ------------------------------ | ---------------------- |
+| Raw Nano    | `capture_mode`           | `restart` or legacy `handover` | `--allow-capture-gap`  |
+| Environment | `recorder_modes.sensors` | `restart`                      | `--allow-sensors-gap`  |
+| Case motion | `recorder_modes.motion`  | `restart`                      | `--allow-motion-gap`   |
+
+`preserve` keeps a recorder on its verified release through activation and
+rollback. `start` brings up a recorder that was not running. `disabled`
+leaves an inactive I²C recorder off. Each full-activation option authorises
+only its named interruption. Selective activations use the reviewed route
+to authorise replacement of the named workers.
+
+After activation, check the three recorder uptimes, consecutive PPS and
+swing sequences, fresh environmental samples and the latest motion minute
+summary. A dashboard-only update should change only the web revision and
+uptime. Check [installation and rollback](INSTALL.md) for the activation
+procedure.
+
+The implementation lives in the [component registry](../../scripts/components.py),
+[live planner](../../Raspberry.Pi/deploy/deploy-components.py),
+[Nano release checks](../../Raspberry.Pi/deploy/raw_release.py) and
+[I²C recorder checks](../../Raspberry.Pi/deploy/recorder_release.py).
 
 ## Reading Health → Pi services
 
