@@ -119,6 +119,9 @@ A configuration change after preparation requires preparing a new release.
 
 ## Select a component deployment
 
+Use the [service and release impact index](SERVICES.md#which-changes-require-a-full-release)
+to check which changes can interrupt Nano, environmental or motion recording.
+
 The [component deployment entry point](../../Raspberry.Pi/deploy/deploy-components.py) uses the
 same [ownership registry](../../scripts/components.py) as local validation and CI.
 Validation dependencies and runtime impact are separate: running a consumer's
