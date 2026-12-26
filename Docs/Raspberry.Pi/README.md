@@ -17,6 +17,7 @@ synthetic data before connecting hardware.
 
 ## Operation and troubleshooting
 
+- [Pi service map, release behaviour and restart impact](SERVICES.md)
 - [Observatory dashboard](OBSERVATORY.md)
 - [Operator logbook](LOGBOOK.md)
 - [OLED display](OLED.md)
