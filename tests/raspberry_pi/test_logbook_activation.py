@@ -347,12 +347,16 @@ def test_missing_logbook_is_recorded_without_creating_or_migrating_any_database(
 
 
 @pytest.fixture
-def checkpoint_process(installation, monkeypatch):
+def checkpoint_process(installation, monkeypatch, tmp_path):
     """Execute the real worker as the test user while checking its Pi credential command."""
     module, _, _, _, _, _, data, _ = installation
     owner = SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())
     monkeypatch.setattr(module.pwd, 'getpwnam', lambda name: owner if name == 'pendulum' else None)
     calls, parent_sqlite = [], []
+    temporary_directory = module.tempfile.TemporaryDirectory
+    def stage_directory(*args, dir=None, **kwargs):
+        return temporary_directory(*args, dir=tmp_path if dir == '/var/tmp' else dir, **kwargs)
+    monkeypatch.setattr(module.tempfile, 'TemporaryDirectory', stage_directory)
     original_connect, original_checkpoint = sqlite3.connect, module.checkpoint_logbook
     active = False
     def connect(database, *args, **kwargs):
@@ -718,6 +722,73 @@ def component_recovery(policy='component', scopes=('logbook',)):
             'receipts':[{'schema':'pendulum-component-backup.v1', 'scopes':list(scopes),
                          'snapshot_id':'d'*64}] if scopes else [],
             'checked_utc':'2026-11-10T15:00:00+00:00'}
+
+
+@pytest.fixture
+def worker_installation(installation, monkeypatch):
+    module, root, baseline, candidate, units, *_ = installation
+    for unit in (module.web.MOTION, module.web.RAW):
+        for directory in (baseline / 'deployment', candidate / 'deployment', units):
+            (directory / unit).write_text('synthetic unit\n')
+    (root / 'raw-venv').symlink_to(baseline / 'venv')
+    monkeypatch.setattr(module, 'sensor_contract', lambda *args: None)
+    monkeypatch.setattr(module, 'worker_ready', lambda *args: None)
+    original = module.systemctl
+    def systemctl(*args):
+        result = original(*args)
+        if args[0] == 'show' and args[1] in module.WORKER_IMPORTS:
+            override = module.paths_for(args[1])[0]
+            if '--property=DropInPaths' in args and override.exists():
+                return str(override)
+        return result
+    monkeypatch.setattr(module, 'systemctl', systemctl)
+    return installation
+
+
+@pytest.mark.parametrize('route,services', [
+    ('motion', ('motion',)),
+    ('sensors-motion', ('sensors', 'motion')),
+    ('web-sensors-motion', ('web', 'sensors', 'motion')),
+    ('analysis-web-sensors-motion', ('analyze', 'web', 'sensors', 'motion')),
+])
+@pytest.mark.parametrize('check_only', [True, False])
+def test_worker_activation_keeps_raw_and_unselected_services_running(worker_installation, route, services, check_only):
+    module, root, baseline, candidate, units, _, _, commands = worker_installation
+    recovery = lambda: component_recovery('none', ())
+    module.activate(candidate, 'b' * 40, route=route, check_only=check_only, recovery_check=recovery)
+    targets = tuple(f'pendulum-{service}.service' for service in services)
+    assert lifecycle(commands) == ([] if check_only else [('restart', unit) for unit in targets])
+    assert any(command[:2] == ('show', module.web.RAW) for command in commands)
+    assert (root / 'raw-venv').resolve() == (root / 'venv').resolve() == baseline / 'venv'
+    for service in targets:
+        override, receipt, pointer = module.paths_for(service)
+        if check_only:
+            assert not any(path.exists() for path in (override, receipt, pointer))
+        else:
+            assert override.read_text() == module.dropin_text(candidate, service)
+            assert pointer.resolve() == candidate / 'manifest.json'
+            assert json.loads(receipt.read_text())['capture_progress']['after']['pps_seq'] == 101
+
+
+def test_capture_proof_failure_restores_worker_release_without_restarting_raw(worker_installation, monkeypatch):
+    module, root, baseline, candidate, units, _, _, commands = worker_installation
+    deploy = lambda: module.activate(candidate, 'b' * 40, route='sensors-motion',
+                                     recovery_check=lambda: component_recovery('none', ()))
+    deploy()
+    previous = file_snapshot(root), file_snapshot(units)
+    commands.clear()
+    def stalled(before):
+        raise ValueError('Synthetic durable capture stalled')
+    monkeypatch.setattr(module, 'capture_progress', stalled)
+    with pytest.raises(ValueError, match='durable capture stalled'):
+        deploy()
+    actual = {key: value for key, value in file_snapshot(root).items()
+              if not key.startswith('component-rollbacks/')}
+    expected = {key: value for key, value in previous[0].items()
+                if not key.startswith('component-rollbacks/')}
+    assert (actual, file_snapshot(units)) == (expected, previous[1])
+    assert lifecycle(commands) == [('restart', unit) for unit in (module.SENSORS, module.web.MOTION) * 2]
+    assert (root / 'raw-venv').resolve() == baseline / 'venv'
 
 
 @pytest.mark.parametrize('check_only', [False, True])

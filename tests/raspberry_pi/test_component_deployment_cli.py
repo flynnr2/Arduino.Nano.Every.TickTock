@@ -33,7 +33,8 @@ def manifest(revision='a', content='a', source='pi/pendulum_pi/static/logbook.js
 
 
 def plan(route):
-    owners = {'none': [], 'web': ['logbook-ui'], 'analysis-web': ['logbook'], 'full': ['pi']}[route]
+    owners = {'none': [], 'web': ['logbook-ui'], 'analysis-web': ['logbook'], 'full': ['pi'],
+              'sensors-motion': ['pi-sensors', 'pi-motion']}[route]
     requirements = cli._registry.backup_requirements(owners, route=route)
     return {
         'route': route, 'plan_id': 'synthetic-plan', 'full_reasons': [],
@@ -110,6 +111,22 @@ def test_offline_refuses_symlink_manifests(offline, tmp_path):
         cli.main(offline[:2] + ['--candidate-manifest', str(link)])
 
 
+@pytest.mark.parametrize('unit_changed', [False, True])
+def test_offline_full_plan_classifies_raw_impact(offline, capsys, unit_changed):
+    baseline = manifest(source='pi/pendulum_pi/recording.py')
+    candidate = manifest('b', 'b', source='pi/pendulum_pi/recording.py')
+    baseline['deployment'][cli.RAW_UNIT] = {'sha256': 'a' * 64, 'size': 10}
+    candidate['deployment'][cli.RAW_UNIT] = {'sha256': ('b' if unit_changed else 'a') * 64, 'size': 10}
+    Path(offline[1]).write_text(json.dumps(baseline))
+    Path(offline[3]).write_text(json.dumps(candidate))
+    cli.main(offline)
+    report = json.loads(capsys.readouterr().out)
+    assert report['route'] == 'full'
+    assert report['capture_mode'] == ('restart' if unit_changed else 'preserve')
+    assert report['capture_interruption'] is unit_changed
+    assert ('raw' in report['restart_services']) is unit_changed
+
+
 @pytest.fixture
 def live(tmp_path, monkeypatch):
     root = tmp_path / 'app'
@@ -141,7 +158,9 @@ def test_live_default_plan_does_not_create_or_open_lock(live, monkeypatch, capsy
     assert list(root.iterdir()) == []
 
 
-@pytest.mark.parametrize('route,expected_backend', [('web', 'web'), ('analysis-web', 'logbook')])
+@pytest.mark.parametrize('route,expected_backend', [
+    ('web', 'web'), ('analysis-web', 'logbook'), ('sensors-motion', 'logbook'),
+])
 @pytest.mark.parametrize('mode', ['--check', '--activate'])
 def test_selective_actions_only_use_existing_route_backend(live, monkeypatch, route, expected_backend, mode):
     root, args = live
@@ -171,6 +190,8 @@ def test_selective_actions_only_use_existing_route_backend(live, monkeypatch, ro
     args_called, kwargs_called = calls[0]
     assert args_called == (root / 'releases' / RELEASE_ID, REVISION)
     assert kwargs_called['check_only'] == (mode == '--check')
+    assert kwargs_called['capture_guard'] is True
+    assert kwargs_called.get('route') == (None if route == 'web' else route)
     assert callable(kwargs_called['recovery_check'])
     assert kwargs_called['recovery_check']() == {'state': 'satisfied'}
     assert lock.read_bytes() == b'stable lock inode'
@@ -236,6 +257,40 @@ def test_full_activation_releases_same_lock_before_existing_installer(live, monk
     assert calls == [0]
     assert lock.stat().st_ino == inode
     assert lock.read_bytes() == b'unchanged'
+
+
+def test_full_activation_with_capture_gap_requires_explicit_opt_in(live, monkeypatch):
+    root, args = live
+    (root / 'install.lock').write_bytes(b'')
+    monkeypatch.setattr(cli, 'live_plan', lambda *args: dict(plan('full'), capture_mode='handover'))
+    with pytest.raises(ValueError, match='explicitly authorized raw capture gap'):
+        cli.main(args + ['--activate', '--route', 'full'])
+    calls = []
+    monkeypatch.setattr(cli.subprocess, 'run', lambda command, *, check: calls.append(command))
+    cli.main(args + ['--activate', '--route', 'full', '--allow-capture-gap'])
+    assert calls[0][-1] == '--allow-capture-gap'
+
+
+def test_live_full_plan_reports_preserved_raw_release(monkeypatch, tmp_path):
+    producer, candidate = manifest(), manifest('b')
+    candidate['deployment'][cli.RAW_UNIT] = {'sha256': 'b' * 64, 'size': 10}
+    raw = manifest('c')
+    raw_release = tmp_path / 'raw'
+    release = tmp_path / 'candidate'
+    monkeypatch.setattr(cli, 'installed_state', lambda **kwargs: {'producer': producer, 'active': {}})
+    monkeypatch.setattr(cli, 'verify', lambda path, revision=None: raw if path == raw_release else candidate)
+    monkeypatch.setattr(cli, 'recovery_status', lambda *args, **kwargs: {'status': 'ready'})
+    def capture_change(root, units, candidate, *, verify):
+        assert verify(raw_release) == raw
+        return 'preserve'
+    monkeypatch.setattr(cli, 'capture_change', capture_change)
+    report = cli.live_plan(release, REVISION)
+    assert report['route'] == 'full'
+    assert report['capture_mode'] == 'preserve'
+    assert report['capture_interruption'] is False
+    assert report['service_revisions']['raw'] == 'c' * 40
+    assert 'raw' in report['protected_services']
+    assert 'raw' not in report['restart_services']
 
 
 def test_web_source_contract_uses_active_web_not_producer(monkeypatch, tmp_path):

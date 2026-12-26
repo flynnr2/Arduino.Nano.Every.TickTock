@@ -1,13 +1,13 @@
 [Unit]
-Description=Arduino Pendulum Timer serial acquisition and recording
-After=systemd-tmpfiles-setup.service
+Description=Arduino Pendulum Timer journal enrichment and recording
+After=systemd-tmpfiles-setup.service pendulum-raw.service
+Wants=pendulum-raw.service
 StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 User=pendulum
 Group=pendulum
-SupplementaryGroups=dialout i2c
 WorkingDirectory=/var/lib/pendulum
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1

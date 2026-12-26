@@ -6,7 +6,9 @@ ThingSpeak.
 
 ```mermaid
 flowchart LR
-    Nano --> Capture[Serial reader and recorder]
+    Nano --> Raw[Independent serial recorder]
+    Raw --> Inbox[(Durable Nano inbox)]
+    Inbox --> Capture[Protocol validation and enrichment]
     Sensors[Timestamped sensor history] --> Capture
     Capture --> Journal[Durable capture files and analysis journal]
     Journal --> Analysis[Independent causal analysis]
@@ -20,11 +22,16 @@ flowchart LR
 
 ## Services and responsibilities
 
-Six application services run alongside the bounded I²C recovery helper. The
+The station runs dedicated services alongside the bounded I²C recovery helper. The
 retrospective saved-view worker is retired; historical computations are offline.
 
-- `pendulum-acquire` owns the serial port, protocol validation, command handling
-  and coordinated recording. Its receive queue is bounded. A small independent
+- `pendulum-raw` owns the serial port, timestamps incoming lines and fragments,
+  and commits their bytes to `nano-inbox.sqlite3` in bounded batches. It opens
+  the port exclusively and accepts generation-bound command requests over a
+  local socket. The raw process runs from its own pinned release.
+- `pendulum-acquire` reads committed receipts in order, validates metadata,
+  handles command acknowledgements, joins sensor history and writes the
+  coordinated recording. A small independent
   heartbeat reports receive activity and queue occupancy while recording waits
   for disk. Disk synchronization and free-space accounting durations are exposed.
 - `pendulum-sensors` records timestamped sensor snapshots in
@@ -59,6 +66,17 @@ Analysis and web services have lower scheduling priority than capture. All servi
 
 ## Time, durability and recovery
 
+The inbox uses SQLite WAL and FULL synchronization. A durable segment manifest
+pairs the consumed inbox position with committed output lengths, metadata,
+sequence counters, monotonic origin and pending PPS labels. Only then can the
+serial owner reclaim those input rows. On restart the worker resumes in a new
+segment of the same recording session and replays any pending input. A changed
+connection or boot starts a fresh continuity interval. Commands never replay.
+The inbox has a 128 MiB database limit, plus SQLite sidecars. A prolonged
+outage can exhaust that limit or the free-space reserve. Check
+`/run/pendulum/nano-receiver.json` for journal errors, the latest committed
+input ID and serial drops even when the enrichment service is stopped.
+
 Each analysis input contains validated capture values, nominal counter frequency,
 Pi monotonic/UTC receipt times, boot/session identity, environmental evidence,
 loss counters and the measurement configuration effective at that processed
@@ -79,7 +97,7 @@ with SQLite FULL synchronization. A failed
 batch rolls back and retries from its preceding model state. A worker restart
 continues its exact saved PPS/mean/forecast state. A new capture session starts a
 fresh clock and forecast; eligible recent mean checkpoints can provide the
-existing provisional priming behaviour after an acquisition restart.
+existing provisional priming behaviour after a new acquisition session.
 
 Replay evaluates freshness and forecasts at capture receipt time. A processing
 pause therefore delays publication rather than introducing a stale observation
@@ -169,8 +187,11 @@ configuration before any service stop:
 sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only
 ```
 
-After refreshing and verifying the recovery backup, activate the printed release
-ID. The activation gate requires a fresh same-host verified receipt. Cutover swaps
+On an existing station, review the component plan and its backup requirements.
+Compatible sensor, motion, web and analysis updates restart only their targets.
+A full activation also keeps the raw recorder running when its verified inputs
+match. The initial handover and changes to the raw runtime require explicit
+`--allow-capture-gap` authorization. The activation gate requires a fresh same-host verified receipt. Cutover swaps
 the stable environment symlink, installs matching units and retains the old
 environment, configuration and units for rollback. No dependency build or
 historical replay runs inside the recording gap. Existing golden recordings and

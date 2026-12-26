@@ -57,8 +57,9 @@ FAKE_CANDIDATE
     build = source[build_at:source.index('\nelse\n    [[ $activate', build_at)]
     prelude = r'''
 set -Eeuo pipefail
-prepare_only=1
+prepare_only=$upgrade_dependencies
 skip_recovery_backup=0
+activate=''
 release_id=synthetic
 expected_revision=''
 python3() {
@@ -76,8 +77,8 @@ python3() {
     esac
 }
 '''
-    prepare_at = source.index('if ((prepare_only)); then\n')
-    prepare_gate = source[prepare_at:source.index('validate_candidate_settings()', prepare_at)]
+    prepare_at = source.index('existing_station=0\n')
+    prepare_gate = source[prepare_at:source.index('select_raw_action()', prepare_at)]
     shell = '\n'.join([prelude, shell_function(source, 'prepare_dependency_policy'), build,
                        prepare_gate, shell_function(source, 'check_recovery_backup'), 'check_recovery_backup'])
     result = subprocess.run(
@@ -91,6 +92,7 @@ python3() {
     )
     assert result.returncode == 0, result.stderr
     assert 'Prepared release: synthetic' in result.stdout
+    assert 'deploy-components.py --revision' in result.stdout
     argv = json.loads(arguments.read_text())
     assert argv[:3] == ['-m', 'pip', 'wheel']
     assert argv[-2:] == [str(staging / 'pi[hardware]'), str(staging / 'runtime')]

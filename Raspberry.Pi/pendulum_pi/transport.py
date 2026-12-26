@@ -21,6 +21,9 @@ class Input:
     fragment: bool = False
     command_id: str = ''
     detail: str = ''
+    journal_id: int = 0
+    receipt_boot: str | None = None
+    measurement_settings: dict | None = None
 
 
 class Reader(threading.Thread):

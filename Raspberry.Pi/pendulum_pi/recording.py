@@ -22,6 +22,7 @@ from .common import atomic_json, read_json, utc_now
 from .config import Settings, settings_to_dict
 from .measurement_csv import ENV_FIELDS, MEASURED_FIELDS, SCHEMA, format_receipt, header
 from .protocol import CPS_DIAGNOSTIC_FIELDS, PPS_UTC_CAPABILITY
+from .raw_capture import ACK
 from .summaries import MinuteSummaries, SUMMARY_FIELDS
 
 PCSW_FIELDS = header('CSW')
@@ -121,15 +122,18 @@ class Recorder:
         self.space_requested = self.space_sampled = None
         self.space_future = self.space_error = None
         self.storage_written = self.space_written = 0
+        self.nano_cursor = self.committed_cursor = None
+        self.journal_pending = False
 
     @property
     def active(self):
         return bool(self.handles) and self.settings.logging_enabled
 
     @staged('start')
-    def start(self, reason: str, contract: dict | None = None):
+    def start(self, reason: str, contract: dict | None = None, *, resume=None):
         initial_session = not self.session
-        self.close('new_session')
+        if not self.close('new_session') and self.nano_cursor:
+            raise OSError(self.error)
         self.origin = time.monotonic()
         previous = read_json(self.settings.data_dir / 'last_session.json', {})
         self.previous_session = previous.get('session') if isinstance(previous, dict) else None
@@ -137,6 +141,13 @@ class Recorder:
         self.segment = 0
         self.reason = reason
         self.contract = contract or {}
+        if resume:
+            self.session = resume['session']
+            self.previous_session = resume['previous_session']
+            self.segment = resume['last_segment']
+            self.nano_cursor = self.committed_cursor = resume['nano_cursor']
+            self.origin = self.nano_cursor['origin']
+            self.pending_pps_utc.extend(self.nano_cursor['pending_pps_utc'])
         self.firmware_build = None
         self.settings_report = None
         self.reference_status = None
@@ -182,6 +193,8 @@ class Recorder:
             'committed_capture': self.committed_capture,
             'analysis_input_version': 1,
         }
+        if self.committed_cursor:
+            result['nano_cursor'] = self.committed_cursor
         if closed_reason:
             result.update(closed_utc=utc_now(), closed_reason=closed_reason)
         return result
@@ -192,6 +205,22 @@ class Recorder:
             size = atomic_json(self.path / 'manifest.json', self.manifest(closed_reason), durable=True)
             self._charge_storage(max(0, size - self.manifest_bytes))
             self.manifest_bytes = size
+
+    def _publish_frontier(self, reason=None):
+        # Publish progress with the exact durable file lengths. A crash before
+        # publication leaves both the old cursor and its input intact.
+        if self.nano_cursor:
+            self.committed_cursor = dict(self.nano_cursor, origin=self.origin,
+                                         pending_pps_utc=list(self.pending_pps_utc))
+        self._manifest(reason)
+        if self.committed_cursor:
+            cursor = self.committed_cursor
+            try:
+                atomic_json(self.settings.runtime_dir / ACK,
+                            {'identity': cursor['identity'], 'id': cursor['id']})
+            except OSError:
+                # The durable manifest wins. Reclaim can wait for the next sync.
+                pass
 
     def _request_space(self, now):
         self.space_requested = now
@@ -280,6 +309,10 @@ class Recorder:
         if self.free_bytes is not None:
             self.free_bytes -= size
 
+    def abort_input(self, error):
+        self.journal_pending = False
+        self._fail(error)
+
     def _fail(self, error):
         self.unrecorded += len(self.pending_pps_utc)
         self.pending_pps_utc.clear()
@@ -364,7 +397,8 @@ class Recorder:
             return True
         except StorageLimit as error:
             self.unrecorded += not queued
-            self.close('storage_limit')
+            if not self.journal_pending:
+                self.close('storage_limit')
             self._fail(error)
             return False
         except OSError as error:
@@ -381,11 +415,13 @@ class Recorder:
                 os.fsync(stream.fileno())
         previous = self.committed
         previous_capture = self.committed_capture
+        previous_cursor = self.committed_cursor
         self.committed_capture = self.written_capture
         self.committed = {name: info['bytes'] for name, info in self.files.items()}
         try:
-            self._manifest()
+            self._publish_frontier()
         except OSError:
+            self.committed_cursor = previous_cursor
             self.committed = previous
             self.committed_capture = previous_capture
             raise
@@ -586,7 +622,7 @@ class Recorder:
             self.handles.clear()
             # A closed manifest is the storage worker's publication boundary. The
             # writer must never touch these files/manifest after this succeeds.
-            self._manifest(reason)
+            self._publish_frontier(reason)
             self.diagnostic = None
             return True
         except OSError as error:

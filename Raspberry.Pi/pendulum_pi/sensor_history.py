@@ -51,14 +51,14 @@ class SensorHistory:
             self.connection.close()
 
 
-def as_of(settings, mono):
+def as_of(settings, mono, *, receipt_boot=None):
     path = settings.data_dir / DATABASE
     if not path.exists():
         return {}
     connection = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=.05)
     try:
         row = connection.execute('SELECT payload FROM samples WHERE boot=? AND mono<=? ORDER BY mono DESC LIMIT 1',
-                                 (boot_id(), mono)).fetchone()
+                                 (receipt_boot or boot_id(), mono)).fetchone()
         return json.loads(row[0]) if row else {}
     finally:
         connection.close()

@@ -18,12 +18,13 @@ def test_installer_check_remains_read_only():
     assert 'No changes made.' in result.stdout
 
 
-def run_cutover(tmp_path, fail_start, motion_enabled, fail_drain=False):
+def run_cutover(tmp_path, fail_start, motion_enabled, fail_drain, raw_mode, allow_capture_gap):
     """Run the installer cutover and its exit handler against temporary paths."""
     source = SCRIPT.read_text()
     declarations = source[source.index('SERVICES=('):source.index('\nROOT=')]
-    cutover = source[source.index('for unit in "${MANAGED_UNITS[@]}"; do'):]
-    shell = declarations + '\n' + shell_function(source, 'cleanup') + cutover
+    cutover = source[source.index('printf \'%s\\n\' "$raw_mode"'):]
+    shell = '\n'.join([declarations, shell_function(source, 'cleanup'),
+                       shell_function(source, 'select_raw_action'), 'select_raw_action', cutover])
     for path in ('/etc/systemd/system', '/etc/tmpfiles.d', '/var/lib/pendulum'):
         shell = shell.replace(path, '.' + path)
 
@@ -38,9 +39,16 @@ rollback="$ROOT/rollback"
 mkdir -p "$rollback/units"
 staging=''
 cutover=0 storage_was_active=0 old_venv='' old_venv_kind=absent venv_swapped=0 baseline_moved=0
+raw_cutover=0 raw_was_active=0 raw_enabled_state=''
 skip_recovery_backup=1
+allow_capture_gap=$ALLOW_CAPTURE_GAP
+source_revision=synthetic
 active_units=() enabled_units=() runtime_enabled_units=()
 failed_start=0
+python3() {
+    [[ $1 == "$SCRIPT_DIR/raw_release.py" ]] || return 99
+    printf '%s\n' "$RAW_MODE"
+}
 systemctl() {
     printf '%s\n' "$*" >> "$HOST_ROOT/systemctl.log"
     case "$1" in
@@ -48,6 +56,7 @@ systemctl() {
             case "$2" in
                 pendulum-web.service) printf '%s\n' enabled ;;
                 pendulum-i2c-recovery.service) printf '%s\n' enabled-runtime ;;
+                pendulum-raw.service) printf '%s\n' enabled ;;
                 *) printf '%s\n' disabled ;;
             esac ;;
         is-active)
@@ -56,15 +65,20 @@ systemctl() {
             fi
             if [[ ${@: -1} == pendulum-motion.service && ! -f etc/systemd/system/pendulum-motion.service ]]; then
                 return 3
+            fi
+            if [[ ${@: -1} == pendulum-raw.service && ! -f etc/systemd/system/pendulum-raw.service ]]; then
+                return 3
             fi ;;
         show)
-            if [[ $2 == pendulum-motion.service && ! -f etc/systemd/system/pendulum-motion.service ]]; then
+            if [[ $3 == --property=ActiveState ]]; then
+                printf '%s\n' inactive
+            elif [[ ($2 == pendulum-motion.service || $2 == pendulum-raw.service) && ! -f etc/systemd/system/$2 ]]; then
                 printf '%s\n' not-found
             else
                 printf '%s\n' loaded
             fi ;;
         start)
-            if ((FAIL_START && !failed_start)); then
+            if ((FAIL_START && !failed_start)) && [[ " $* " == *' pendulum-web '* ]]; then
                 failed_start=1
                 return 23
             fi
@@ -108,18 +122,27 @@ trap cleanup EXIT
         ['bash', '-c', prelude + shell],
         env=dict(os.environ, HOST_ROOT=str(tmp_path), HOST_PYTHON=sys.executable,
                  DEPLOY=str(DEPLOY), FAIL_START=str(int(fail_start)), FAIL_DRAIN=str(int(fail_drain)),
+                 RAW_MODE=raw_mode, ALLOW_CAPTURE_GAP=str(int(allow_capture_gap)),
                  MOTION_STATE='enabled' if motion_enabled else 'disabled'),
         cwd=tmp_path, capture_output=True, text=True,
     )
 
 
-@pytest.mark.parametrize('fail_start,motion_enabled,fail_drain', [
-    pytest.param(False, True, False, id='success'),
-    pytest.param(False, False, False, id='motion-disabled'),
-    pytest.param(True, True, False, id='rollback'),
-    pytest.param(False, True, True, id='storage-shutdown-failed'),
+@pytest.mark.parametrize('fail_start,motion_enabled,fail_drain,raw_mode,allow_capture_gap', [
+    pytest.param(False, True, False, 'preserve', False, id='success'),
+    pytest.param(False, False, False, 'preserve', False, id='motion-disabled'),
+    pytest.param(True, True, False, 'preserve', False, id='rollback'),
+    pytest.param(False, True, True, 'preserve', False, id='storage-shutdown-failed'),
+    pytest.param(False, True, False, 'handover', False, id='handover-refused'),
+    pytest.param(False, True, False, 'restart', False, id='restart-refused'),
+    pytest.param(False, True, False, 'handover', True, id='handover-authorized'),
+    pytest.param(False, True, False, 'restart', True, id='restart-authorized'),
+    pytest.param(True, True, False, 'restart', True, id='raw-rollback'),
+    pytest.param(True, True, False, 'handover', True, id='handover-rollback'),
+    pytest.param(False, True, False, 'start', False, id='raw-first-start'),
 ])
-def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fail_start, motion_enabled, fail_drain):
+def test_full_activation_reunifies_services_and_preserves_rollback(
+        tmp_path, fail_start, motion_enabled, fail_drain, raw_mode, allow_capture_gap):
     root = tmp_path / 'opt'
     baseline = root / 'releases/baseline'
     candidate = root / 'releases/candidate'
@@ -142,7 +165,7 @@ def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fai
     tmpfiles.parent.mkdir(parents=True)
     tmpfiles.write_text('synthetic previous tmpfiles\n')
     overrides = {}
-    for service, label in (('web', 'web'), ('analyze', 'analysis')):
+    for service, label in (('web', 'web'), ('analyze', 'analysis'), ('sensors', 'sensors'), ('motion', 'motion')):
         dropin = units / f'pendulum-{service}.service.d/90-pendulum-{label}-release.conf'
         dropin.parent.mkdir(parents=True)
         dropin.write_text(f'synthetic {label} override\n')
@@ -153,8 +176,19 @@ def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fai
         overrides[label] = dropin, receipt, pointer
     recovery = units / 'pendulum-i2c-recovery.service'
     recovery.write_text('synthetic previous recovery unit\n')
+    raw = units / 'pendulum-raw.service'
+    raw_venv = root / 'raw-venv'
+    if raw_mode in {'preserve', 'restart'}:
+        raw.write_text('synthetic previous raw unit\n')
+        raw_venv.symlink_to(baseline / 'venv')
 
-    result = run_cutover(tmp_path, fail_start, motion_enabled, fail_drain)
+    result = run_cutover(tmp_path, fail_start, motion_enabled, fail_drain, raw_mode, allow_capture_gap)
+    if raw_mode in {'handover', 'restart'} and not allow_capture_gap:
+        assert result.returncode == 1, result.stderr
+        assert 'pass --allow-capture-gap with --activate' in result.stderr
+        assert not (tmp_path / 'systemctl.log').exists()
+        assert (root / 'venv').resolve() == baseline / 'venv'
+        return
 
     assert result.returncode == (25 if fail_drain else 23 if fail_start else 0), result.stderr
     active = baseline if fail_start or fail_drain else candidate
@@ -178,6 +212,24 @@ def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fai
             assert not pointer.is_symlink()
 
     commands = [line.split() for line in (tmp_path / 'systemctl.log').read_text().splitlines()]
+    raw_lifecycle = [call for call in commands if call[0] in ('stop', 'start', 'enable', 'disable')
+                     and raw.name in call[1:]]
+    if raw_mode == 'preserve':
+        assert raw_lifecycle == []
+        assert raw_venv.resolve() == baseline / 'venv'
+        assert raw.read_text() == 'synthetic previous raw unit\n'
+    elif fail_start and raw_mode == 'restart':
+        assert raw_venv.resolve() == baseline / 'venv'
+        assert raw.read_text() == 'synthetic previous raw unit\n'
+        assert ['enable', 'pendulum-web.service', raw.name] in raw_lifecycle
+        assert sum(call[0] == 'start' for call in raw_lifecycle) == 2
+    elif fail_start:
+        assert not raw_venv.is_symlink()
+        assert not raw.exists()
+    else:
+        assert raw_venv.resolve() == candidate / 'venv'
+        assert raw.read_bytes() == (DEPLOY / raw.name).read_bytes()
+        assert ['start', raw.name] in raw_lifecycle
     drain = commands.index(['drain', 'pendulum-storage.service'])
     if fail_drain:
         assert [call for call in commands if call[0] in ('stop', 'start')] == [['start', 'pendulum-storage.service']]
@@ -186,6 +238,13 @@ def test_full_activation_reunifies_services_and_preserves_rollback(tmp_path, fai
     first_stop = next(i for i, call in enumerate(commands) if call[0] == 'stop' and recovery.name in call[1:])
     assert drain < first_stop
     assert 'pendulum-storage.service' not in commands[first_stop]
+    if raw_mode == 'handover':
+        assert 'pendulum-acquire.service' in commands[first_stop]
+        assert 'pendulum-raw.service' not in commands[first_stop]
+        assert first_stop < commands.index(['start', raw.name])
+        if fail_start:
+            assert commands.index(['stop', raw.name]) < next(
+                i for i, call in enumerate(commands) if call[0] == 'start' and 'pendulum-acquire.service' in call)
     motion = units / 'pendulum-motion.service'
     for action in ('enable', 'start'):
         assert any(call[0] == action and recovery.stem in call[1:] for call in commands)
