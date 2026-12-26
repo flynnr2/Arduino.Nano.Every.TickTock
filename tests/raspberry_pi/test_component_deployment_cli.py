@@ -429,3 +429,20 @@ def test_missing_recovery_proof_blocks_backend_and_installer(live, monkeypatch, 
     with pytest.raises(ValueError, match='recovery proof required'):
         cli.main(args + [mode, '--route', route])
     assert checked == [plan(route)['backup_requirements']]
+
+
+@pytest.mark.parametrize('service', ['motion', 'sensors'])
+def test_full_activation_does_not_infer_other_recorder_consent(live, monkeypatch, service):
+    root, args = live
+    (root / 'install.lock').touch()
+    current = plan('full')
+    current['recorder_modes'] = {service: 'restart'}
+    monkeypatch.setattr(cli, 'live_plan', lambda *args: current)
+    options = args + ['--activate', '--route', 'full']
+    flag = f'--allow-{service}-gap'
+    with pytest.raises(ValueError, match=flag):
+        cli.main(options + ['--allow-capture-gap'])
+    calls = []
+    monkeypatch.setattr(cli.subprocess, 'run', lambda command, *, check: calls.append(command))
+    cli.main(options + [flag])
+    assert calls[0][-1] == flag

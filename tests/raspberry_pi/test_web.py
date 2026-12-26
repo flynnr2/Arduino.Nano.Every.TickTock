@@ -298,7 +298,7 @@ def test_dashboard_tabs_supported_controls_and_removed_assets(setup):
     select=html.split('<select id="parameter">')[1].split('</select>')[0]
     assert re.findall(r'<option value="([^"]+)"',select)==params
     assert 'id="token" type="password"' in html
-    # Collapse the Health and Data panels, including nested health sections.
+    # Keep the Pi services inventory visible and other panels collapsed.
     class Disclosures(HTMLParser):
         def __init__(self):
             super().__init__(); self.stack=[]; self.view=None; self.panels=[]; self.summaries=[]
@@ -311,8 +311,11 @@ def test_dashboard_tabs_supported_controls_and_removed_assets(setup):
                 if 'panel' in attrs.get('class', '').split():
                     self.panels.append((tag,attrs))
     disclosure=Disclosures(); disclosure.feed(html)
-    assert len(disclosure.panels) == 8
-    assert all(tag == 'details' for tag, _ in disclosure.panels)
+    assert len(disclosure.panels) == 9
+    sections = [(tag, attrs) for tag, attrs in disclosure.panels if tag != 'details']
+    assert len(sections) == 1
+    assert sections[0][0] == 'section'
+    assert sections[0][1].get('aria-labelledby') == 'service-inventory-heading'
     health=html.split('id="panel-time-reference-health"')[1]
     for title in ('Pi UTC reference', 'GPS receiver', 'Nano PPS calibration', 'GPS, NMEA and PPS reference details'):
         assert f'<details><summary>{title}</summary>' in health

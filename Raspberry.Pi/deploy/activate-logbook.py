@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Activate reviewed combinations of analysis, web, sensor and motion releases."""
+"""Activate reviewed combinations of analysis, web, sensor, motion and OLED releases."""
 import argparse
 import ast
 from contextlib import closing
@@ -22,9 +22,9 @@ import time
 sys.dont_write_bytecode = True
 from release_manifest import verify, verify_backup_status
 from source_revision import source_revision
-from component_deployment import (DEPLOYMENT_ROUTES, dispatch_legacy, override_state, override_text,
-                                  sensor_contract, service_label, service_paths, service_release,
-                                  worker_source)
+from component_deployment import (DEPLOYMENT_ROUTES, OLED_SOURCE, SENSOR_SOURCE, dispatch_legacy,
+                                  oled_module_contract, override_state, override_text, peripheral_changes,
+                                  service_label, service_paths, service_release, worker_source)
 
 _spec = importlib.util.spec_from_file_location('_logbook_web_helpers', Path(__file__).with_name('activate-web.py'))
 web = importlib.util.module_from_spec(_spec)
@@ -35,8 +35,10 @@ ANALYSIS = 'pendulum-analyze.service'
 ANALYSIS_DROPIN = '90-pendulum-analysis-release.conf'
 TARGETS = (ANALYSIS, WEB)
 SENSORS = 'pendulum-sensors.service'
+OLED = 'pendulum-oled.service'
 WORKER_IMPORTS = {SENSORS: ('pendulum_pi.peripherals', 'pendulum_pi.sensor_history'),
-                  web.MOTION: ('pendulum_pi.motion_logger', 'pendulum_pi.motion_recording')}
+                  web.MOTION: ('pendulum_pi.motion_logger', 'pendulum_pi.motion_recording'),
+                  OLED: ('pendulum_pi.peripherals', 'pendulum_pi.oled', 'pendulum_pi.font5x7')}
 systemctl, digest, atomic_bytes = web.systemctl, web.digest, web.atomic_bytes
 _activation_started = 0.0
 
@@ -395,34 +397,49 @@ def component_contract(route, state, release, candidate):
             raise ValueError(f'Target must be provisioned by a full installation: {unit}')
     if 'analyze' in targets:
         analysis_contract(state['producer_release'], release, state['producer'], candidate)
-    if 'sensors' in targets:
-        sensor_contract(state['releases']['sensors'], release, state['active']['sensors'], candidate)
+    for name in ('sensors', 'oled'):
+        current = state['active'][name]
+        prior = state['releases'][name]
+        if current['source'].get(SENSOR_SOURCE) != candidate['source'].get(SENSOR_SOURCE):
+            changes = peripheral_changes(prior, release, current, candidate)
+            if name in changes and name not in targets:
+                raise ValueError(f'Peripherals change would affect protected service: {name}')
+        if current['source'].get(OLED_SOURCE) != candidate['source'].get(OLED_SOURCE):
+            oled_module_contract(prior, release, current, candidate)
 
 
 def worker_ready(service, release):
     web.loaded_release_command(release, service_name(service))
-    if service == SENSORS:
-        from capture_continuity import document, paths
-        runtime, _ = paths(CONFIG)
-        started = float(systemctl('show', service, '--property=ExecMainStartTimestampMonotonic', '--value')) / 1e6
-        for attempt in range(10):
-            try:
-                status = document(runtime / 'sensors.json')
-                updated = status['updated_monotonic']
-                fields = ('temperature_C', 'pressure_hPa', 'humidity_pct')
-                devices = (status['sht4x'], status['bmp280'])
-                if (0 < started <= updated and 0 <= time.monotonic() - updated <= 5
-                        and all(status[key] is None or type(status[key]) in (int, float)
-                                and math.isfinite(status[key]) for key in fields)
-                        and all(isinstance(device, dict) and type(device.get('ok')) is bool
-                                and 'last_good_monotonic' in device for device in devices)
-                        and not status.get('history_error')):
-                    return
-            except (OSError, ValueError, KeyError, TypeError):
-                pass
-            if attempt < 9:
-                time.sleep(.5)
-        raise ValueError('Sensors did not publish fresh compatible status after activation')
+    if service not in {SENSORS, OLED}:
+        return
+    from capture_continuity import document, paths
+    runtime, _ = paths(CONFIG)
+    started = float(systemctl('show', service, '--property=ExecMainStartTimestampMonotonic', '--value')) / 1e6
+    for attempt in range(10):
+        try:
+            status = document(runtime / f'{service_name(service)}.json')
+            updated = status['updated_monotonic']
+            if 0 < started <= updated and 0 <= time.monotonic() - updated <= 5:
+                if service == OLED:
+                    last_good = status.get('last_good_monotonic')
+                    if (status.get('ok') is True and not status.get('error')
+                            and type(last_good) in (int, float) and started <= last_good <= updated):
+                        return
+                else:
+                    fields = ('temperature_C', 'pressure_hPa', 'humidity_pct')
+                    devices = (status['sht4x'], status['bmp280'])
+                    if (all(status[key] is None or type(status[key]) in (int, float)
+                            and math.isfinite(status[key]) for key in fields)
+                            and all(isinstance(device, dict) and type(device.get('ok')) is bool
+                                    and 'last_good_monotonic' in device for device in devices)
+                            and not status.get('history_error')):
+                        return
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if attempt < 9:
+            time.sleep(.5)
+    label = 'OLED' if service == OLED else 'Sensors'
+    raise ValueError(f'{label} did not publish fresh compatible status after activation')
 
 
 def activate(release, revision, *, check_only=False, recovery_check=None,
@@ -476,7 +493,8 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                 (raw_before is None or os.readlink(raw_pointer) == raw_before) and
                 all((ROOT / name).read_bytes() == value for name, value in pointers_before.items()))
     settings = json.loads(CONFIG.read_text())
-    disabled = {unit for unit, key in ((SENSORS, 'sensors_enabled'), (web.MOTION, 'motion_enabled'))
+    disabled = {unit for unit, key in ((SENSORS, 'sensors_enabled'), (web.MOTION, 'motion_enabled'),
+                                        (OLED, 'oled_enabled'))
                 if settings.get(key) is False}
     running = tuple(unit for unit in targets if unit not in disabled)
     for unit in units:

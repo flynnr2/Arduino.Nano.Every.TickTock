@@ -1,0 +1,192 @@
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import threading
+import time
+
+from pendulum_pi import service_health as health
+from pendulum_pi.config import Settings, save_settings
+from pendulum_pi.web import create_app
+
+
+def test_fixed_unit_probe_reads_systemd_even_if_one_unit_is_missing(monkeypatch):
+    def run(command, **options):
+        assert command[:4] == ['/usr/bin/systemctl', 'show', '--no-pager', '--all']
+        assert command[5:] == [*health.SERVICES, *health.TIMERS.values()]
+        assert options['timeout'] == 2
+        assert options['env']['TZ'] == 'UTC'
+        return subprocess.CompletedProcess(command, 1, stdout=(
+            b'Id=pendulum-raw.service\nLoadState=loaded\nActiveState=active\n'
+            b'SubState=running\nNRestarts=3\nExecMainStartTimestampMonotonic=12000000\n\n'
+            b'Id=gpsd.service\nLoadState=not-found\nActiveState=inactive\n\n'
+            b'Id=unrequested.service\nActiveState=active\n'))
+    monkeypatch.setattr(health.subprocess, 'run', run)
+
+    units = health._read_units()
+    assert set(units) == {'pendulum-raw.service', 'gpsd.service'}
+    row = health._service_row('pendulum-raw.service', units['pendulum-raw.service'], {},
+                              100, 72, root=health.STATION_ROOT, proc=health.PROC_ROOT)
+    assert row['uptime_seconds'] == 60
+    assert row['restart_count'] == 3
+    assert row['active_state'] == 'active'
+    row = health._service_row('gpsd.service', units['gpsd.service'], {},
+                              100, 72, root=health.STATION_ROOT, proc=health.PROC_ROOT)
+    assert row['active_state'] == 'not-found'
+    assert row['restart_count'] is None
+
+
+def test_timers_next_run_from_monotonic_or_realtime():
+    assert health._systemd_seconds('4d 13h 2min 33.057913s') == 392553.057913
+    assert health._next_run({'ActiveState': 'active', 'NextElapseUSecMonotonic': '7min 1s'},
+                            1766239100, 401) == '2025-12-20T13:58:40.000+00:00'
+    calendar = 'Sat 2025-12-20 14:00:00 UTC'
+    assert health._next_run({'ActiveState': 'active', 'NextElapseUSecRealtime': calendar},
+                            1766239100, 401) == '2025-12-20T14:00:00.000+00:00'
+    assert health._next_run({'ActiveState': 'inactive', 'NextElapseUSecRealtime': calendar}, 0, 0) is None
+
+
+def test_revisions_from_pinned_paths_match_the_actual_worker(tmp_path):
+    root = tmp_path / 'opt'
+    proc = tmp_path / 'proc'
+    revisions = ['a' * 40, 'b' * 40]
+    releases = [root / 'releases' / f'{sha[:12]}-20261226T140100Z-123' for sha in revisions]
+    for release, sha in zip(releases, revisions):
+        (release / 'venv').mkdir(parents=True)
+        (release / 'source-revision.txt').write_text(sha + '\n')
+    (root / 'venv').symlink_to(releases[1] / 'venv')
+    (root / 'raw-venv').symlink_to(releases[0] / 'venv')
+    (proc / '123').mkdir(parents=True)
+
+    def state(venv, pid=0):
+        return dict(ExecStart='{ path=' + str(venv / 'bin/python') + ' ; argv[]= --private-argument }',
+                    MainPID=str(pid), ExecMainStartTimestamp='Sat 2026-12-26 14:00:00 UTC')
+
+    assert health._revision(state(root / 'raw-venv'), root, proc) == revisions[0]
+    assert health._revision(state(root / 'venv'), root, proc) == revisions[1]
+    assert health._revision(state(Path('/usr/bin/python')), root, proc) is None
+    cmdline = proc / '123' / 'cmdline'
+    cmdline.write_bytes(os.fsencode(releases[0] / 'venv/bin/python') + b'\0-private\0')
+    assert health._revision(state(root / 'venv', 123), root, proc) == revisions[0]
+    cmdline.write_bytes(os.fsencode(root / 'venv/bin/python') + b'\0-private\0')
+    assert health._revision(state(releases[0] / 'venv', 123), root, proc) == revisions[0]
+    os.utime(root / 'venv', (1798293700, 1798293700), follow_symlinks=False)
+    assert health._revision(state(root / 'venv', 123), root, proc) is None
+    (releases[0] / 'source-revision.txt').write_text(revisions[1])
+    assert health._revision(state(root / 'raw-venv'), root, proc) is None
+
+
+def test_evidence_uses_durable_frontier_weather_and_saved_upload(tmp_path, monkeypatch):
+    settings = Settings(data_dir=tmp_path / 'data', runtime_dir=tmp_path / 'run')
+    settings.data_dir.mkdir()
+    settings.runtime_dir.mkdir()
+    epoch, monotonic = 1766239100, 100
+    motion = tmp_path / 'motion'
+    day = motion / '2025-12-20' / 'session-1766239001-321-abcdef12'
+    day.mkdir(parents=True)
+    chunk = day / 'raw-1766239001-321-1766239020.csv.gz'
+    chunk.write_bytes(b'durable sample chunk')
+    os.utime(chunk, (1766239080, 1766239080))
+    monkeypatch.setattr(health, 'MOTION_ROOT', motion)
+
+    def write(path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value))
+
+    db = sqlite3.connect(settings.data_dir / 'nano-inbox.sqlite3')
+    try:
+        with db:
+            db.execute('CREATE TABLE events (id INTEGER PRIMARY KEY, epoch REAL)')
+            db.execute('INSERT INTO events VALUES (?, ?)', (14, epoch - 1))
+    finally:
+        db.close()
+
+    write(settings.runtime_dir / 'nano-receiver.json', dict(first_id=9, last_id=14, identity='test',
+          logging_enabled=True, updated_monotonic=monotonic - 1, transport={'queued': 3}))
+    write(settings.runtime_dir / 'nano-consumed.json', dict(id=12, identity='test'))
+    write(settings.runtime_dir / 'status.json', dict(logging={'committed_capture': {'epoch': epoch - 2}},
+          updated_utc=health._epoch_iso(epoch - 1),
+          gps_health=dict(fresh=True, report_age_seconds=2.0),
+          time_health=dict(fresh=True, reference_age_seconds=1.0, status='synchronized')))
+    write(settings.runtime_dir / 'analysis.json', dict(
+        published_monotonic=monotonic - 1, result=dict(observed_epoch=epoch - 3),
+        health=dict(processing_lag_seconds=2.5)))
+    write(settings.runtime_dir / 'sensors.json', dict(
+        updated_monotonic=monotonic - 1, updated_utc=health._epoch_iso(epoch - 1),
+        sht4x=dict(last_good_monotonic=96), bmp280=dict(last_good_monotonic=98)))
+    write(tmp_path / 'thingspeak' / 'publication.json', dict(
+        state='error', last_success=dict(updated_utc=health._epoch_iso(epoch - 6), entry_id=1)))
+    success, backlog = health._evidence(settings, tmp_path, {
+        'pendulum-motion.service': {'MainPID': '321'},
+        'pendulum-i2c-recovery.service': {'ExecMainStartTimestampMonotonic': '91000000',
+                                          'WatchdogTimestampMonotonic': '98000000'},
+        'pendulum-health.service': {'ExecMainStartTimestampMonotonic': '91000000',
+                                    'WatchdogTimestampMonotonic': '91000000'},
+    }, epoch, monotonic)
+    assert success['pendulum-raw.service'] == epoch - 1
+    assert success['pendulum-acquire.service'] == epoch - 2
+    assert success['pendulum-analyze.service'] == epoch - 3
+    assert success['pendulum-sensors.service'] == epoch - 4
+    assert success['pendulum-thingspeak.service'] == epoch - 6
+    assert success['pendulum-motion.service'] == epoch - 20
+    assert success['pendulum-i2c-recovery.service'] == epoch - 2
+    assert success['pendulum-health.service'] is None
+    assert success['gpsd.service'] == epoch - 3
+    assert success['chrony.service'] == epoch - 2
+    assert backlog['pendulum-raw.service'] == {'count': 3, 'unit': 'queued events'}
+    assert backlog['pendulum-acquire.service'] == {'count': 2, 'unit': 'receipts'}
+    assert backlog['pendulum-analyze.service'] == {'count': 2.5, 'unit': 'seconds of lag'}
+
+
+def test_unverified_acknowledgement_and_older_journal_identity_leave_backlog_unknown():
+    raw = dict(logging_enabled=True, first_id=23, last_id=24, identity='current')
+    assert health._nano_backlog(raw, {}) is None
+    assert health._nano_backlog(raw, {'id': 23, 'identity': 'old'}) is None
+    assert health._nano_backlog(raw, {'id': 2, 'identity': 'current'}) is None
+    assert health._nano_backlog(raw, {'id': 22, 'identity': 'current'}) == {'count': 2, 'unit': 'receipts'}
+    assert health._nano_backlog(raw, {'id': 25, 'identity': 'current'}) == {'count': 0, 'unit': 'receipts'}
+
+
+def test_health_route_starts_one_nonblocking_probe_and_excludes_command_details(tmp_path, monkeypatch):
+    cfg = tmp_path / 'config.json'
+    save_settings(cfg, Settings(runtime_dir=tmp_path / 'runtime', data_dir=tmp_path / 'data'))
+    started = threading.Event()
+    pending = threading.Event()
+    hidden = 'secret-test-argument'
+    calls = 0
+
+    def read_units():
+        nonlocal calls
+        calls += 1
+        started.set()
+        assert pending.wait(timeout=2)
+        return {'pendulum-raw.service': {'ActiveState': 'active', 'SubState': 'running',
+                                        'ExecStart': '{ path=/usr/bin/python ; argv[]= ' + hidden + ' }'}}
+
+    monkeypatch.setattr(health, '_read_units', read_units)
+    client = create_app(cfg).test_client()
+    assert client.get('/api/status').status_code == 200
+    assert calls == 0
+    response = client.get('/api/health/services')
+    assert started.wait(timeout=2)
+    assert response.json['sampled_utc'] is None
+    assert response.json['refreshing'] is True
+    assert {row['unit'] for row in response.json['services']} == set(health.SERVICES)
+    assert client.get('/api/health/services').json['sampled_utc'] is None
+    assert calls == 1
+    pending.set()
+
+    for _ in range(100):
+        response = client.get('/api/health/services')
+        if response.json['sampled_utc']:
+            break
+        time.sleep(.01)
+    assert response.json['sampled_utc'] is not None
+    raw = next(row for row in response.json['services'] if row['unit'] == 'pendulum-raw.service')
+    assert raw['active_state'] == 'active'
+    assert raw['last_success_utc'] is None
+    assert raw['revision'] is None
+    assert hidden not in response.get_data(as_text=True)
+    assert response.headers['Cache-Control'] == 'no-store'
+    assert calls == 1

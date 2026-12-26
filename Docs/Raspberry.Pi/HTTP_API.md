@@ -56,6 +56,7 @@ shared runtime file `web-mutation.lock`.
 | GET    | `/`                           | Dashboard HTML                                                  |
 | GET    | `/static/<path:filename>`     | Bundled dashboard assets, using Flask's static-file handler     |
 | GET    | `/api/status`                 | Acquisition, display, environment and storage health snapshot   |
+| GET    | `/api/health/services`        | Cached service state, releases, activity, backlog and schedules |
 | GET    | `/api/history`                | Bounded sampled display-history query                           |
 | GET    | `/api/logbook/context`        | Detected connection/browser attribution defaults                |
 | GET    | `/api/logbook`                | Bounded event timeline, intervals and reported state            |
@@ -75,6 +76,23 @@ shared runtime file `web-mutation.lock`.
 `HEAD`/`OPTIONS` behaviour is supplied by Flask for the registered routes.
 History queries reject unknown query keys; clients should send only
 the parameters documented below.
+
+## Service inventory
+
+`GET /api/health/services` returns `sampled_utc`, `refreshing` and `services`.
+The first request starts a background check and can return a null sample time.
+While refreshing, the endpoint serves the previous snapshot. The Health tab
+checks again for the completed result. Probes run only on demand, at most once
+per ten seconds, independently of the live measurement endpoint.
+
+Each row identifies the unit, display label, active state and substate. The
+installed revision comes from the managed release associated with that service.
+Uptime is in seconds. Restart counts are systemd's automatic restarts, so a
+manual restart can change uptime without increasing that counter. Timed jobs
+include the next scheduled UTC run when available. Each last-success timestamp
+has a label explaining what was observed. Backlogs include a count and its unit.
+Missing evidence and inapplicable values use JSON null. The response excludes
+command arguments, private file paths, log contents and station credentials.
 
 ## Status and live display
 

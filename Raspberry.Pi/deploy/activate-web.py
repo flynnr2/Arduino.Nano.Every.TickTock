@@ -38,7 +38,8 @@ def digest(path):
 
 
 def web_source(name):
-    return name in {'pi/pendulum_pi/history.py', 'pi/pendulum_pi/web.py'} or name.startswith('pi/pendulum_pi/static/')
+    return (name in {'pi/pendulum_pi/history.py', 'pi/pendulum_pi/web.py', 'pi/pendulum_pi/service_health.py'}
+            or name.startswith('pi/pendulum_pi/static/'))
 
 
 def changed(left, right):
@@ -328,10 +329,10 @@ def activate(release, revision, *, check_only=False, recovery_check=None, captur
     if capture_guard and web_drop:
         loaded_release_command(web_release, 'web')
     protected = {'pendulum-' + service + '.service': protected_override(service, baseline_release, baseline)
-                 for service in ('analyze', 'sensors', 'motion')}
+                 for service in ('analyze', 'sensors', 'motion', 'oled')}
     def protected_metadata():
         return {service: override_state(service, root=ROOT, units=UNITS)
-                for service in ('analyze', 'sensors', 'motion')}
+                for service in ('analyze', 'sensors', 'motion', 'oled')}
     metadata_before = protected_metadata()
     compatible(web_baseline, candidate)
     recovery = recovery_check() if recovery_check is not None else None

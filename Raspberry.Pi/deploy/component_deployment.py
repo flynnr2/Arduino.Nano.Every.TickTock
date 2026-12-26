@@ -27,9 +27,15 @@ DEPLOYMENT_ROUTES = _registry.DEPLOYMENT_ROUTES
 source_owners = _registry.source_owners
 ID = re.compile(r'[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z-[0-9]+')
 OVERRIDE_SCRIPTS = {'web': 'activate-web.py', 'analyze': 'activate-logbook.py',
-                    'sensors': 'activate-logbook.py', 'motion': 'activate-logbook.py'}
-WORKER_COMPONENTS = frozenset({'pi-sensors', 'pi-motion'})
+                    'sensors': 'activate-logbook.py', 'motion': 'activate-logbook.py',
+                    'oled': 'activate-logbook.py'}
+WORKER_COMPONENTS = frozenset({'pi-sensors', 'pi-motion', 'pi-oled'})
 SENSOR_SOURCE = 'pi/pendulum_pi/peripherals.py'
+OLED_SOURCE = 'pi/pendulum_pi/oled.py'
+PERIPHERALS = 'Raspberry.Pi/pendulum_pi/peripherals.py'
+OLED_MODULE = 'Raspberry.Pi/pendulum_pi/oled.py'
+SENSOR_FUNCTIONS = {'_sensor_factory', 'run_sensors'}
+OLED_FUNCTIONS = {'_oled_writer', '_oled_factory', 'render_oled', 'run_oled'}
 
 
 def worker_source(name):
@@ -38,37 +44,73 @@ def worker_source(name):
     return path is not None and any(path in COMPONENTS[owner]['paths'] for owner in WORKER_COMPONENTS)
 
 
-def sensor_contract(old_release, release, old, candidate):
-    """Keep the shared OLED code and sensor publication format fixed."""
-    def comparable_tree(root, manifest):
-        paths = [name for name in manifest['environment']
-                 if name.endswith('/site-packages/pendulum_pi/peripherals.py')]
-        if len(paths) != 1:
-            raise ValueError('Exactly one installed peripherals source is required')
-        installed = manifest['environment'][paths[0]]
-        if not regular(installed) or installed != manifest['source'].get(SENSOR_SOURCE):
-            raise ValueError('Installed peripherals source must match its canonical source')
-        tree = ast.parse((root / 'venv' / paths[0]).read_text())
-        fixed = []
-        for node in tree.body:
-            if isinstance(node, ast.FunctionDef) and node.name in {'_sensor_factory', 'run_sensors'}:
-                # The worker body may change. Keep definition-time behavior fixed.
-                node.body = [ast.Pass()]
-            elif isinstance(node, ast.ClassDef) and node.name == 'SensorChannel':
-                for method in node.body:
-                    if isinstance(method, ast.FunctionDef) and method.name == 'poll':
-                        method.body = [ast.Pass()]
-            elif (isinstance(node, ast.Assign) and len(node.targets) == 1
-                    and isinstance(node.targets[0], ast.Name)
-                    and node.targets[0].id == 'BMP280_SETTLING_SECONDS'
-                    and isinstance(node.value, ast.Constant)
-                    and type(node.value.value) in {int, float}):
-                node.value = ast.Constant(value=0)
-            fixed.append(node)
-        return [ast.dump(node, include_attributes=False) for node in fixed]
+def verified_tree(root, manifest, source):
+    path = source.removeprefix('pi/')
+    paths = [name for name in manifest['environment']
+             if name.endswith('/site-packages/' + path)]
+    if len(paths) != 1:
+        raise ValueError('Exactly one installed source is required: ' + path)
+    installed = manifest['environment'][paths[0]]
+    text = (root / 'venv' / paths[0]).read_bytes()
+    actual = {'sha256': hashlib.sha256(text).hexdigest(), 'size': len(text)}
+    if installed != actual or installed != manifest['source'].get(source):
+        raise ValueError('Installed source must match its canonical source: ' + path)
+    return ast.parse(text)
 
-    if comparable_tree(old_release, old) != comparable_tree(release, candidate):
-        raise ValueError('Peripherals differ outside the approved sensor worker code')
+
+def peripheral_partitions(root, manifest):
+    tree = verified_tree(root, manifest, SENSOR_SOURCE)
+    workers = {'sensors': [], 'oled': []}
+    dump = lambda node: ast.dump(node, include_attributes=False)
+
+    def partition(node, owner):
+        # Bodies run only in workers. Signatures, decorator expressions and
+        # shared module statements retain their original import-time behavior.
+        workers[owner].append(tuple(map(dump, node.body)))
+        node.body = [ast.Pass()]
+
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef):
+            if node.name in SENSOR_FUNCTIONS:
+                partition(node, 'sensors')
+            elif node.name in OLED_FUNCTIONS:
+                partition(node, 'oled')
+        elif isinstance(node, ast.ClassDef) and node.name == 'SensorChannel':
+            for method in node.body:
+                if isinstance(method, ast.FunctionDef) and method.name == 'poll':
+                    partition(method, 'sensors')
+        elif (isinstance(node, ast.Assign) and len(node.targets) == 1
+              and isinstance(node.targets[0], ast.Name) and node.targets[0].id == 'BMP280_SETTLING_SECONDS'
+              and isinstance(node.value, ast.Constant) and type(node.value.value) in {int, float}):
+            workers['sensors'].append(dump(node.value))
+            node.value = ast.Constant(value=0)
+    return dump(tree), workers
+
+
+def peripheral_changes(old_release, release, old, candidate):
+    """Classify worker implementation changes only after verifying the shared module."""
+    left, old_workers = peripheral_partitions(old_release, old)
+    right, new_workers = peripheral_partitions(release, candidate)
+    if left != right:
+        raise ValueError('Peripherals differ outside the approved worker code')
+    return {name for name in old_workers if old_workers[name] != new_workers[name]}
+
+
+def oled_module_contract(old_release, release, old, candidate):
+    """The sensor process imports oled.py. Only the display implementation may change."""
+    def comparable(root, manifest):
+        tree = verified_tree(root, manifest, OLED_SOURCE)
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef):
+                node.body = [ast.Pass()]
+            elif isinstance(node, ast.ClassDef):
+                for method in node.body:
+                    if isinstance(method, ast.FunctionDef):
+                        method.body = [ast.Pass()]
+        return ast.dump(tree, include_attributes=False)
+
+    if comparable(old_release, old) != comparable(release, candidate):
+        raise ValueError('OLED module differs outside display function and method bodies')
 
 
 def fingerprint(value):
@@ -231,7 +273,7 @@ def validate_manifest(manifest):
         raise ValueError('Missing interpreter/platform/dependency inventory')
 
 
-def plan_deployment(baseline, candidate, active=None):
+def plan_deployment(baseline, candidate, active=None, *, source_releases=None):
     """Plan from actual per-service inventories, never a checkout-only Git diff.
 
     This pure function does not certify installed file bytes or runtime readiness.
@@ -243,12 +285,34 @@ def plan_deployment(baseline, candidate, active=None):
     for manifest in (baseline, candidate, *active.values()):
         validate_manifest(manifest)
     affected, components, routes, reasons, blockers = set(), set(), set(), [], set()
+    checked_peripherals, checked_oled_modules = {}, set()
     for service in SERVICE_NAMES:
         current = active.get(service, baseline)
         paths, failures = _changes(current, candidate)
         blockers.update(f'{service}: {failure}' for failure in failures)
         for path in sorted(paths):
             owners = source_owners(path)
+            if path in {PERIPHERALS, OLED_MODULE} and source_releases is not None:
+                prior_root = source_releases.get(service, source_releases['producer'])
+                release = source_releases['candidate']
+                try:
+                    if path == PERIPHERALS:
+                        if prior_root not in checked_peripherals:
+                            checked_peripherals[prior_root] = peripheral_changes(prior_root, release, current, candidate)
+                        owners = tuple('pi-' + name for name in sorted(checked_peripherals[prior_root]))
+                        if not owners:
+                            continue  # The source bytes may differ only in comments or formatting.
+                    elif prior_root not in checked_oled_modules:
+                        oled_module_contract(prior_root, release, current, candidate)
+                        checked_oled_modules.add(prior_root)
+                except (OSError, ValueError, SyntaxError) as error:
+                    blockers.add(str(error))
+                    continue
+            elif path == PERIPHERALS:
+                # Hash-only plans have no way to attribute this shared module
+                # safely to just one worker.
+                blockers.add('Verified release source required to separate sensor and OLED changes')
+                owners = ('pi-sensors', 'pi-oled')
             if not owners:
                 blockers.add(f'Unclassified packaged source: {path}')
             for owner in owners:

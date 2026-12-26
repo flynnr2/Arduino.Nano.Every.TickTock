@@ -45,6 +45,115 @@ function number(value, digits, suffix='') {return typeof value === 'number' && N
 function flatten(value,prefix='',result={}) {for(const [key,item] of Object.entries(value || {})){const name=prefix ? `${prefix} · ${pretty(key)}` : pretty(key); if(item && typeof item === 'object' && !Array.isArray(item)) flatten(item,name,result); else result[name]=item;}return result;}
 function showDefinitions(node, data) {node.replaceChildren();for(const [key,value] of Object.entries(data)){const term=document.createElement('dt'),definition=document.createElement('dd');term.textContent=key;definition.textContent=valueText(value);node.append(term,definition);}}
 async function api(path, options={}) {const response=await fetch(path,{...options,cache:'no-store',signal:options.signal || AbortSignal.timeout(7000)});const data=await response.json();if(!response.ok) throw new Error(data.error || `Request failed (${response.status})`);return data;}
+let serviceInventoryBusy = false;
+function serviceTimestamp(value) {
+ const timestamp = typeof value === 'string' ? Date.parse(value) : NaN;
+ if (!Number.isFinite(timestamp)) return null;
+ return new Date(timestamp).toISOString().slice(0,19).replace('T',' ') + ' UTC';
+}
+function serviceUptime(seconds) {
+ if (!Number.isFinite(seconds) || seconds < 0) return '—';
+ const scale = [[86400,'d'],[3600,'h'],[60,'min'],[1,'s']];
+ const index = scale.findIndex(([size]) => seconds >= size);
+ if (index === -1) return '0 s';
+ return scale.slice(index,index+2).map(([size,unit]) => {
+  const count = Math.floor(seconds/size);
+  seconds %= size;
+  return count ? `${count.toLocaleString()} ${unit}` : '';
+ }).filter(Boolean).join(' ');
+}
+function serviceCell(label,value,{note=null,className='',title=null}={}) {
+ const cell = document.createElement('td');
+ cell.setAttribute('role','cell');
+ const mobileLabel = document.createElement('span');
+ mobileLabel.className = 'service-field-label';
+ mobileLabel.setAttribute('aria-hidden','true');
+ mobileLabel.textContent = label;
+ const field = document.createElement('span');
+ field.className = 'service-field';
+ const display = document.createElement('span');
+ display.textContent = value;
+ if (className) display.className = className;
+ if (title) display.title = title;
+ field.append(display);
+ if (note) {
+  const detail = document.createElement('span');
+  detail.className = 'service-field-note';
+  detail.textContent = note;
+  field.append(detail);
+ }
+ cell.append(mobileLabel,field);
+ return cell;
+}
+function serviceRow(service) {
+ const row = document.createElement('tr');
+ row.setAttribute('role','row');
+ const name = document.createElement('th');
+ name.setAttribute('role','rowheader');
+ name.setAttribute('scope','row');
+ name.textContent = service.label || service.unit;
+ const unitName = document.createElement('span');
+ unitName.className = 'service-unit';
+ unitName.textContent = service.unit;
+ name.append(unitName);
+
+ const next = serviceTimestamp(service.next_run_utc);
+ const states = {
+  active: [service.sub_state==='running' ? 'Running' : 'Active','running'],
+  activating: ['Starting','scheduled'],
+  deactivating: ['Stopping','scheduled'],
+  reloading: ['Reloading','scheduled'],
+  inactive: next ? ['Scheduled','scheduled'] : ['Inactive',''],
+  failed: ['Failed','attention'],
+ };
+ const [state,color] = Object.hasOwn(states,service.active_state) ? states[service.active_state] : ['Unknown',''];
+ const revision = /^[0-9a-f]{40}$/i.test(service.revision || '') ? service.revision : null;
+ const restarts = Number.isSafeInteger(service.restart_count) && service.restart_count >= 0
+  ? service.restart_count.toLocaleString() : '—';
+ const success = serviceTimestamp(service.last_success_utc);
+ const backlog = service.backlog;
+ const queued = Number.isFinite(backlog?.count) && backlog.count >= 0 && typeof backlog.unit === 'string'
+  ? `${backlog.count.toLocaleString(undefined,{maximumFractionDigits:1})} ${backlog.unit}` : '—';
+ row.append(
+  name,
+  serviceCell('State',state,{note:next ? `Next run ${next}` : null,className:`service-state ${color}`}),
+  serviceCell('Installed revision',revision?.slice(0,12) || '—',{className:'service-revision',title:revision}),
+  serviceCell('Uptime',serviceUptime(service.uptime_seconds)),
+  serviceCell('Restarts',restarts),
+  serviceCell('Last successful operation',success || '—',{note:success ? service.last_success_label : null}),
+  serviceCell('Backlog',queued),
+ );
+ return row;
+}
+async function refreshServiceInventory(attempt=0) {
+ if (serviceInventoryBusy || byId('view-health').hidden) return;
+ serviceInventoryBusy = true;
+ const table = byId('service-inventory-table');
+ const note = byId('service-inventory-notice');
+ const sampled = byId('service-inventory-sampled');
+ try {
+  const data = await api('/api/health/services');
+  if (!Array.isArray(data.services) || !data.services.length) throw new Error('Service status unavailable');
+  const snapshot = serviceTimestamp(data.sampled_utc);
+  if (data.refreshing && attempt < 3) {
+   note.textContent = 'Checking services…';
+   setTimeout(()=>refreshServiceInventory(attempt+1),1000);
+   if (!snapshot) return;
+  }
+  byId('service-inventory-rows').replaceChildren(...data.services.map(serviceRow));
+  sampled.textContent = snapshot ? `Checked ${snapshot}` : '';
+  note.textContent = data.refreshing ? 'Checking services…'
+   : snapshot && data.services.some(service=>service.active_state) ? '' : 'Service manager status is unavailable.';
+  table.hidden = false;
+  byId('service-inventory-note').hidden = false;
+ } catch {
+  note.textContent = table.hidden ? 'Service status is unavailable.' : 'Refresh failed. Showing the last available service status.';
+ } finally {
+  serviceInventoryBusy = false;
+ }
+}
+byId('refresh-service-inventory').onclick = ()=>refreshServiceInventory();
+
 function mutation(body) {return {method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${byId('token').value}`},body:JSON.stringify(body)};}
 async function refreshStatus() {
  if(busyStatus) return;busyStatus=true;
@@ -267,6 +376,7 @@ function selectView(name,focus=false){
  if(focus)button.focus();
  if(name==='history'){window.observatoryHistory.load();window.observatoryHistory.render();}
  if(name==='cycle')window.observatoryCycle.draw();
+ if(name==='health')refreshServiceInventory();
  if(name==='configuration'&&!loadedViews.has(name))loadSettings();
  if(name==='data'&&!loadedViews.has(name)){loadFiles();loadCatalogue();}
  loadedViews.add(name);
@@ -279,5 +389,6 @@ for(const tab of document.querySelectorAll('[data-view]')){
 for(const button of document.querySelectorAll('[data-go]'))button.onclick=()=>selectView(button.dataset.go);
 window.addEventListener?.('hashchange',()=>selectView(location.hash.slice(1)||'overview'));
 selectView(location.hash.slice(1)||'overview');
+setInterval(refreshServiceInventory,15000);
 // Target fallback loads once; detailed configuration remains available on its tab.
 loadSettings();

@@ -10,7 +10,7 @@ RAW_UNIT=pendulum-raw.service
 RETIRED_UNITS=(pendulum-views.service)
 THINGSPEAK_UNITS=(pendulum-thingspeak.timer pendulum-thingspeak.service)
 MANAGED_UNITS=("${SERVICES[@]/%/.service}" "${RETIRED_UNITS[@]}" "${THINGSPEAK_UNITS[@]}")
-COMPONENT_OVERRIDES=(web:web analyze:analysis sensors:sensors motion:motion)
+COMPONENT_OVERRIDES=(web:web analyze:analysis sensors:sensors motion:motion oled:oled)
 RELEASE_RECORDS=(source-revision.txt requirements-installed.txt installed-manifest.json)
 for override in "${COMPONENT_OVERRIDES[@]}"; do
     label=${override#*:}
@@ -21,7 +21,7 @@ usage() {
     cat <<'EOF'
 Usage: sudo bash Raspberry.Pi/deploy/install.sh [--revision COMMIT] [--prepare-only]
        sudo bash Raspberry.Pi/deploy/install.sh --prepare-only --upgrade-dependencies [--revision COMMIT]
-       sudo bash Raspberry.Pi/deploy/install.sh --activate RELEASE_ID [--revision COMMIT] [--skip-recovery-backup] [--allow-capture-gap]
+       sudo bash Raspberry.Pi/deploy/install.sh --activate RELEASE_ID [--revision COMMIT] [--skip-recovery-backup] [--allow-capture-gap] [--allow-sensors-gap] [--allow-motion-gap]
        sudo bash Raspberry.Pi/deploy/install.sh --install-prerequisites
        bash Raspberry.Pi/deploy/install.sh --check
 
@@ -34,6 +34,8 @@ Build a verified release. On existing stations, preparation prints the component
 It waits for storage maintenance to finish and verifies its exit before service changes.
 --allow-capture-gap requires --activate and is required to replace running legacy
   acquisition or change the independently installed raw capture release.
+--allow-sensors-gap and --allow-motion-gap each authorize replacement of
+  one running recorder in a full activation. Unchanged recorders stay running.
 --skip-recovery-backup requires --activate and an explicit operator waiver;
   skips only the backup gate and records the waiver with the rollback baseline.
 The motion logger starts by default unless disabled in the station configuration.
@@ -49,7 +51,7 @@ check_inputs() {
     bash -n "$SCRIPT_DIR/install.sh"
     bash -n "$SCRIPT_DIR/enable-thingspeak.sh"
     bash -n "$SCRIPT_DIR/thingspeak-setup.sh"
-    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/raw_release.py" "$SCRIPT_DIR/capture_continuity.py" "$SCRIPT_DIR/drain-storage.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SOURCE_DIR/../scripts/components.py"
+    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/raw_release.py" "$SCRIPT_DIR/recorder_release.py" "$SCRIPT_DIR/capture_continuity.py" "$SCRIPT_DIR/drain-storage.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SOURCE_DIR/../scripts/components.py"
     python3 "$SCRIPT_DIR/runtime_support.py" "$SOURCE_DIR/.." --check
     python3 - "$SOURCE_DIR" <<'PY'
 import ast
@@ -139,6 +141,8 @@ activate=''
 prerequisites=0
 skip_recovery_backup=0
 allow_capture_gap=0
+allow_sensors_gap=0
+allow_motion_gap=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --help|-h) usage; exit 0 ;;
@@ -147,6 +151,8 @@ while [[ $# -gt 0 ]]; do
         --prepare-only) prepare_only=1; shift ;;
         --install-prerequisites) prerequisites=1; shift ;;
         --skip-recovery-backup) skip_recovery_backup=1; shift ;;
+        --allow-sensors-gap) allow_sensors_gap=1; shift ;;
+        --allow-motion-gap) allow_motion_gap=1; shift ;;
         --allow-capture-gap) allow_capture_gap=1; shift ;;
         --revision|--activate)
             [[ $# -ge 2 && -n $2 ]] || { usage >&2; exit 2; }
@@ -162,6 +168,10 @@ while [[ $# -gt 0 ]]; do
 done
 if ((skip_recovery_backup)) && [[ -z $activate || $prepare_only -ne 0 || $prerequisites -ne 0 || $check_only -ne 0 ]]; then
     echo '--skip-recovery-backup requires --activate and cannot be combined with preparation, prerequisites or --check.' >&2
+    exit 2
+fi
+if ((allow_sensors_gap || allow_motion_gap)) && [[ -z $activate || $prepare_only -ne 0 || $prerequisites -ne 0 || $check_only -ne 0 ]]; then
+    echo 'Recorder gap options require --activate alone with a prepared release.' >&2
     exit 2
 fi
 if ((allow_capture_gap)) && [[ -z $activate || $prepare_only -ne 0 || $prerequisites -ne 0 || $check_only -ne 0 ]]; then
@@ -403,7 +413,8 @@ actual = hashlib.sha256(current.read_bytes()).hexdigest() if current.exists() el
 if actual != (release / 'config-input.sha256').read_text():
     raise SystemExit('Configuration changed since preparation; prepare a new release before activating')
 settings = validate(load_settings(release / 'config.json'))
-print('enabled' if settings.motion_enabled else 'disabled')
+print(*('enabled' if flag else 'disabled' for flag in
+        (settings.motion_enabled, settings.sensors_enabled, settings.oled_enabled)))
 PY
 }
 validate_candidate_settings >/dev/null
@@ -430,6 +441,43 @@ printf '%s\n' "$raw_mode" > "$rollback/raw-capture-action.txt"
 if [[ $raw_mode == handover || $raw_mode == restart ]]; then
     printf 'Operator authorized raw capture %s for revision %s at %s\n' "$raw_mode" "$source_revision" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$rollback/capture-gap-waiver.txt"
 fi
+# Build the lifecycle list before recording rollback state. Neither the normal
+# activation nor its error handler may stop, disable or start a protected unit.
+pins="$rollback/recorder-pins"
+install -d -m 0700 "$pins"
+python3 "$SCRIPT_DIR/recorder_release.py" "$release" --stage "$pins" > "$rollback/recorder-actions.txt"
+preserved=()
+starting=()
+while read -r name action; do
+    case "$name" in
+        sensors) approved=$allow_sensors_gap ;;
+        motion) approved=$allow_motion_gap ;;
+        *) echo "Unknown recorder: $name" >&2; exit 1 ;;
+    esac
+    case "$action" in
+        preserve)
+            unit="pendulum-$name.service"
+            systemctl is-active --quiet "$unit"
+            systemctl show "$unit" --property=InvocationID --value > "$pins/$name.invocation"
+            grep -Eq '^[0-9a-f]{32}$' "$pins/$name.invocation"
+            preserved+=("$name") ;;
+        restart)
+            if ((!approved)); then
+                echo "Running $name recorder requires --allow-$name-gap. Review the plan before activating." >&2
+                exit 1
+            fi
+            echo "Operator authorized $name restart for $source_revision" >> "$rollback/recorder-gap-waiver.txt" ;;
+        start|disabled) starting+=("$name") ;;
+        *) echo "Unknown recorder action: $action" >&2; exit 1 ;;
+    esac
+done < "$rollback/recorder-actions.txt"
+[[ $(cut -d ' ' -f1 "$rollback/recorder-actions.txt" | xargs) == 'sensors motion' ]] || exit 1
+managed_services=()
+for service in "${SERVICES[@]}"; do
+    if [[ " ${preserved[*]-} " != *" ${service#pendulum-} "* ]]; then managed_services+=("$service"); fi
+done
+SERVICES=("${managed_services[@]}")
+MANAGED_UNITS=("${SERVICES[@]/%/.service}" "${RETIRED_UNITS[@]}" "${THINGSPEAK_UNITS[@]}")
 for unit in "${MANAGED_UNITS[@]}"; do
     [[ ! -e /etc/systemd/system/$unit && ! -L /etc/systemd/system/$unit ]] || cp -a "/etc/systemd/system/$unit" "$rollback/units/"
     if systemctl is-active --quiet "$unit"; then
@@ -479,6 +527,13 @@ if [[ $raw_mode == start ]]; then
         exit 1
     fi
 fi
+for name in ${starting[@]+"${starting[@]}"}; do
+    status=$(systemctl show "pendulum-$name.service" --property=ActiveState --value)
+    [[ $status == inactive || $status == failed ]] || { echo "$name started during preflight. Re-plan." >&2; exit 1; }
+done
+for name in ${preserved[@]+"${preserved[@]}"}; do
+    [[ $(systemctl show "pendulum-$name.service" --property=InvocationID --value) == "$(cat "$pins/$name.invocation")" ]]
+done
 cutover=1
 thingspeak_stop_for_upgrade
 loaded_units=()
@@ -487,16 +542,25 @@ for unit in "${MANAGED_UNITS[@]}"; do
     [[ $(systemctl show "$unit" --property=LoadState --value) == not-found ]] || loaded_units+=("$unit")
 done
 if ((${#loaded_units[@]})); then systemctl stop "${loaded_units[@]}"; fi
-# Reunify the enrichment and reader services. Raw capture retains its own release.
+# Remove superseded overrides and keep each unchanged recorder on its current release.
 for item in "${COMPONENT_OVERRIDES[@]}"; do
     label=${item#*:}
+    if [[ " ${preserved[*]-} " == *" $label "* ]]; then
+        directory=/etc/systemd/system/pendulum-$label.service.d
+        install -d -m 0755 "$directory"
+        install -m 0644 "$pins/$label.conf" "$directory/90-pendulum-$label-release.conf"
+        install -m 0644 "$pins/$label.json" "$ROOT/$label-activation.json"
+        ln -sfn "$(readlink "$pins/$label.manifest")" "$ROOT/$label-installed-manifest.json"
+        continue
+    fi
     rm -f -- "/etc/systemd/system/pendulum-${item%:*}.service.d/90-pendulum-$label-release.conf" \
         "$ROOT/$label-activation.json" "$ROOT/$label-installed-manifest.json"
 done
 # Capture the final configuration after its web writer has stopped. Refuse a
 # candidate prepared against different settings; rollback preserves the latest.
 [[ ! -f /var/lib/pendulum/config.json ]] || cp -p /var/lib/pendulum/config.json "$rollback/config.json"
-motion_state=$(validate_candidate_settings)
+worker_states=$(validate_candidate_settings)
+read -r motion_state sensors_state oled_state <<< "$worker_states"
 # No dependency installation or historical replay occurs inside this gap.
 if [[ $old_venv_kind == directory ]]; then mv -- "$ROOT/venv" "$old_venv"; baseline_moved=1; fi
 ln -s "$release/venv" "$ROOT/venv.next"
@@ -525,8 +589,10 @@ if [[ $raw_mode != preserve ]]; then
 fi
 start_services=()
 for service in "${SERVICES[@]}"; do
-    if [[ $service == pendulum-motion && $motion_state == disabled ]]; then
-        systemctl disable pendulum-motion.service
+    if [[ ($service == pendulum-motion && $motion_state == disabled) ||
+          ($service == pendulum-sensors && $sensors_state == disabled) ||
+          ($service == pendulum-oled && $oled_state == disabled) ]]; then
+        systemctl disable "$service.service"
     else
         start_services+=("$service")
     fi
@@ -540,6 +606,15 @@ if [[ $raw_mode == preserve && $(systemctl show "$RAW_UNIT" --property=Invocatio
     exit 1
 fi
 for service in "${start_services[@]}"; do systemctl is-active --quiet "$service"; done
+for name in ${preserved[@]+"${preserved[@]}"}; do
+    unit="pendulum-$name.service"
+    systemctl is-active --quiet "$unit"
+    if [[ $(systemctl show "$unit" --property=InvocationID --value) != "$(cat "$pins/$name.invocation")" ]]; then
+        echo "Protected $name recorder restarted during activation. Inspect recording continuity." >&2
+        exit 1
+    fi
+    echo "Preserved running $name recorder."
+done
 cutover=0
 thingspeak_resume_after_upgrade
 printf '%s\n' "Installed release: $release_id" \

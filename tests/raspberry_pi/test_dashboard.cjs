@@ -10,18 +10,31 @@ class Element{
  getContext(){return new Proxy({},{get:()=>()=>{},set:()=>true});}
 }
 const nodes=Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element(m[1])]));
-for(const m of html.matchAll(/<(?:section|form|input|select|div|p|span|button|a|nav)[^>]*id="([^"]+)"[^>]*>/g)){
+for(const m of html.matchAll(/<(?:section|form|input|select|div|p|span|button|a|nav|table)[^>]*id="([^"]+)"[^>]*>/g)){
  nodes[m[1]].hidden=/\bhidden\b/.test(m[0]);
 }
 const tabs=['overview','history','cycle','configuration','data','health'].map(name=>{const node=nodes[`tab-${name}`];node.dataset.view=name;return node;});
 const ranges=[...html.matchAll(/data-range="(\d+)"/g)].map(([,range])=>{const e=new Element();e.dataset.range=range;return e;});
 for(const [id,value] of Object.entries({'rate-unit':'day','chart-axis':'host','chart-metric':'rate','chart-scale':'full','action':'get','parameter':'ppsFastShift'}))nodes[id].value=value;
-const requests=[],intervals=[];let statusFailure=false;
+const requests=[],intervals=[];let statusFailure=false,inventoryFailure=false;
+const revision='0123456789abcdef0123456789abcdef01234567';
+const inventory={sampled_utc:'2026-11-10T12:00:00Z',services:[
+ {unit:'pendulum-raw.service',label:'Raw Nano capture',active_state:'active',sub_state:'running',
+  revision,uptime_seconds:3725,restart_count:0,last_success_utc:'2026-11-10T11:59:59Z',
+  last_success_label:'Nano data committed',backlog:{count:0,unit:'events'}},
+ {unit:'pendulum-thingspeak.service',label:'ThingSpeak upload',active_state:'inactive',sub_state:'dead',
+  next_run_utc:'2026-11-10T12:30:00Z'},
+ {unit:'pendulum-analyze.service',label:'Analysis',active_state:'active',sub_state:'running',
+  backlog:{count:1.4,unit:'seconds'}},
+ {unit:'pendulum-sensors.service',label:'Environmental readings',active_state:'failed',sub_state:'failed',
+  restart_count:2},
+]};
 const state={source:'serial',healthy:true,connected:true,ready:true,capture_stale:false,last_capture_age_seconds:.2,logging:{enabled:true,active:true},display:{available:true,timebase:'PPS',target_period_s:2,window:{period_us:2000000,beats_per_minute:60,gain_seconds_per_day:.2,count:300,learning:false}},environment:{}};
 const document={getElementById(id){assert(nodes[id],`Missing shipped DOM element: ${id}`);return nodes[id];},createElement(tag){const e=new Element();e.tagName=tag;return e;},querySelectorAll(selector){if(selector==='[data-view]')return tabs;if(selector==='[data-range]')return ranges;if(selector==='[data-go]')return [];throw Error(selector);}};
 const context=vm.createContext({document,window:{devicePixelRatio:1},location:{hash:''},history:{replaceState(){}},ResizeObserver:class{observe(){}},Option:class{constructor(text,value){this.text=text;this.value=value;}},URLSearchParams,Date,AbortSignal:{timeout:()=>undefined},setInterval(fn){intervals.push(fn);return intervals.length;},setTimeout(fn){Promise.resolve().then(fn);},fetch:async(url,options)=>{
  requests.push({url,options});let data;
  if(url==='/api/status'){if(statusFailure)throw Error('Synthetic disconnected dashboard');data=state;}
+ else if(url==='/api/health/services'){if(inventoryFailure)throw Error('Synthetic service inventory unavailable');data=requests.filter(r=>r.url===url).length===1 ? {...inventory,refreshing:true,sampled_utc:null} : inventory;}
  else if(url==='/api/config')data=options.method==='POST'?{saved:true}:{settings:{target_period_s:2,logging_enabled:true},editable:['target_period_s','logging_enabled'],nano_parameters:{ppsFastShift:{min:1,max:15,label:'Fast PPS shift',description:'Synthetic tunable description.'}},administration_enabled:true};
  else if(url.startsWith('/api/history?'))data={points:[],sessions:[]};
  else if(url.startsWith('/api/files?'))data={entries:[{name:'PCSW.CSV',path:'synthetic/segment-000001/PCSW.CSV',directory:false,bytes:1234,modified:1,label:'Pendulum periods',description:'Individual period records for analysis.',recording_start_utc:'2026-11-10T12:00:00Z',recording_end_utc:'2026-11-10T13:00:00Z',coverage_scope:'segment',recording_state:'closed'}],next_cursor:null};
@@ -136,8 +149,36 @@ module.exports=(async()=>{
  const before=requests.filter(r=>r.url.startsWith('/api/history?')).length;
  intervals.find(fn=>String(fn).includes('view-history'))();await settle();
  assert.equal(requests.filter(r=>r.url.startsWith('/api/history?')).length,before,'Hidden history has no recurring reads');
+ assert(!requests.some(r=>r.url==='/api/health/services'),'Service inventory only loads on the Health tab');
  nodes['tab-cycle'].onkeydown({key:'End',preventDefault(){}});assert.equal(nodes['view-health'].hidden,false);assert(nodes['tab-health'].focused);
+ await settle();
+ assert.equal(nodes['service-inventory-table'].hidden,false);
+ assert.equal(nodes['service-inventory-sampled'].textContent,'Checked 2026-11-10 12:00:00 UTC');
+ const serviceField=(row,column)=>nodes['service-inventory-rows'].children[row].children[column].children[1].children;
+ assert.equal(nodes['service-inventory-rows'].children[0].children[0].attributes.scope,'row');
+ assert.equal(serviceField(0,1)[0].textContent,'Running');
+ assert.equal(serviceField(0,2)[0].textContent,revision.slice(0,12));
+ assert.equal(serviceField(0,2)[0].title,revision);
+ assert.equal(serviceField(0,3)[0].textContent,'1 h 2 min');
+ assert.equal(serviceField(0,4)[0].textContent,'0');
+ assert.equal(serviceField(0,5)[0].textContent,'2026-11-10 11:59:59 UTC');
+ assert.equal(serviceField(0,5)[1].textContent,'Nano data committed');
+ assert.equal(serviceField(0,6)[0].textContent,'0 events');
+ assert.equal(serviceField(1,1)[0].textContent,'Scheduled');
+ assert.equal(serviceField(1,1)[1].textContent,'Next run 2026-11-10 12:30:00 UTC');
+ assert.equal(serviceField(1,6)[0].textContent,'—');
+ assert.equal(serviceField(2,6)[0].textContent,`${(1.4).toLocaleString()} seconds`);
+ assert.equal(serviceField(3,1)[0].textContent,'Failed');
+ const inventoryPoll=intervals.find(fn=>fn===context.refreshServiceInventory);
+ inventoryFailure=true;await inventoryPoll();
+ assert.match(nodes['service-inventory-notice'].textContent,/Showing the last available/);
+ assert.equal(nodes['service-inventory-table'].hidden,false);
+ inventoryFailure=false;await nodes['refresh-service-inventory'].onclick();
+ assert.equal(nodes['service-inventory-notice'].textContent,'');
  nodes['tab-health'].onkeydown({key:'Home',preventDefault(){}});assert.equal(nodes['view-overview'].hidden,false);
+ const inventoryReads=requests.filter(r=>r.url==='/api/health/services').length;
+ await inventoryPoll();
+ assert.equal(requests.filter(r=>r.url==='/api/health/services').length,inventoryReads,'Hidden Health has no recurring service reads');
  assert(!requests.some(r=>r.url==='/api/commands'),'Status refresh and page loads never submit Nano reads from the browser');
  nodes['token'].value='local-test-token';
  await nodes['command-form'].listeners.submit({preventDefault(){},submitter:{disabled:false}});

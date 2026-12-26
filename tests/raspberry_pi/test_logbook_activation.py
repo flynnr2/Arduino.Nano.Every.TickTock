@@ -731,7 +731,6 @@ def worker_installation(installation, monkeypatch):
         for directory in (baseline / 'deployment', candidate / 'deployment', units):
             (directory / unit).write_text('synthetic unit\n')
     (root / 'raw-venv').symlink_to(baseline / 'venv')
-    monkeypatch.setattr(module, 'sensor_contract', lambda *args: None)
     monkeypatch.setattr(module, 'worker_ready', lambda *args: None)
     original = module.systemctl
     def systemctl(*args):
@@ -747,6 +746,9 @@ def worker_installation(installation, monkeypatch):
 
 @pytest.mark.parametrize('route,services', [
     ('motion', ('motion',)),
+    ('analyze', ('analyze',)),
+    ('oled', ('oled',)),
+    ('web-motion-oled', ('web', 'motion', 'oled')),
     ('sensors-motion', ('sensors', 'motion')),
     ('web-sensors-motion', ('web', 'sensors', 'motion')),
     ('analysis-web-sensors-motion', ('analyze', 'web', 'sensors', 'motion')),
@@ -789,6 +791,41 @@ def test_capture_proof_failure_restores_worker_release_without_restarting_raw(wo
     assert (actual, file_snapshot(units)) == (expected, previous[1])
     assert lifecycle(commands) == [('restart', unit) for unit in (module.SENSORS, module.web.MOTION) * 2]
     assert (root / 'raw-venv').resolve() == baseline / 'venv'
+
+
+@pytest.mark.parametrize('last_frame,ok', [(49, True), (39, False), (None, False)])
+def test_oled_readiness_requires_a_frame_since_start(installation, monkeypatch, last_frame, ok):
+    monkeypatch.syspath_prepend(str(DEPLOY))
+    module, _, _, candidate, _, config, _, _ = installation
+    runtime = config.parent / 'runtime'
+    runtime.mkdir()
+    (runtime / 'oled.json').write_text(json.dumps({
+        'updated_monotonic': 50, 'last_good_monotonic': last_frame, 'ok': True, 'error': None,
+    }))
+    monkeypatch.setattr(module.web, 'loaded_release_command', lambda *args: None)
+    monkeypatch.setattr(module, 'systemctl', lambda *args: '40000000')
+    monkeypatch.setattr(module.time, 'monotonic', lambda: 51)
+    if ok:
+        module.worker_ready(module.OLED, candidate)
+    else:
+        with pytest.raises(ValueError, match='OLED did not publish fresh compatible status'):
+            module.worker_ready(module.OLED, candidate)
+
+
+def test_oled_readiness_failure_restores_only_the_display(worker_installation, monkeypatch):
+    module, root, baseline, candidate, _, _, _, commands = worker_installation
+
+    def no_frame(unit, release):
+        assert (unit, release) == (module.OLED, candidate)
+        raise ValueError('Synthetic OLED missed its first frame')
+
+    monkeypatch.setattr(module, 'worker_ready', no_frame)
+    with pytest.raises(ValueError, match='missed its first frame'):
+        module.activate(candidate, 'b' * 40, route='oled',
+                        recovery_check=lambda: component_recovery('none', ()))
+    assert lifecycle(commands) == [('restart', module.OLED)] * 2
+    assert (root / 'raw-venv').resolve() == baseline / 'venv'
+    assert not any(path.exists() for path in module.paths_for(module.OLED))
 
 
 @pytest.mark.parametrize('check_only', [False, True])
