@@ -26,7 +26,9 @@ from flask import Flask, Response, abort, jsonify, request
 from .common import atomic_json, read_json
 from .commands import NANO_TUNABLES, validate_command
 from .config import HOT_FIELDS, load_settings, save_settings, update_settings
-from .exports import ExportError, catalogue, plan_export, select_segments, coverage_metadata, timestamp, TIME_NOTE, describe_recorded_files
+from .exports import (DOWNLOAD_CHUNK_BYTES, DownloadPacer, ExportError, catalogue,
+                      coverage_metadata, describe_recorded_files, plan_export,
+                      select_segments, timestamp, TIME_NOTE)
 from .storage import storage_lock
 from .history import SERIES as HISTORY_SERIES, query_history
 from .results import saved_status
@@ -92,7 +94,7 @@ def _open_directory(root: Path, parts: list[str]) -> int:
         raise
 
 
-def _snapshot_file(root: Path, value: str):
+def _snapshot_file(root: Path, value: str, pacer: DownloadPacer):
     parts = _parts(value, file=True)
     directory = _open_directory(root, parts[:-1])
     try:
@@ -106,13 +108,18 @@ def _snapshot_file(root: Path, value: str):
             abort(404)
         size = info.st_size
         if size and parts[-1].upper().endswith((".CSV", ".JSONL")):
-            tail_size = min(size, 1024 * 1024)
-            stream.seek(size - tail_size)
-            tail = stream.read(tail_size)
-            newline = tail.rfind(b"\n")
-            if newline < 0:
+            tail_start = max(0, size - 1024 * 1024)
+            end = size
+            while end > tail_start:
+                offset = max(tail_start, end - DOWNLOAD_CHUNK_BYTES)
+                stream.seek(offset)
+                newline = pacer.read(stream, end - offset).rfind(b"\n")
+                if newline >= 0:
+                    size = offset + newline + 1
+                    break
+                end = offset
+            else:
                 abort(409, "No complete log line within the last MiB")
-            size = size - tail_size + newline + 1
         stream.seek(0)
         return stream, size, parts[-1]
     except BaseException:
@@ -152,6 +159,7 @@ def create_app(config_path: str | Path) -> Flask:
     app.config["MAX_CONTENT_LENGTH"] = 8192
     mutation_lock = threading.Lock()
     downloads = threading.BoundedSemaphore(2)
+    download_pacer = DownloadPacer()
     history_queries = threading.BoundedSemaphore(2)
 
     def settings():
@@ -577,9 +585,9 @@ def create_app(config_path: str | Path) -> Flask:
 
     @app.get("/api/export")
     def export():
+        current = settings()
         if not downloads.acquire(blocking=False):
             abort(429, "Two downloads are already running; try again shortly")
-        current = settings()
         lock = _read_storage(current.data_dir)
         entered = False
         try:
@@ -600,7 +608,7 @@ def create_app(config_path: str | Path) -> Flask:
                 downloads.release()
         def chunks():
             try:
-                yield from plan.chunks()
+                yield from plan.chunks(download_pacer)
             finally:
                 close()
         response = Response(chunks(), mimetype="application/gzip")
@@ -651,14 +659,15 @@ def create_app(config_path: str | Path) -> Flask:
 
     @app.get("/api/download/<path:value>")
     def download(value):
+        root = settings().data_dir
         if not downloads.acquire(blocking=False):
             abort(429, "Two downloads are already running; try again shortly")
-        lock = _read_storage(settings().data_dir)
+        lock = _read_storage(root)
         entered = False
         try:
             lock.__enter__()
             entered = True
-            stream, length, filename = _snapshot_file(settings().data_dir, value)
+            stream, length, filename = _snapshot_file(root, value, download_pacer)
         except BaseException as error:
             if entered:
                 lock.__exit__(None, None, None)
@@ -678,7 +687,7 @@ def create_app(config_path: str | Path) -> Flask:
             remaining = length
             try:
                 while remaining:
-                    chunk = stream.read(min(65536, remaining))
+                    chunk = download_pacer.read(stream, min(DOWNLOAD_CHUNK_BYTES, remaining))
                     if not chunk:
                         break
                     remaining -= len(chunk)

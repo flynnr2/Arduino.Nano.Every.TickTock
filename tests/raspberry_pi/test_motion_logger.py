@@ -260,7 +260,8 @@ def test_fifo_overrun_records_poll_delay_contention_and_read_timing(monkeypatch)
 
     motion._record(Coordinator(), 0x19, 2, lambda rows=(), event=None: batches.append((rows, event)), Stop())
 
-    snapshot, recovered, next_read = [(rows, event) for rows, event in batches if event]
+    snapshot, recovered, next_read = [(rows, event) for rows, event in batches
+                                      if event and event[0] != 'fifo_high_water']
     assert snapshot == ((), ('i2c_lock_owner', 1_798_000_000.420, {
         'busy_polls': 3, 'poll_monotonic_ms': 420,
     }))
@@ -281,6 +282,66 @@ def test_fifo_overrun_records_poll_delay_contention_and_read_timing(monkeypatch)
         'since_previous_drain_ms': 55, 'bus_busy_polls': 0, 'max_poll_lateness_ms': 0,
         'max_bus_prepare_ms': 3, 'previous_fifo_read_ms': 18, 'fifo_read_ms': 2,
     }
+
+
+def test_fifo_high_water_and_near_misses_preserve_samples(monkeypatch):
+    clock_ms = 0
+    reads = 0
+    batches = []
+    levels = (6, 24, 31, 32, 25, 6)
+    poll_times = (0, 50, 100, 150, 60_000, 60_050, 60_100)
+    frame = struct.pack('<hhh', 4, 8, 12)
+
+    class Coordinator:
+        number = 0
+
+        @contextmanager
+        def transaction(self):
+            yield 'stable'
+
+    class Stop:
+        def is_set(self):
+            return False
+
+        def wait(self, seconds):
+            nonlocal clock_ms
+            clock_ms = poll_times[reads]
+            return reads == len(levels)
+
+    def read_fifo():
+        nonlocal reads, clock_ms
+        status_ms = clock_ms
+        level = levels[reads]
+        reads += 1
+        clock_ms += 4
+        return status_ms, level == 32, frame * level
+
+    sensor = SimpleNamespace(bus=SimpleNamespace(deinit=lambda: None), identify=lambda: None,
+                             start=lambda: None, read_fifo=read_fifo)
+    monkeypatch.setattr(motion, '_sensor_opener', lambda *_: lambda: sensor)
+    monkeypatch.setattr(motion, '_idle_sensor', lambda *_: None)
+    monkeypatch.setattr(motion, 'time', SimpleNamespace(
+        monotonic_ns=lambda: clock_ms * 1_000_000, time_ns=lambda: 1_798_000_000_000_000_000,
+    ))
+
+    motion._record(Coordinator(), 0x19, 61, lambda rows=(), event=None: batches.append((rows, event)), Stop())
+
+    events = [event for _, event in batches if event]
+    assert [event[0] for event in events] == [
+        'fifo_near_miss', 'fifo_overrun', 'fifo_high_water', 'fifo_near_miss', 'fifo_high_water',
+    ]
+    assert [events[i][2]['fifo_level'] for i in (0, 3)] == [24, 25]
+    assert events[0][2]['timing']['previous_fifo_read_ms'] == 4
+    first, second = events[2][2], events[4][2]
+    assert (first['polls'], first['near_miss_polls'], first['overrun_polls']) == (4, 2, 1)
+    assert (second['polls'], second['near_miss_polls'], second['overrun_polls']) == (2, 1, 0)
+    assert (first['window_start_monotonic_ms'], first['window_end_monotonic_ms']) == (0, 60_000)
+    assert (second['window_start_monotonic_ms'], second['window_end_monotonic_ms']) == (60_000, 60_100)
+    assert first['high_water']['fifo_level'] == 32 and first['high_water']['overrun']
+    assert second['high_water']['fifo_level'] == 25 and not second['high_water']['overrun']
+    sequences = [row[2] for rows, _ in batches for row in rows]
+    assert len(sequences) == sum(levels) - 1
+    assert set(range(2, sequences[-1] + 1)) - set(sequences) == {62}
 
 
 def test_ordered_writer_records_live_lock_owner_as_a_sample(monkeypatch):

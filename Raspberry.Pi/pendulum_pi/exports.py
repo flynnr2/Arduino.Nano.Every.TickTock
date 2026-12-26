@@ -13,11 +13,16 @@ from pathlib import Path
 import re
 import stat
 import tarfile
+from threading import Lock
+from time import monotonic, sleep
 import zlib
 
 COMPONENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\Z')
 DATA_NAMES = frozenset({'PCSW.CSV', 'PCPS.CSV', 'STS.CSV', 'PI.CSV', 'RAW.jsonl', 'ANALYSIS.jsonl', 'SUMMARY.CSV'})
 KINDS = {'measurements': {'PCSW.CSV', 'PCPS.CSV'}, 'full': DATA_NAMES, 'summary': {'SUMMARY.CSV'}}
+DOWNLOAD_CHUNK_BYTES = 64 * 1024
+DOWNLOAD_BYTES_PER_SECOND = 512 * 1024
+EXPORT_FLUSH_BYTES = 1024 * 1024
 TIME_NOTE = ('Selection uses host-recorded UTC coverage, not verified Nano event UTC. '
              'Whole overlapping closed segments are included, so records may lie outside the requested range. '
              'Active segments are excluded. Reversed wall-clock endpoints are selected conservatively and flagged. '
@@ -28,6 +33,27 @@ class ExportError(ValueError):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
+
+
+class DownloadPacer:
+    """Share a source-byte budget across one dashboard's download workers."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._next = 0.0
+
+    def wait(self, size):
+        with self._lock:
+            now = monotonic()
+            start = max(now, self._next)
+            self._next = start + size / DOWNLOAD_BYTES_PER_SECOND
+        # No request holds the pacing lock during sleep, reads or compression.
+        if start > now:
+            sleep(start - now)
+
+    def read(self, stream, size):
+        self.wait(size)
+        return stream.read(size)
 
 
 def timestamp(value):
@@ -255,21 +281,24 @@ class ExportPlan:
     members: list[Member]
     description: dict
 
-    def chunks(self):
+    def chunks(self, pacer):
         """A tar.gz stream: no temporary archive, bounded 64 KiB reads."""
         compressor = zlib.compressobj(level=1, wbits=31)
         def raw():
             for member in self.members:
                 yield member.header()
                 if member.content is not None:
-                    yield member.content
+                    for offset in range(0, member.size, DOWNLOAD_CHUNK_BYTES):
+                        chunk = member.content[offset:offset + DOWNLOAD_CHUNK_BYTES]
+                        pacer.wait(len(chunk))
+                        yield chunk
                 else:
                     with secure_open(self.root, member.path) as stream:
                         if os.fstat(stream.fileno()).st_size != member.size:
                             raise ExportError('Recording changed during download', 409)
                         remaining = member.size
                         while remaining:
-                            chunk = stream.read(min(65536, remaining))
+                            chunk = pacer.read(stream, min(DOWNLOAD_CHUNK_BYTES, remaining))
                             if not chunk:
                                 raise ExportError('Recording was truncated during download', 409)
                             remaining -= len(chunk)
@@ -277,9 +306,16 @@ class ExportPlan:
                 if member.size % 512:
                     yield b'\0' * (512 - member.size % 512)
             yield b'\0' * 1024
+        pending = 0
         for chunk in raw():
             result = compressor.compress(chunk)
+            pending += len(chunk)
+            if pending >= EXPORT_FLUSH_BYTES:
+                # Highly compressible inputs must still send data while reads
+                # are paced, well inside the server's idle timeout.
+                result += compressor.flush(zlib.Z_SYNC_FLUSH)
             if result:
+                pending = 0
                 yield result
         yield compressor.flush()
 

@@ -186,7 +186,7 @@ def test_download_snapshot_excludes_partial_tail_and_concurrent_append(setup):
     folder.mkdir(parents=True)
     path = folder / "PCSW.CSV"
     original = b"header\n" + b"record\n" * 20000
-    path.write_bytes(original + b"unfinished")
+    path.write_bytes(original + b"unfinished" * 8000)
     response = client.get("/api/download/session-1/segment-000001/PCSW.CSV", buffered=False)
     with path.open("ab") as writer:
         writer.write(b" completed\nnew record\n")

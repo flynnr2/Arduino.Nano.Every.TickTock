@@ -10,6 +10,7 @@ import pytest
 
 from pendulum_pi.common import atomic_json
 from pendulum_pi.config import Settings, save_settings
+from pendulum_pi import exports
 from pendulum_pi.exports import describe_recorded_files
 from pendulum_pi.web import create_app
 
@@ -164,6 +165,47 @@ def test_streaming_package_preserves_set_paths_manifest_and_time_provenance(setu
         assert 'not verified Nano event UTC' in metadata['time_semantics']
         assert metadata['segments'][0]['started_utc'] == '2026-01-01T00:00:00Z'
         assert metadata['requested_end_utc_exclusive'] == '2026-01-04'
+
+
+def test_file_and_package_share_pacing_without_delaying_status(setup, monkeypatch):
+    client, settings, _ = setup
+    items = seed(settings)
+    measurement = items[0]['files']['PCSW.CSV']
+    payload = b'record\n' * 160000
+    (settings.data_dir / measurement['path']).write_bytes(payload)
+    measurement['bytes'] = len(payload)
+    atomic_json(settings.data_dir / 'catalogue.json', {'format_version': 1, 'segments': items})
+    chunk = exports.DOWNLOAD_CHUNK_BYTES
+    raw_file = gzip.compress(bytes(range(256)) * 1000, compresslevel=0)
+    (settings.data_dir / 'PCPS.CSV.gz').write_bytes(raw_file)
+    now = 100.0
+    sleeps = []
+
+    def wait(seconds):
+        nonlocal now
+        sleeps.append(seconds)
+        now += seconds
+
+    monkeypatch.setattr(exports, 'monotonic', lambda: now)
+    monkeypatch.setattr(exports, 'sleep', wait)
+    direct = client.get('/api/download/PCPS.CSV.gz', buffered=False)
+    package = client.get('/api/export', query_string=params(), buffered=False)
+    assert direct.status_code == package.status_code == 200
+    assert client.get('/api/status').status_code == 200
+    assert not sleeps
+
+    # The archive first yields its gzip header, then waits for the budget
+    # already reserved by the direct download's first chunk.
+    package_chunks = list(package.response)
+    assert sleeps[0] == pytest.approx(chunk / exports.DOWNLOAD_BYTES_PER_SECOND)
+    assert len(package_chunks) >= 3  # Header, intermediate flush, final bytes.
+    with tarfile.open(fileobj=io.BytesIO(b''.join(package_chunks)), mode='r:gz') as archive:
+        assert archive.extractfile(measurement['path']).read() == payload
+    assert len(b''.join(package_chunks)) <= int(package.headers['X-Export-Maximum-Bytes'])
+    assert direct.data == raw_file
+    assert direct.content_length == len(raw_file)
+    package.close()
+    direct.close()
 
 
 def test_overlap_end_exclusive_and_unclosed_excluded(setup):
