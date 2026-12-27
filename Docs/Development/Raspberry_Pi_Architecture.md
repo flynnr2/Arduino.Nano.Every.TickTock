@@ -57,6 +57,9 @@ retrospective saved-view worker is retired; historical computations are offline.
   scan but only a manifest can establish the committed byte count. An
   unreadable manifest for a known pending input stops advancement. Unrelated
   unreadable legacy metadata is counted in `health.unreadable_manifests`.
+  Discovery retains only the metadata needed for ordering and replay. The
+  worker serializes one rollback snapshot just before the first change to
+  a batch and decodes it only on failure. Idle polls need no model copy.
 - `pendulum-web` reads saved results and bounded history queries. Its six tabs
   are Overview, History, Cycle shape, Configuration, Data & storage and Health.
   Cycle shape uses the live median optical-motion profile already present in
