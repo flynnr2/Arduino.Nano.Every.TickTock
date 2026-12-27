@@ -57,7 +57,10 @@ def test_source_path(staged, canonical):
     ('pi/pendulum_pi/history.py', 'web', ['web'], 'full'),
     ('pi/pendulum_pi/logbook.py', 'analysis-web', ['analyze', 'web'], 'component'),
     ('runtime/pendulum_analysis/operator_context.py', 'analysis-web', ['analyze', 'web'], 'none'),
-    ('pi/pendulum_pi/thingspeak.py', 'full', ['thingspeak'], 'full'),
+    ('pi/pendulum_pi/service.py', 'acquire', ['acquire'], 'none'),
+    ('pi/pendulum_pi/gps_health.py', 'acquire', ['acquire'], 'none'),
+    ('pi/pendulum_pi/storage.py', 'storage', ['storage'], 'full'),
+    ('pi/pendulum_pi/thingspeak.py', 'thingspeak', ['thingspeak'], 'none'),
     ('pi/pendulum_pi/motion_logger.py', 'motion', ['motion'], 'full'),
     ('pi/pendulum_pi/motion_recording.py', 'motion', ['motion'], 'full'),
     ('pi/pendulum_pi/peripherals.py', 'full', ['sensors', 'oled'], 'full'),
@@ -77,7 +80,10 @@ def test_component_routes_preserve_lifecycle_and_backup_policies(path, route, af
     scopes = (['configuration', 'logbook'] if path.endswith(('/web.py', '/service_health.py')) else ['logbook']) if backup == 'component' else []
     assert plan['backup_requirements']['scopes'] == scopes
     expected = list(deployment.SERVICE_NAMES) if route == 'full' else affected
-    assert plan['restart_services'] == expected
+    assert plan['target_services'] == expected
+    assert plan['restart_services'] == ([] if route == 'thingspeak' else expected)
+    if route == 'thingspeak':
+        assert plan['actions']['thingspeak'] == 'next_scheduled_run'
     assert plan['capture_interruption'] == (route == 'full')
     assert plan['protected_services'] == [s for s in deployment.SERVICE_NAMES if s not in expected]
     assert plan['optional_services'] == ['thingspeak']

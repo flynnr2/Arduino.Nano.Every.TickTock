@@ -116,6 +116,13 @@ not measurements of a particular station.
     before deleting data. Test with both small and large synthetic archives
     and compare steady operation separately from catch-up and maintenance.
 
+17. **Make deployment boundaries follow operational responsibility.**
+    Deploy a component independently when its interfaces, persistent state
+    and recovery requirements permit it. Change the smallest safe set of
+    components, restart only the processes that need it and require recovery
+    evidence proportionate to the change. Reuse the common planner, activation,
+    verification and rollback mechanisms. Keep ongoing resource costs minimal.
+
 ## Investigation thresholds
 
 Use the resource thresholds to decide what to investigate. Crossing one does

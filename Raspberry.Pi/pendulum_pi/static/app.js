@@ -125,6 +125,25 @@ function serviceRow(service) {
  );
  return row;
 }
+function renderDeployments(data) {
+ const labels = new Map(data.services.map(service=>[service.unit, service.label]));
+ const outcomes = {activated:'Activated', rolled_back:'Rolled back', failed:'Failed'};
+ const items = [];
+ for (const event of data.deployments || []) {
+  const when = serviceTimestamp(event.utc);
+  const outcome = outcomes[event.result];
+  if (!when || !outcome || !Array.isArray(event.targets)) continue;
+  const targets = event.targets.map(name=>labels.get(`pendulum-${name}.service`) || name);
+  const scope = event.full ? 'Full release' : targets.join(', ');
+  const item = document.createElement('li');
+  item.textContent = [when, outcome, scope, `candidate ${event.revision.slice(0,12)}`].filter(Boolean).join(' · ');
+  item.title = event.revision;
+  items.push(item);
+ }
+ byId('service-deployment-latest').textContent = items.length ? `— ${items[0].textContent}` : '';
+ byId('service-deployment-empty').hidden = items.length > 0;
+ byId('service-deployment-events').replaceChildren(...items);
+}
 async function refreshServiceInventory(attempt=0) {
  if (serviceInventoryBusy || byId('view-health').hidden) return;
  serviceInventoryBusy = true;
@@ -141,6 +160,7 @@ async function refreshServiceInventory(attempt=0) {
    if (!snapshot) return;
   }
   byId('service-inventory-rows').replaceChildren(...data.services.map(serviceRow));
+  renderDeployments(data);
   sampled.textContent = snapshot ? `Checked ${snapshot}` : '';
   note.textContent = data.refreshing ? 'Checking services…'
    : snapshot && data.services.some(service=>service.active_state) ? '' : 'Service manager status is unavailable.';

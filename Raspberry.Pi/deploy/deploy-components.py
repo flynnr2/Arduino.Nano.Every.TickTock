@@ -10,12 +10,13 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from component_deployment import (DEPLOYMENT_ROUTES, fingerprint, installed_state,
+from component_deployment import (describe_actions, route_policy, fingerprint, installed_state,
                                   plan_deployment, release_path, _registry)
 from backup_rules import check_recovery, recovery_status
 from raw_release import RAW_UNIT, capture_change, capture_gap, raw_inputs_changed
 from release_manifest import verify
 import recorder_release
+import deployment_history
 from source_revision import source_revision
 
 DEPLOY = Path(__file__).resolve().parent
@@ -31,12 +32,20 @@ def backend(name):
     return module
 
 
+def standalone_web(plan):
+    # The shared activator also validates previously redirected workers against
+    # their own release, even if the current request changes only the web UI.
+    return plan['route'] == 'web' and all(
+        plan.get('service_revisions', {}).get(name) == plan.get('producer_revision')
+        for name in ('thingspeak', 'storage', 'analyze', 'acquire'))
+
+
 def source_contract(plan, state, release, candidate):
     """Planning metadata never expands an existing activator's permissions."""
     try:
-        if plan['route'] == 'web':
+        if standalone_web(plan):
             backend('web').compatible(state['active']['web'], candidate)
-        elif plan['route'] == 'analysis-web':
+        elif plan['route'] == 'analysis-web' and 'releases' not in state:
             activator = backend('logbook')
             activator.compatible(state['producer'], candidate)
             activator.analysis_contract(state['producer_release'], release, state['producer'], candidate)
@@ -53,7 +62,7 @@ def source_contract(plan, state, release, candidate):
 
 
 def require_full(plan, reason):
-    plan.update(route='full', restart_services=list(DEPLOYMENT_ROUTES['full']['restarts']),
+    plan.update(route='full', restart_services=list(route_policy('full')['restarts']),
                 protected_services=[], capture_interruption=True, contract_status='full_installer_required')
     plan['full_reasons'] = sorted({*plan['full_reasons'], reason})
 
@@ -61,6 +70,7 @@ def require_full(plan, reason):
 def finalize_plan(plan):
     plan['backup_requirements'] = _registry.backup_requirements(plan.get('components', ()), route=plan['route'])
     plan['backup_policy'] = plan['backup_requirements']['policy']
+    describe_actions(plan)
     plan.pop('plan_id', None)
     plan['plan_id'] = fingerprint(plan)
     return plan
@@ -152,7 +162,7 @@ def main(argv=None):
     mode.add_argument('--activate', action='store_true', help='execute the explicitly named planned route')
     parser.add_argument('--release', help='prepared release ID on this Pi')
     parser.add_argument('--revision', help='committed source revision matching the checkout and release')
-    parser.add_argument('--route', choices=tuple(DEPLOYMENT_ROUTES), help='required reviewed scope for activation')
+    parser.add_argument('--route', help='required reviewed scope for activation')
     parser.add_argument('--allow-capture-gap', action='store_true',
                         help='authorize raw capture handover or restart during explicit full activation')
     for name in recorder_release.RECORDERS:
@@ -164,6 +174,11 @@ def main(argv=None):
     parser.add_argument('--service-manifest', action='append', default=[], metavar='SERVICE=FILE',
                         help='offline active service manifest; does not certify live provenance')
     args = parser.parse_args(argv)
+    if args.route is not None:
+        try:
+            route_policy(args.route)
+        except ValueError as error:
+            parser.error(str(error))
     if args.allow_capture_gap and (not args.activate or args.route != 'full'):
         parser.error('--allow-capture-gap requires --activate --route full')
     approved = {s for s in recorder_release.RECORDERS if getattr(args, f'allow_{s}_gap')}
@@ -229,10 +244,20 @@ def main(argv=None):
             # The full installer owns this same lock and its unchanged recovery
             # gate. Release ours before handing over; it re-verifies the release.
         else:
-            activator = backend('web' if plan['route'] == 'web' else 'logbook')
-            route_args = {} if plan['route'] == 'web' else {'route': plan['route']}
-            activator.activate(release, revision, check_only=args.check, recovery_check=recovery_check,
-                               capture_guard=True, **route_args)
+            activator = backend('web' if standalone_web(plan) else 'logbook')
+            route_args = {} if standalone_web(plan) else {'route': plan['route']}
+            result = 'failed'
+            def restored():
+                nonlocal result
+                result = 'rolled_back'
+            try:
+                activator.activate(release, revision, check_only=args.check, recovery_check=recovery_check,
+                                   capture_guard=True, on_rollback=restored, **route_args)
+                result = 'activated'
+            finally:
+                if args.activate:
+                    deployment_history.record(ROOT, revision, plan['route'],
+                                              route_policy(plan['route'])['targets'], result)
             return
     command = ['bash', str(DEPLOY / 'install.sh'), '--revision', revision, '--activate', args.release]
     command.extend(f'--allow-{name}-gap' for name in sorted(approved))

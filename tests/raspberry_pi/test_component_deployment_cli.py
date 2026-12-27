@@ -38,7 +38,7 @@ def plan(route):
     requirements = cli._registry.backup_requirements(owners, route=route)
     return {
         'route': route, 'plan_id': 'synthetic-plan', 'full_reasons': [],
-        'restart_services': list(cli.DEPLOYMENT_ROUTES[route]['restarts']),
+        'restart_services': list(cli.route_policy(route)['restarts']),
         'protected_services': [], 'capture_interruption': route == 'full',
         'components': owners, 'backup_requirements': requirements,
         'backup_policy': requirements['policy'],
@@ -328,7 +328,7 @@ def test_selective_contract_rejection_returns_explicit_full_report(monkeypatch, 
     report = cli.source_contract(plan(route), {'producer': manifest(), 'active': {'web': manifest()}},
                                  tmp_path, manifest('b'))
     assert report['route'] == 'full'
-    assert report['restart_services'] == list(cli.DEPLOYMENT_ROUTES['full']['restarts'])
+    assert report['restart_services'] == list(cli.route_policy('full')['restarts'])
     assert report['backup_policy'] == 'full'
     assert report['backup_requirements']['policy'] == 'full'
     assert report['capture_interruption'] is True
@@ -446,3 +446,25 @@ def test_full_activation_does_not_infer_other_recorder_consent(live, monkeypatch
     monkeypatch.setattr(cli.subprocess, 'run', lambda command, *, check: calls.append(command))
     cli.main(options + [flag])
     assert calls[0][-1] == flag
+
+
+@pytest.mark.parametrize('mode,outcome', [('--check', None), ('--activate', 'activated'),
+                                         ('--activate', 'rolled_back'), ('--activate', 'failed')])
+def test_history_records_verified_selective_result_only(live, monkeypatch, mode, outcome):
+    root, args = live
+    (root / 'install.lock').touch()
+    events = []
+    monkeypatch.setattr(cli, 'live_plan', lambda *args: plan('web'))
+    monkeypatch.setattr(cli.deployment_history, 'record', lambda *args: events.append(args))
+    def activate(*args, on_rollback, **kwargs):
+        if outcome == 'rolled_back':
+            on_rollback()
+        if outcome in ('rolled_back', 'failed'):
+            raise ValueError('synthetic failure')
+    monkeypatch.setattr(cli, 'backend', lambda name: SimpleNamespace(activate=activate))
+    if outcome in ('rolled_back', 'failed'):
+        with pytest.raises(ValueError, match='synthetic failure'):
+            cli.main(args + [mode, '--route', 'web'])
+    else:
+        cli.main(args + [mode, '--route', 'web'])
+    assert events == ([] if mode == '--check' else [(root, REVISION, 'web', ('web',), outcome)])

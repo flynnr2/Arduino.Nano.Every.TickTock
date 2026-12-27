@@ -205,7 +205,12 @@
       </tr></thead>
       <tbody id="service-inventory-rows" role="rowgroup"></tbody>
     </table>
-    <p id="service-inventory-note" class="caption" hidden>Uptime and automatic restarts are reported by systemd. A dash indicates unavailable or unreported information.</p>
+    <p id="service-inventory-note" class="caption" hidden>For an idle service, installed revision identifies the release configured for its next run. A dash indicates unavailable or unreported information.</p>
+    <details>
+      <summary>Recent deployments <span id="service-deployment-latest" class="caption"></span></summary>
+      <p id="service-deployment-empty" class="caption">No deployment history available.</p>
+      <ol id="service-deployment-events"></ol>
+    </details>
   </section>
   <details class="panel disclosure" id="panel-capture-status"><summary>Capture &amp; recording status</summary><div class="disclosure-body"><section class="status-strip" aria-label="Capture and recording status">
     <div><span class="status-label">Recording</span><strong id="recording">—</strong><span id="session">No session</span></div>

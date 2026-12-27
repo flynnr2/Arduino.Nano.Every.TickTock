@@ -18,12 +18,15 @@ const ranges=[...html.matchAll(/data-range="(\d+)"/g)].map(([,range])=>{const e=
 for(const [id,value] of Object.entries({'rate-unit':'day','chart-axis':'host','chart-metric':'rate','chart-scale':'full','action':'get','parameter':'ppsFastShift'}))nodes[id].value=value;
 const requests=[],intervals=[];let statusFailure=false,inventoryFailure=false;
 const revision='0123456789abcdef0123456789abcdef01234567';
-const inventory={sampled_utc:'2026-11-10T12:00:00Z',services:[
+const inventory={sampled_utc:'2026-11-10T12:00:00Z',deployments:[
+ {utc:'2026-11-10T11:55:00Z',revision,targets:['thingspeak'],result:'rolled_back',full:false},
+ {utc:'2026-11-10T10:55:00Z',revision,targets:[],result:'activated',full:true},
+],services:[
  {unit:'pendulum-raw.service',label:'Raw Nano capture',active_state:'active',sub_state:'running',
   revision,uptime_seconds:3725,restart_count:0,last_success_utc:'2026-11-10T11:59:59Z',
   last_success_label:'Nano data committed',backlog:{count:0,unit:'events'}},
  {unit:'pendulum-thingspeak.service',label:'ThingSpeak upload',active_state:'inactive',sub_state:'dead',
-  next_run_utc:'2026-11-10T12:30:00Z'},
+  revision,next_run_utc:'2026-11-10T12:30:00Z'},
  {unit:'pendulum-analyze.service',label:'Analysis',active_state:'active',sub_state:'running',
   backlog:{count:1.4,unit:'seconds'}},
  {unit:'pendulum-sensors.service',label:'Environmental readings',active_state:'failed',sub_state:'failed',
@@ -165,6 +168,9 @@ module.exports=(async()=>{
  assert.equal(serviceField(0,5)[1].textContent,'Nano data committed');
  assert.equal(serviceField(0,6)[0].textContent,'0 events');
  assert.equal(serviceField(1,1)[0].textContent,'Scheduled');
+ assert.equal(serviceField(1,2)[0].textContent,revision.slice(0,12));
+ assert.match(nodes['service-deployment-latest'].textContent,/11:55:00 UTC · Rolled back · ThingSpeak upload/);
+ assert.match(nodes['service-deployment-events'].children[1].textContent,/Activated · Full release · candidate 0123456789ab/);
  assert.equal(serviceField(1,1)[1].textContent,'Next run 2026-11-10 12:30:00 UTC');
  assert.equal(serviceField(1,6)[0].textContent,'—');
  assert.equal(serviceField(2,6)[0].textContent,`${(1.4).toLocaleString()} seconds`);
@@ -173,7 +179,10 @@ module.exports=(async()=>{
  inventoryFailure=true;await inventoryPoll();
  assert.match(nodes['service-inventory-notice'].textContent,/Showing the last available/);
  assert.equal(nodes['service-inventory-table'].hidden,false);
+ delete inventory.deployments;
  inventoryFailure=false;await nodes['refresh-service-inventory'].onclick();
+ assert.equal(nodes['service-deployment-empty'].hidden,false);
+ assert.equal(nodes['service-deployment-events'].children.length,0);
  assert.equal(nodes['service-inventory-notice'].textContent,'');
  nodes['tab-health'].onkeydown({key:'Home',preventDefault(){}});assert.equal(nodes['view-overview'].hidden,false);
  const inventoryReads=requests.filter(r=>r.url==='/api/health/services').length;

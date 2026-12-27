@@ -1,7 +1,6 @@
 """Shared source ownership, validation consumers, and bounded deployment impact."""
 from __future__ import annotations
 
-from itertools import combinations
 
 
 SUITES = ("analysis", "firmware", "capture", "historical", "pi", "tooling", "publication")
@@ -108,6 +107,10 @@ COMPONENTS = {
         paths=("Raspberry.Pi/pendulum_pi/history.py",),
         requires=("pi",), python=(), dashboard=(),
     ),
+    "pi-storage": dict(
+        paths=("Raspberry.Pi/pendulum_pi/storage.py",),
+        requires=("pi",), python=(), dashboard=(),
+    ),
     "pi-analysis-runtime": dict(
         paths=("Raspberry.Pi/pendulum_pi/analysis.py",),
         requires=("pi",), python=(), dashboard=(),
@@ -140,8 +143,16 @@ COMPONENTS = {
                 "tests/raspberry_pi/test_thingspeak_deploy.py", "tests/raspberry_pi/test_saved_views.py",
                 "tests/raspberry_pi/test_results.py"),
     ),
+    "pi-gps": dict(
+        paths=("Raspberry.Pi/pendulum_pi/gps_health.py",),
+        requires=("pi-time-health",), python=(), dashboard=(),
+    ),
+    "pi-enrichment": dict(
+        paths=("Raspberry.Pi/pendulum_pi/service.py",),
+        requires=("pi",), python=(), dashboard=(),
+    ),
     "pi-time-health": dict(
-        paths=("Raspberry.Pi/pendulum_pi/time_health.py", "Raspberry.Pi/pendulum_pi/gps_health.py"),
+        paths=("Raspberry.Pi/pendulum_pi/time_health.py",),
         requires=("analysis-contracts", "web-assets"), dashboard=("tests/raspberry_pi/test_live.cjs",),
         python=("tests/raspberry_pi/test_time_health.py", "tests/raspberry_pi/test_gps_health.py",
                 "tests/raspberry_pi/test_gpsd_nmea_integration.py",
@@ -268,20 +279,26 @@ def validation_owners(path):
 
 # Bare systemd service names; the optional publisher may be absent or disabled.
 SERVICE_NAMES = ("i2c-recovery", "raw", "acquire", "analyze", "sensors", "motion", "oled", "web", "storage", "thingspeak")
-DEPLOYMENT_ROUTES = {
-    "none": dict(targets=(), restarts=()),
-    "web": dict(targets=("web",), restarts=("web",)),
-    "analyze": dict(targets=("analyze",), restarts=("analyze",)),
-    "analysis-web": dict(targets=("analyze", "web"), restarts=("analyze", "web")),
-    "full": dict(targets=SERVICE_NAMES, restarts=SERVICE_NAMES),
-}
-for _route in ("none", "web", "analyze", "analysis-web"):
-    for _count in (1, 2, 3):
-        for _workers in combinations(("sensors", "motion", "oled"), _count):
-            _name = "-".join((_route, *_workers) if _route != "none" else _workers)
-            _targets = (*DEPLOYMENT_ROUTES[_route]["targets"], *_workers)
-            DEPLOYMENT_ROUTES[_name] = dict(targets=_targets, restarts=_targets)
-del _route, _count, _workers, _name, _targets
+SELECTIVE_ORDER = ("acquire", "analyze", "web", "sensors", "motion", "oled", "storage", "thingspeak")
+
+
+def route_name(targets):
+    """Canonical CLI spelling, including the original analysis-web alias."""
+    selected = set(targets)
+    if not selected <= set(SELECTIVE_ORDER):
+        raise ValueError("Unknown selective deployment target")
+    name = "-".join(service for service in SELECTIVE_ORDER if service in selected)
+    return name.replace("analyze-web", "analysis-web") or "none"
+
+
+def route_policy(route):
+    if route == "full":
+        return dict(targets=SERVICE_NAMES, restarts=SERVICE_NAMES)
+    targets = () if route == "none" else tuple(route.replace("analysis-web", "analyze-web").split("-"))
+    if route_name(targets) != route:
+        raise ValueError("Invalid deployment route or target order")
+    return dict(targets=targets, restarts=tuple(name for name in targets if name != "thingspeak"))
+
 
 # Validation dependency expansion does not grant deployment permissions. Only
 # the source-owning component supplies deployment impact for a changed file.
@@ -293,13 +310,16 @@ for _name in ("pi-web", "pi-static", "pi-history", "logbook-ui"):
     COMPONENTS[_name]["deployment"] = dict(services=("web",), route="web")
 for _name in ("logbook", "pi-runtime-context"):
     COMPONENTS[_name]["deployment"] = dict(services=("analyze", "web"), route="analysis-web")
+COMPONENTS["pi-storage"]["deployment"] = dict(services=("storage",), route="storage")
 COMPONENTS["pi-analysis-runtime"]["deployment"] = dict(services=("analyze",), route="analyze")
 COMPONENTS["pi-runtime-density"]["deployment"] = dict(services=("analyze", "web"), route="full")
 COMPONENTS["pi-motion"]["deployment"] = dict(services=("motion",), route="motion")
 COMPONENTS["pi-motion-unit"]["deployment"] = dict(services=("motion",), route="full")
 COMPONENTS["pi-sensors"]["deployment"] = dict(services=("sensors",), route="sensors")
 COMPONENTS["pi-oled"]["deployment"] = dict(services=("oled",), route="oled")
-COMPONENTS["pi-thingspeak"]["deployment"] = dict(services=("thingspeak",), route="full")
+COMPONENTS["pi-thingspeak"]["deployment"] = dict(services=("thingspeak",), route="thingspeak")
+for _name in ("pi-gps", "pi-enrichment"):
+    COMPONENTS[_name]["deployment"] = dict(services=("acquire",), route="acquire")
 COMPONENTS["pi-time-health"]["deployment"] = dict(
     services=("acquire", "analyze", "oled", "web", "thingspeak"), route="full")
 del _definition, _name
@@ -320,9 +340,10 @@ BACKUP_POLICIES = {
 }
 for _definition in COMPONENTS.values():
     _definition["backup"] = dict(policy="full", scopes=()) if _definition["deployment"]["services"] else dict(policy="none", scopes=())
-for _name in ("pi-static", "logbook-ui", "pi-runtime-context"):
+for _name in ("pi-static", "logbook-ui", "pi-runtime-context", "pi-gps", "pi-enrichment"):
     COMPONENTS[_name]["backup"] = dict(policy="none", scopes=())
 COMPONENTS["logbook"]["backup"] = dict(policy="component", scopes=("logbook",))
+COMPONENTS["pi-thingspeak"]["backup"] = dict(policy="none", scopes=())
 COMPONENTS["pi-oled"]["backup"] = dict(policy="none", scopes=())
 COMPONENTS["pi-web"]["backup"] = dict(policy="component", scopes=("configuration", "logbook"))
 del _definition, _name
@@ -330,8 +351,7 @@ del _definition, _name
 
 def backup_requirements(components, *, route, force_full=False):
     """Union source owners' recovery data; test consumers never add backup work."""
-    if route not in DEPLOYMENT_ROUTES:
-        raise ValueError("Unknown deployment route for backup planning")
+    route_policy(route)
     scopes, reasons = set(), []
     policy = "full" if force_full or route == "full" else "none"
     if route != "none":

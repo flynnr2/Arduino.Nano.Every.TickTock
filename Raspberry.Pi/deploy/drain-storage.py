@@ -1,4 +1,4 @@
-"""Finish the installed storage worker's current pass before full activation."""
+"""Finish the installed storage worker's current pass before activation."""
 import fcntl
 import os
 from pathlib import Path
@@ -93,7 +93,7 @@ def drain_storage(config, wait_seconds=WAIT_SECONDS):
     lock = settings.data_dir / '.storage.lock'
     status = settings.runtime_dir / 'storage.json'
     interval = settings.storage_interval_seconds
-    print('Waiting for the storage pass to finish before stopping recording services.', flush=True)
+    print('Waiting for the storage pass to finish before stopping the storage worker.', flush=True)
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
         if recent_pass(status, started, interval) and stop_when_idle(lock, status, pid, started, interval):

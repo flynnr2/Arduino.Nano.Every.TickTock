@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Activate reviewed combinations of analysis, web, sensor, motion and OLED releases."""
+"""Activate reviewed service combinations with shared preflight, provenance and rollback."""
 import argparse
 import ast
 from contextlib import closing
@@ -22,7 +22,10 @@ import time
 sys.dont_write_bytecode = True
 from release_manifest import verify, verify_backup_status
 from source_revision import source_revision
-from component_deployment import (DEPLOYMENT_ROUTES, OLED_SOURCE, SENSOR_SOURCE, dispatch_legacy,
+from capture_continuity import paths as recording_paths
+import publisher_activation as publisher
+import worker_contracts
+from component_deployment import (route_policy, OLED_SOURCE, SENSOR_SOURCE, dispatch_legacy,
                                   oled_module_contract, override_state, override_text, peripheral_changes,
                                   service_label, service_paths, service_release, worker_source)
 
@@ -34,9 +37,13 @@ WEB, STORAGE, DROPIN, ID = web.WEB, web.STORAGE, web.DROPIN, web.ID
 ANALYSIS = 'pendulum-analyze.service'
 ANALYSIS_DROPIN = '90-pendulum-analysis-release.conf'
 TARGETS = (ANALYSIS, WEB)
+PUBLISHER = publisher.SERVICE
+ACQUIRE = 'pendulum-acquire.service'
 SENSORS = 'pendulum-sensors.service'
 OLED = 'pendulum-oled.service'
-WORKER_IMPORTS = {SENSORS: ('pendulum_pi.peripherals', 'pendulum_pi.sensor_history'),
+WORKER_IMPORTS = {ACQUIRE: ('pendulum_pi.service', 'pendulum_pi.gps_health'),
+                  STORAGE: ('pendulum_pi.storage',),
+                  SENSORS: ('pendulum_pi.peripherals', 'pendulum_pi.sensor_history'),
                   web.MOTION: ('pendulum_pi.motion_logger', 'pendulum_pi.motion_recording'),
                   OLED: ('pendulum_pi.peripherals', 'pendulum_pi.oled', 'pendulum_pi.font5x7')}
 systemctl, digest, atomic_bytes = web.systemctl, web.digest, web.atomic_bytes
@@ -52,6 +59,8 @@ def _shared():
 
 def allowed_source(name):
     return web.web_source(name) or worker_source(name) or name in {
+        publisher.SOURCE, 'pi/pendulum_pi/storage.py',
+        'pi/pendulum_pi/gps_health.py', 'pi/pendulum_pi/service.py',
         'pi/pendulum_pi/analysis.py', 'pi/pendulum_pi/logbook.py',
         'runtime/pendulum_analysis/operator_context.py',
         'pi/pendulum_analysis/operator_context.py'}
@@ -77,7 +86,7 @@ OBSERVER = '''if time.monotonic() >= next_logbook_observation:
 
 
 def analysis_contract(baseline_release, release, baseline, candidate):
-    """Keep analysis fixed or permit only the reviewed additive observer."""
+    """Allow scheduling-only changes or the reviewed additive observer, always checking context."""
     def tree(root, manifest):
         paths = [name for name in manifest['environment']
                  if name.endswith('/site-packages/pendulum_pi/analysis.py')]
@@ -87,48 +96,64 @@ def analysis_contract(baseline_release, release, baseline, candidate):
     old, new = tree(baseline_release, baseline), tree(release, candidate)
     dump = lambda node: ast.dump(node, include_attributes=False)
     if dump(old) != dump(new):
-        approved = [ast.parse(line).body[0] for line in (
-            'from .logbook import observe_runtime', 'from .results import saved_status',
-            'next_logbook_observation = 0.0', OBSERVER)]
-        # Removing the right statements from a wrong function/loop is insufficient:
-        # require their reviewed execution locations before comparing the remainder.
-        imports = [node for node in new.body if dump(node) in {dump(n) for n in approved[:2]}]
-        runs = [node for node in new.body if isinstance(node, ast.FunctionDef) and node.name == 'run_analysis']
-        if len(imports) != 2 or len(runs) != 1:
-            raise ValueError('Logbook observer imports/function placement differs from the reviewed contract')
-        run = runs[0]
-        placements = {}
-        for parent in ast.walk(run):
-            for _, value in ast.iter_fields(parent):
-                if isinstance(value, list):
-                    for index, node in enumerate(value):
-                        if isinstance(node, ast.AST):
-                            placements[id(node)] = (parent, value, index)
-        initializers = [node for node in ast.walk(run) if dump(node) == dump(approved[2])]
-        observers = [node for node in ast.walk(run) if dump(node) == dump(approved[3])]
-        if len(initializers) != 1 or len(observers) != 1:
-            raise ValueError('Exactly one reviewed logbook observer/initializer is required')
-        _, body, index = placements[id(initializers[0])]
-        expected_app = dump(ast.parse('app = Analysis(settings)').body[0])
-        if index == 0 or dump(body[index - 1]) != expected_app:
-            raise ValueError('Logbook observer initializer must follow analysis construction')
-        parent, body, index = placements[id(observers[0])]
-        if (not isinstance(parent, ast.While)
-                or dump(parent.test) != dump(ast.parse('not stop.is_set()', mode='eval').body)
-                or index + 1 >= len(body) or dump(body[index + 1]) != dump(ast.parse('app.publish()').body[0])):
-            raise ValueError('Logbook observer must run in the analysis loop immediately before publication')
-        expected = {dump(node) for node in approved}
-        counts = {key: 0 for key in expected}
-        class StripObserver(ast.NodeTransformer):
-            def visit(self, node):
-                key = dump(node)
-                if key in expected:
-                    counts[key] += 1
-                    return None
-                return super().visit(node)
-        stripped = StripObserver().visit(new)
-        if any(count != 1 for count in counts.values()) or dump(old) != dump(stripped):
-            raise ValueError('Analysis differs beyond the approved additive logbook observer')
+        try:
+            observer_contract(old, new)
+        except ValueError:
+            source = 'pi/pendulum_pi/analysis.py'
+            if baseline.get('source', {}).get(source) == candidate.get('source', {}).get(source):
+                raise
+            worker_contracts.analysis_contract(baseline_release, release, baseline, candidate)
+    context_contract(baseline_release, release, baseline, candidate)
+
+
+def observer_contract(old, new):
+    dump = lambda node: ast.dump(node, include_attributes=False)
+    approved = [ast.parse(line).body[0] for line in (
+        'from .logbook import observe_runtime', 'from .results import saved_status',
+        'next_logbook_observation = 0.0', OBSERVER)]
+    # Removing the right statements from a wrong function/loop is insufficient:
+    # require their reviewed execution locations before comparing the remainder.
+    imports = [node for node in new.body if dump(node) in {dump(n) for n in approved[:2]}]
+    runs = [node for node in new.body if isinstance(node, ast.FunctionDef) and node.name == 'run_analysis']
+    if len(imports) != 2 or len(runs) != 1:
+        raise ValueError('Logbook observer imports/function placement differs from the reviewed contract')
+    run = runs[0]
+    placements = {}
+    for parent in ast.walk(run):
+        for _, value in ast.iter_fields(parent):
+            if isinstance(value, list):
+                for index, node in enumerate(value):
+                    if isinstance(node, ast.AST):
+                        placements[id(node)] = (parent, value, index)
+    initializers = [node for node in ast.walk(run) if dump(node) == dump(approved[2])]
+    observers = [node for node in ast.walk(run) if dump(node) == dump(approved[3])]
+    if len(initializers) != 1 or len(observers) != 1:
+        raise ValueError('Exactly one reviewed logbook observer/initializer is required')
+    _, body, index = placements[id(initializers[0])]
+    expected_app = dump(ast.parse('app = Analysis(settings)').body[0])
+    if index == 0 or dump(body[index - 1]) != expected_app:
+        raise ValueError('Logbook observer initializer must follow analysis construction')
+    parent, body, index = placements[id(observers[0])]
+    if (not isinstance(parent, ast.While)
+            or dump(parent.test) != dump(ast.parse('not stop.is_set()', mode='eval').body)
+            or index + 1 >= len(body) or dump(body[index + 1]) != dump(ast.parse('app.publish()').body[0])):
+        raise ValueError('Logbook observer must run in the analysis loop immediately before publication')
+    expected = {dump(node) for node in approved}
+    counts = {key: 0 for key in expected}
+    class StripObserver(ast.NodeTransformer):
+        def visit(self, node):
+            key = dump(node)
+            if key in expected:
+                counts[key] += 1
+                return None
+            return super().visit(node)
+    stripped = StripObserver().visit(new)
+    if any(count != 1 for count in counts.values()) or dump(old) != dump(stripped):
+        raise ValueError('Analysis differs beyond the approved additive logbook observer')
+
+
+def context_contract(baseline_release, release, baseline, candidate):
+    dump = lambda node: ast.dump(node, include_attributes=False)
     # This shared helper also contains offline report formatting. Only those
     # three report functions may differ; its live context loader stays fixed.
     def context_tree(root, manifest):
@@ -171,7 +196,7 @@ def snapshot(baseline_release, targets=TARGETS):
 
 def storage_override_snapshot(baseline_release):
     _shared()
-    return web.storage_override_snapshot(baseline_release)
+    return web.storage_override_snapshot(baseline_release, allow_pin=True)
 
 
 def web_ready(release):
@@ -184,7 +209,7 @@ def analysis_ready(release):
     if (f'path={release}/venv/bin/python ;' not in command or
             f'argv[]={release}/venv/bin/python -I -m pendulum_pi analyze --config {CONFIG} ;' not in command):
         raise ValueError('Loaded analysis ExecStart does not match the selected release')
-    runtime = Path(json.loads(CONFIG.read_text())['runtime_dir'])
+    runtime, _ = recording_paths(CONFIG)
     started = float(systemctl('show', ANALYSIS, '--property=ExecMainStartTimestampMonotonic', '--value')) / 1000000
     if not math.isfinite(started) or started <= 0:
         raise ValueError('Analysis has no valid service start timestamp')
@@ -212,7 +237,7 @@ def analysis_ready(release):
 
 def capture_snapshot():
     """Read acquisition's published state; never open its device or recordings."""
-    runtime = Path(json.loads(CONFIG.read_text())['runtime_dir'])
+    runtime, _ = recording_paths(CONFIG)
     path = runtime / 'status.json'
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
         raise ValueError('Acquisition status must be a bounded regular file')
@@ -391,12 +416,26 @@ def persist_rollback(prior, checkpoint, release, baseline_release, config_hash):
 
 def component_contract(route, state, release, candidate):
     compatible(state['producer'], candidate)
-    targets = DEPLOYMENT_ROUTES[route]['targets']
+    targets = route_policy(route)['targets']
+    if 'thingspeak' in targets:
+        for unit in (PUBLISHER, publisher.TIMER):
+            if not (state['producer_release'] / 'deployment' / unit).is_file():
+                raise ValueError('ThingSpeak must first be provisioned by a full installation')
+        publisher.publisher_contract(state['releases']['thingspeak'], release,
+                                     state['active']['thingspeak'], candidate)
+    if 'acquire' in targets:
+        if {'sensors', 'motion'}.intersection(targets):
+            raise ValueError('Separate enrichment changes from recorder changes')
+        if not (state['producer_release'] / 'deployment' / web.RAW).is_file():
+            raise ValueError('Enrichment requires an independent raw recorder')
+        worker_contracts.acquire_contract(state['releases']['acquire'], release, state['active']['acquire'], candidate)
+    if 'storage' in targets:
+        worker_contracts.storage_contract(state['releases']['storage'], release, state['active']['storage'], candidate)
     for unit in WORKER_IMPORTS:
         if service_name(unit) in targets and not (state['producer_release'] / 'deployment' / unit).is_file():
             raise ValueError(f'Target must be provisioned by a full installation: {unit}')
     if 'analyze' in targets:
-        analysis_contract(state['producer_release'], release, state['producer'], candidate)
+        analysis_contract(state['releases']['analyze'], release, state['active']['analyze'], candidate)
     for name in ('sensors', 'oled'):
         current = state['active'][name]
         prior = state['releases'][name]
@@ -408,8 +447,46 @@ def component_contract(route, state, release, candidate):
             oled_module_contract(prior, release, current, candidate)
 
 
+def storage_permissions(snapshot):
+    # The command and pin are verified separately. Preserve every other loaded
+    # property and the identity, permissions and bytes of any archive grant.
+    files = snapshot['files']
+    return (files if files and len(files) > 2 else None,
+            [line for line in snapshot['effective'].splitlines()
+             if not line.startswith(('ExecStart=', 'DropInPaths='))])
+
+
+def drain_storage(release):
+    subprocess.run([str(release / 'venv/bin/python'), '-I', str(Path(__file__).with_name('drain-storage.py')),
+                    str(CONFIG)], check=True)
+    if systemctl('show', STORAGE, '--property=ActiveState', '--value') != 'inactive':
+        raise ValueError('Storage must be inactive after a clean drain')
+
+
+def storage_ready():
+    runtime, _ = recording_paths(CONFIG)
+    status = runtime / 'storage.json'
+    started = int(systemctl('show', STORAGE, '--property=ExecMainStartTimestampMonotonic', '--value')) / 1e6
+    for _ in range(180):
+        try:
+            with status.open() as handle:
+                age = time.time() - os.fstat(handle.fileno()).st_mtime
+                saved = json.load(handle)
+            if 0 <= age and 0 < started <= time.monotonic() - age and started >= _activation_started:
+                if (saved.get('blocked') is False and saved.get('errors') == [] and
+                        type(saved.get('pending_segments')) is int and saved['pending_segments'] >= 0):
+                    return
+                raise RuntimeError('Storage reported a blocked or incomplete first pass')
+        except (FileNotFoundError, json.JSONDecodeError):
+            pass
+        time.sleep(1)
+    raise ValueError('Storage did not publish a fresh maintenance result')
+
+
 def worker_ready(service, release):
     web.loaded_release_command(release, service_name(service))
+    if service == STORAGE:
+        return storage_ready()
     if service not in {SENSORS, OLED}:
         return
     from capture_continuity import document, paths
@@ -443,11 +520,11 @@ def worker_ready(service, release):
 
 
 def activate(release, revision, *, check_only=False, recovery_check=None,
-             route='analysis-web', capture_guard=False):
+             route='analysis-web', capture_guard=False, on_rollback=None):
     global _activation_started
-    if route in {'none', 'full', 'web'} or route not in DEPLOYMENT_ROUTES:
+    if route in {'none', 'full'}:
         raise ValueError('Invalid multi-service activation scope')
-    targets = tuple(f'pendulum-{service}.service' for service in DEPLOYMENT_ROUTES[route]['targets'])
+    targets = tuple(f'pendulum-{service}.service' for service in route_policy(route)['targets'])
     config_hash = validate_paths(release)
     baseline_path = (ROOT / 'installed-manifest.json').resolve(strict=True)
     baseline_release = baseline_path.parent
@@ -457,9 +534,11 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
         raise ValueError('Shared producer environment differs from installed manifest')
     baseline, candidate = verify(baseline_release), verify(release, revision)
     units = (*web.producer_units(baseline_release), WEB)
+    if (baseline_release / 'deployment' / PUBLISHER).is_file():
+        units += (PUBLISHER,)
     if set(targets) - set(units):
         raise ValueError('Target services must be provisioned by a full installation')
-    managed = tuple(unit for unit in units if unit in (*TARGETS, *WORKER_IMPORTS))
+    managed = tuple(unit for unit in units if unit in (*TARGETS, *WORKER_IMPORTS, PUBLISHER))
     active = {service_name(unit): service_release(service_name(unit), baseline_release, baseline,
                                                  root=ROOT, config=CONFIG, units=UNITS, verify=verify)
               for unit in managed}
@@ -469,9 +548,12 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                        release, candidate)
     receipt = backup_receipt() if recovery_check is None else None
     recovery = recovery_check() if recovery_check is not None else None
+    if ACQUIRE in targets and not capture_guard:
+        raise ValueError('Enrichment activation requires the raw journal guard')
+    guard_args = {'acquire_restart': True} if ACQUIRE in targets else {}
     if capture_guard:
         from capture_continuity import capture_progress as durable_progress, capture_snapshot as durable_snapshot
-        capture_before = durable_snapshot(CONFIG)
+        capture_before = durable_snapshot(CONFIG, **guard_args)
     else:
         capture_before = capture_snapshot()
     before = snapshot(baseline_release, targets)
@@ -484,10 +566,17 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
     pointers_before = {name: (ROOT / name).read_bytes() for name in ('source-revision.txt', 'requirements-installed.txt')}
     raw_pointer = ROOT / 'raw-venv'
     raw_before = os.readlink(raw_pointer) if web.RAW in units else None
+    def storage_unchanged():
+        now = storage_override_snapshot(baseline_release)
+        if STORAGE not in targets:
+            return now == storage_before
+        if systemctl('show', STORAGE, '--property=DropInPaths', '--value').split() != now['dropins']:
+            return False
+        return storage_permissions(now) == storage_permissions(storage_before)
     def unchanged():
         return (digest(CONFIG) == config_hash and snapshot(baseline_release, targets) == before and
                 metadata(protected) == protected_before and
-                storage_override_snapshot(baseline_release) == storage_before and
+                storage_unchanged() and
                 (ROOT / 'venv').resolve(strict=True) == baseline_release / 'venv' and
                 (ROOT / 'installed-manifest.json').resolve(strict=True) == baseline_path and
                 (raw_before is None or os.readlink(raw_pointer) == raw_before) and
@@ -496,7 +585,12 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
     disabled = {unit for unit, key in ((SENSORS, 'sensors_enabled'), (web.MOTION, 'motion_enabled'),
                                         (OLED, 'oled_enabled'))
                 if settings.get(key) is False}
-    running = tuple(unit for unit in targets if unit not in disabled)
+    workers = tuple(unit for unit in targets if unit != PUBLISHER)
+    running = tuple(unit for unit in workers if unit not in disabled)
+    timer_guard = None
+    if PUBLISHER in targets:
+        timer_guard = publisher.preflight(systemctl, baseline_release, active['thingspeak'][0],
+                                          release, CONFIG, UNITS)
     for unit in units:
         installed = UNITS / unit
         if installed.is_symlink() or installed.read_bytes() != (baseline_release / 'deployment' / unit).read_bytes():
@@ -504,6 +598,10 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
         drops = systemctl('show', unit, '--property=DropInPaths', '--value').split()
         active_release = active.get(service_name(unit))
         expected = [active_release[2]] if active_release and active_release[2] else []
+        if unit == PUBLISHER:
+            if drops != expected:
+                raise ValueError('Unexpected publisher override')
+            continue
         if expected and (capture_guard or unit not in targets):
             web.loaded_release_command(active_release[0], service_name(unit))
         if unit == STORAGE:
@@ -516,7 +614,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
         elif unit != web.MOTION or unit in running:
             systemctl('is-active', '--quiet', unit)
     subprocess.run([str(release / 'venv/bin/python'), '-I', '-m', 'pip', 'check'], check=True)
-    imports = {ANALYSIS: ('pendulum_pi.analysis', 'pendulum_pi.logbook'),
+    imports = {PUBLISHER: ('pendulum_pi.thingspeak',), ANALYSIS: ('pendulum_pi.analysis', 'pendulum_pi.logbook'),
                WEB: ('pendulum_pi.web', 'pendulum_pi.history'), **WORKER_IMPORTS}
     modules = ', '.join(name for unit in targets for name in imports[unit])
     subprocess.run(['runuser', '-u', 'pendulum', '--', str(release / 'venv/bin/python'), '-I', '-c',
@@ -558,7 +656,19 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
             states[service]['recovery'] = recovery
     cutover = False
     restarted = []
+    drained = False
     try:
+        if STORAGE in targets:
+            try:
+                drain_storage(release)
+                drained = True
+            except BaseException:
+                # A timeout while waiting for the lock leaves the original worker alone.
+                if systemctl('show', STORAGE, '--property=ActiveState', '--value') in {'inactive', 'failed'}:
+                    systemctl('start', STORAGE)
+                raise
+        if PUBLISHER in targets:
+            publisher.wait_idle(systemctl)
         if recovery_check is not None:
             recovery = recovery_check()
             for state in states.values():
@@ -574,16 +684,17 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
         systemctl('daemon-reload')
         if not unchanged():
             raise ValueError('Protected producer or storage settings changed during daemon-reload')
-        # Stop/restart no other service: acquisition keeps recording throughout.
+        if PUBLISHER in targets:
+            publisher.verify(systemctl, release, CONFIG, UNITS, timer_guard)
         for service in running:
             restarted.append(service)
-            systemctl('restart', service)
+            systemctl('start' if service == STORAGE else 'restart', service)
             systemctl('is-active', '--quiet', service)
-        identities = {service: systemctl('show', service, '--property=MainPID,InvocationID,ActiveState') for service in targets}
+        identities = {service: systemctl('show', service, '--property=MainPID,InvocationID,ActiveState') for service in workers}
         time.sleep(3)
         for service in running:
             systemctl('is-active', '--quiet', service)
-        for service in targets:
+        for service in workers:
             if systemctl('show', service, '--property=MainPID,InvocationID,ActiveState') != identities[service]:
                 raise ValueError('Target service restarted during its activation check')
         readiness = {ANALYSIS: analysis_ready, WEB: web_ready}
@@ -598,14 +709,16 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
             raise ValueError('Protected service identity or configuration changed during activation')
         verify(baseline_release)
         verify(release, revision)
-        capture_after = (durable_progress(CONFIG, capture_before) if capture_guard else capture_progress(capture_before))
+        capture_after = (durable_progress(CONFIG, capture_before, **guard_args) if capture_guard else capture_progress(capture_before))
         if not unchanged():
             raise ValueError('Protected producer changed during final release verification')
         for service in running:
             systemctl('is-active', '--quiet', service)
-        for service in targets:
+        for service in workers:
             if systemctl('show', service, '--property=MainPID,InvocationID,ActiveState') != identities[service]:
                 raise ValueError('Target service identity changed before provenance publication')
+        if PUBLISHER in targets:
+            publisher.verify(systemctl, release, CONFIG, UNITS, timer_guard)
         for service in targets:
             states[service]['capture_progress'] = {'before': capture_before, 'after': capture_after}
             _, target_receipt, pointer = paths_for(service)
@@ -614,8 +727,21 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
             temporary.symlink_to(release / 'manifest.json')
             os.replace(temporary, pointer)
     except BaseException:
+        if drained and not cutover:
+            systemctl('start', STORAGE)
+            systemctl('is-active', '--quiet', STORAGE)
         if cutover:
             failures = []
+            if STORAGE in restarted:
+                try:
+                    drain_storage(release)
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    failures.append(f'Storage rollback drain: {error}')
+            if PUBLISHER in targets:
+                try:
+                    publisher.wait_idle(systemctl)
+                except (ValueError, OSError, subprocess.CalledProcessError) as error:
+                    failures.append(str(error))
             for service in targets:
                 override, target_receipt, pointer = paths_for(service)
                 operations = [(pointer.with_suffix('.next'), None),
@@ -638,9 +764,11 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                 systemctl('daemon-reload')
             except (OSError, subprocess.CalledProcessError) as error:
                 failures.append(str(error))
+            if drained and STORAGE not in restarted:
+                restarted.append(STORAGE)
             for service in restarted:
                 try:
-                    systemctl('restart', service)
+                    systemctl('start' if service == STORAGE else 'restart', service)
                     systemctl('is-active', '--quiet', service)
                 except (OSError, subprocess.CalledProcessError) as error:
                     failures.append(str(error))
@@ -648,13 +776,15 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                 raise RuntimeError(f'Targeted rollback incomplete; preserved recovery files: {rollback}. ' + '; '.join(failures))
             print('Targeted activation failed; prior commands and provenance restored. '
                   f'Preserved recovery files: {rollback}. Shared environment and other services were not changed.', file=sys.stderr)
+            if on_rollback is not None:
+                on_rollback()
         raise
     print(f'{route} installed revision: {revision}\nProducer baseline revision: {baseline["source_revision"]}\n'
           f'Logbook checkpoint: {json.dumps(checkpoint, sort_keys=True)}\n' +
           ('Existing recovery verification: ' + receipt['verified_utc'] + ' (no full-cutover age gate)\n'
            if receipt is not None else 'Component recovery evidence: ' + json.dumps(recovery, sort_keys=True) + '\n') +
           f'Preserved target rollback: {rollback}\n'
-          'Shared environment, acquisition and other protected service identities unchanged.')
+          'Shared environment and protected service identities unchanged.')
 
 
 def main():

@@ -68,8 +68,15 @@ def paths(config_path):
     return tuple((path.parent / Path(directory).expanduser()).resolve() for directory in (runtime, data))
 
 
-def status(runtime):
+def status(runtime, *, restarting_from=None):
     value = document(runtime / 'status.json')
+    # An intentional enrichment restart leaves the final stopped status on
+    # disk. The new process publishes before it has received both stream types.
+    if restarting_from is not None and (
+            value.get('acquisition_started_monotonic') == restarting_from['acquisition_started_monotonic']
+            or not value.get('ready') or value.get('capture_stale')
+            or any(value.get(field) is None for _, field, _ in STREAMS.values())):
+        raise NotCommitted('Waiting for fresh captures from restarted acquisition')
     now = time.monotonic()
     updated = value.get('updated_monotonic')
     if (not recent(now, updated, 5) or value.get('source') != 'serial'
@@ -161,8 +168,50 @@ def durable_row(path, limit, drop_fields):
             for key in ('seq', *drop_fields)}
 
 
-def read_committed(data, observed):
+def receiver(runtime, expected):
+    """Sample the independent serial owner, even while acquisition is stopped."""
+    raw = document(runtime / 'nano-receiver.json')
+    transport = mapping(raw.get('transport'), 'raw transport')
+    identity = raw.get('identity')
+    updated = raw.get('updated_monotonic')
+    if (not recent(time.monotonic(), updated, 5) or not isinstance(identity, str) or not identity
+            or raw.get('logging_enabled') is not True or raw.get('error')
+            or transport.get('connected') is not True or transport.get('error')
+            or raw.get('boot_id') != expected['boot_id']
+            or counter(transport.get('generation'), 'raw generation') != expected['transport_generation']):
+        raise ValueError('Expected the same healthy raw receiver throughout acquisition restart')
+    for key in ('dropped_events', 'dropped_bytes'):
+        if counter(transport.get(key), key) != expected['loss_counters'][key]:
+            raise ValueError(f'Raw receiver loss counter changed ({key})')
+    received = counter(transport.get('received_bytes'), 'received bytes')
+    previous = expected.get('journal')
+    if previous and (identity != previous['identity'] or received < previous['received_bytes']
+                     or updated < previous['updated_monotonic']):
+        raise ValueError('Raw journal changed or receiver regressed during acquisition restart')
+    # Pruning all acknowledged rows leaves an empty journal between receipts.
+    last = 0 if 'last_id' in raw and raw['last_id'] is None else counter(raw.get('last_id'), 'raw last ID')
+    return dict(identity=identity, received_bytes=received, updated_monotonic=updated, last_id=last)
+
+
+def cursor_id(saved, observed, journal):
+    cursor = mapping(saved.get('nano_cursor'), 'durable Nano cursor')
+    if (cursor.get('identity') != journal['identity'] or cursor.get('boot') != observed['boot_id']
+            or counter(cursor.get('generation'), 'cursor generation') != observed['transport_generation']):
+        raise ValueError('Durable Nano cursor does not match the raw receiver')
+    return counter(cursor.get('id'), 'durable cursor ID')
+
+
+def read_committed(data, observed, *, journal=None):
     directory, saved = segment_manifest(data, observed['recording_session'], observed['segment'])
+    if journal is not None:
+        # The consumer follows this durable pointer at startup. A valid cursor
+        # in a different segment would not establish the resume boundary.
+        pointer = document(data / 'nano-session.json')
+        if (pointer.get('session') != observed['recording_session']
+                or counter(pointer.get('segment'), 'checkpoint segment') != observed['segment']):
+            raise ValueError('Nano checkpoint does not match the acquisition recording')
+        observed['journal'] = dict(journal, committed_id=cursor_id(saved, observed, journal))
+        observed['segment_reason'] = saved.get('reason')
     offsets = mapping(saved.get('committed_bytes'), 'manifest committed bytes')
     for tag, (filename, _, drop_fields) in STREAMS.items():
         # Status and manifest are independently published. The smaller offset
@@ -186,13 +235,16 @@ def read_committed(data, observed):
     return observed
 
 
-def capture_snapshot(config_path):
+def capture_snapshot(config_path, *, acquire_restart=False):
     """Read a healthy acquisition baseline, including both durable measurements."""
     runtime, data = paths(config_path)
     observed = status(runtime)
     deadline = time.monotonic() + observed['flush_seconds'] + 10
     while True:
-        result = read_committed(data, observed)
+        if acquire_restart and observed['acquisition_started_monotonic'] is None:
+            raise ValueError('Expected acquisition process start evidence for restart')
+        journal = receiver(runtime, observed) if acquire_restart else None
+        result = read_committed(data, observed, journal=journal)
         if all(stream['committed'] for stream in result['streams'].values()):
             return result
         pause(deadline, 'Both acquisition measurement streams need committed rows before activation')
@@ -201,13 +253,21 @@ def capture_snapshot(config_path):
         observed = current
 
 
-def check_status(before, current):
+def check_status(before, current, *, acquire_restart=False):
     for key in IDENTITY:
+        if acquire_restart and key == 'acquisition_started_monotonic':
+            if current[key] is None or current[key] <= before['updated_monotonic']:
+                raise ValueError('Expected a new acquisition process after the baseline')
+            continue
         if before[key] != current[key]:
             raise ValueError(f'Acquisition identity changed during targeted activation ({key})')
     if current['segment'] < before['segment'] or current['updated_monotonic'] < before['updated_monotonic']:
         raise ValueError('Acquisition recording or status regressed during targeted activation')
     for name, previous in before['loss_counters'].items():
+        # Only this recorder-local counter resets. Verify the old total on its
+        # shutdown manifest and require no losses from the resumed process.
+        if acquire_restart and name == 'unrecorded':
+            previous = 0
         if current['loss_counters'][name] != previous:
             raise ValueError(f'Acquisition loss counter changed during targeted activation ({name})')
     for tag, old in before['streams'].items():
@@ -240,22 +300,62 @@ def pause(deadline, message):
     time.sleep(min(1, remaining))
 
 
-def capture_progress(config_path, before, *, timeout=None):
+def check_segments(data, before, result, deadline, *, acquire_restart):
+    shutdown = False
+    if acquire_restart:
+        cursor = before['journal']['committed_id']
+    for segment in range(before['segment'], result['segment']):
+        if time.monotonic() > deadline:
+            raise ValueError('Acquisition segment rotation check exceeded its time limit')
+        _, saved = segment_manifest(data, before['recording_session'], segment)
+        reason = saved.get('closed_reason')
+        if acquire_restart:
+            next_id = cursor_id(saved, before, before['journal'])
+            losses = counter(saved.get('unrecorded_since_service_start'), 'closed segment losses')
+            if next_id < cursor or losses != (0 if shutdown else before['loss_counters']['unrecorded']):
+                raise ValueError('Closed segment lost records or regressed its Nano cursor')
+            cursor = next_id
+            if shutdown and saved.get('reason') != 'enrichment_resumed':
+                raise ValueError('Expected enrichment to resume after shutdown')
+            if not shutdown and reason == 'shutdown':
+                shutdown = True
+                continue
+        if reason != 'rotation':
+            raise ValueError(f'Acquisition segment {segment} did not close by normal rotation')
+    if acquire_restart and (not shutdown or result['segment_reason'] != 'enrichment_resumed'
+                            or result['journal']['committed_id'] <= cursor):
+        raise ValueError('Expected one graceful acquisition shutdown followed by durable journal progress')
+
+
+def capture_progress(config_path, before, *, timeout=None, acquire_restart=False):
     """Require both streams to commit measurements accepted after the baseline."""
     runtime, data = paths(config_path)
     deadline = time.monotonic() + (before['flush_seconds'] + 12 if timeout is None else timeout)
+    target = None
+    if acquire_restart and not before.get('journal'):
+        raise ValueError('Acquisition restart requires a raw journal baseline')
     while True:
-        current = status(runtime)
-        check_status(before, current)
-        result = read_committed(data, current)
+        journal = receiver(runtime, before) if acquire_restart else None
+        try:
+            current = status(runtime, restarting_from=before if acquire_restart else None)
+        except NotCommitted as error:
+            pause(deadline, str(error))
+            continue
+        check_status(before, current, acquire_restart=acquire_restart)
+        result = read_committed(data, current, journal=journal)
         advances = [passed(before, result, tag) for tag in STREAMS]
+        if acquire_restart:
+            # Freeze the backlog at the first post-start receiver heartbeat.
+            # The live tail keeps moving and may be ahead by a full flush.
+            if target is None and journal['updated_monotonic'] >= result['acquisition_started_monotonic']:
+                target = max(before['journal']['last_id'], journal['last_id'])
+            if (target is None or result['journal']['committed_id'] < target
+                    or journal['received_bytes'] <= before['journal']['received_bytes']):
+                pause(deadline, 'Acquisition did not catch up to the raw journal after restart')
+                continue
+            result['journal']['catch_up_id'] = target
         if all(advances):
-            for segment in range(before['segment'], result['segment']):
-                if time.monotonic() > deadline:
-                    raise ValueError('Acquisition segment rotation check exceeded its time limit')
-                _, saved = segment_manifest(data, before['recording_session'], segment)
-                if saved.get('closed_reason') != 'rotation':
-                    raise ValueError(f'Acquisition segment {segment} did not close by normal rotation')
+            check_segments(data, before, result, deadline, acquire_restart=acquire_restart)
             return result
         missing = ', '.join(tag for tag, advanced in zip(STREAMS, advances) if not advanced)
         pause(deadline, f'Acquisition did not durably advance {missing} across targeted activation')

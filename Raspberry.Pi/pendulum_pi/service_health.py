@@ -55,6 +55,8 @@ SYSTEMD_TIME = re.compile(r'[A-Za-z]{3} (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UT
 SYSTEMD_DURATION = re.compile(r'(\d+(?:\.\d+)?)([a-z]+|µs)')
 DURATION_UNIT = dict(w=604800, d=86400, h=3600, min=60, s=1, ms=.001, us=.000001, µs=.000001)
 MAX_DOCUMENT = 1024 * 1024
+DEPLOYMENT_TARGETS = {unit.removeprefix('pendulum-').removesuffix('.service')
+                      for unit in SERVICES if unit.startswith('pendulum-')}
 
 
 def _mapping(value):
@@ -134,11 +136,32 @@ def _small_file(path, limit=MAX_DOCUMENT):
         return None
 
 
-def _document(path):
+def _document(path, limit=MAX_DOCUMENT):
     try:
-        return _mapping(json.loads(_small_file(path) or b'null'))
+        return _mapping(json.loads(_small_file(path, limit) or b'null'))
     except (ValueError, RecursionError):
         return {}
+
+
+def _recent_deployments(root):
+    """Project a bounded tail of the local deployment ledger into the public inventory."""
+    history = _document(root / 'deployment-history.json', limit=65536)
+    events = history.get('events')
+    if type(history.get('schema')) is not int or history['schema'] != 1 or not isinstance(events, list):
+        return []
+    recent = []
+    for event in reversed(events[-12:]):
+        event = _mapping(event)
+        utc = _epoch_iso(_utc_epoch(event.get('utc')))
+        revision, targets, result = (event.get(key) for key in ('revision', 'targets', 'result'))
+        if (utc is None or not isinstance(revision, str) or not REVISION.fullmatch(revision)
+                or not isinstance(targets, list) or len(targets) > len(DEPLOYMENT_TARGETS)
+                or not all(isinstance(name, str) and name in DEPLOYMENT_TARGETS for name in targets)
+                or result not in ('activated', 'rolled_back', 'failed')):
+            continue
+        recent.append(dict(utc=utc, revision=revision, targets=targets, result=result,
+                           full=event.get('route') == 'full'))
+    return recent
 
 
 def _mtime(path):
@@ -394,7 +417,7 @@ class ServiceHealth:
         self.lock = threading.Lock()
         self.next_probe = 0
         self.probing = False
-        self.cached = dict(sampled_utc=None, services=[
+        self.cached = dict(sampled_utc=None, deployments=[], services=[
             _service_row(unit, {}, {}, 0, 0, root=root, proc=proc) for unit in SERVICES
         ])
 
@@ -415,8 +438,9 @@ class ServiceHealth:
                 row.update(last_success_utc=_epoch_iso(successful.get(unit)) or prior[unit],
                            backlog=backlog.get(unit))
                 services.append(row)
+            deployments = _recent_deployments(self.root)
             with self.lock:
-                self.cached = dict(sampled_utc=_epoch_iso(epoch), services=services)
+                self.cached = dict(sampled_utc=_epoch_iso(epoch), services=services, deployments=deployments)
         finally:
             with self.lock:
                 self.next_probe = time.monotonic() + self.interval

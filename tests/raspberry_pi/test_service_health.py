@@ -77,6 +77,45 @@ def test_revisions_from_pinned_paths_match_the_actual_worker(tmp_path):
     assert health._revision(state(root / 'raw-venv'), root, proc) is None
 
 
+def test_inventory_includes_installed_service_pins_and_recent_attempts(tmp_path, monkeypatch):
+    units = {}
+    root = tmp_path / 'opt'
+    expected = {}
+    for name, digit in [('acquire', '1'), ('storage', '2'), ('thingspeak', '3')]:
+        revision = digit * 40
+        release = root / 'releases' / f'{revision[:12]}-20261226T140100Z-123'
+        (release / 'venv').mkdir(parents=True)
+        (release / 'source-revision.txt').write_text(revision)
+        unit = f'pendulum-{name}.service'
+        expected[unit] = revision
+        units[unit] = dict(ExecStart='{ path=' + str(release / 'venv/bin/python') + ' ; }',
+                           ActiveState='inactive' if name == 'thingspeak' else 'active')
+    monkeypatch.setattr(health, '_read_units', lambda: units)
+    monkeypatch.setattr(health, '_evidence', lambda *args: ({}, {}))
+    probe = health.ServiceHealth(tmp_path / 'config.json', root=root, proc=tmp_path / 'proc')
+    probe._probe()
+    assert probe.cached['deployments'] == []
+    events = [dict(utc=f'2026-12-26T14:01:{i:02d}Z', revision='a' * 40, route='services',
+                   result='activated', targets=['storage'], private='secret') for i in range(15)]
+    events[-1].update(result='rolled_back', targets=['thingspeak'])
+    events[-2].update(targets=['/private/path'])
+    (root / 'deployment-history.json').write_text(json.dumps(dict(schema=1, events=events)))
+    probe._probe()
+    assert {row['unit']: row['revision'] for row in probe.cached['services']
+            if row['unit'] in expected} == expected
+    history = probe.cached['deployments']
+    assert len(history) == 11
+    assert history[0] == dict(utc='2026-12-26T14:01:14.000+00:00', revision='a' * 40,
+                              targets=['thingspeak'], result='rolled_back', full=False)
+    assert history[-1]['utc'] == '2026-12-26T14:01:03.000+00:00'
+
+
+def test_inventory_ignores_oversized_history(tmp_path):
+    history = tmp_path / 'deployment-history.json'
+    history.write_bytes(b' ' * 65536 + b'{}')
+    assert health._recent_deployments(tmp_path) == []
+
+
 def test_evidence_uses_durable_frontier_weather_and_saved_upload(tmp_path, monkeypatch):
     settings = Settings(data_dir=tmp_path / 'data', runtime_dir=tmp_path / 'run')
     settings.data_dir.mkdir()
