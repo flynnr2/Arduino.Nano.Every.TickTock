@@ -49,17 +49,19 @@ source_revision=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 active_units=() enabled_units=() runtime_enabled_units=()
 failed_start=0
 python3() {
+    # In an EXIT trap, a bare return on Bash 5 inherits the failure that
+    # triggered cleanup. Model real guard processes with explicit exit codes.
     if [[ $1 == -B && $2 == "$SCRIPT_DIR/bus_guard.py" ]]; then
         echo check >> "$HOST_ROOT/bus-checks"
-        return
+        return 0
     fi
     if [[ $1 == -B && $2 == "$SCRIPT_DIR/recording_guard.py" ]]; then
         echo "$3 ${*:5}" >> "$HOST_ROOT/recorder-checks"
-        return
+        return 0
     fi
     if [[ $1 == -B && $2 == "$SCRIPT_DIR/deployment_history.py" ]]; then
         command python3 "$@"
-        return
+        return $?
     fi
     if [[ $1 == "$SCRIPT_DIR/recorder_release.py" ]]; then
         for name in sensors motion; do
