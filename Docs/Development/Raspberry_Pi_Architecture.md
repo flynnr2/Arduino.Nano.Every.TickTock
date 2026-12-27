@@ -22,8 +22,8 @@ flowchart LR
 
 ## Services and responsibilities
 
-The station runs dedicated services alongside the bounded I²C recovery helper. The
-retrospective saved-view worker is retired; historical computations are offline.
+The station runs dedicated services alongside the bounded I²C recovery helper.
+Historical computations run offline after the retirement of the saved-view worker.
 
 - `pendulum-raw` owns the serial port, timestamps incoming lines and fragments,
   and commits their bytes to `nano-inbox.sqlite3` in bounded batches. It opens
@@ -42,8 +42,9 @@ retrospective saved-view worker is retired; historical computations are offline.
   The worker prunes at most 2,048 expired snapshots per tick. At startup
   and after bus recovery, it discards the first BMP280 conversion and waits
   at least 100 ms before publishing a fresh pressure reading.
-- `pendulum-motion` records SEN0405 case motion independently of Nano receipt
-  and environmental sampling. The motion and sensor services can each stay on
+- `pendulum-motion` records [SEN0405 case motion](../Raspberry.Pi/MOTION_LOGGER.md)
+  independently of Nano receipt and environmental sampling. It runs by default
+  when enabled. The motion and sensor services can each stay on
   their own verified release during a full application update. Only a change
   affecting a recorder requires replacing it. The installer excludes preserved
   services from both the activation and rollback lifecycle commands.
@@ -197,27 +198,27 @@ this architecture does not promise capture through arbitrary disk outages.
 
 ## Installation and local exercises
 
-Establish a verified [off-device recovery backup](../Raspberry.Pi/BACKUP.md) before changing the
-installed application. Source changes are committed and merged, then pulled through
-Git on the Pi. The [clean installer](../Raspberry.Pi/INSTALL.md) builds a fresh versioned environment,
-retains resolved wheels, records source/file/dependency inventories and validates
-configuration before any service stop:
+Use the [first recording checklist](../Raspberry.Pi/SETUP_CHECKLIST.md) or
+[update instructions](../Raspberry.Pi/INSTALL.md). Pull merged source through
+Git on the Pi. Preparation builds a versioned environment, saves wheels and
+inventories and validates settings while capture continues. The live environment
+uses the standard-library APIs of the shared air-density and operator-context
+modules. The full scientific stack stays offline.
 
 ```sh
 sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only
 ```
 
 On an existing station, review the component plan and its backup requirements.
-Compatible sensor, motion, web and analysis updates restart only their targets.
-A full activation also keeps the raw recorder running when its verified inputs
-match. The initial handover and changes to the raw runtime require explicit
-`--allow-capture-gap` authorization. The activation gate requires a fresh same-host verified receipt. Cutover swaps
-the stable environment symlink, installs matching units and retains the old
-environment, configuration and units for rollback. No dependency build or
-historical replay runs inside the recording gap. Existing golden recordings and
-enriched data formats are preserved. The live environment installs the identical
-shared air-density and operator-context modules with stdlib-only live APIs rather
-than the full scientific stack.
+Compatible component updates restart only their targets. Full activation keeps
+the raw, environmental and motion recorders running when their verified inputs
+match. Explicit gap flags authorize handover or replacement of running recorders.
+The full installer accepts a fresh same-host recovery receipt or an explicit
+waiver for that activation. It switches the environment symlink, installs the
+units and retains the previous environment, settings and units for rollback.
+Dependency builds and historical replay run outside the cutover. The installer
+preserves golden recordings and enriched data formats. Verify installed
+revisions separately from the checkout.
 
 For local demo/replay, run `analyze` alongside acquisition and `web`, using the
 same configuration. Run from the repository root with the Pi package installed;

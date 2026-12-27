@@ -1,13 +1,10 @@
 # Raspberry Pi receiver
 
-The Raspberry Pi Zero 2 W receives timestamped PPS and pendulum records from
-the Nano Every over USB serial at 115200 baud. It records measurements with
-environmental readings, drives the OLED, and serves the Observatory dashboard.
-Software checks cover synthetic input and serial replay. Physical Pi and
-peripheral acceptance remains to be completed.
+## Install on the Pi
 
-See the [Raspberry Pi documentation index](../Docs/Raspberry.Pi/README.md) for
-setup, recording formats, dashboard metrics, and troubleshooting.
+- [First recording checklist](../Docs/Raspberry.Pi/SETUP_CHECKLIST.md) for a working Pi Zero 2 W and Nano Every
+- [Updates, settings and troubleshooting](../Docs/Raspberry.Pi/INSTALL.md) for an installed receiver
+- [All Pi guides](../Docs/Raspberry.Pi/README.md) for wiring, hardware checks and operation
 
 ## Try it on the Mac without hardware
 
@@ -52,29 +49,6 @@ Raspberry.Pi/.venv/bin/python -m pendulum_pi replay \
 
 Replay reads captured Nano serial bytes, including metadata. The pace is the
 delay per line. Add `--loop` for a continuous exercise.
-
-## Install on the Pi
-
-Follow the [OS Lite setup checklist](../Docs/Raspberry.Pi/SETUP_CHECKLIST.md) and
-[wiring schedule](../Docs/Raspberry.Pi/WIRING.md). Configure acquisition for the
-Nano's observed USB serial device and reserve the GPIO UART for GPS.
-[GPS/PPS timekeeping](../Docs/Raspberry.Pi/TIMEKEEPING.md) has separate OS
-commissioning steps.
-
-Establish and verify an [off-device recovery backup](../Docs/Raspberry.Pi/BACKUP.md)
-before updating an existing installation. Pull the merged revision on the Pi.
-Run the preflight and prepare the reviewed commit from the repository root.
-
-```sh
-bash Raspberry.Pi/deploy/install.sh --check
-sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only
-```
-
-Follow the [installation guide](../Docs/Raspberry.Pi/INSTALL.md) to activate the
-prepared release and verify the installed revision separately from the checkout.
-Use the [hardware acceptance checks](../Docs/Raspberry.Pi/HARDWARE_TESTS.md) to
-verify the physical setup. The installed dashboard listens on port 8080 on the
-local network.
 
 ## Configuration and development
 

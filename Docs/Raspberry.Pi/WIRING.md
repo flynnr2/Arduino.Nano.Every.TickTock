@@ -1,21 +1,63 @@
 # Raspberry Pi Zero 2 W wiring schedule
 
-Choose the capture wiring before connecting the Pi.
+USB is the only connection between the Pi and Nano required for capture. Start
+with the [USB connection](#usb-between-nano-every-and-pi). If fitted, wire the
+[OLED and environmental sensors](#environmental-sensors-and-oled).
+Use the GNSS wiring for your capture hardware if you also want GNSS to set Pi UTC.
+The [OS device setup](#raspberry-pi-os-configuration) covers the optional interfaces.
 
-- **Discrete breadboard with Pi-owned GNSS UART.** Use the buffer and pin
-  schedules below. Build the Nano with `--gnss-target pps-only` so it captures
-  PPS and optical edges without controlling a GNSS receiver.
-  [Build and flash](../Nano.Every/Nano_Every_Quick_Start.md)
+## USB between Nano Every and Pi
+
+Connect the Nano to the Pi Zero 2 W port labelled **USB**. Power the Pi
+through **PWR IN**.
+
+```text
+5 V supply → Pi PWR IN
+Pi USB → micro-USB OTG host adapter → USB-A to micro-USB DATA cable → Nano USB
+```
+
+Use an OTG host adapter and a data cable. Leave the Pi in normal USB host mode.
+The Nano's onboard USB-to-serial bridge handles the electrical interface.
+Leave Nano **D0/RX1 and D1/TX1 unconnected to the Pi**. If upgrading a setup
+with a GPIO UART translator, remove those connections. Pi pins 8 and 10 are
+available for the GNSS receiver.
+See the [Nano Every schematic](https://docs.arduino.cc/resources/schematics/ABX00028-schematics.pdf)
+and [Arduino serial mapping](https://github.com/arduino/ArduinoCore-megaavr/blob/master/variants/nona4809/pins_arduino.h).
+
+The USB cable also carries ground and nominal 5 V. Follow the carrier's power
+instructions if fitted. The Nano remains a **5 V board**, including its capture
+inputs, and its 3.3 V pin is a regulator output. The 16 MHz capture clock
+requires at least 4.5 V at the ATmega4809.
+[Processor speed grades, p. 5](https://ww1.microchip.com/downloads/en/DeviceDoc/ATmega4808-09-DataSheet-DS40002173C.pdf)
+
+### Nano acquisition device and firmware
+
+- Keep **both** `DATA_SERIAL` and `CMD_SERIAL` set to `Serial`, consistently
+  across all compilation units. These are the current USB defaults in
+  [SerialParser.h](../../Nano.Every/src/SerialParser.h).
+- Keep the Nano protocol baud setting at **115200**. Connect the cable and
+  identify its device with `ls -l /dev/serial/by-id/`; it will normally appear
+  as `/dev/ttyACM0`, but that number can change. Use the observed by-id path
+  for installation. If it is missing, check the OTG adapter and data cable.
+  If ModemManager is installed and probing the Nano, disable it on this
+  dedicated Pi with `sudo systemctl disable --now ModemManager.service`.
+- Set the Pi acquisition configuration's `serial_port` to that **Nano USB**
+  path. Reserve `/dev/serial0` for the GNSS receiver if fitted.
+- Check that opening/reopening USB serial and rebooting the Pi do not reset
+  the Nano unexpectedly. Avoid bootloader-touch operations during recording.
+  Capture timestamps remain Nano-generated; USB arrival time is diagnostic only.
+
+## Choose the capture wiring
+
 - **A.11 Carrier with Nano-owned GNSS UART.** Use the
   [assembly guide](../../Hardware/NanoEveryCarrier/A11/A11_Assembly.md) for power,
-  input conditioning, connectors and shunts. If the Pi needs independent GNSS
-  time, use the [receive-only monitor](#nano-owned-gnss-receive-only-monitor)
-  below. The carrier already conditions the Nano inputs.
-
-Both setups use **Nano USB serial at 115200 baud** for capture and commands.
-Set the Pi application's `serial_port` to the observed Nano USB device.
-Reserve `/dev/serial0` for gpsd if using GNSS timekeeping.
-[Configuration](CONFIGURATION.md) · [Pi timekeeping](TIMEKEEPING.md)
+  input conditioning, connectors and shunts. The carrier conditions the Nano
+  inputs. If the Pi needs GNSS time, use its
+  [receive-only monitor](#nano-owned-gnss-receive-only-monitor).
+- **Discrete breadboard with Pi-owned GNSS UART.** Use the buffer and pin
+  schedules below. Build the Nano with `--gnss-target pps-only` so it captures
+  PPS and optical edges while the Pi owns the GNSS UART.
+  [Build and flash](../Nano.Every/Nano_Every_Quick_Start.md)
 
 Pi header numbers below are physical positions. Identify pin 1 on the
 [40-pin header diagram](https://www.raspberrypi.com/documentation/computers/images/GPIO-Pinout-Diagram-2.png)
@@ -177,43 +219,6 @@ limits) between blue/output and D9. Its 2 V high-input threshold is suitable for
 the photogate's TTL output, and its output reaches the Nano's 5 V domain.
 Confirm actual buffer package, enables and decoupling; do not assume the
 SN74LVC1G17 is an interchangeable part for this direction.
-
-## USB between Nano Every and Pi
-
-Use the Pi Zero 2 W port labelled **USB**, not **PWR IN**, for the Nano:
-
-```text
-5 V supply → Pi PWR IN
-Pi USB → micro-USB OTG host adapter → USB-A to micro-USB DATA cable → Nano USB
-```
-
-The OTG adapter selects host operation on the Pi; a charge-only cable will not
-work. The Nano's onboard USB-to-serial bridge handles the electrical interface.
-Leave Nano **D0/RX1 and D1/TX1 unconnected to the Pi**; remove the former GPIO
-UART translator connections. Pi pins 8 and 10 are now for the GPS instead.
-See the [Nano Every schematic](https://docs.arduino.cc/resources/schematics/ABX00028-schematics.pdf)
-and [Arduino serial mapping](https://github.com/arduino/ArduinoCore-megaavr/blob/master/variants/nona4809/pins_arduino.h).
-
-The USB cable also carries ground and nominal 5 V. Follow the carrier's power
-instructions if fitted. The Nano remains a **5 V board**, including its capture
-inputs, and its 3.3 V pin is a regulator output. The 16 MHz capture clock
-requires at least 4.5 V at the ATmega4809.
-[Processor speed grades, p. 5](https://ww1.microchip.com/downloads/en/DeviceDoc/ATmega4808-09-DataSheet-DS40002173C.pdf)
-
-### Nano acquisition device and firmware
-
-- Keep **both** `DATA_SERIAL` and `CMD_SERIAL` set to `Serial`, consistently
-  across all compilation units. These are the current USB defaults in
-  [SerialParser.h](../../Nano.Every/src/SerialParser.h).
-- Keep the Nano protocol baud setting at **115200**. Connect the cable and
-  identify its device with `ls -l /dev/serial/by-id/`; it will normally appear
-  as `/dev/ttyACM0`, but that number can change. Prefer the observed by-id path.
-- Set the Pi acquisition configuration's `serial_port` to that **Nano USB**
-  path. Do not point acquisition at the GPS's `/dev/serial0`: GPS NMEA and
-  Nano capture records are different protocols with different baud settings.
-- Check that opening/reopening USB serial and rebooting the Pi do not reset
-  the Nano unexpectedly. Avoid bootloader-touch operations during recording.
-  Capture timestamps remain Nano-generated; USB arrival time is diagnostic only.
 
 <a id="a8-receive-only-gps-monitor-variant"></a>
 
@@ -433,6 +438,8 @@ it. For this oscillator, build with **F_CPU = MAIN_CLOCK_HZ = 16000000** and
 A Pi software reboot should leave the capture power/clock intact; removal of
 the shared USB power stops this USB-powered capture assembly.
 
+<a id="environmental-sensors-and-oled"></a>
+
 ## Environmental sensors and OLED: shared hardware I²C bus 1
 
 All three peripherals share **GPIO2/SDA (physical pin 3)** and **GPIO3/SCL
@@ -480,23 +487,64 @@ recovery limits and hardware acceptance.
 
 ## Raspberry Pi OS configuration
 
-Follow the [OS checklist](SETUP_CHECKLIST.md#enable-the-required-os-devices)
-for the GPIO UART, PPS input, USB and shared I²C bus. The main
-`/boot/firmware/config.txt` settings for this Zero 2 W are:
+USB capture uses the normal host settings. For I²C peripherals or Pi GNSS time,
+use `/boot/firmware/config.txt` on Bookworm and newer or `/boot/config.txt` on
+older releases. Add the settings for the hardware you are using in an applicable
+`[all]` section and remove conflicting entries. Reboot after boot configuration
+changes, then check the device paths below.
+[Official overlay reference](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README)
 
-```ini
-[all]
-enable_uart=1
-dtoverlay=disable-bt
-dtoverlay=pps-gpio,gpiopin=17
-dtparam=i2c_arm=on
-dtparam=i2c_arm_baudrate=400000
-```
+### I²C for the OLED and environmental sensors
 
-The checklist also covers disabling the serial login console and obsolete
-software I²C overlay, rebooting, verifying devices, and configuring gpsd and
-chrony separately. Use the [hardware checklist](HARDWARE_TESTS.md#2-os-and-peripheral-discovery)
-for commissioning-only peripheral scans.
+1. Enable I²C in `sudo raspi-config` → Interface Options → I²C, or add
+   `dtparam=i2c_arm=on` to `config.txt`. Add `dtparam=i2c_arm_baudrate=400000`
+   for one fixed 400 kHz bus speed. Use `100000` for the entire bus if
+   commissioning requires the fallback.
+2. For manual setup, load the userspace driver at boot.
+
+   ```sh
+   echo i2c-dev | sudo tee /etc/modules-load.d/pendulum-i2c.conf
+   ```
+
+3. Use the [shared bus wiring](#environmental-sensors-and-oled).
+   When moving an older OLED to bus 1, remove its `dtoverlay=i2c-gpio,bus=3,...`
+   boot entry and set both `sensor_bus` and `oled_bus` to `1` in existing
+   application configuration.
+4. After reboot, check `ls -l /dev/i2c-1`. If the device is missing, use
+   `sudo modprobe i2c-dev` and check the boot setting. Verify attached devices
+   with the [peripheral discovery checks](HARDWARE_TESTS.md#2-os-and-peripheral-discovery).
+
+### UART and PPS for Pi GNSS time
+
+1. Run `sudo raspi-config` → Interface Options → Serial Port. Answer **No** to a
+   login shell and **Yes** to serial hardware. Include these lines in
+   `config.txt`.
+
+   ```ini
+   enable_uart=1
+   dtoverlay=disable-bt
+   dtoverlay=pps-gpio,gpiopin=17
+   ```
+
+2. In `cmdline.txt` in the same boot directory, remove serial console entries
+   such as `console=serial0,115200` and `console=ttyAMA0,115200`. Keep it on one
+   line and retain unrelated entries, including `console=tty1`. Disable the
+   serial login units and Bluetooth UART service. Wi-Fi remains available.
+
+   ```sh
+   sudo systemctl disable --now hciuart.service
+   sudo systemctl disable --now serial-getty@serial0.service serial-getty@ttyAMA0.service
+   ```
+
+   A missing-unit message is expected if the corresponding unit is absent.
+3. Reboot, then check `readlink -f /dev/serial0` and `ls -l /dev/pps0`.
+   On the Zero 2 W this UART normally resolves to `/dev/ttyAMA0`. Its
+   serial-getty should be inactive. Follow the
+   [fresh-host timekeeping procedure](TIMEKEEPING.md#fresh-host-os-commissioning)
+   before activating the receiver application.
+
+The application installer adds its `pendulum` account to `dialout` and `i2c`.
+Verify those memberships with `id pendulum` after installation.
 
 ## Power and reboots
 

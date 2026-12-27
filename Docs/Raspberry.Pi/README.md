@@ -1,19 +1,17 @@
 # Raspberry Pi receiver documentation
 
-The Pi records the Nano USB stream and serves the dashboard. You can try it with
-synthetic data before connecting hardware.
-[Receiver quick start](../../Raspberry.Pi/README.md) ·
-[Project documentation](../README.md)
+**[First recording checklist](SETUP_CHECKLIST.md)** — connect the Nano to a
+working Pi Zero 2 W, install the receiver and check the recorded files.
 
-## Setup and commissioning
+- [Check an existing recording](SETUP_CHECKLIST.md#5-check-the-recording)
+- [Update the receiver or change settings](INSTALL.md)
+- [Try the Mac demo without hardware](../../Raspberry.Pi/README.md#try-it-on-the-mac-without-hardware)
 
-1. Prepare Raspberry Pi OS Lite on a Zero 2 W. [OS checklist](SETUP_CHECKLIST.md)
-2. Choose breadboard or A.11 Carrier wiring and build the matching Nano firmware.
-   [Pi wiring](WIRING.md) · [Nano setup](../Nano.Every/README.md)
-3. Install the prerequisites, prepare and activate the application, and select
-   the Nano’s USB device. [Installation and rollback](INSTALL.md)
-4. Commission gpsd and chrony if using GNSS for Pi time. [Timekeeping](TIMEKEEPING.md)
-5. Verify capture, peripherals and recording. [Hardware acceptance](HARDWARE_TESTS.md)
+## Hardware
+
+- [Nano setup](../Nano.Every/README.md) · [Pi wiring and OS devices](WIRING.md)
+- [Optional GPS/PPS for Pi time](TIMEKEEPING.md) — set up before first activation
+- [Full hardware acceptance checks](HARDWARE_TESTS.md)
 
 ## Operation and troubleshooting
 
@@ -22,7 +20,7 @@ synthetic data before connecting hardware.
 - [Operator logbook](LOGBOOK.md)
 - [OLED display](OLED.md)
 - [Recording storage, archives and downloads](STORAGE.md)
-- [Off-device recording backup](BACKUP.md)
+- [Optional off-device backup](BACKUP.md)
 - [Optional ThingSpeak clock diary](THINGSPEAK.md)
 - [Shared I²C bus recovery](I2C_RECOVERY.md)
 - [SEN0405 motion logging](MOTION_LOGGER.md)

@@ -1,5 +1,11 @@
 # Off-device recording backup
 
+To deploy without a backup computer, the full installer accepts an explicit
+backup waiver for one activation. See the
+[first recording checklist](SETUP_CHECKLIST.md) or the
+[full update instructions](INSTALL.md#activate-the-full-application).
+Selective deployments follow the recovery rule in the component plan.
+
 Make an encrypted off-device copy of recordings, archive data, station
 configuration, installed software, boot files and diagnostics. The backup
 takes consistent online copies of SQLite databases, including the logbook and
