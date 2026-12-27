@@ -184,7 +184,7 @@ bool lastExternal=false, eventRetryPending=false;
 uint16_t failureMask=ReferenceFailure::SelectorUnstable | ReferenceFailure::UartUnavailable;
 uint32_t eventSequence=0,lastEventFailure=0,evaluationMs=0,lastBadFrames=0,lastInvalidRmc=0;
 struct ReferenceEvent {
-  uint32_t seq,ms,bad;
+  uint32_t seq,ms,bad,fractionUs;
   uint16_t prev,fail;
   uint8_t src,cfg,err;
   ReferenceObservations observations;
@@ -208,7 +208,7 @@ PpsUtcAssociation ppsUtc;
 Grace grace;
 uint32_t lastUartEmptyMs, frameMs, frameTick, frameSeq;
 uint32_t pulseSeq, pulseTick, pulseMs, anchorSeq, anchorUtc, anchorMs;
-uint32_t estimatedSeq, estimatedTick, estimatedUtc;
+uint32_t estimatedSeq, estimatedTick, estimatedUtc, graceFractionUs;
 uint32_t reseedSeq, reseedUtc, dirtySeq;
 struct TimedRmc {
   RmcReceiver::RmcFrame frame;
@@ -300,7 +300,9 @@ bool canStartGrace(uint32_t now) {
       pulseSeq-anchorSeq==1U && now-anchorMs<=GRACE_START_MAX_MS && !forceHold;
 }
 
-void startGrace() {
+void startGrace(uint32_t fractionUs=0) {
+  // A later RMC can replace the parser observations before the event is queued.
+  graceFractionUs=fractionUs;
   grace=Grace::MissingReport;
   graceMatches=0;
   estimatedSeq=pulseSeq;
@@ -355,7 +357,7 @@ void observeRmc(const TimedRmc& report, uint32_t now) {
     const bool close=(rmc.second==expected && rmc.fraction<=GRACE_TOLERANCE_US) ||
         (expected-rmc.second==1U && rmc.fraction>=1000000UL-GRACE_TOLERANCE_US);
     if (intact && haveAnchor && close && grace==Grace::None && canStartGrace(now)) {
-      startGrace();
+      startGrace(rmc.fraction);
       repeatedSlot=true;
     } else {
       abortRmcPolicy();
@@ -512,6 +514,8 @@ void captureReferenceChange(uint32_t now) {
   if(ReferenceEvent* event=referenceEvents.append()) {
     event->seq=eventSequence;event->ms=now;event->bad=lastBadFrames;
     event->prev=failureMask;event->fail=fail;event->src=external;event->cfg=state;event->err=error;
+    // Only the transition into a reporting hold owns its triggering fraction.
+    event->fractionUs=(fail & ~failureMask & ReferenceFailure::ReportingGrace) ? graceFractionUs : 0;
     event->observations={};
     // Keep the queued evidence immutable during cooperative UART writes.
     // A full queue leaves these bits pending for a later event or summary.
@@ -532,12 +536,13 @@ bool emitReferenceEvent(const ReferenceEvent& event) {
   const bool stepNegative=data.flags & ReferenceObservations::StepNegative;
   const int n=REF_SNPRINTF(line,CSV_PAYLOAD_MAX,REF_FORMAT(
       "REF_EVT,v=2,seq=%lu,ms=%lu,prev=%04x,fail=%04x,lost=%lu,src=%u,cfg=%u,err=%u,bad=%lu"
-      ",nav_age=%s%lu,step=%s%lu,step_known=%u,rmc=%u,parse=%u,rmc_invalid=%lu,rx=%02x"),
+      ",nav_age=%s%lu,step=%s%lu,step_known=%u,rmc=%u,parse=%u,rmc_invalid=%lu,rx=%02x,frac_us=%lu"),
       (unsigned long)event.seq,(unsigned long)event.ms,unsigned(event.prev),unsigned(event.fail),
       (unsigned long)referenceEvents.lost(),unsigned(event.src),unsigned(event.cfg),unsigned(event.err),(unsigned long)event.bad,
       navKnown?"":"-",(unsigned long)(navKnown?data.navAge:1),
       stepNegative?"-":"",(unsigned long)data.stepMagnitude,
-      unsigned(stepKnown),unsigned(data.rmcStatus),unsigned(data.rmcParse),(unsigned long)data.rmcInvalid,unsigned(data.rxEvidence));
+      unsigned(stepKnown),unsigned(data.rmcStatus),unsigned(data.rmcParse),(unsigned long)data.rmcInvalid,
+      unsigned(data.rxEvidence),(unsigned long)event.fractionUs);
   const bool sent=n>0 && n<int(CSV_PAYLOAD_MAX) &&
       trySendStatusFromOwnedBuffer(FORMAT_OWNER,StatusCode::ProgressUpdate,line);
   releaseFormatBuffer(FORMAT_OWNER);

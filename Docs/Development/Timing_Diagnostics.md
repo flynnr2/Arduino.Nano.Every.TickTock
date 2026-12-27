@@ -238,6 +238,14 @@ includes rejected NMEA frames and, on u-blox, rejected UBX frames.
 
 For reference version 2, mask `8000` means an RMC reporting hold is active, including the wait for the next accepted edge after confirming proof. It blocks qualified reference admission while the previous trusted frequency estimate is held. The public capture state is HOLDOVER (`3`), not LOCKED (`2`). Version 1 reserved this bit; a decoder must not reinterpret an old unknown bit as evidence of this policy.
 
+On the transition that sets bit `8000`, `REF_EVT` reports the triggering RMC
+fraction in `frac_us` as integer microseconds within the reported second.
+For example, `.9999` gives `frac_us=999900` and `.001` gives `frac_us=1000`.
+The firmware saves the value when the hold starts, so later sentences and
+serial retries cannot change it. A missing report or exact repeat gives zero,
+as do all other transitions. Earlier v2 records omit this field. If the event
+queue is full, the lost event's fraction does not carry over to another event.
+
 The main `PPS_EVT`/`PPS_DIAG` format remains `v=1` and adds `rv=2` to identify version 2 meanings for its four-digit `ref` mask. Without `rv`, reference mask meanings remain version 1. Old receivers can preserve the additive field and raw records; the updated decoder recognises both versions and preserves unsupported future versions without guessing.
 
 Reference parse outcomes are versioned:
