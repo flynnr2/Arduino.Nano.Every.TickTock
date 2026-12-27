@@ -36,7 +36,7 @@ import time
 from .common import atomic_json, utc_now
 from .config import load_settings
 from .gold_inventory import note_package
-from .replay_retention import approve_replay_expiry, retired_replay_offset
+from .replay_retention import approve_replay_expiry, retired_replay_offset, waiting_for_backup
 
 MEASUREMENTS = frozenset({'PCSW.CSV', 'PCPS.CSV'})
 SUMMARIES = frozenset({'SUMMARY.CSV'})
@@ -44,6 +44,7 @@ REPLAY_FILES = frozenset({'ANALYSIS.jsonl'})
 DIAGNOSTICS = frozenset({'RAW.jsonl', 'PI.CSV', 'STS.CSV'})
 DATA_FILES = MEASUREMENTS | SUMMARIES | DIAGNOSTICS | REPLAY_FILES
 CHUNK = 1024 * 1024
+REPLAY_AUDIT_SECONDS = 6 * 3600
 
 
 class _StorageStopped(Exception):
@@ -546,7 +547,7 @@ def _archive_inventory(destination, allowed):
     return files
 
 
-def _replay_expiry_candidates(root, archive_root, entries, cutoff, errors, *, stop=None):
+def _replay_expiry_candidates(root, archive_root, entries, cutoff, errors, *, only_retired=False, stop=None):
     local = {state['id']: (directory, state) for directory, state in entries}
     due, approved = {}, {}
     replay_root = _safe(archive_root / '.replay')
@@ -573,6 +574,8 @@ def _replay_expiry_candidates(root, archive_root, entries, cutoff, errors, *, st
                 continue
             instance = local.get(identity)
             retired = _replay_retired(root, identity, manifest)
+            if not retired and only_retired:
+                continue
             replay = _archive_inventory(package, allowed_replay)
             if len(replay) != 1:
                 raise ValueError('invalid replay package inventory')
@@ -606,15 +609,22 @@ def _replay_expiry_candidates(root, archive_root, entries, cutoff, errors, *, st
     return due, approved
 
 
-def _expire_replay(settings, root, entries, archive_root, now, receipt_path, *, stop=None):
+def _expire_replay(settings, root, entries, archive_root, now, receipt_path, *, last_audit=None, stop=None):
     if archive_root is None or receipt_path is None or not settings.replay_expiry_enabled:
-        return 0, 0, []
+        return 0, 0, [], None
     errors = []
     expired = 0
     try:
         with storage_lock(archive_root, blocking=False, stop=stop):
+            # The batch is frozen until a matching full backup arrives.
+            # Continue interrupted unlinks, but never pass unverified pending
+            # rows into approval. A cold start or clock step forces an audit.
+            waiting = 0
+            if type(last_audit) in (int, float) and 0 <= now - last_audit < REPLAY_AUDIT_SECONDS:
+                waiting = waiting_for_backup(root, receipt_path)
             due, approved = _replay_expiry_candidates(
-                root, archive_root, entries, now - settings.replay_retention_days * 86400, errors, stop=stop)
+                root, archive_root, entries, now - settings.replay_retention_days * 86400, errors,
+                only_retired=bool(waiting), stop=stop)
             _check_stop(stop)
             for identity in approve_replay_expiry(root, {key: item[0] for key, item in due.items()}, receipt_path):
                 approved[identity] = due.pop(identity)
@@ -637,10 +647,10 @@ def _expire_replay(settings, root, entries, archive_root, now, receipt_path, *, 
                     expired += 1
                 except (OSError, ValueError, KeyError) as error:
                     errors.append(f'{identity}: {error}')
-            return len(due), expired, errors
+            return waiting or len(due), expired, errors, None if errors else (last_audit if waiting else now)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         errors.append(str(error))
-        return 0, expired, errors
+        return 0, expired, errors, None
 
 
 def _prune(settings, root, entries, archive_root, now, usage, free, *, stop=None):
@@ -877,8 +887,9 @@ def maintain_storage(settings, *, now=None, backup_status_path=None, stop=None):
                             entries.append((directory, state))
         except (OSError, ValueError, KeyError) as error:
             errors.append(str(error))
-        replay_pending, replay_expired, replay_errors = _expire_replay(
-            settings, root, entries, archive_root, now, backup_status_path, stop=stop)
+        replay_pending, replay_expired, replay_errors, replay_audit = _expire_replay(
+            settings, root, entries, archive_root, now, backup_status_path,
+            last_audit=previous.get('replay_audit_epoch'), stop=stop)
         errors.extend(replay_errors)
         usage = _usage(root, stop=stop)
         free = shutil.disk_usage(root).free
@@ -921,6 +932,7 @@ def maintain_storage(settings, *, now=None, backup_status_path=None, stop=None):
             'archive_available': archive_root is not None, 'pending_segments': pending,
             'analysis_pending_segments': analysis_pending,
             'replay_expiry_pending_segments': replay_pending,
+            'replay_audit_epoch': replay_audit,
             'replay_expired_segments': replay_expired,
             'unarchived_segments': len(unarchived), 'last_attempted_segment': last_attempted,
             'oldest_unarchived_utc': min((state['closed_utc'] for state in unarchived), default=None),

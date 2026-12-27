@@ -69,3 +69,18 @@ def test_default_retention_and_opt_in():
         update_settings(Settings(), {'replay_retention_days': 6})
     with pytest.raises(ValueError, match='unsupported settings'):
         update_settings(Settings(), {'replay_expiry_enabled': True})
+
+
+def test_wait_hint_requires_unchanged_consumed_offsets(checkpoint, monkeypatch):
+    root, path = checkpoint
+    receipt = root / 'backup-status.json'
+    assert replay_retention.waiting_for_backup(root, receipt) == 0
+    replay_retention.approve_replay_expiry(root, {FIRST: 40, SECOND: 80}, receipt)
+    token, _ = batch(path)
+    assert replay_retention.waiting_for_backup(root, receipt) == 2
+    with monkeypatch.context() as patch:
+        patch.setattr(replay_retention, '_backup_token', lambda path: token)
+        assert replay_retention.waiting_for_backup(root, receipt) == 0
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute('UPDATE analysis_offsets SET offset=41 WHERE path=?', (FIRST,))
+    assert replay_retention.waiting_for_backup(root, receipt) == 0

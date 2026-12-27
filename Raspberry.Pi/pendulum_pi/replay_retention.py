@@ -49,6 +49,33 @@ def retired_replay_offset(root, identity):
     return None
 
 
+def waiting_for_backup(root, receipt_path):
+    """Count an intact frozen batch that cannot yet be approved.
+
+    A scheduling hint only. Never use it to authorise a deletion. Missing
+    evidence or changed offsets require normal discovery and verification.
+    """
+    if not (root / 'observatory-history.sqlite3').exists():
+        return 0
+    with closing(_database(root, 'ro')) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                          "AND name='analysis_retirement_batch'").fetchone():
+            return 0
+        row = db.execute(
+            'SELECT b.token, count(*), count(a.path), count(r.path) '
+            'FROM analysis_retirement_batch b CROSS JOIN analysis_retirement_pending p '
+            'LEFT JOIN analysis_offsets a ON a.path=p.path AND a.offset=p.offset '
+            'LEFT JOIN analysis_retired r ON r.path=p.path '
+            'WHERE b.id=1 AND EXISTS (SELECT 1 FROM analysis_state WHERE id=1) '
+            'GROUP BY b.token').fetchone()
+    if not row:
+        return 0
+    token, pending, consumed, retired = row
+    if not (0 < pending <= 32 and pending == consumed and not retired):
+        return 0
+    return pending if token != _backup_token(receipt_path) else 0
+
+
 def approve_replay_expiry(root, candidates, receipt_path):
     """Stage verified archive candidates and commit approvals before removing payloads.
 
