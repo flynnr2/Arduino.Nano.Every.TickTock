@@ -16,6 +16,7 @@ from backup_rules import check_recovery, recovery_status
 from raw_release import RAW_UNIT, capture_change, capture_gap, raw_inputs_changed
 from release_manifest import verify
 import recorder_release
+import deployment_history
 from source_revision import source_revision
 
 DEPLOY = Path(__file__).resolve().parent
@@ -245,8 +246,18 @@ def main(argv=None):
         else:
             activator = backend('web' if standalone_web(plan) else 'logbook')
             route_args = {} if standalone_web(plan) else {'route': plan['route']}
-            activator.activate(release, revision, check_only=args.check, recovery_check=recovery_check,
-                               capture_guard=True, **route_args)
+            result = 'failed'
+            def restored():
+                nonlocal result
+                result = 'rolled_back'
+            try:
+                activator.activate(release, revision, check_only=args.check, recovery_check=recovery_check,
+                                   capture_guard=True, on_rollback=restored, **route_args)
+                result = 'activated'
+            finally:
+                if args.activate:
+                    deployment_history.record(ROOT, revision, plan['route'],
+                                              route_policy(plan['route'])['targets'], result)
             return
     command = ['bash', str(DEPLOY / 'install.sh'), '--revision', revision, '--activate', args.release]
     command.extend(f'--allow-{name}-gap' for name in sorted(approved))

@@ -51,7 +51,7 @@ check_inputs() {
     bash -n "$SCRIPT_DIR/install.sh"
     bash -n "$SCRIPT_DIR/enable-thingspeak.sh"
     bash -n "$SCRIPT_DIR/thingspeak-setup.sh"
-    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/raw_release.py" "$SCRIPT_DIR/recorder_release.py" "$SCRIPT_DIR/capture_continuity.py" "$SCRIPT_DIR/drain-storage.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SOURCE_DIR/../scripts/components.py"
+    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/raw_release.py" "$SCRIPT_DIR/recorder_release.py" "$SCRIPT_DIR/capture_continuity.py" "$SCRIPT_DIR/drain-storage.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SCRIPT_DIR/publisher_activation.py" "$SCRIPT_DIR/worker_contracts.py" "$SCRIPT_DIR/deployment_history.py" "$SOURCE_DIR/../scripts/components.py"
     python3 "$SCRIPT_DIR/runtime_support.py" "$SOURCE_DIR/.." --check
     python3 - "$SOURCE_DIR" <<'PY'
 import ast
@@ -221,6 +221,14 @@ active_units=()
 enabled_units=()
 runtime_enabled_units=()
 thingspeak_was_enabled=0
+record_deployment() {
+    local service
+    local targets=(--target thingspeak)
+    for service in "${SERVICES[@]}"; do targets+=(--target "${service#pendulum-}"); done
+    if [[ $raw_mode != preserve ]]; then targets+=(--target raw); fi
+    python3 -B "$SCRIPT_DIR/deployment_history.py" --root "$ROOT" --revision "$source_revision" \
+        --route full --result "$1" "${targets[@]}" || echo 'Deployment history unavailable.' >&2
+}
 cleanup() {
     local result=$?
     trap - EXIT
@@ -282,11 +290,13 @@ cleanup() {
             for item in "${active_units[@]}"; do systemctl is-active --quiet "$item" || restore_ok=0; done
         fi
         if ((restore_ok)); then
+            record_deployment rolled_back
             echo 'Previous installation restored.' >&2
             if [[ $raw_mode == handover || $raw_mode == restart ]]; then echo 'Review the capture gap in the recording.' >&2; fi
         else
             systemctl stop "${MANAGED_UNITS[@]}" >/dev/null 2>&1 || true
             if ((raw_cutover)); then systemctl stop "$RAW_UNIT" >/dev/null 2>&1 || true; fi
+            record_deployment failed
             echo "ROLLBACK BLOCKED: affected services stopped. Recover using $rollback and the preserved environment $old_venv." >&2
         fi
     elif ((result != 0 && storage_was_active)) && ! systemctl is-active --quiet pendulum-storage.service; then
@@ -617,6 +627,7 @@ for name in ${preserved[@]+"${preserved[@]}"}; do
 done
 cutover=0
 thingspeak_resume_after_upgrade
+record_deployment activated
 printf '%s\n' "Installed release: $release_id" \
     "Started station services (continuous motion logging: $motion_state)." \
     "Installed file/source/dependency record: $ROOT/installed-manifest.json" \

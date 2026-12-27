@@ -1022,7 +1022,7 @@ def test_storage_activation_drains_only_storage_and_restores_on_failure(worker_i
 @pytest.mark.parametrize('condition', ['ok', 'stale', 'blocked'])
 def test_storage_readiness_needs_a_new_healthy_pass(installation, monkeypatch, condition):
     module, _, _, _, _, config, data, _ = installation
-    config.write_text(json.dumps({'runtime_dir': str(data)}))
+    config.write_text(json.dumps({'runtime_dir': data.name}))
     status = data / 'storage.json'
     status.write_text(json.dumps(dict(blocked=condition == 'blocked', errors=[], pending_segments=2)))
     if condition == 'stale':

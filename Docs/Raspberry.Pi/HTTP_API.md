@@ -56,7 +56,7 @@ shared runtime file `web-mutation.lock`.
 | GET    | `/`                           | Dashboard HTML                                                  |
 | GET    | `/static/<path:filename>`     | Bundled dashboard assets, using Flask's static-file handler     |
 | GET    | `/api/status`                 | Acquisition, display, environment and storage health snapshot   |
-| GET    | `/api/health/services`        | Cached service state, releases, activity, backlog and schedules |
+| GET    | `/api/health/services`        | Cached service state, releases, activity and deployment history |
 | GET    | `/api/history`                | Bounded sampled display-history query                           |
 | GET    | `/api/logbook/context`        | Detected connection/browser attribution defaults                |
 | GET    | `/api/logbook`                | Bounded event timeline, intervals and reported state            |
@@ -79,7 +79,7 @@ the parameters documented below.
 
 ## Service inventory
 
-`GET /api/health/services` returns `sampled_utc`, `refreshing` and `services`.
+`GET /api/health/services` returns `sampled_utc`, `refreshing`, `services` and `deployments`.
 The first request starts a background check and can return a null sample time.
 While refreshing, the endpoint serves the previous snapshot. The Health tab
 checks again for the completed result. Probes run only on demand, at most once
@@ -93,6 +93,17 @@ include the next scheduled UTC run when available. Each last-success timestamp
 has a label explaining what was observed. Backlogs include a count and its unit.
 Missing evidence and inapplicable values use JSON null. The response excludes
 command arguments, private file paths, log contents and station credentials.
+
+For an idle scheduled job, `revision` identifies its next configured release.
+`deployments` contains up to 12 recent attempts, newest first. Each item
+includes `utc`, the candidate's 40-character Git `revision`, service `targets`,
+a `full` boolean and a `result` of `activated`, `rolled_back` or `failed`.
+For example, a `thingspeak` target can represent selecting the next scheduled
+command. A failed or rolled-back candidate may differ from a service's current
+revision. The first snapshot or a station without readable history returns an
+empty list. Clients supporting older releases should also accept an absent
+`deployments` field. The existing probe reads this bounded local history when
+sampling the service inventory.
 
 ## Status and live display
 

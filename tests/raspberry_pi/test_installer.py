@@ -1,5 +1,6 @@
 """Installer checks and reversible cutover without changing host services."""
 import fcntl
+import json
 import importlib.util
 import os
 import shutil
@@ -24,7 +25,7 @@ def run_cutover(tmp_path, fail_start, motion_enabled, fail_drain, raw_mode, allo
     source = SCRIPT.read_text()
     declarations = source[source.index('SERVICES=('):source.index('\nROOT=')]
     cutover = source[source.index('printf \'%s\\n\' "$raw_mode"'):]
-    shell = '\n'.join([declarations, shell_function(source, 'cleanup'),
+    shell = '\n'.join([declarations, shell_function(source, 'record_deployment'), shell_function(source, 'cleanup'),
                        shell_function(source, 'select_raw_action'), 'select_raw_action', cutover])
     for path in ('/etc/systemd/system', '/etc/tmpfiles.d', '/var/lib/pendulum'):
         shell = shell.replace(path, '.' + path)
@@ -44,10 +45,14 @@ raw_cutover=0 raw_was_active=0 raw_enabled_state=''
 skip_recovery_backup=1
 allow_capture_gap=$ALLOW_CAPTURE_GAP
 allow_sensors_gap=$ALLOW_RECORDERS allow_motion_gap=$ALLOW_RECORDERS
-source_revision=synthetic
+source_revision=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 active_units=() enabled_units=() runtime_enabled_units=()
 failed_start=0
 python3() {
+    if [[ $1 == -B && $2 == "$SCRIPT_DIR/deployment_history.py" ]]; then
+        command python3 "$@"
+        return
+    fi
     if [[ $1 == "$SCRIPT_DIR/recorder_release.py" ]]; then
         for name in sensors motion; do
             if [[ " $PRESERVED " == *" $name "* ]]; then
@@ -188,7 +193,9 @@ def test_full_activation_reunifies_services_and_preserves_rollback(
     tmpfiles.parent.mkdir(parents=True)
     tmpfiles.write_text('synthetic previous tmpfiles\n')
     overrides = {}
-    for service, label in (('web', 'web'), ('analyze', 'analysis'), ('sensors', 'sensors'), ('motion', 'motion'), ('oled', 'oled')):
+    for service, label in (('web', 'web'), ('analyze', 'analysis'), ('sensors', 'sensors'), ('motion', 'motion'),
+                           ('oled', 'oled'), ('storage', 'storage'), ('thingspeak', 'thingspeak'),
+                           ('acquire', 'acquire')):
         dropin = units / f'pendulum-{service}.service.d/90-pendulum-{label}-release.conf'
         dropin.parent.mkdir(parents=True)
         dropin.write_text(f'synthetic {label} override\n')
@@ -216,6 +223,13 @@ def test_full_activation_reunifies_services_and_preserves_rollback(
         return
 
     assert result.returncode == (25 if fail_drain else 23 if fail_start else 0), result.stderr
+    history = root / 'deployment-history.json'
+    if not fail_drain:
+        event, = json.loads(history.read_text())['events']
+        assert event['result'] == ('rolled_back' if fail_start else 'activated')
+        assert event['route'] == 'full'
+        assert not set(preserved).intersection(event['targets'])
+        assert ('raw' in event['targets']) == (raw_mode != 'preserve')
     active = baseline if fail_start or fail_drain else candidate
     assert (root / 'venv').resolve() == active / 'venv'
     assert (root / 'installed-manifest.json').resolve() == active / 'manifest.json'

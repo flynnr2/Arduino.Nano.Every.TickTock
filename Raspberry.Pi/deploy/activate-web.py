@@ -315,7 +315,7 @@ def validate_paths(release):
     return config_hash
 
 
-def activate(release, revision, *, check_only=False, recovery_check=None, capture_guard=False):
+def activate(release, revision, *, check_only=False, recovery_check=None, capture_guard=False, on_rollback=None):
     config_hash = validate_paths(release)
     baseline_path = (ROOT / 'installed-manifest.json').resolve(strict=True)
     baseline_release = baseline_path.parent
@@ -447,6 +447,8 @@ def activate(release, revision, *, check_only=False, recovery_check=None, captur
             if restarted:
                 systemctl('restart', WEB)
             print('Web activation failed; restored the prior web command. Producer services were not restarted.', file=sys.stderr)
+            if on_rollback is not None:
+                on_rollback()
         raise
     print(f'Web installed revision: {revision}\nProducer baseline revision: {baseline["source_revision"]}\n'
           f'Web provenance: {receipt}\nShared environment and acquisition service identities unchanged.')

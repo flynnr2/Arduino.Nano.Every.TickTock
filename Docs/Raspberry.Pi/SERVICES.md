@@ -26,6 +26,7 @@ flowchart TD
     Motion --> Chunks[("Motion files<br/>Samples, minute summaries and clips")]
 
     Inbox --> Acquire["pendulum-acquire<br/>Validate and enrich in receipt order"]
+    GPSReport["GPS fix and satellite diagnostics"] -.-> Acquire
     Weather --> Acquire
     Acquire --> Files[("Recording segments<br/>RAW.jsonl, PCPS.CSV, PCSW.CSV")]
     Acquire --> Journal[("Analysis input<br/>ANALYSIS.jsonl")]
@@ -102,6 +103,9 @@ output. Analysis saves its input position alongside its results.
 The web service takes a cached, read-only inventory when Health is open.
 The separate `pendulum-health` service records host diagnostics. Storage
 maintenance and [off-device recovery backups](BACKUP.md) also run separately.
+GPS diagnostics are collected by the existing enrichment process. The selective
+deployment routes below reuse these services and the existing Health probe.
+This follows [design principle 17 on deployment boundaries](../Development/Raspberry_Pi_Design_Principles.md).
 For the independent system clock setup, see [timekeeping](TIMEKEEPING.md).
 
 ## Which changes require a full release?
@@ -120,10 +124,10 @@ leaves that process running. File names refer to
 
 | Change requiring the full installer                                                                                           | Raw Nano | Environment | Case motion |
 | ----------------------------------------------------------------------------------------------------------------------------- | -------- | ----------- | ----------- |
-| Enrichment or output files, e.g. `service.py`, `journal_reader.py`, `recording.py`, `measurement_csv.py`                      | Keep     | Keep        | Keep        |
+| Receipt acknowledgement, session boundaries or output formats, e.g. `journal_reader.py`, `recording.py`, `measurement_csv.py` | Keep     | Keep        | Keep        |
 | Calculations outside the selective rules, e.g. `analysis.py`, `forecast.py`, `results.py`, `pendulum_analysis/air_density.py` | Keep     | Keep        | Keep        |
-| Storage, export or publishing, e.g. `storage.py`, `exports.py`, `thingspeak.py`                                               | Keep     | Keep        | Keep        |
-| Pi time/GPS reporting or bus recovery alone, e.g. `time_health.py`, `gps_health.py`, `i2c_recovery.py`                        | Keep     | Keep        | Keep        |
+| Retention/deletion, archive integrity, export formats or publisher transport/credentials                                      | Keep     | Keep        | Keep        |
+| Shared time diagnostics, GPS transport or bus recovery, e.g. `time_health.py`, `i2c_recovery.py`                              | Keep     | Keep        | Keep        |
 | Non-recorder application units, the ThingSpeak timer or a web dependency such as Flask                                        | Keep     | Keep        | Keep        |
 | `raw_capture.py`, `transport.py`, `protocol.py`, `commands.py`, `acquisition_diagnostics.py`, pyserial or the raw unit        | Restart  | Keep        | Keep        |
 | `sensor_history.py`, `rating.py`, BMP280 or SHT4x driver code, or the sensors unit                                            | Keep     | Restart     | Keep        |
@@ -134,9 +138,8 @@ leaves that process running. File names refer to
 
 The installer compares files and interpreter metadata. Even a comment-only
 edit in a shared file such as `common.py` can therefore affect all three.
-For a mixed release, combine the affected recorders. For example, a storage
-change plus a motion logger change uses the full installer and interrupts
-only motion. A bus helper restart leaves the recording processes running,
+For a mixed release, combine the affected recorders. A retention change
+plus a motion logger change uses the full installer and can interrupt motion. A bus helper restart leaves the recording processes running,
 although a physical bus fault can disrupt several devices.
 
 Changes to packaged dependencies, incompatible platform changes, unclassified
@@ -147,19 +150,27 @@ entirely. A full installation requires no Pi reboot.
 
 ### Changes that can use a smaller release
 
-| Compatible change                                                                                      | Planned route  | Recording interruption |
-| ------------------------------------------------------------------------------------------------------ | -------------- | ---------------------- |
-| Documentation or tests alone, with identical packaged inputs                                           | `none`         | None                   |
-| Dashboard assets, `web.py`, `service_health.py` or `history.py`                                        | `web`          | None                   |
-| OLED fonts or display function bodies, including verified display-only changes in `peripherals.py`     | `oled`         | None                   |
-| `analysis.py` with unchanged program structure or the specifically supported logbook observer addition | `analyze`      | None                   |
-| `logbook.py` or approved report helpers in `pendulum_analysis/operator_context.py`                     | `analysis-web` | None                   |
-| Sensor factory, sampling loop, channel polling or BMP280 settling delay in `peripherals.py`            | `sensors`      | Environment only       |
-| `motion_logger.py` or `motion_recording.py`                                                            | `motion`       | Case motion only       |
+| Compatible change                                                                                          | Planned route  | Recording interruption |
+| ---------------------------------------------------------------------------------------------------------- | -------------- | ---------------------- |
+| Documentation or tests alone, with identical packaged inputs                                               | `none`         | None                   |
+| Dashboard assets, `web.py`, `service_health.py` or `history.py`                                            | `web`          | None                   |
+| OLED fonts or display function bodies, including verified display-only changes in `peripherals.py`         | `oled`         | None                   |
+| GPS fix/satellite diagnostics or calculation within environmental enrichment, within the checked functions | `acquire`      | None                   |
+| Storage live-input detection or bounded reconciliation interval                                            | `storage`      | None                   |
+| Existing ThingSpeak payload precision or an additional eligibility check                                   | `thingspeak`   | None                   |
+| Analysis discovery hint, bounded idle/reconciliation intervals or the supported logbook observer addition  | `analyze`      | None                   |
+| `logbook.py` or approved report helpers in `pendulum_analysis/operator_context.py`                         | `analysis-web` | None                   |
+| Sensor factory, sampling loop, channel polling or BMP280 settling delay in `peripherals.py`                | `sensors`      | Environment only       |
+| `motion_logger.py` or `motion_recording.py`                                                                | `motion`       | Case motion only       |
 
 Compatible routes can combine. The `web-sensors-motion` route replaces the
 dashboard and both I²C recorders while Nano capture continues. The route
-explicitly names the workers being replaced.
+explicitly names the workers being replaced. For a change to acquisition,
+each recording service must remain protected. The selective acquisition route
+requires an independent raw recorder and excludes routes that would replace
+environmental or motion recording in the same cutover. A storage update waits
+for its current pass to finish. A publisher update changes the next scheduled
+invocation without triggering an upload.
 
 Three files with similar names have different effects.
 
@@ -175,7 +186,8 @@ the environmental recorder itself.
 
 **Check the backup policy separately.** A `history.py` update can require a
 full recovery backup while restarting only web. Selective sensor and motion
-updates also require full recovery evidence. See the
+updates, storage changes and analysis discovery or scheduling changes also
+require full recovery evidence. See the
 [release and backup rules](INSTALL.md#select-a-component-deployment).
 
 ### Settings and work outside a release
@@ -238,7 +250,9 @@ sudo python3 Raspberry.Pi/deploy/deploy-components.py \
    **each service's installed release**. A Git diff alone misses previous
    selective updates. The offline planner cannot separate shared sensor and
    OLED code from file hashes alone.
-2. Compare `restart_services` and `protected_services`. The
+2. Read `actions` by service. A publisher can be targeted for its next scheduled
+   run without entering the restart list. Compare `restart_services` and
+   `protected_services`. The
    `affected_services` list describes code ownership. A full installer also
    restarts supporting services. On selective routes, check for `motion`
    and `sensors` in the restart list.
@@ -278,6 +292,10 @@ while this tab is visible. A scheduled job normally sits idle between runs.
   release. Different revisions are expected after a selective update. A dash
   means a value is inapplicable or unavailable, including Git revisions for
   operating-system services.
+  For an idle ThingSpeak job, the revision identifies its next configured run.
+- **Recent deployments** shows the last attempt and expands to recent outcomes.
+  An attempt records its candidate revision, including after rollback. Read the
+  installed revision in the service row to establish which release is selected.
 - **Uptime and restarts** help identify interruptions. The counter covers
   automatic systemd restarts. A deliberate restart can reset uptime with no
   increase in that counter.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Activate reviewed combinations of analysis, web, sensor, motion and OLED releases."""
+"""Activate reviewed service combinations with shared preflight, provenance and rollback."""
 import argparse
 import ast
 from contextlib import closing
@@ -22,6 +22,7 @@ import time
 sys.dont_write_bytecode = True
 from release_manifest import verify, verify_backup_status
 from source_revision import source_revision
+from capture_continuity import paths as recording_paths
 import publisher_activation as publisher
 import worker_contracts
 from component_deployment import (route_policy, OLED_SOURCE, SENSOR_SOURCE, dispatch_legacy,
@@ -208,7 +209,7 @@ def analysis_ready(release):
     if (f'path={release}/venv/bin/python ;' not in command or
             f'argv[]={release}/venv/bin/python -I -m pendulum_pi analyze --config {CONFIG} ;' not in command):
         raise ValueError('Loaded analysis ExecStart does not match the selected release')
-    runtime = Path(json.loads(CONFIG.read_text())['runtime_dir'])
+    runtime, _ = recording_paths(CONFIG)
     started = float(systemctl('show', ANALYSIS, '--property=ExecMainStartTimestampMonotonic', '--value')) / 1000000
     if not math.isfinite(started) or started <= 0:
         raise ValueError('Analysis has no valid service start timestamp')
@@ -236,7 +237,7 @@ def analysis_ready(release):
 
 def capture_snapshot():
     """Read acquisition's published state; never open its device or recordings."""
-    runtime = Path(json.loads(CONFIG.read_text())['runtime_dir'])
+    runtime, _ = recording_paths(CONFIG)
     path = runtime / 'status.json'
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
         raise ValueError('Acquisition status must be a bounded regular file')
@@ -463,7 +464,7 @@ def drain_storage(release):
 
 
 def storage_ready():
-    runtime = Path(json.loads(CONFIG.read_text())['runtime_dir'])
+    runtime, _ = recording_paths(CONFIG)
     status = runtime / 'storage.json'
     started = int(systemctl('show', STORAGE, '--property=ExecMainStartTimestampMonotonic', '--value')) / 1e6
     for _ in range(180):
@@ -519,7 +520,7 @@ def worker_ready(service, release):
 
 
 def activate(release, revision, *, check_only=False, recovery_check=None,
-             route='analysis-web', capture_guard=False):
+             route='analysis-web', capture_guard=False, on_rollback=None):
     global _activation_started
     if route in {'none', 'full'}:
         raise ValueError('Invalid multi-service activation scope')
@@ -775,6 +776,8 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                 raise RuntimeError(f'Targeted rollback incomplete; preserved recovery files: {rollback}. ' + '; '.join(failures))
             print('Targeted activation failed; prior commands and provenance restored. '
                   f'Preserved recovery files: {rollback}. Shared environment and other services were not changed.', file=sys.stderr)
+            if on_rollback is not None:
+                on_rollback()
         raise
     print(f'{route} installed revision: {revision}\nProducer baseline revision: {baseline["source_revision"]}\n'
           f'Logbook checkpoint: {json.dumps(checkpoint, sort_keys=True)}\n' +

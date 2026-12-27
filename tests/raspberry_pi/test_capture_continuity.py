@@ -326,3 +326,18 @@ def test_restart_does_not_waive_receiver_or_consumer_loss(restarted, file, field
     update(path, **{field: nested})
     with pytest.raises(ValueError, match=error):
         continuity.capture_progress(restarted.config, restarted.before, acquire_restart=True, timeout=1)
+
+
+def test_normal_rotation_after_acquire_restart_retains_the_session_reason(station, restarted):
+    # Recorder.tick closes a segment with 'rotation' and calls _open() on the
+    # same session. The reason set by Recorder.start is unchanged.
+    update(restarted.second, closed_reason='rotation', unrecorded_since_service_start=0)
+    station.advance('CPS', 'CSW')
+    station.value['logging']['segment'] = 3
+    third = station.publish() / 'manifest.json'
+    cursor = json.loads(restarted.second.read_text())['nano_cursor']
+    update(third, reason='enrichment_resumed', nano_cursor=dict(cursor, id=24))
+    update(restarted.pointer, segment=3)
+    update(restarted.raw, last_id=24, updated_monotonic=102)
+    after = continuity.capture_progress(station.config, restarted.before, acquire_restart=True)
+    assert after['journal']['committed_id'] == 24

@@ -446,3 +446,25 @@ def test_full_activation_does_not_infer_other_recorder_consent(live, monkeypatch
     monkeypatch.setattr(cli.subprocess, 'run', lambda command, *, check: calls.append(command))
     cli.main(options + [flag])
     assert calls[0][-1] == flag
+
+
+@pytest.mark.parametrize('mode,outcome', [('--check', None), ('--activate', 'activated'),
+                                         ('--activate', 'rolled_back'), ('--activate', 'failed')])
+def test_history_records_verified_selective_result_only(live, monkeypatch, mode, outcome):
+    root, args = live
+    (root / 'install.lock').touch()
+    events = []
+    monkeypatch.setattr(cli, 'live_plan', lambda *args: plan('web'))
+    monkeypatch.setattr(cli.deployment_history, 'record', lambda *args: events.append(args))
+    def activate(*args, on_rollback, **kwargs):
+        if outcome == 'rolled_back':
+            on_rollback()
+        if outcome in ('rolled_back', 'failed'):
+            raise ValueError('synthetic failure')
+    monkeypatch.setattr(cli, 'backend', lambda name: SimpleNamespace(activate=activate))
+    if outcome in ('rolled_back', 'failed'):
+        with pytest.raises(ValueError, match='synthetic failure'):
+            cli.main(args + [mode, '--route', 'web'])
+    else:
+        cli.main(args + [mode, '--route', 'web'])
+    assert events == ([] if mode == '--check' else [(root, REVISION, 'web', ('web',), outcome)])

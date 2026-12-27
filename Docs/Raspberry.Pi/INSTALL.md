@@ -121,6 +121,8 @@ A configuration change after preparation requires preparing a new release.
 
 Use the [service and release impact index](SERVICES.md#which-changes-require-a-full-release)
 to check which changes can interrupt Nano, environmental or motion recording.
+These routes apply [design principle 17](../Development/Raspberry_Pi_Design_Principles.md)
+by selecting an existing worker when its data and recovery contracts allow it.
 
 The [component deployment entry point](../../Raspberry.Pi/deploy/deploy-components.py) uses the
 same [ownership registry](../../scripts/components.py) as local validation and CI.
@@ -161,13 +163,15 @@ evidence does not invalidate an otherwise unchanged reviewed plan. A
 source-compatible plan still requires live preflight and is not evidence of
 physical acceptance.
 
-| Changed source or deployment condition                 | Backup rule | Required recovery evidence                            |
-| ------------------------------------------------------ | ----------- | ----------------------------------------------------- |
-| Compatible static assets or logbook UI                 | `none`      | No fresh backup or local checkpoint                   |
-| Logbook backend writer                                 | `component` | Fresh off-device `logbook` scope                      |
-| `web.py` writer endpoints                              | `component` | Fresh off-device `configuration` and `logbook` scopes |
-| Read-only runtime context                              | `none`      | No fresh backup or local checkpoint                   |
-| `history.py`, full route, unknown or escalated changes | `full`      | Fresh full recovery snapshot and verification         |
+| Changed source or deployment condition                      | Backup rule | Required recovery evidence                            |
+| ----------------------------------------------------------- | ----------- | ----------------------------------------------------- |
+| Compatible static assets or logbook UI                      | `none`      | No fresh backup or local checkpoint                   |
+| Logbook backend writer                                      | `component` | Fresh off-device `logbook` scope                      |
+| `web.py` or `service_health.py`                             | `component` | Fresh off-device `configuration` and `logbook` scopes |
+| Compatible GPS reporting, enrichment or ThingSpeak payload  | `none`      | No fresh backup or local checkpoint                   |
+| Compatible storage or analysis discovery/scheduling changes | `full`      | Fresh full recovery snapshot and verification         |
+| Read-only runtime context                                   | `none`      | No fresh backup or local checkpoint                   |
+| `history.py`, full route, unknown or escalated changes      | `full`      | Fresh full recovery snapshot and verification         |
 
 Combine requirements across all changed source owners. Validation dependencies
 do not expand recovery scope. Both component and full evidence must have snapshot
@@ -180,9 +184,8 @@ Compatible web reader and static changes can use the web route, including after 
 analysis/web release: the updater verifies the protected analysis receipt,
 loaded command and process identity, compares against the active web release,
 and restarts only web. Logbook backend/context changes may use the established
-analysis/web contract. Changed analysis must still match its reviewed additive
-observer contract; identical analysis is allowed. Arbitrary producer changes do
-not gain selective deployment permission from the registry.
+analysis/web contract. Analysis changes for the logbook must match the reviewed additive
+observer contract. Discovery and scheduling changes use the separate checks below.
 
 The `analyze` route can update a compatible observer without restarting the
 dashboard. The `oled` route covers display code and fonts. For shared peripheral
@@ -217,23 +220,53 @@ command. These options are independent of `--allow-capture-gap`. A selective
 route explicitly names the workers it will replace. Review those interruptions
 before authorising the route. The backup policy still applies.
 
-Other component impact is still reported precisely. ThingSpeak changes currently
-require the full installer even though the publisher is the affected component;
-time/GPS, shared runtime, dependencies, units and unclassified packaged changes
-also retain conservative full fallback. Optional ThingSpeak service/timer state
-is handled by the existing installer; the planner does not enable a publisher.
-New component metadata cannot bypass an activator's source compatibility guard.
-Malformed or inconsistent installed provenance blocks planning rather than
-authorising a broader activation.
+### Selective publisher, storage, analysis and acquisition changes
 
-For a selective route, run its existing preflight through the common entry point:
+Read `target_services` and `actions` in the live plan. For example, a compatible
+publisher and storage change can produce `storage-thingspeak`. The plan marks
+storage for `drain_restart` and the publisher for `next_scheduled_run`. All
+three recorder actions should be `preserve`.
+
+- **ThingSpeak** permits numeric precision changes in existing published fields
+  and additional checks that skip ineligible uploads. The updater waits for an
+  active invocation to finish, verifies the installed units and loads the new
+  command for the next scheduled run. Timer state, schedule and enablement are
+  checked across the switch. Transport, destinations, credentials, unit or timer
+  changes require coordinated review.
+- **Storage** permits compatible live-input detection and reconciliation
+  intervals from 60 to 1,800 seconds. It drains the current maintenance pass,
+  retains archive-directory permissions and checks the replacement worker's
+  status. Retention, deletion, archive verification and durable formats stay
+  on the full route.
+- **Analysis** permits compatible discovery hints, a reconciliation interval
+  from 60 to 300 seconds and an idle wait from 0.25 to 2 seconds. Its transaction
+  loop, replay position, published data and catch-up behavior must remain
+  compatible. Check the processing frontier advances after restart.
+- **Acquisition** permits changes inside the checked GPS diagnostic calculations
+  in `gps_health.py` and environmental enrichment calculations in `service.py`.
+  The `restart_and_verify_journal` action uses the existing `acquire` service
+  with an independent raw recorder.
+  Pending receipts accumulate in the durable inbox while enrichment closes
+  its segment and restarts. Activation checks graceful closure and replay
+  progress. Receipt acknowledgements, output formats, GPS transport and clock
+  discipline fall outside this contract. An acquisition cutover cannot also
+  replace the environmental or motion recorder.
+
+The live planner examines verified source and installed bytes. For a combined
+route, use its exact spelling from `route`, for example `acquire-analyze` for
+compatible enrichment and analysis changes. Dependencies, service units, shared
+runtime and unclassified packaged changes can require the full installer.
+Inconsistent installed provenance can block planning altogether.
+
+When the reviewed plan selects `thingspeak`, run its preflight and activation
+from the repository root.
 
 ```sh
-sudo python3 Raspberry.Pi/deploy/deploy-components.py --release RELEASE_ID --revision REVIEWED_COMMIT --route web --check
-sudo python3 Raspberry.Pi/deploy/deploy-components.py --release RELEASE_ID --revision REVIEWED_COMMIT --route web --expect-plan PLAN_ID --activate
+sudo python3 Raspberry.Pi/deploy/deploy-components.py --release RELEASE_ID --revision REVIEWED_COMMIT --route thingspeak --check
+sudo python3 Raspberry.Pi/deploy/deploy-components.py --release RELEASE_ID --revision REVIEWED_COMMIT --route thingspeak --expect-plan PLAN_ID --activate
 ```
 
-Use the route and optional `plan_id` from the reviewed plan. Activation requires
+Substitute the route and optional `plan_id` from the reviewed plan. Activation requires
 an explicit matching `--route`; if compatibility checks widen the requirement,
 it prints the new plan and refuses that activation. `--expect-plan` additionally
 binds the command to the reviewed inventories. The entry point shares the stable
@@ -360,8 +393,8 @@ cat /opt/pendulum/web-activation.json
 readlink -f /opt/pendulum/web-installed-manifest.json
 ```
 
-A later successful full activation removes the managed web override and separate
-web provenance, so all application services use the full installation revision.
+A later successful full activation removes the web override and selects the full
+installation revision for web. Preserved recorders can retain earlier revisions.
 Its rollback restores the previous override and records if full activation fails.
 
 ## Update logbook web and analysis without interrupting capture
@@ -415,8 +448,8 @@ cat /opt/pendulum/web-activation.json /opt/pendulum/analysis-activation.json
 readlink -f /opt/pendulum/web-installed-manifest.json /opt/pendulum/analysis-installed-manifest.json
 ```
 
-A later full activation removes both managed overrides and reunifies the service
-versions. Its rollback restores both previous overrides and their provenance.
+A later full activation removes both managed overrides and reunifies the web
+and analysis revisions. Its rollback restores both previous overrides and their provenance.
 Separately verify advancing capture counters, fresh analysis and environment,
 logbook API availability and unchanged acquisition process identity. An analysis
 restart may briefly make its derived readings stale; it does not stop recording.
@@ -437,11 +470,25 @@ systemctl is-active pendulum-raw pendulum-acquire pendulum-analyze pendulum-sens
 
 `/opt/pendulum/installed-manifest.json` identifies the producer baseline source,
 files and dependencies; `/opt/pendulum/requirements-installed.txt` lists their
-versions. Check separate web/analysis provenance above when targeted overrides are active.
-Retain these with the acceptance record. Separately verify advancing recording
-counters, fresh environment samples, capture continuity across the documented
-activation gap, local HTTP response, OLED health, GPS and chrony. A running process
-alone does not establish a healthy recording. If sudo is blocked, report that the
+versions. For selective updates, read **Health → Pi services** or request the
+[service inventory](HTTP_API.md#service-inventory). Compare each targeted
+worker's installed revision with the reviewed commit. A scheduled ThingSpeak
+job can be idle with the new revision already selected. Compare the three
+recorder process identities before and after a continuity-preserving release:
+
+```sh
+systemctl show pendulum-raw pendulum-sensors pendulum-motion \
+  -p Id -p MainPID -p InvocationID -p ActiveEnterTimestampMonotonic
+```
+
+Confirm advancing PPS and swing sequences and stable loss counters, fresh
+sensor samples, and a new committed motion minute. After an acquisition
+restart, confirm the durable inbox is being acknowledged and the backlog
+returns to its usual range. Look at Recent deployments for the outcome of the
+attempt and the affected service rows for their current revisions.
+Retain the results with the acceptance record. For a full release, also verify
+the local HTTP response, OLED health, GPS and chrony, and document any
+authorized recording gap. If sudo is blocked, report that the
 source pull or prepared release has not changed the installed application.
 
 The `pendulum` account belongs to `dialout` and `i2c`. Configuration remains at
