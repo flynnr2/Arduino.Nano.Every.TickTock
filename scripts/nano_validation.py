@@ -8,13 +8,18 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from build_nano import FQBN
-from nano_build_options import DEFAULT_GNSS_TARGET, GNSS_TARGETS, PROFILES
+from nano_build_options import DEFAULT_GNSS_TARGET, GNSS_TARGETS
 
 
-# Every release target gets a production build. The default receiver also
-# exercises every alternate telemetry profile.
-BUILDS = [(target, "production") for target in GNSS_TARGETS] + [
-    (DEFAULT_GNSS_TARGET, profile) for profile in PROFILES if profile != "production"
+# Check both latency modes on each target and RMC statistics on every receiver.
+BUILDS = [
+    (target, profile)
+    for profile in ("production", "every-event")
+    for target in GNSS_TARGETS
+] + [
+    (target, "gnss-stats") for target in GNSS_TARGETS if target != "pps-only"
+] + [
+    (DEFAULT_GNSS_TARGET, profile) for profile in ("capture-only", "spike-only")
 ]
 
 

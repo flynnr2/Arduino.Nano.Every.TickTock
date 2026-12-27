@@ -24,8 +24,11 @@ Keep line formatting bounded:
 
 Use explicit controls for optional telemetry:
 
-- `production` and its `latency-trace` alias include five-second LTS and LT
-  for every retained event. `capture-only` omits both.
+- `production` and `spike-only` include five-second LTS and LT for retained
+  spikes. `every-event` and its `latency-trace` alias report LT for every
+  retained event. `capture-only` and `gnss-stats` omit both.
+- `gnss-stats` uses a bounded foreground queue for
+  [RMC fraction records](Protocol_Wire_Contract.md#rmc-fraction-statistics).
 - every profile defaults to stack watermark and buffer reporting. UTC association
   is available on GNSS targets.
 - restart breadcrumbs, clock and EXTCLK handoff diagnostics, and periodic
@@ -63,8 +66,9 @@ When adding telemetry or sample fields:
 ## Required production observability and flash trims
 
 The production default includes 10-second stack watermark and buffer reports,
-five-second latency summaries and every retained LT event. GNSS targets include
-UTC/PPS association and their selected receiver driver. PPS-only omits both.
+five-second latency summaries and LT for retained spikes. Production GNSS
+targets include UTC/PPS association and their selected receiver driver and
+request GSA at 1 Hz and GSV every five seconds. PPS-only omits receiver functions.
 Compact registry metadata, immutable PMTK command frames, table-driven u-blox
 settings and linker relaxation recover flash. The PPS validator precomputes
 integer bounds and checks seed consistency against the same tick tolerance
@@ -93,6 +97,7 @@ The index-based rings reserve one slot to distinguish full from empty.
 | Completed-period ring                    | 8 records  | 7 records               |
 | Shared latency-trace ring                | 16 records | 15 records              |
 | PPS-event and reference-event FIFO, each | 3 records  | 3 records               |
+| RMC fraction FIFO (`gnss-stats` only)    | 3 records  | 3 records               |
 | Command line                             | 64 bytes   | 63 characters           |
 | Shared formatting buffer                 | 384 bytes  | 384 bytes including NUL |
 | UBX RX payload buffer                    | 384 bytes  | 384 payload bytes       |
@@ -100,7 +105,8 @@ The index-based rings reserve one slot to distinguish full from empty.
 | NMEA RX sentence buffer                  | 128 bytes  | 127 stored characters   |
 
 See the [`BUF` wire layout](Protocol_Wire_Contract.md#buffer-diagnostics) for
-the counter and peak fields.
+the counter and peak fields. The separate RMC fraction FIFO reports loss
+in [RMC statistics](Protocol_Wire_Contract.md#rmc-fraction-statistics).
 
 ### USB transmit occupancy and capture loss
 

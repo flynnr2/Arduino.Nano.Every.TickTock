@@ -1,7 +1,11 @@
 #pragma once
 
 #include "BufferDiagnosticsConfig.h"
+#include "GnssTarget.h"
 #include "ReferenceDiagnostics.h"
+#if ENABLE_RMC_STATS
+#include "DiagnosticEventQueue.h"
+#endif
 
 // Shared NMEA framing and RMC observations. The caller owns the UART, decides
 // when to monitor RMC, and accepts trusted epochs after pulse association.
@@ -65,4 +69,15 @@ class RmcReceiver {
   void rejectFrame(bool monitorRmc);
   void flagMalformedRmc(bool monitorRmc);
   void receiveRmc();
+
+#if ENABLE_RMC_STATS
+ public:
+  // Boot totals and unsent records survive receiver reconfiguration.
+  struct Fraction {
+    uint32_t fractionUs, utc, ordinal;
+    uint8_t status;
+  };
+  uint32_t rmcSeen=0, fracSeen=0;
+  DiagnosticEventQueue<Fraction,3> fractions;
+#endif
 };

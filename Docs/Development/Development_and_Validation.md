@@ -126,8 +126,9 @@ a build manifest. Buffer diagnostics use a checked build-only UART overlay in
 the sibling `<build-path>-core` directory. Use `--no-buffer-diagnostics` for
 the stock core and `--dry-run` to inspect the exact compiler options.
 
-Board validation builds all six receiver targets in production and three
-additional Adafruit profiles. The
+Board validation builds `production` and `every-event` for all six targets
+and `gnss-stats` for the five GNSS receiver targets. It also builds
+`spike-only` and `capture-only` for the default Adafruit target. The
 [profile inventory](Config_Defines_Guide.md#diagnostic-inventory-by-build-profile)
 lists the diagnostics and schemas. Use `--gnss-target pps-only` when the Nano
 receives PPS without a GNSS UART connection. For a managed GNSS receiver,
@@ -149,24 +150,28 @@ individually on `capture-only`. Combining them took 50,491 bytes against a
 
 ### Wrapper build profiles
 
-Every profile sends PPS and swing measurements over USB. The profile controls
-capture latency diagnostics. `LTS` summarizes the delay between hardware capture
-and the timer read by event type. `LT` reports the delay for an individual edge.
+Every profile sends PPS and swing measurements over USB. `LTS` summarizes
+the delay between hardware capture and the timer read by event type. `LT`
+reports the delay for an individual edge.
 
-| Wrapper profile | Latency summary (`LTS`) | Per-edge latency trace (`LT`)        |
-| --------------- | ----------------------- | ------------------------------------ |
-| `production`    | Every 5 seconds         | Each retained optical or PPS edge    |
-| `spike-only`    | Every 5 seconds         | Retained edges at or above threshold |
-| `capture-only`  | Off                     | Off                                  |
+| Wrapper profile | Latency summary (`LTS`) | Per-edge trace (`LT`)             | GSA/GSV default | RMC fraction statistics |
+| --------------- | ----------------------- | --------------------------------- | --------------- | ----------------------- |
+| `production`    | Every 5 seconds         | At or above the spike threshold   | On              | Off                     |
+| `spike-only`    | Every 5 seconds         | At or above the spike threshold   | Off             | Off                     |
+| `capture-only`  | Off                     | Off                               | Off             | Off                     |
+| `every-event`   | Every 5 seconds         | Each retained optical or PPS edge | On              | Off                     |
+| `gnss-stats`    | Off                     | Off                               | On              | On                      |
 
-`latency-trace` is an alias for `production`. The `spike-only` and `capture-only`
-profiles use the [compact PPS format](Protocol_Wire_Contract.md#pps-records).
+`latency-trace` remains an alias for `every-event`. The every-event build sends
+the eight-field PPS record. The other profiles use the
+[five-field PPS record](Protocol_Wire_Contract.md#pps-records).
 Choose the [receiver target](../Nano.Every/Nano_Every_Setup.md#choose-a-build)
-separately from the telemetry profile. Use disposable, Git-ignored directories
-such as `build/nano-production` and `build/nano-spike-only` for separate images.
+for your wiring. `gnss-stats` requires a GNSS receiver target with
+UART support. Use `--gps-diags` or `--no-gps-diags` to override GSA/GSV where
+applicable. Use Git-ignored build directories to keep the images separate.
 
 ```sh
-python3 tools/build_nano.py --gnss-target adafruit --profile spike-only --build-path build/nano-spike-only
+python3 tools/build_nano.py --gnss-target adafruit --profile gnss-stats --build-path build/nano-gnss-stats
 ```
 
 The manifest records the exact command. Use `--dry-run` to inspect it before

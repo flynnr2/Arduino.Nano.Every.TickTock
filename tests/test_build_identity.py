@@ -16,25 +16,26 @@ SRC = ROOT / "Nano.Every/src"
 # Git and dirty state are formatted independently of the three feature fields.
 # Exercise all stamps with production flags and each feature profile with a clean stamp.
 IDENTITY_WIRE_CASES = [
-    pytest.param({}, "0078", 0, id="clean-production"),
-    pytest.param({"ENABLE_BUFFER_DIAGNOSTICS": 0}, "0078", 0, id="stock-core"),
-    pytest.param({}, "0078", 1, id="dirty-production"),
-    pytest.param({}, "0078", None, id="unstamped-production"),
-    pytest.param({"ENABLE_STACK_CANARY_STS": 0}, "0078", 0, id="clean-canary-off"),
-    pytest.param({"ENABLE_GNSS_CONTROL": 0}, "0058", 0, id="clean-gnss-off"),
-    pytest.param({"GNSS_TARGET": 0}, "0058", 0, id="pps-only"),
-    pytest.param({"ENABLE_GNSS_DIAGNOSTICS": 0}, "0078", 0, id="gnss-diags-off"),
-    pytest.param({"GNSS_TARGET": 1}, "0078", 0, id="neo-m8t"),
-    pytest.param({"GNSS_TARGET": 2}, "0078", 0, id="neo-f10t"),
-    pytest.param({"GNSS_TARGET": 3}, "0078", 0, id="max-m10s"),
-    pytest.param({"GNSS_TARGET": 4}, "0078", 0, id="zed-f9t"),
-    pytest.param({"GNSS_TARGET": 5}, "0078", 0, id="adafruit-target"),
+    pytest.param({}, "0068", 0, id="clean-production"),
+    pytest.param({"ENABLE_BUFFER_DIAGNOSTICS": 0}, "0068", 0, id="stock-core"),
+    pytest.param({}, "0068", 1, id="dirty-production"),
+    pytest.param({}, "0068", None, id="unstamped-production"),
+    pytest.param({"ENABLE_STACK_CANARY_STS": 0}, "0068", 0, id="clean-canary-off"),
+    pytest.param({"ENABLE_GNSS_CONTROL": 0}, "0048", 0, id="clean-gnss-off"),
+    pytest.param({"GNSS_TARGET": 0}, "0048", 0, id="pps-only"),
+    pytest.param({"ENABLE_GNSS_DIAGNOSTICS": 0}, "0068", 0, id="gnss-diags-off"),
+    pytest.param({"GNSS_TARGET": 1}, "0068", 0, id="neo-m8t"),
+    pytest.param({"GNSS_TARGET": 2}, "0068", 0, id="neo-f10t"),
+    pytest.param({"GNSS_TARGET": 3}, "0068", 0, id="max-m10s"),
+    pytest.param({"GNSS_TARGET": 4}, "0068", 0, id="zed-f9t"),
+    pytest.param({"GNSS_TARGET": 5}, "0068", 0, id="adafruit-target"),
     pytest.param({"ENABLE_TCB_LATENCY_DIAG": 0}, "0060", 0, id="clean-capture-only"),
-    pytest.param({"ENABLE_TCB_LATENCY_TRACE_ALL": 0}, "0068", 0, id="clean-spike-only"),
-    pytest.param({"ENABLE_RESTART_BREADCRUMBS": 1}, "0478", 0, id="clean-restart-forensics"),
+    pytest.param({"ENABLE_TCB_LATENCY_TRACE_ALL": 1}, "0078", 0, id="clean-every-event"),
+    pytest.param({"ENABLE_TCB_LATENCY_DIAG": 0, "ENABLE_RMC_STATS": 1}, "0060", 0, id="gnss-stats"),
+    pytest.param({"ENABLE_RESTART_BREADCRUMBS": 1}, "0468", 0, id="clean-restart-forensics"),
     pytest.param({"ENABLE_CLOCK_DIAG_STS": 1, "ENABLE_EXTCLK_HANDOFF_DIAG_STS": 1},
-                 "0878", 0, id="clean-clock-forensics"),
-    pytest.param({"ENABLE_PERIODIC_SERIAL_DIAG_STS": 1}, "1078", 0, id="clean-serial-forensics"),
+                 "0868", 0, id="clean-clock-forensics"),
+    pytest.param({"ENABLE_PERIODIC_SERIAL_DIAG_STS": 1}, "1068", 0, id="clean-serial-forensics"),
     pytest.param({"ENABLE_RESTART_BREADCRUMBS": 1, "ENABLE_CLOCK_DIAG_STS": 1,
                   "ENABLE_PERIODIC_SERIAL_DIAG_STS": 1, "USE_ARDUINO_TIMEBASE": 1,
                   "ENABLE_TCB_LATENCY_TRACE_ALL": 1}, "5c78", 0, id="clean-retained-flags"),
@@ -191,16 +192,16 @@ def test_identity_wire_and_replay(tmp_path, defines, flags, dirty):
     target_names = ("pps-only", "neo-m8t", "neo-f10t", "max-m10s", "zed-f9t", "adafruit")
     utc = int(bool(target))
     canary = defines.get("ENABLE_STACK_CANARY_STS", 1)
+    stats = ",rmc_stats=1" if defines.get("ENABLE_RMC_STATS") else ""
     identity = (f"STS,PROGRESS_UPDATE,build_id,git={git},dirty={state},flags={flags},"
                 f"pps_utc={utc},stack_canary={canary},"
                 f"gnss_target={target_names[target]},"
                 f"gnss_diag={utc * defines.get('ENABLE_GNSS_DIAGNOSTICS', 1)},"
-                f"buf={defines.get('ENABLE_BUFFER_DIAGNOSTICS', 1)}\n")
+                f"buf={defines.get('ENABLE_BUFFER_DIAGNOSTICS', 1)}{stats}\n")
     settings = ("STS,PROGRESS_UPDATE,settings,1,4294967295,1,0,0,0,600,500,-700000000,700000000,0,"
                 "3,8,50,150,175,600,30,300,900,5,65535,2200,2200,2000,60000,120000\n")
     assert wire == (identity + settings) * 4  # boot, protocol replay, startup, late attach
-    # The only growth allowed on this compact row is the appended ,buf=N field.
-    assert len(identity) < 128 + len(",buf=1")
+    assert len(identity) < 128 + len(",buf=1") + len(stats)
     spec = importlib.util.spec_from_file_location("identity_capture", ROOT / "tools/nano_capture.py")
     logger = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(logger)

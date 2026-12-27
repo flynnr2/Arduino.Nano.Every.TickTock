@@ -121,6 +121,21 @@ void RmcReceiver::receiveRmc() {
   rmcStatus_=count>=2 && fields[1][0] && !fields[1][1] ? uint8_t(fields[1][0]) : 0;
   const bool timestamp=complete && epoch(fields[0],fields[8],second,fraction);
   timestampValid_=timestamp;
+#if ENABLE_RMC_STATS
+  // Count before status, duplicate, PPS association and grace checks.
+  if (timestamp) {
+    ++rmcSeen;
+    if (fraction) {
+      ++fracSeen;
+      if (auto* event=fractions.append()) {
+        event->fractionUs=fraction;
+        event->utc=second;
+        event->ordinal=rmcSeen;
+        event->status=rmcStatus_;
+      }
+    }
+  }
+#endif
   stepFlags_=0;
   if(seen_ && timestamp) {
     stepFlags_=ReferenceObservations::StepKnown;

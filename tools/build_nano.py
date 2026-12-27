@@ -12,8 +12,8 @@ import shutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nano_build_options import (
-    COMPILE_FLAGS, DEFAULT_GNSS_TARGET, DEFAULT_PPS_UTC_WINDOW, F_CPU, GNSS_TARGETS,
-    LATENCY_PROFILE_FLAGS, LINK_FLAGS, PROFILES, build_defines,
+    BUILD_PROFILES, COMPILE_FLAGS, DEFAULT_GNSS_TARGET, DEFAULT_PPS_UTC_WINDOW, F_CPU,
+    GNSS_TARGETS, LINK_FLAGS, PROFILES, build_defines,
 )
 from nano_core_overlay import CORE_VERSION, prepare_core
 
@@ -57,9 +57,11 @@ def build_plan(root: Path, build_path: Path, profile: str,
     if profile not in PROFILES:
         raise ValueError(f"Unknown build profile: {profile}")
     target_id, _ = GNSS_TARGETS[gnss_target]
-    latency_diagnostics, every_event_traces = LATENCY_PROFILE_FLAGS[profile]
+    options = BUILD_PROFILES[profile]
+    if options.rmc_stats and not target_id:
+        raise ValueError("The gnss-stats profile requires a GNSS receiver")
     if gps_diags is None:
-        gps_diags = every_event_traces
+        gps_diags = options.gnss_diagnostics
     gps_diags = bool(gps_diags and target_id)
     profile_flags = build_defines(profile, pps_utc_window, stack_canary, buffer_diagnostics, gps_diags)
     profile_flags += f" -DGNSS_TARGET={target_id}"
@@ -89,7 +91,8 @@ def build_plan(root: Path, build_path: Path, profile: str,
             "fqbn": FQBN, "build_path": str(build_path),
             "gnss_diagnostics": gps_diags,
             "pps_utc": gnss_target != "pps-only", "pps_utc_window_ms": pps_utc_window,
-            "latency_diagnostics": latency_diagnostics, "every_event_traces": every_event_traces,
+            "latency_diagnostics": options.latency_diagnostics,
+            "every_event_traces": options.every_event_traces, "rmc_stats": options.rmc_stats,
             "stack_canary": bool(stack_canary), "buffer_diagnostics": bool(buffer_diagnostics),
             "core_overlay_path": str(overlay_path) if buffer_diagnostics else None,
             "core_version": CORE_VERSION if buffer_diagnostics else None, "command": command}

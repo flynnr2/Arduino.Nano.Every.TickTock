@@ -24,17 +24,17 @@ The Pi and laptop recorder both write `pendulum-measurement-csv.v1`. Each firmwa
 profile changes the fields sent over the wire. The recorders use the same
 13-column `PCSW.CSV` header and 15-column `PCPS.CSV` header across builds.
 
-| Nano build profile                | Active reference   | PPS capture diagnostic cells | PPS UTC cells                          | Sample                                                           |
-| --------------------------------- | ------------------ | ---------------------------- | -------------------------------------- | ---------------------------------------------------------------- |
-| `production` or `latency-trace`   | External PPS       | Populated                    | Blank                                  | [Full recording PCPS](synthetic/PCPS.CSV)                        |
-| `production` or `latency-trace`   | Managed GNSS       | Populated                    | Populated when a label is accepted     | [Production GNSS](csv-formats/pcps-production-gnss.csv)          |
-| `capture-only` or `spike-only`    | External PPS       | Blank                        | Blank                                  | [Compact PPS only](csv-formats/pcps-compact-pps-only.csv)        |
-| `capture-only` or `spike-only`    | Managed GNSS       | Blank                        | Populated when a label is accepted     | [Compact GNSS](csv-formats/pcps-compact-gnss.csv)                |
+| Nano build profile                                         | Active reference | PPS capture diagnostic cells | PPS UTC cells                      | Sample                                                    |
+| ---------------------------------------------------------- | ---------------- | ---------------------------- | ---------------------------------- | --------------------------------------------------------- |
+| `every-event` or `latency-trace`                           | External PPS     | Populated                    | Blank                              | [Full recording PCPS](synthetic/PCPS.CSV)                 |
+| `every-event` or `latency-trace`                           | Managed GNSS     | Populated                    | Populated when a label is accepted | [Full GNSS](csv-formats/pcps-production-gnss.csv)         |
+| `production`, `capture-only`, `spike-only` or `gnss-stats` | External PPS     | Blank                        | Blank                              | [Compact PPS only](csv-formats/pcps-compact-pps-only.csv) |
+| `production`, `capture-only`, `spike-only` or `gnss-stats` | Managed GNSS     | Blank                        | Populated when a label is accepted | [Compact GNSS](csv-formats/pcps-compact-gnss.csv)         |
 
-- **Build profile** determines the PPS wire schema. Production uses
-  `canonical_pps_v1` and provides `cap16`, `latency16` and `now32`. The compact
-  `canonical_pps_v2` schema omits those wire fields and the recorder writes
-  empty cells in their places.
+- **Build profile** determines the PPS wire schema. The every-event profile
+  uses `canonical_pps_v1` and provides `cap16`, `latency16` and `now32`. The
+  compact `canonical_pps_v2` schema omits those wire fields and the recorder
+  writes empty cells in their places.
 - **GNSS target and active reference** determine UTC label availability.
   `adafruit`, `neo-m8t`, `neo-f10t`, `max-m10s` and `zed-f9t` can send
   qualified RMC labels while their managed GNSS reference is active.
