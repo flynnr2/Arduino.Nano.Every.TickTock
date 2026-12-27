@@ -16,6 +16,18 @@ set `motion_bus` to `0` in the station configuration. An alternate motion bus
 must be dedicated to the accelerometer. Bus-1 recovery still serves the OLED
 and environmental sensors on I²C-1.
 
+## Dedicated-bus retries
+
+The default I²C-0 path retries driver failures at five-second intervals. It
+requires no recovery service to take readings. Only on a commissioned,
+exclusively reserved BSC0 installation does the motion client coordinate
+with the privileged worker. It closes failed handles and requests inspection
+on every third consecutive I/O error. A successful read resets the streak.
+Ordinary FIFO overruns never request pulses. See the
+[hardware checks and commissioning requirements](I2C_RECOVERY.md#dedicated-motion-recovery).
+Changing to this client requires a planned motion restart. Monitor-only
+installations can keep their previous motion release pinned until then.
+
 ## Continuous recordings
 
 The service stores private recordings under

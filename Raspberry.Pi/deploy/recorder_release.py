@@ -51,6 +51,12 @@ def runtime_inputs(service, manifest):
 
 def equivalent(service, previous, release, old, candidate):
     left, right = runtime_inputs(service, old), runtime_inputs(service, candidate)
+    # The first monitoring release supplied the coordinator before any
+    # recorder imported it. Earlier pinned loggers can still be equivalent.
+    if service == 'motion':
+        helper = 'pi/pendulum_pi/i2c_motion.py'
+        if helper in old['source'] and old['source'][helper] != candidate['source'].get(helper):
+            return False
     shared = 'pendulum_pi/peripherals.py'
     if service == 'sensors' and left[shared] != right[shared]:
         try:
