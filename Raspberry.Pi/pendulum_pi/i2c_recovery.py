@@ -254,70 +254,83 @@ class Recovery:
         return True
 
 
+class BusWorker:
+    """Retry the client first. Requests coalesce without extending the deadline."""
+    def __init__(self, key, backend, monitor, lock, directory, *, grace=2., clock=time.monotonic):
+        self.key, self.factory, self.monitor, self.lock = key, backend, monitor, lock
+        self.grace, self.clock = grace, clock
+        self.recovery = Recovery(None, directory, clock)
+        self.deadline = None
+        self.next_init = 0
+        self.ready = False
+
+    def request(self):
+        self.monitor.fault(self.key)
+        if self.deadline is None:
+            self.deadline = self.clock() + self.grace
+
+    def tick(self):
+        recovery = self.recovery
+        now = self.clock()
+        requested = self.deadline is not None and now >= self.deadline
+        if now < self.next_init or (self.ready and not recovery.due(requested, now)):
+            return
+        attempts = recovery.state['attempts']
+        try:
+            if recovery.backend is None:
+                recovery.backend = self.factory()
+            with self.lock():
+                if not self.ready:
+                    recovery.startup()
+                    self.ready = True
+                completed = recovery.step(requested)
+                if requested:
+                    self.deadline = None
+            if completed:
+                self.monitor.event(self.key, 'attempt')
+                result = recovery.state['result']
+                self.monitor.event(self.key, 'released' if result['released'] else 'failed', result)
+                print(json.dumps({'bus': int(self.key), 'i2c_recovery': recovery.state}), flush=True)
+        except BusBusy:
+            return
+        except Exception as exc:
+            if recovery.state['attempts'] > attempts:
+                self.monitor.event(self.key, 'attempt')
+                self.monitor.event(self.key, 'failed')
+            recovery.state.update(error=f'{type(exc).__name__}: {exc}'[:300])
+            if recovery.state.get('pending_restore'):
+                recovery.state.update(state='restore_failed', blocked=True)
+            else:
+                recovery.state['state'] = 'unavailable'
+            recovery.publish()
+            print(json.dumps({'bus': int(self.key), 'i2c_recovery_error': recovery.state['error']}), flush=True)
+            recovery.backend = None
+            self.ready = False
+            self.next_init = self.clock() + 30
+
+
 def run():
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     monitor = Monitor()
-    recovery = Recovery(None)
-    # Retry initialization without letting service restarts reset the budget.
-    backend = None
-    started = False
+    shared = BusWorker('1', PiBus1, monitor, lambda: bus_lock(RECOVERY_DIR, owner='recovery'), RECOVERY_DIR)
     socket_path = RECOVERY_DIR / 'request.sock'
     socket_path.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as server:
         server.bind(str(socket_path))
         socket_path.chmod(0o660)
         server.settimeout(.5)
-        requested = False
-        next_init = 0
         while not stop.is_set():
             try:
                 if server.recv(16) == b'fault':
-                    requested = True
-                    monitor.fault('1')
+                    shared.request()
             except socket.timeout:
                 pass
             if stop.is_set():
                 break
-            attempts = recovery.state['attempts']
-            try:
-                now = time.monotonic()
-                if backend is None and now >= next_init:
-                    backend = PiBus1()
-                    recovery.backend = backend
-                if backend is not None and (not started or recovery.due(requested, now)):
-                    with bus_lock(RECOVERY_DIR, owner='recovery'):
-                        if not started:
-                            recovery.startup()
-                            started = True
-                        attempts = recovery.state['attempts']
-                        recovered = recovery.step(requested)
-                        requested = False
-                    if recovered:
-                        monitor.event('1', 'attempt')
-                        result = recovery.state['result']
-                        monitor.event('1', 'released' if result['released'] else 'failed', result)
-                        print(json.dumps({'i2c_recovery': recovery.state}), flush=True)
-            except BusBusy:
-                pass
-            except Exception as exc:
-                if started and recovery.state['attempts'] > attempts:
-                    monitor.event('1', 'attempt')
-                    monitor.event('1', 'failed')
-                # A failed restore stays blocked. Initialization retries restoration
-                # every 30s without resetting the budget or sending pulses.
-                recovery.state.update(error=f'{type(exc).__name__}: {exc}'[:300])
-                if recovery.state.get('pending_restore'):
-                    recovery.state.update(state='restore_failed', blocked=True)
-                else:
-                    recovery.state['state'] = 'unavailable'
-                recovery.publish()
-                print(json.dumps({'i2c_recovery_error': recovery.state['error']}), flush=True)
-                backend = None
-                started = False
-                next_init = time.monotonic() + 30
-            monitor.tick(recovery.state)
+            shared.tick()
+            monitor.tick(shared.recovery.state)
             notify_watchdog()
     socket_path.unlink(missing_ok=True)
 
