@@ -88,6 +88,25 @@ def find_bcm2835_gpiochip(gpiod, directory=Path('/dev')):
     return matches[0]
 
 
+@contextmanager
+def open_drain_lines(gpiod, chip, sda, scl):
+    # Both controllers use the same exclusive open-drain electrical sequence.
+    from gpiod.line import Direction, Drive, Value
+    settings = gpiod.LineSettings(direction=Direction.OUTPUT,
+                                  drive=Drive.OPEN_DRAIN,
+                                  output_value=Value.ACTIVE)
+    with gpiod.request_lines(str(chip), consumer='pendulum-i2c-recovery',
+                             config={(sda, scl): settings}) as request:
+        class Lines:
+            def sda(self): return request.get_value(sda) == Value.ACTIVE
+            def scl(self): return request.get_value(scl) == Value.ACTIVE
+            def low_sda(self): request.set_value(sda, Value.INACTIVE)
+            def low_scl(self): request.set_value(scl, Value.INACTIVE)
+            def release_sda(self): request.set_value(sda, Value.ACTIVE)
+            def release_scl(self): request.set_value(scl, Value.ACTIVE)
+        yield Lines()
+
+
 class PiBus1:
     """Strictly the Zero 2 W BSC1 on GPIO2/3, with Linux ownership released."""
     driver = Path('/sys/bus/platform/drivers/i2c-bcm2835')
@@ -157,20 +176,8 @@ class PiBus1:
         # Restore even if GPIO acquisition or a later pin operation fails.
         try:
             (self.driver / 'unbind').write_text(self.controller.name)
-            from gpiod.line import Direction, Drive, Value
-            settings = self.gpiod.LineSettings(direction=Direction.OUTPUT,
-                                               drive=Drive.OPEN_DRAIN,
-                                               output_value=Value.ACTIVE)
-            with self.gpiod.request_lines(str(self.chip), consumer='pendulum-i2c-recovery',
-                                         config={(2, 3): settings}) as request:
-                class Lines:
-                    def sda(self): return request.get_value(2) == Value.ACTIVE
-                    def scl(self): return request.get_value(3) == Value.ACTIVE
-                    def low_sda(self): request.set_value(2, Value.INACTIVE)
-                    def low_scl(self): request.set_value(3, Value.INACTIVE)
-                    def release_sda(self): request.set_value(2, Value.ACTIVE)
-                    def release_scl(self): request.set_value(3, Value.ACTIVE)
-                yield Lines()
+            with open_drain_lines(self.gpiod, self.chip, 2, 3) as lines:
+                yield lines
         finally:
             self.restore()
 
