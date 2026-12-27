@@ -187,6 +187,20 @@ module.exports=(async()=>{
  assert.equal(serviceField(4,5)[1].textContent,'Last watchdog heartbeat');
  assert.equal(serviceField(5,2)[1].textContent,'Next run');
  assert.equal(serviceField(6,2)[1].textContent,'Running process');
+ const observedBus={mode:'monitor',state:'retrying',faults:6,persistent:2,attempts:0,releases:0,failures:0,resumed:1,
+  last_event:'fault',last_event_utc:'2026-11-10T11:59:58Z'};
+ inventory.services[4].recovery_buses={'0':observedBus,'1':{...observedBus,mode:'automatic',state:'restore_failed',
+  attempts:3,releases:1,failures:2,last_event:null,last_event_utc:null}};
+ await nodes['refresh-service-inventory'].onclick();
+ const busNotes=serviceField(4,1).slice(1).map(note=>note.textContent);
+ assert.match(busNotes[0],/I²C-0 · monitor only · retrying · since boot: faults 6 \(2 persistent\).*resumptions 1.*fault at 2026-11-10 11:59:58 UTC/);
+ assert.match(busNotes[1],/I²C-1 · automatic recovery · restore failed.*attempts 3, releases 1, failures 2/);
+ assert(!busNotes[1].includes('last event'));
+ assert.match(busNotes[2],/I²C-1 recovery · Restore failed · bus blocked.*2 of 2 attempts/);
+ delete inventory.services[4].recovery_buses['0'];
+ await nodes['refresh-service-inventory'].onclick();
+ assert.equal(serviceField(4,1)[1].textContent,'I²C-0 · monitor unavailable');
+ delete inventory.services[4].recovery_buses;
  delete inventory.services[4].recovery;
  const inventoryPoll=intervals.find(fn=>fn===context.refreshServiceInventory);
  inventoryFailure=true;await inventoryPoll();

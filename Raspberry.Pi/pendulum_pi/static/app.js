@@ -76,10 +76,10 @@ function serviceCell(label,value,{note=null,className='',title=null}={}) {
  if (className) display.className = className;
  if (title) display.title = title;
  field.append(display);
- if (note) {
+ for (const text of Array.isArray(note) ? note : note ? [note] : []) {
   const detail = document.createElement('span');
   detail.className = 'service-field-note';
-  detail.textContent = note;
+  detail.textContent = text;
   field.append(detail);
  }
  cell.append(mobileLabel,field);
@@ -95,6 +95,27 @@ function recoveryNote(recovery) {
  if (recovery.pending_restore) details.push('restore pending');
  details.push(`${recovery.attempts} of 2 attempts`);
  return details.join(' · ');
+}
+function recoveryBusNotes(buses, recovery) {
+ if (!buses) return recoveryNote(recovery);
+ const modes = {monitor:'monitor only',automatic:'automatic recovery',unavailable:'unavailable'};
+ const notes = [];
+ for (const number of ['0','1']) {
+  const bus = buses[number];
+  if (!bus) {
+   notes.push(`I²C-${number} · monitor unavailable`);
+   continue;
+  }
+  const details = [`I²C-${number} · ${modes[bus.mode]}`, bus.state.replaceAll('_',' ')];
+  const totals = [`faults ${bus.faults} (${bus.persistent} persistent)`, `attempts ${bus.attempts}`,
+   `releases ${bus.releases}`, `failures ${bus.failures}`, `resumptions ${bus.resumed}`];
+  details.push('since boot: ' + totals.join(', '));
+  const eventTime = serviceTimestamp(bus.last_event_utc);
+  if (bus.last_event && eventTime) details.push(`last event: ${bus.last_event} at ${eventTime}`);
+  notes.push(details.join(' · '));
+ }
+ if (recovery) notes.push('I²C-1 recovery · ' + recoveryNote(recovery));
+ return notes;
 }
 function serviceRow(service) {
  const row = document.createElement('tr');
@@ -118,7 +139,7 @@ function serviceRow(service) {
   failed: ['Failed','attention'],
  };
  const [state,color] = Object.hasOwn(states,service.active_state) ? states[service.active_state] : ['Unknown',''];
- const note = service.unit === 'pendulum-i2c-recovery.service' ? recoveryNote(service.recovery)
+ const note = service.unit === 'pendulum-i2c-recovery.service' ? recoveryBusNotes(service.recovery_buses,service.recovery)
   : next ? `Next run ${next}` : null;
  const revision = /^[0-9a-f]{40}$/i.test(service.revision || '') ? service.revision : null;
  const revisionNote = {running:'Running process',next_run:'Next run'}[service.revision_scope];

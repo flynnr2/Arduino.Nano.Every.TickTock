@@ -17,6 +17,7 @@ import time
 import uuid
 
 from .common import atomic_json, notify_watchdog, read_json
+from .i2c_monitor import Monitor
 from .i2c_bus import RECOVERY_DIR, BusBusy, bus_lock
 
 
@@ -257,6 +258,7 @@ def run():
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
+    monitor = Monitor()
     recovery = Recovery(None)
     # Retry initialization without letting service restarts reset the budget.
     backend = None
@@ -271,11 +273,14 @@ def run():
         next_init = 0
         while not stop.is_set():
             try:
-                requested |= server.recv(16) == b'fault'
+                if server.recv(16) == b'fault':
+                    requested = True
+                    monitor.fault('1')
             except socket.timeout:
                 pass
             if stop.is_set():
                 break
+            attempts = recovery.state['attempts']
             try:
                 now = time.monotonic()
                 if backend is None and now >= next_init:
@@ -286,13 +291,20 @@ def run():
                         if not started:
                             recovery.startup()
                             started = True
+                        attempts = recovery.state['attempts']
                         recovered = recovery.step(requested)
                         requested = False
                     if recovered:
+                        monitor.event('1', 'attempt')
+                        result = recovery.state['result']
+                        monitor.event('1', 'released' if result['released'] else 'failed', result)
                         print(json.dumps({'i2c_recovery': recovery.state}), flush=True)
             except BusBusy:
                 pass
             except Exception as exc:
+                if started and recovery.state['attempts'] > attempts:
+                    monitor.event('1', 'attempt')
+                    monitor.event('1', 'failed')
                 # A failed restore stays blocked. Initialization retries restoration
                 # every 30s without resetting the budget or sending pulses.
                 recovery.state.update(error=f'{type(exc).__name__}: {exc}'[:300])
@@ -305,6 +317,7 @@ def run():
                 backend = None
                 started = False
                 next_init = time.monotonic() + 30
+            monitor.tick(recovery.state)
             notify_watchdog()
     socket_path.unlink(missing_ok=True)
 
