@@ -58,6 +58,7 @@ FAKE_CANDIDATE
     prelude = r'''
 set -Eeuo pipefail
 prepare_only=$upgrade_dependencies
+rebuild_dependencies=0
 skip_recovery_backup=0
 activate=''
 release_id=synthetic
@@ -174,3 +175,39 @@ def test_explicit_backup_waiver_skips_only_the_backup_check(tmp_path, waived):
     else:
         assert result.returncode == 7
         assert log.read_text().splitlines() == ['/synthetic/deploy/release_manifest.py', 'backup-check', '/var/lib/pendulum/backup-status.json']
+
+
+@pytest.mark.parametrize('extra', [[], ['--check'], ['--prepare-only', '--upgrade-dependencies'],
+                                   ['--prepare-only', '--activate', 'synthetic']])
+def test_rebuild_is_frozen_and_preparation_only(extra):
+    result = subprocess.run(['bash', str(SCRIPT), '--rebuild-dependencies', *extra], capture_output=True, text=True)
+    assert result.returncode == 2
+    assert '--rebuild-dependencies requires --prepare-only' in result.stderr
+
+
+@pytest.mark.parametrize('helper_status,rebuild,upgrade,expected', [
+    (0, 0, 0, ['reuse']), (10, 0, 0, ['reuse', 'standard']), (1, 0, 0, ['reuse']),
+    (0, 1, 0, ['standard']), (0, 0, 1, ['standard']),
+])
+def test_preparation_path_never_falls_back_after_an_error(tmp_path, helper_status, rebuild, upgrade, expected):
+    (tmp_path / 'installed-manifest.json').symlink_to('manifest.json')
+    source = SCRIPT.read_text()
+    start = source.index('    build_status=10')
+    build = source[start:source.index('    "$release/venv/bin/python" -m pip install --no-index', start)]
+    shell = '''
+set -eu
+SCRIPT_DIR=test staging=test prepare_only=1
+dependency_constraints=()
+python3() {
+    if [[ $1 == -B ]]; then echo reuse; return "$HELPER_STATUS"; fi
+    echo standard
+    mkdir -p "$release/venv/bin"
+    ln -s /usr/bin/true "$release/venv/bin/python"
+}
+''' + build
+    result = subprocess.run(['bash', '-c', shell], capture_output=True, text=True, env=dict(
+        os.environ, ROOT=str(tmp_path), release=str(tmp_path / 'candidate'), HELPER_STATUS=str(helper_status),
+        rebuild_dependencies=str(rebuild), upgrade_dependencies=str(upgrade)))
+    assert result.returncode == int(helper_status == 1), result.stderr
+    assert result.stdout.splitlines()[-1] == expected[-1]
+    assert ('reuse' in result.stdout) == ('reuse' in expected)

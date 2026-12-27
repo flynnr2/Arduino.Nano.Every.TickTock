@@ -19,7 +19,7 @@ done
 ROOT=/opt/pendulum
 usage() {
     cat <<'EOF'
-Usage: sudo bash Raspberry.Pi/deploy/install.sh [--revision COMMIT] [--prepare-only]
+Usage: sudo bash Raspberry.Pi/deploy/install.sh [--revision COMMIT] [--prepare-only [--rebuild-dependencies]]
        sudo bash Raspberry.Pi/deploy/install.sh --prepare-only --upgrade-dependencies [--revision COMMIT]
        sudo bash Raspberry.Pi/deploy/install.sh --activate RELEASE_ID [--revision COMMIT] [--skip-recovery-backup] [--allow-capture-gap] [--allow-sensors-gap] [--allow-motion-gap]
        sudo bash Raspberry.Pi/deploy/install.sh --install-prerequisites
@@ -27,6 +27,8 @@ Usage: sudo bash Raspberry.Pi/deploy/install.sh [--revision COMMIT] [--prepare-o
 
 Build a verified release. On existing stations, preparation prints the component plan command.
 --prepare-only builds and validates only; never runs apt or changes services.
+--rebuild-dependencies requires --prepare-only and bypasses verified wheel reuse
+  while keeping existing runtime dependency pins.
 --upgrade-dependencies requires --prepare-only and resolves newer compatible Python
   dependencies in a fresh environment; the previous baseline is retained for review.
 --activate verifies the prepared release and a fresh root-owned recovery receipt
@@ -51,7 +53,7 @@ check_inputs() {
     bash -n "$SCRIPT_DIR/install.sh"
     bash -n "$SCRIPT_DIR/enable-thingspeak.sh"
     bash -n "$SCRIPT_DIR/thingspeak-setup.sh"
-    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/raw_release.py" "$SCRIPT_DIR/recorder_release.py" "$SCRIPT_DIR/capture_continuity.py" "$SCRIPT_DIR/drain-storage.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SCRIPT_DIR/publisher_activation.py" "$SCRIPT_DIR/worker_contracts.py" "$SCRIPT_DIR/deployment_history.py" "$SOURCE_DIR/../scripts/components.py"
+    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/prepare_wheels.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/raw_release.py" "$SCRIPT_DIR/recorder_release.py" "$SCRIPT_DIR/capture_continuity.py" "$SCRIPT_DIR/drain-storage.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SCRIPT_DIR/publisher_activation.py" "$SCRIPT_DIR/worker_contracts.py" "$SCRIPT_DIR/deployment_history.py" "$SOURCE_DIR/../scripts/components.py"
     python3 "$SCRIPT_DIR/runtime_support.py" "$SOURCE_DIR/.." --check
     python3 - "$SOURCE_DIR" <<'PY'
 import ast
@@ -136,6 +138,7 @@ expected_revision=''
 history_max_mb=''
 prepare_only=0
 upgrade_dependencies=0
+rebuild_dependencies=0
 check_only=0
 activate=''
 prerequisites=0
@@ -148,6 +151,7 @@ while [[ $# -gt 0 ]]; do
         --help|-h) usage; exit 0 ;;
         --check) check_only=1; shift ;;
         --upgrade-dependencies) upgrade_dependencies=1; shift ;;
+        --rebuild-dependencies) rebuild_dependencies=1; shift ;;
         --prepare-only) prepare_only=1; shift ;;
         --install-prerequisites) prerequisites=1; shift ;;
         --skip-recovery-backup) skip_recovery_backup=1; shift ;;
@@ -176,6 +180,10 @@ if ((allow_sensors_gap || allow_motion_gap)) && [[ -z $activate || $prepare_only
 fi
 if ((allow_capture_gap)) && [[ -z $activate || $prepare_only -ne 0 || $prerequisites -ne 0 || $check_only -ne 0 ]]; then
     echo '--allow-capture-gap requires --activate and cannot be combined with preparation, prerequisites or --check.' >&2
+    exit 2
+fi
+if ((rebuild_dependencies)) && [[ $prepare_only -ne 1 || $upgrade_dependencies -ne 0 || $prerequisites -ne 0 || $check_only -ne 0 || -n $activate ]]; then
+    echo '--rebuild-dependencies requires --prepare-only without upgrading, activation, prerequisites or check.' >&2
     exit 2
 fi
 if ((upgrade_dependencies)) && [[ $prepare_only -ne 1 || $prerequisites -ne 0 || $check_only -ne 0 || -n $activate ]]; then
@@ -337,12 +345,23 @@ if [[ -z $activate ]]; then
     prepare_dependency_policy "$release/deployment"
     cp -R "$release/deployment" "$staging/deployment"
     [[ $(python3 "$SCRIPT_DIR/source_revision.py" "$SOURCE_DIR/.." "$expected_revision") == "$source_revision" ]] || { echo 'Source changed while staging.' >&2; exit 1; }
-    python3 -m venv "$release/venv"
-    "$release/venv/bin/python" -m pip install --upgrade pip
-    # Guard the empty array expansion for Bash 3 nounset compatibility as well.
-    "$release/venv/bin/python" -m pip wheel ${dependency_constraints[@]+"${dependency_constraints[@]}"} --wheel-dir "$release/wheels" "$staging/pi[hardware]" "$staging/runtime"
-    "$release/venv/bin/python" -m pip install --no-index --find-links "$release/wheels" 'pendulum-pi[hardware]' pendulum-runtime-support
-    "$release/venv/bin/python" -m pip check
+    # A cache miss may select the conventional frozen build. Corruption or
+    # failure after starting a build must stop preparation, never widen it.
+    build_status=10
+    if ((prepare_only && !upgrade_dependencies && !rebuild_dependencies)) && [[ -L $ROOT/installed-manifest.json ]]; then
+        build_status=0
+        python3 -B "$SCRIPT_DIR/prepare_wheels.py" "$ROOT" "$staging" "$release" || build_status=$?
+    fi
+    if ((build_status == 10)); then
+        echo 'Building a fresh dependency wheel set.'
+        python3 -m venv "$release/venv"
+        "$release/venv/bin/python" -m pip install --upgrade pip
+        "$release/venv/bin/python" -m pip wheel ${dependency_constraints[@]+"${dependency_constraints[@]}"} --wheel-dir "$release/wheels" "$staging/pi[hardware]" "$staging/runtime"
+    elif ((build_status != 0)); then
+        exit "$build_status"
+    fi
+    "$release/venv/bin/python" -m pip install --no-index --find-links "$release/wheels" \
+        ${dependency_constraints[@]+"${dependency_constraints[@]}"} 'pendulum-pi[hardware]' pendulum-runtime-support
     "$release/venv/bin/python" -I -c 'import pendulum_pi.web, pendulum_pi.service, pendulum_pi.raw_capture, pendulum_analysis.air_density, pendulum_analysis.operator_context; import importlib.util; assert all(importlib.util.find_spec(name) is None for name in ("numpy", "scipy", "obspy"))'
     chmod -R a+rX "$release/venv" "$release/wheels"
     "$release/venv/bin/python" -I "$SCRIPT_DIR/release_manifest.py" create "$release" --revision "$source_revision" --source "$staging"
