@@ -1,21 +1,18 @@
 # Raspberry Pi hardware acceptance checks
 
-Commission the assembled system using the [wiring](WIRING.md) and
-[installation](INSTALL.md) guides. This checklist complements automated tests.
-Complete and record only the checks that apply to your wiring, including the
-[receive-only monitor](#receive-only-gnss-monitor-acceptance) for Nano-owned GNSS.
-Use [OS timekeeping diagnostics](TIMEKEEPING.md) to verify Pi UTC.
+For a first run, use the [recording checklist](SETUP_CHECKLIST.md). Use this
+longer checklist to qualify your [hardware](WIRING.md). Complete only the
+checks that apply to your wiring.
 
-Back up recordings before fault testing. Prefer stopped-service rewiring or
-software-injected faults to disconnecting live bare wires.
+Use disposable test recordings for fault testing, or protect existing data
+beforehand. Power down before rewiring.
 
 ## Recording an operating baseline
 
 Keep an acceptance record for your own installation: board and OS versions,
 installed source/dependency records, firmware build settings, selected wiring,
-service status and the checks completed below. Retain configuration and
-recordings in a protected off-device backup; do not publish credentials or
-machine-specific operating logs with the source.
+service status and the checks completed below. Keep credentials, configuration,
+recordings and machine-specific logs private.
 
 A healthy process or status sample does not establish electrical or metrology
 acceptance. Record reboot, disconnect, power and retention-pressure checks
@@ -156,8 +153,9 @@ and the [firmware stream contract](../Development/Firmware_Updates.md#shared-rec
 
 ## 3. Join the Nano stream and verify output
 
-Start the [installed services](INSTALL.md#check-service-health) with the
-configured peripherals and serial input. Keep the Nano running before starting the Pi receiver.
+Keep the Nano running when the Pi receiver starts.
+[Check the services](INSTALL.md#verify-what-is-installed) and
+[confirm the recording](SETUP_CHECKLIST.md#5-check-the-recording).
 
 - [ ] The receiver requests `emit meta`, validates metadata, and becomes ready
       without a Nano reset or changes to timing settings.
@@ -170,6 +168,8 @@ configured peripherals and serial input. Keep the Nano running before starting t
       a fresh measurement.
 - [ ] OLED shows useful measurement and health information and refreshes while
       the browser is connected. Confirm its orientation and legibility.
+- [ ] If motion logging is enabled, check that `pendulum-motion` is active
+      and [minute summaries](MOTION_LOGGER.md#continuous-recordings) advance.
 - [ ] Downloaded `PCSW.CSV` and `PCPS.CSV` have the exact header order in
       [the measurement CSV reference](DATA_FORMAT.md#measurement-csvs).
 - [ ] Match a sample of recorded capture ticks to the original Nano serial

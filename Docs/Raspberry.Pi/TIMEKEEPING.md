@@ -1,5 +1,9 @@
 # GPS/PPS UTC timekeeping with chrony
 
+GNSS time on the Pi is optional for Nano USB capture. If using it on a new
+station, [commission timekeeping](#fresh-host-os-commissioning) **before
+activating the receiver application**.
+
 ## Selected design and implementation status
 
 Use GNSS NMEA for the UTC second and a directly wired PPS for its boundary.
@@ -75,50 +79,60 @@ is a fresh-host commissioning tool, not an in-place migration of a recording Pi.
 
 ## Fresh-host OS commissioning
 
-Do this only before commissioning capture on a new or deliberately rebuilt Pi.
-There is no live commissioning or physical qualification implied by a successful
-preflight or by repository tests.
+Complete this sequence on a new or deliberately rebuilt Pi from the project Git
+checkout. The helper refuses active Pendulum processes and units and any
+automatically enabled Pendulum units, including timers.
 
-1. Apply the [boot settings](WIRING.md#raspberry-pi-os-configuration) separately,
-   including `dtoverlay=pps-gpio,gpiopin=17`, and reboot as part of initial OS
-   setup. The helper never edits boot configuration or reboots. Its preflight
-   requires `/dev/serial0` to resolve to the on-board `ttyAMA0` or `ttyS0`, no
-   serial kernel console, and `/dev/pps0` to identify device-tree `pps-gpio`
-   GPIO17. Presence and source checks do not establish pulse freshness.
-2. Install prerequisites explicitly, before running the helper:
+1. Apply the [UART and PPS boot settings](WIRING.md#uart-and-pps-for-pi-gnss-time).
+   Reboot and check the serial console is disabled. Power down, then connect
+   GNSS and PPS using the [wiring for your hardware](#connections-and-responsibilities).
+   Restart the Pi. Check that `/dev/serial0` resolves to `ttyAMA0` or `ttyS0`
+   and `/dev/pps0` uses the GPIO17 `pps-gpio` source.
+2. Install the OS packages. This can change the active time daemon, so do it
+   before capture. Keep network time available and resolve any competing
+   clock daemons reported by the helper. This includes active or enabled
+   timesyncd, ntp/ntpsec, OpenNTPD and PTP clock services.
 
    ```sh
    sudo apt update
    sudo apt install gpsd gpsd-clients chrony pps-tools
    ```
 
-   Package installation can change the active time daemon; this is an OS
-   commissioning action, never a step to run during recording. Resolve any
-   reported competing clock service separately, keeping usable network time
-   until chrony is ready. The helper neither installs packages nor disables
-   another clock service. It rejects active or automatically enabled
-   timesyncd, ntp/ntpsec, OpenNTPD and PTP clock services.
-3. Measure NMEA latency against an independently usable time source and verify
-   the GPS date and whole-second association. Record the measured signed offset,
-   receiver/firmware, baud, OS and package versions with commissioning evidence
-   under `workbench/`. Set `NMEA_OFFSET` to that measured value. Values at or
-   outside ±0.5 seconds require manual second-association investigation; the
-   helper refuses them rather than guessing a different second.
-4. Review the read-only plan above. Apply only on a non-recording fresh host:
+3. Measure the receiver's NMEA latency against an independent time source.
+   Verify the GNSS date and whole-second association. Set `NMEA_OFFSET` to the
+   measured signed compensation in seconds and keep it with the receiver,
+   baud, OS and package versions in private commissioning evidence. An
+   absolute offset of 0.5 seconds or more requires checking the second
+   association before proceeding.
+4. Check the plan. The supported UART rates are 9600 (default) and 38400.
+   Add `--gps-baud 38400` to both commands for a receiver at that rate,
+   such as Nano-owned Adafruit profile 5. If the preflight requests
+   privileged reads, rerun the same check with `sudo`.
+
+   ```sh
+   python3 Raspberry.Pi/deploy/provision-timekeeping.py --check --nmea-offset-seconds "$NMEA_OFFSET"
+   ```
+
+   Review the plan and resolve any blockers before applying it.
 
    ```sh
    sudo python3 Raspberry.Pi/deploy/provision-timekeeping.py --apply --fresh-host-commissioning --nmea-offset-seconds "$NMEA_OFFSET"
    ```
 
-   The helper refuses running Pendulum processes/units and automatically enabled
-   Pendulum units, including timers. It never stops or starts application
-   services. Disablement and capture commissioning are separate deliberate
-   operator actions; there is no override switch for recording hosts.
-5. Complete the [hardware acceptance checks](HARDWARE_TESTS.md): live PPS
-   sequence, valid GPS UTC, correct date/second association against independent
-   network time, source selection, GPS loss, network loss, recovery and reboot.
-   Record the final configuration and hardware evidence. Service activation
-   alone does not qualify physical timing.
+5. Use the [OS verification commands](#verification-and-monitoring) to confirm
+   live PPS, valid GNSS UTC, date and second association against independent
+   network time, and chrony source selection. Return to the
+   [recording checklist](SETUP_CHECKLIST.md#3-check-the-hardware-and-prepare-the-release).
+   After activation, complete the [hardware acceptance checks](HARDWARE_TESTS.md), including
+   GNSS/network loss, recovery and reboot. Record the results with the final
+   configuration.
+
+<details>
+<summary>Supported OS layout, configuration changes and rollback</summary>
+
+The helper makes no changes to boot configuration or Pendulum application
+units. Its check verifies the configured PPS device source. Physical checks
+verify pulse freshness and UTC accuracy.
 
 The supported input is the native Debian/Raspberry Pi OS layout: unmodified
 package chrony main configuration and daemon defaults, native systemd units
@@ -187,6 +201,8 @@ The syntax and native layout were checked against the
 [gpsd manual](https://gpsd.io/gpsd.html), and
 [chrony configuration reference](https://chrony-project.org/doc/latest/chrony.conf.html).
 The installed target versions and physical behavior still need acceptance.
+
+</details>
 
 <a id="a8-nano-owned-receiver-variant"></a>
 

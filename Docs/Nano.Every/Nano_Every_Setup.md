@@ -62,6 +62,7 @@ stability needed for pendulum measurements. See the benchmarks in the
    project. In **Tools → Board**, select **Arduino Nano Every**. Under
    **Tools → Registers emulation**, select **None (ATMEGA4809)**.
 2. In **Tools → GNSS receiver**, select the [entry for your wiring](#choose-a-build).
+   If the menu is missing, [reload the board data](#if-the-ide-cannot-build-or-upload).
    Click **Verify** and check that the build fits within the Nano Every’s
    49,152-byte program-storage limit.
 3. For an existing instrument, [save the working build and settings](#restore-a-previous-ide-build) first.
@@ -121,7 +122,10 @@ for other modes and source qualification.
 
 - **GNSS menu missing or an undefined UART diagnostic symbol.** Check the
   exact filename `boards.local.txt`, core version **1.8.8**, and board
-  selection. Restart the IDE after saving the file. In verbose Verify
+  selection. If the menu is missing, select **Tools → Reload Board Data**.
+  If that command is unavailable, quit and reopen the IDE. After reloading,
+  recheck **Tools → Registers emulation** and select **None (ATMEGA4809)** if
+  it changed. Then choose the GNSS receiver for your wiring. In verbose Verify
   output, look for `F_CPU=16000000L`, `-DENABLE_BUFFER_DIAGNOSTICS=0` and the
   numeric `-DGNSS_TARGET` for the chosen receiver.
 - **Port missing or busy.** Check the data cable, USB permissions and whether a

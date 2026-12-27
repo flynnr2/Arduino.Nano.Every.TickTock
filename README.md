@@ -89,10 +89,12 @@ to create the environment and `.\.venv\Scripts\Activate.ps1` to activate it.
 ## Set up a headless Pi
 (**under development**)
 
-Use a Raspberry Pi Zero 2 W to record continuously and view the clock’s live rate, history, and receiver health on your local network.
+Use a working Raspberry Pi Zero 2 W to record the Nano over USB and view
+the dashboard on your local network.
 
-- [Install and commission the Pi receiver](Docs/Raspberry.Pi/README.md)
-- [Try the demo](Raspberry.Pi/README.md#try-it-on-the-mac-without-hardware)
+- [First recording checklist](Docs/Raspberry.Pi/SETUP_CHECKLIST.md)
+- [Update an installed receiver](Docs/Raspberry.Pi/INSTALL.md)
+- [Try the Mac demo](Raspberry.Pi/README.md#try-it-on-the-mac-without-hardware) · [All Pi guides](Docs/Raspberry.Pi/README.md)
 
 <a name="where-is-everything-else-documented"></a>
 

@@ -1,79 +1,63 @@
-# Install on a Raspberry Pi Zero 2 W
+# Update or manage the Pi receiver
 
-## Requirements
+**Installing for the first time?** Use the [first recording checklist](SETUP_CHECKLIST.md).
+It covers USB, optional GPS timekeeping and starting without a backup station.
 
-- **Base system** — Raspberry Pi OS Lite with systemd, Git, Bash, Python 3.11
-  or newer, and a user with `sudo` access. Preparation needs internet access
-  and space for a separate release environment.
-- **OS packages** — The `--install-prerequisites` step installs `python3-venv`,
-  `python3-dev`, `build-essential`, `i2c-tools`, `libjpeg-dev` and `zlib1g-dev`.
-- **Python libraries** — Release preparation installs `pendulum-pi[hardware]`
-  and the bundled `pendulum-runtime-support` in the release environment.
-  This includes `pyserial`, Flask, Waitress, GPIO and Adafruit peripheral
-  drivers, and Pillow. [Python package and version list](../../Raspberry.Pi/pyproject.toml)
-- **GNSS timekeeping** — For Pi UTC from GNSS, install `gpsd`, `gpsd-clients`,
-  `chrony` and `pps-tools` through the [timekeeping guide](TIMEKEEPING.md).
-- **Dashboard** — Use a web browser on the same local network.
+For an installed receiver, choose one task.
 
-For host diagnostics use the separate [diagnostics plan](REBOOT_DIAGNOSTICS.md).
-Review [recorder checks](SERVICES.md) before activation. Verification can take
-a minute while waiting for a completed motion summary. A busy or unverifiable
-I²C recovery worker defers bus changes. Review its status before retrying.
-
-## Installation sequence
-
-1. Follow the [OS checklist](SETUP_CHECKLIST.md), with GNSS timekeeping in
-   step 4 below. Choose the
-   [wiring](WIRING.md) and
-   [build and flash the Nano](../Nano.Every/Nano_Every_Quick_Start.md). For a first
-   installation, leave the Pi’s GNSS UART leads disconnected until step 4.
-2. [Clone through Git](#get-committed-source-through-git), check the installer,
-   then [prepare a release](#prepare-without-interrupting-capture).
-3. For updates, follow the [component plan](#select-a-component-deployment)
-   printed by preparation. For a first install, verify recovery evidence and
-   [activate the release](#verify-recovery-then-activate-the-full-application).
-4. [Set the Nano USB device](#check-and-adjust-configuration). If using GNSS
-   for Pi UTC, shut down the Pi to finish the UART wiring, then commission
-   [GNSS timekeeping](TIMEKEEPING.md).
-5. [Verify the installed revision](#verify-what-is-installed) and complete the
-   [hardware acceptance checks](HARDWARE_TESTS.md).
+- [Update an installed receiver](#get-committed-source-through-git) · review the plan to see which services restart
+- [Select a component deployment](#select-a-component-deployment) · update compatible services independently
+- [Change the Nano port or other settings](#check-and-adjust-configuration)
+- [Check service health](#check-service-health) · [Access the dashboard](#administrator-token-and-network-access)
 
 ## Get committed source through Git
 
-Install Git once, then clone the production repository:
+- [ ] On the Pi, open the production checkout. Check that you are on `main`
+      and have no local changes. Substitute your checkout directory if needed.
 
 ```sh
-sudo apt update
-sudo apt install git
-git clone https://github.com/flynnr2/Arduino.Nano.Every.TickTock.git \
-  "$HOME/Arduino.Nano.Every.TickTock"
 cd "$HOME/Arduino.Nano.Every.TickTock"
+git status --short --branch
 ```
 
-Deploy only reviewed, merged commits pulled through Git. Use a clean checkout
-at the selected revision for preparation, then verify the installed revision
-separately after activation. Run the remaining checkout-relative commands from
-the repository root on the Pi unless a step names another computer.
-
-## Prepare without interrupting capture
-
-Install prerequisites separately when needed. This explicit OS step can contact
-package servers; it is never performed by `--prepare-only`:
-
-```sh
-sudo bash Raspberry.Pi/deploy/install.sh --install-prerequisites
-```
-
-Pull the merged revision, check installer inputs, then prepare a fresh environment:
+- [ ] Pull the merged changes. Confirm the displayed commit is the revision
+      you intend to install. Keep this terminal open for the following steps.
 
 ```sh
 git pull --ff-only
-bash Raspberry.Pi/deploy/install.sh --check
-sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only
+git log -1 --oneline
+revision=$(git rev-parse HEAD)
 ```
 
-Replace `REVIEWED_COMMIT` with the selected full commit or tag. `--check` is
-read-only and works on the Mac. Keep capture running during preparation.
+## Prepare without interrupting capture
+
+- [ ] Check the installer inputs. A Pi needs Raspberry Pi OS Lite with systemd,
+      Git, Bash, Python 3.11 or newer and `sudo`. When needed, install the OS
+      build and hardware prerequisites separately using
+      `sudo bash Raspberry.Pi/deploy/install.sh --install-prerequisites`.
+
+```sh
+bash Raspberry.Pi/deploy/install.sh --check
+sudo bash Raspberry.Pi/deploy/install.sh --revision "$revision" --prepare-only
+```
+
+- [ ] Copy the ID from **Prepared release** into the command below.
+
+```sh
+release=RELEASE_ID
+```
+
+- [ ] If the live configuration changes, prepare again and use the new ID.
+      On an installed receiver, review the [component plan](#select-a-component-deployment)
+      before choosing an activation command.
+
+<details>
+<summary>Dependency versions, release files and history budget</summary>
+
+Preparation normally needs internet access and space for a separate release.
+The OS prerequisite command installs `python3-venv`, `python3-dev`,
+`build-essential`, `i2c-tools`, `libjpeg-dev` and `zlib1g-dev`. The
+[Pi package](../../Raspberry.Pi/pyproject.toml) lists the Python dependencies.
 
 Preparation builds `/opt/pendulum/releases/RELEASE_ID/venv` from a private source
 copy and retains the resolved wheel files. It installs the Pi package with
@@ -107,7 +91,7 @@ retrying. To compare with a fresh wheel build while retaining the installed
 runtime constraints, use the following command.
 
 ```sh
-sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only --rebuild-dependencies
+sudo bash Raspberry.Pi/deploy/install.sh --revision "$revision" --prepare-only --rebuild-dependencies
 ```
 
 This option cannot be combined with activation or a dependency upgrade.
@@ -116,7 +100,7 @@ To deliberately refresh Python dependencies within the committed project ranges,
 prepare a separate candidate with the explicit opt-in:
 
 ```sh
-sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only --upgrade-dependencies
+sudo bash Raspberry.Pi/deploy/install.sh --revision "$revision" --prepare-only --upgrade-dependencies
 ```
 
 This resolves compatible versions in a new environment and retains the selected
@@ -145,22 +129,43 @@ unless an explicit budget change is requested. To select a larger derived-histor
 budget during preparation, add `--history-max-mb 2048` (valid range 8–4096 MiB).
 A configuration change after preparation requires preparing a new release.
 
+</details>
+
 ## Select a component deployment
+
+Run the live plan on the Pi after [preparing the release](#prepare-without-interrupting-capture).
+
+```sh
+sudo python3 Raspberry.Pi/deploy/deploy-components.py --release "$release" --revision "$revision" --plan
+```
+
+- [ ] Review `route`, the planned service restarts, recorder modes and
+      `backup_status.next_step`. For `none`, stop here. For `full`, follow
+      [full activation](#activate-the-full-application) and its recorder gap rules.
+- [ ] For a selective route, check that `backup_status` is `ready`. If it says
+      `capture_backup`, run the supplied command on the backup computer and
+      rerun the plan. If the required backup is unavailable, a full activation
+      has a separate operator waiver and may interrupt recording.
+- [ ] Copy the exact `route` and `plan_id` from the reviewed plan. Run the
+      check first. When it succeeds, activate the same plan.
+
+```sh
+route=ROUTE
+plan=PLAN_ID
+sudo python3 Raspberry.Pi/deploy/deploy-components.py --release "$release" --revision "$revision" \
+  --route "$route" --expect-plan "$plan" --check
+sudo python3 Raspberry.Pi/deploy/deploy-components.py --release "$release" --revision "$revision" \
+  --route "$route" --expect-plan "$plan" --activate
+```
+
+- [ ] [Verify the targeted services](#verify-what-is-installed) and check that
+      recording continues.
 
 Use the [service and release impact index](SERVICES.md#which-changes-require-a-full-release)
 to check which changes can interrupt Nano, environmental or motion recording.
-These routes apply [design principle 17](../Development/Raspberry_Pi_Design_Principles.md)
-by selecting an existing worker when its data and recovery contracts allow it.
-
-The [component deployment entry point](../../Raspberry.Pi/deploy/deploy-components.py) uses the
-same [ownership registry](../../scripts/components.py) as local validation and CI.
-Validation dependencies and runtime impact are separate: running a consumer's
-tests does not imply restarting that consumer. Prepare an immutable release as
-above, then inspect its deployment plan before activating anything:
-
-```sh
-sudo python3 Raspberry.Pi/deploy/deploy-components.py --release RELEASE_ID --revision REVIEWED_COMMIT --plan
-```
+The [component deployment entry point](../../Raspberry.Pi/deploy/deploy-components.py)
+uses the same [ownership registry](../../scripts/components.py) as local
+validation and CI. Validation dependencies and runtime impact are separate.
 
 The default action is planning. It reads verified producer and per-service
 manifests and the supported service override receipts. It compares candidate
@@ -286,20 +291,10 @@ compatible enrichment and analysis changes. Dependencies, service units, shared
 runtime and unclassified packaged changes can require the full installer.
 Inconsistent installed provenance can block planning altogether.
 
-When the reviewed plan selects `thingspeak`, run its preflight and activation
-from the repository root.
-
-```sh
-sudo python3 Raspberry.Pi/deploy/deploy-components.py --release RELEASE_ID --revision REVIEWED_COMMIT --route thingspeak --check
-sudo python3 Raspberry.Pi/deploy/deploy-components.py --release RELEASE_ID --revision REVIEWED_COMMIT --route thingspeak --expect-plan PLAN_ID --activate
-```
-
-Substitute the route and optional `plan_id` from the reviewed plan. Activation requires
-an explicit matching `--route`; if compatibility checks widen the requirement,
-it prints the new plan and refuses that activation. `--expect-plan` additionally
-binds the command to the reviewed inventories. The entry point shares the stable
-installation lock with existing activators, rechecks the plan under that lock,
-and leaves readiness and rollback to the selected implementation.
+Activation requires a matching `--route`. If compatibility checks widen the
+requirement, the dispatcher prints the new plan and refuses activation.
+`--expect-plan` binds the command to the reviewed inventories. The dispatcher
+rechecks the plan under the same lock as the existing activators.
 
 For the full route, `--activate --route full` hands over to the existing installer
 and its recovery gate. `--check` reports that full installer activation is
@@ -326,7 +321,9 @@ merge and Git pull on the Pi before a later deployment. Helper installation is a
 separate step: inspect its installed revision as described in [BACKUP.md](BACKUP.md).
 No read-only plan or recovery check captures data, schedules jobs or installs helpers.
 
-## Verify recovery, then activate the full application
+<a id="verify-recovery-then-activate-the-full-application"></a>
+
+## Activate the full application
 
 Capture and verify a [full off-device backup](BACKUP.md) before activation. The
 installer checks the root-owned receipt at `/var/lib/pendulum/backup-status.json`.
@@ -334,10 +331,19 @@ Its snapshot boundary and verification must both be within the last hour and
 belong to this host. Refresh the active recording tail before cutover. The
 receipt certifies only the selected snapshot boundary.
 
-Use the prepared release ID for a full installation:
+Check the live plan’s `capture_mode` and `recorder_modes` first. Schedule any
+required interruption and add the corresponding flags to the activation command.
+
+- For raw `handover` or `restart`, add `--allow-capture-gap`. A `preserve`
+  plan leaves the raw recorder attached to the Nano while enrichment restarts.
+- For a planned sensor or motion `restart`, add `--allow-sensors-gap` or
+  `--allow-motion-gap`, respectively. Running compatible recorders stay on
+  their verified releases.
+
+Use the prepared release ID and selected revision.
 
 ```sh
-sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --activate RELEASE_ID
+sudo bash Raspberry.Pi/deploy/install.sh --revision "$revision" --activate "$release"
 ```
 
 An operator may explicitly waive the fresh recovery backup for a full activation
@@ -346,6 +352,15 @@ the backup gate; release hashes, dependencies, configuration checks and rollback
 remain enforced. The installer preserves existing backup receipts and records
 the waiver in the rollback directory. The flag is never inferred or remembered
 for later activations and is rejected for preparation or check-only commands.
+
+```sh
+sudo bash Raspberry.Pi/deploy/install.sh --revision "$revision" --activate "$release" --skip-recovery-backup
+```
+
+Wait for **Installed release**, then [verify the installed revision](#verify-what-is-installed).
+
+<details>
+<summary>Activation and rollback</summary>
 
 Activation rechecks file hashes, dependency consistency, the recovery receipt
 (unless explicitly waived) and configuration before stopping services. It waits
@@ -372,6 +387,8 @@ new worker after startup. Keep the verified recovery snapshot for state recovery
 
 The dashboard-only in-place updater is retired. Every update uses a fresh,
 verified release; a narrowly scoped web activation is available below.
+
+</details>
 
 ## Update web readers without interrupting capture
 
@@ -484,17 +501,27 @@ restart may briefly make its derived readings stale; it does not stop recording.
 
 ## Verify what is installed
 
-The checkout revision and installed revision are separate facts. Check:
+For a full activation, compare the checkout and installed revisions. The
+shared environment path should end in `$release/venv`. An independently
+preserved raw recorder can report an earlier revision.
 
 ```sh
+git rev-parse HEAD
 cat /opt/pendulum/source-revision.txt
 readlink -f /opt/pendulum/venv
 sudo /opt/pendulum/venv/bin/python -m pip check
-sudo python3 Raspberry.Pi/deploy/release_manifest.py verify /opt/pendulum/releases/RELEASE_ID
+sudo python3 Raspberry.Pi/deploy/release_manifest.py verify "/opt/pendulum/releases/$release" --revision "$revision"
 readlink -f /opt/pendulum/raw-venv
 cat /opt/pendulum/raw-venv/../source-revision.txt
-systemctl is-active pendulum-raw pendulum-acquire pendulum-analyze pendulum-sensors pendulum-oled pendulum-web pendulum-storage pendulum-i2c-recovery
+systemctl is-active pendulum-raw pendulum-acquire pendulum-analyze \
+  pendulum-web pendulum-storage pendulum-i2c-recovery
 ```
+
+Check that every listed service reports `active`. Also check
+`pendulum-sensors`, `pendulum-oled` and `pendulum-motion` when their
+corresponding settings are enabled. Use the
+[recording checklist](SETUP_CHECKLIST.md#5-check-the-recording) to check
+the dashboard and recorded files.
 
 `/opt/pendulum/installed-manifest.json` identifies the producer baseline source,
 files and dependencies; `/opt/pendulum/requirements-installed.txt` lists their

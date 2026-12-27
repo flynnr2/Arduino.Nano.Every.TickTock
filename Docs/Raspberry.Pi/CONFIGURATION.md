@@ -2,7 +2,7 @@
 
 Use this reference for the Pi receiver's JSON configuration.
 [Validator](../../Raspberry.Pi/pendulum_pi/config.py) ·
-[Installation](INSTALL.md) · [ThingSpeak settings](THINGSPEAK.md) ·
+[First installation](SETUP_CHECKLIST.md) · [Updates](INSTALL.md) · [ThingSpeak settings](THINGSPEAK.md) ·
 [Nano tunables](../Development/Command_Interface_Contract.md)
 
 ## Loading, validation and application
@@ -138,18 +138,24 @@ owns history sampling, continuity and statistical semantics.
 I²C addresses are **integers in JSON**, so enter decimal values rather than
 hexadecimal literals or strings. For example `0x77` is 119 and `0x3D` is 61.
 
-| Field                     | JSON type | Default | Allowed values / meaning                                | Apply   |
-| ------------------------- | --------- | ------- | ------------------------------------------------------- | ------- |
-| `sensor_interval_seconds` | number    | 1.0     | 0.2–60 seconds; worker sampling interval                | Restart |
-| `sensor_stale_seconds`    | number    | 10.0    | 1–300 seconds; maximum age of last-good sensor readings | Restart |
-| `sensors_enabled`         | boolean   | true    | Enable physical environmental sensor reads              | Restart |
-| `oled_enabled`            | boolean   | true    | Enable OLED output                                      | Restart |
-| `sensor_bus`              | integer   | 1       | 0–255; sensor I²C bus number                            | Restart |
-| `oled_bus`                | integer   | 1       | 0–255; OLED I²C bus number                              | Restart |
-| `bmp280_address`          | integer   | 119     | 118–119 (`0x76`–`0x77`)                                 | Restart |
-| `sht4x_address`           | integer   | 68      | 68–70 (`0x44`–`0x46`)                                   | Restart |
-| `oled_address`            | integer   | 61      | 60–61 (`0x3C`–`0x3D`)                                   | Restart |
-| `oled_contrast`           | integer   | 128     | 0–255; display contrast                                 | Restart |
+| Field                     | JSON type | Default | Allowed values / meaning                                | Apply           |
+| ------------------------- | --------- | ------- | ------------------------------------------------------- | --------------- |
+| `sensor_interval_seconds` | number    | 1.0     | 0.2–60 seconds; worker sampling interval                | Restart         |
+| `sensor_stale_seconds`    | number    | 10.0    | 1–300 seconds; maximum age of last-good sensor readings | Restart         |
+| `sensors_enabled`         | boolean   | true    | Enable the environmental sensor service                 | Full activation |
+| `oled_enabled`            | boolean   | true    | Enable the OLED service                                 | Full activation |
+| `motion_enabled`          | boolean   | true    | Enable the SEN0405 logger                               | Full activation |
+| `motion_bus`              | integer   | 1       | 0–255. A value other than 1 selects a separate bus      | Restart         |
+| `motion_address`          | integer   | 25      | 24 or 25 (`0x18` or `0x19`)                             | Restart         |
+| `sensor_bus`              | integer   | 1       | 0–255; sensor I²C bus number                            | Restart         |
+| `oled_bus`                | integer   | 1       | 0–255; OLED I²C bus number                              | Restart         |
+| `bmp280_address`          | integer   | 119     | 118–119 (`0x76`–`0x77`)                                 | Restart         |
+| `sht4x_address`           | integer   | 68      | 68–70 (`0x44`–`0x46`)                                   | Restart         |
+| `oled_address`            | integer   | 61      | 60–61 (`0x3C`–`0x3D`)                                   | Restart         |
+| `oled_contrast`           | integer   | 128     | 0–255; display contrast                                 | Restart         |
+
+Full activation sets the enabled state of the sensor, OLED and motion
+services from these flags.
 
 `sensor_stale_seconds` must be at least `sensor_interval_seconds`. Valid address
 ranges do not prove that the fitted device responds there. Per-device freshness
@@ -167,9 +173,10 @@ The supplied [installer](../../Raspberry.Pi/deploy/install.sh) creates a missing
 `data_dir=/var/lib/pendulum/data`, `runtime_dir=/run/pendulum`,
 `web_host=0.0.0.0` and a generated administrator token. Its other shared settings
 start at the defaults above, including `serial_port=/dev/serial0`. Existing
-configuration is preserved. Configure the actual serial device during hardware
-setup. The service units' writable paths must be updated if directories move;
-changing the JSON alone does not change systemd sandbox permissions.
+configuration is preserved. On first install,
+[select the Nano USB port before activation](SETUP_CHECKLIST.md#4-set-the-usb-port-and-start-recording).
+If you move the data or runtime directories, update the service units’ writable
+paths and ownership as well.
 
 A successful configuration save means the Pi file was validated and durably
 replaced. It is distinct from a Nano command, its acknowledgement, and EEPROM

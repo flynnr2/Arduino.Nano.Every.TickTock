@@ -74,4 +74,4 @@ directory. The IDE's Upload button compiles its own image.
    `PCSW.CSV` (complete periods). A fresh USB connection can reset the Nano.
    Let it regain lock, then confirm `pps_state_before=2` in PPS rows and check
    sequence continuity and drop counters. For continuous recording, see the
-   [Raspberry Pi setup](../Raspberry.Pi/README.md).
+   [Pi recording checklist](../Raspberry.Pi/SETUP_CHECKLIST.md).
