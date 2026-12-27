@@ -590,6 +590,26 @@ def test_closed_work_survives_failed_commit_and_cannot_disappear(rig, monkeypatc
         worker.close()
 
 
+@pytest.mark.parametrize('damaged', ['{', 'null', 'false', '{"files":null}'])
+def test_unrelated_unreadable_history_does_not_block_live_data(rig, damaged):
+    captures(rig, 0, 3)
+    rig.recorder.sync()
+    old = rig.settings.data_dir/'legacy'/'segment-000001'/'manifest.json'
+    old.parent.mkdir(parents=True)
+    old.write_text(damaged)
+    worker = Analysis(rig.settings)
+    try:
+        assert worker.step() > 0
+        assert worker.health['unreadable_manifests'] == 1
+        # A real unconsumed journal with a damaged manifest is different.
+        (old.parent/ANALYSIS_INPUT).write_text('{}\n')
+        worker.last_scan = float('-inf')
+        with pytest.raises(ValueError, match='unreadable'):
+            worker.step()
+    finally:
+        worker.close()
+
+
 def test_pending_capture_cannot_shrink_to_an_already_committed_cursor(rig):
     captures(rig, 0, 3)
     rig.recorder.sync()

@@ -170,16 +170,26 @@ class Analysis:
         # another reconciliation. Always include any intervening segments.
         if hint is None:
             hint = self._discovery_hint()
+        unreadable = 0
         # previous_session links retain acquisition order across wall-clock steps.
         manifests = {}
         for path in self.settings.data_dir.glob('*/segment-*/manifest.json'):
             if any(p.is_symlink() for p in (path, path.parent, path.parent.parent)):
                 continue
             info = read_json(path)
-            if info is None:
+            if not isinstance(info, dict) or not isinstance(info.get('files', {}), dict):
                 if not path.exists():
                     continue
-                raise ValueError('Saved capture manifest is unreadable')
+                # Legacy directories need not contain replay data. A damaged
+                # unrelated manifest must not stall the live stream. Never
+                # silently abandon an open or pending input we already know.
+                key = path.parent.relative_to(self.settings.data_dir).as_posix()
+                current = (path.parent.parent.name == hint[1] and type(hint[2]) is int
+                           and path.parent.name == f'segment-{hint[2]:06d}')
+                if key in self.paths or current or (path.parent / ANALYSIS_INPUT).exists():
+                    raise ValueError('Saved capture manifest is unreadable')
+                unreadable += 1
+                continue
             if ANALYSIS_INPUT in info.get('files', {}):
                 manifests.setdefault(info['session'], []).append((path, info))
         sessions, visiting = [], set()
@@ -202,6 +212,7 @@ class Analysis:
             elif self._offset(path) < limit:
                 raise ValueError('Unconsumed analysis input disappeared')
         self.paths = paths
+        self.health['unreadable_manifests'] = unreadable
         self.scan_hint = hint
         self.last_scan = time.monotonic()
 
@@ -303,7 +314,7 @@ class Analysis:
                     if not closed:
                         manifest_path = self.settings.data_dir / path / 'manifest.json'
                         manifest = read_json(manifest_path)
-                        if manifest is None:
+                        if not isinstance(manifest, dict):
                             if not manifest_path.exists() and offset == limit:
                                 finished.append(path)
                                 continue
