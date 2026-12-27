@@ -94,6 +94,13 @@ has a label explaining what was observed. Backlogs include a count and its unit.
 Missing evidence and inapplicable values use JSON null. The response excludes
 command arguments, private file paths, log contents and station credentials.
 
+The I²C worker row includes `recovery` with `state`, `attempts`, `blocked`,
+`pending_restore` and `updated_utc` from the current invocation. Missing or
+invalid evidence yields null. The separate watchdog time measures liveness.
+The host diagnostics and clock-save rows include `revision_scope` as `running`,
+`next_run` or null. The probe checks the installed files against the diagnostics
+receipt and loaded units. Unverified revisions remain null.
+
 For an idle scheduled job, `revision` identifies its next configured release.
 `deployments` contains up to 12 recent attempts, newest first. Each item
 includes `utc`, the candidate's 40-character Git `revision`, service `targets`,

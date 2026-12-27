@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -114,6 +115,92 @@ def test_inventory_ignores_oversized_history(tmp_path):
     history = tmp_path / 'deployment-history.json'
     history.write_bytes(b' ' * 65536 + b'{}')
     assert health._recent_deployments(tmp_path) == []
+
+
+def test_diagnostic_revisions_verify_only_fixed_files_for_each_loaded_service(tmp_path, monkeypatch):
+    proc = tmp_path / 'proc'
+    health_unit, clock_unit = health.DIAGNOSTICS_FILES
+    health_script = health.DIAGNOSTICS_FILES[health_unit][1]
+    receipt = dict(revision='a' * 40, files={'/untrusted/receipt/path': 'bad'})
+    receipt_path = tmp_path / health.DIAGNOSTICS_RECEIPT.lstrip('/')
+    receipt_path.parent.mkdir(parents=True)
+    manager = {}
+    for component, script, *units in health.DIAGNOSTICS_FILES.values():
+        for path in (script, *units):
+            installed = tmp_path / path.lstrip('/')
+            installed.parent.mkdir(exist_ok=True, parents=True)
+            installed.write_text(path)
+            receipt['files'][path] = hashlib.sha256(installed.read_bytes()).hexdigest()
+        for path in units:
+            manager[Path(path).name] = dict(FragmentPath=path, DropInPaths='', LoadState='loaded',
+                                            NeedDaemonReload='no', ActiveState='inactive')
+        argv = f'/usr/bin/python3 -I {script}' + (' --save' if component == 'clock' else '')
+        manager[Path(units[0]).name]['ExecStart'] = '{ path=/usr/bin/python3 ; argv[]=' + argv + ' ; }'
+    manager[health_unit].update(ActiveState='active', MainPID='43',
+                                ExecMainStartTimestamp='Sun 2090-01-01 00:00:00 UTC')
+    (proc / '43').mkdir(parents=True)
+    (proc / '43/cmdline').write_bytes(os.fsencode('/usr/bin/python3\0-I\0' + health_script + '\0'))
+    receipt_path.write_text(json.dumps(receipt))
+    cache = {}
+
+    def read():
+        return health._diagnostic_revisions(manager, proc, cache, filesystem=tmp_path, owner=os.geteuid())
+
+    assert read() == {health_unit: ('a' * 40, 'running'), clock_unit: ('a' * 40, 'next_run')}
+    assert len(cache) == 5
+    with monkeypatch.context() as patch:
+        def unexpected_hash(*args):
+            raise AssertionError('Unchanged installed files were rehashed')
+        patch.setattr(health.hashlib, 'sha256', unexpected_hash)
+        assert read()[health_unit] == ('a' * 40, 'running')
+    receipt['component_revisions'] = {'clock': 'b' * 40}
+    receipt_path.write_text(json.dumps(receipt))
+    assert read() == {clock_unit: ('b' * 40, 'next_run')}
+    receipt['component_revisions']['health'] = 'c' * 40
+    receipt_path.write_text(json.dumps(receipt))
+    assert read()[health_unit] == ('c' * 40, 'running')
+    manager[health_unit]['ExecMainStartTimestamp'] = 'Mon 2000-01-01 00:00:00 UTC'
+    assert health_unit not in read()
+    manager['pendulum-clock-save.timer']['DropInPaths'] = '/private/override'
+    assert read() == {}
+    manager['pendulum-clock-save.timer']['DropInPaths'] = ''
+    clock_script = tmp_path / health.DIAGNOSTICS_FILES[clock_unit][1].lstrip('/')
+    clock_script.write_text('changed')
+    assert read() == {}
+    clock_script.write_text(health.DIAGNOSTICS_FILES[clock_unit][1])
+    assert read()[clock_unit] == ('b' * 40, 'next_run')
+    receipt_path.chmod(0o666)
+    assert read() == {}
+    receipt_path.chmod(0o644)
+    assert health._diagnostic_revisions(manager, proc, cache, filesystem=tmp_path, owner=os.geteuid()+1) == {}
+
+
+def test_i2c_recovery_is_separate_from_systemd_liveness(tmp_path, monkeypatch):
+    status = tmp_path / 'status.json'
+    monkeypatch.setattr(health, 'RECOVERY_STATUS', status)
+    properties = dict(ActiveState='active', SubState='running', ExecMainStartTimestampMonotonic='1000000')
+
+    def sample():
+        return health._service_row('pendulum-i2c-recovery.service', properties, {}, 1000, 900,
+                                   root=tmp_path, proc=tmp_path)
+
+    assert sample()['recovery'] is None
+    data = dict(state='restore_failed', attempts=2, blocked=True, pending_restore=True,
+                updated_monotonic=5, error='private backend exception')
+    status.write_text(json.dumps(data))
+    row = sample()
+    assert row['active_state'] == 'active'
+    assert row['last_success_label'] == 'Last watchdog heartbeat'
+    assert row['recovery'] == dict(state='restore_failed', attempts=2, blocked=True,
+                                   pending_restore=True, updated_utc=health._epoch_iso(105))
+    for invalid in [dict(state='unrecognised'), dict(attempts=True), dict(blocked=0),
+                    dict(updated_monotonic=0.5), dict(updated_monotonic=901)]:
+        status.write_text(json.dumps(dict(data, **invalid)))
+        assert sample()['recovery'] is None
+    status.write_text(json.dumps(dict(state='idle', attempts=0, blocked=False, updated_monotonic=4)))
+    assert sample()['recovery']['pending_restore'] is False
+    properties['ActiveState'] = 'inactive'
+    assert sample()['recovery'] is None
 
 
 def test_evidence_uses_durable_frontier_weather_and_saved_upload(tmp_path, monkeypatch):

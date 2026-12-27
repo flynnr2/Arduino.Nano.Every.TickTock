@@ -25,6 +25,7 @@ from source_revision import source_revision
 from capture_continuity import paths as recording_paths
 import publisher_activation as publisher
 import worker_contracts
+import bus_guard
 from component_deployment import (route_policy, OLED_SOURCE, SENSOR_SOURCE, dispatch_legacy,
                                   oled_module_contract, override_state, override_text, peripheral_changes,
                                   service_label, service_paths, service_release, worker_source)
@@ -520,7 +521,7 @@ def worker_ready(service, release):
 
 
 def activate(release, revision, *, check_only=False, recovery_check=None,
-             route='analysis-web', capture_guard=False, on_rollback=None):
+             route='analysis-web', capture_guard=False, on_rollback=None, verify_recorders=None):
     global _activation_started
     if route in {'none', 'full'}:
         raise ValueError('Invalid multi-service activation scope')
@@ -587,6 +588,13 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                 if settings.get(key) is False}
     workers = tuple(unit for unit in targets if unit != PUBLISHER)
     running = tuple(unit for unit in workers if unit not in disabled)
+    # The privileged helper owns I²C-1 only. Dedicated motion on I²C-0
+    # can retry independently while the shared bus is recovering.
+    bus_affected = any(unit in running and settings.get(key, 1) == 1
+                       for unit, key in ((web.MOTION, 'motion_bus'), (SENSORS, 'sensor_bus'),
+                                         (OLED, 'oled_bus')))
+    if bus_affected:
+        bus_guard.check()
     timer_guard = None
     if PUBLISHER in targets:
         timer_guard = publisher.preflight(systemctl, baseline_release, active['thingspeak'][0],
@@ -675,6 +683,8 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                 state['recovery'] = recovery
         if not unchanged() or metadata(targets) != prior:
             raise ValueError('Protected producer or target metadata changed before cutover')
+        if bus_affected:
+            bus_guard.check()
         cutover = True
         _activation_started = time.monotonic()
         for service in targets:
@@ -710,6 +720,10 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
         verify(baseline_release)
         verify(release, revision)
         capture_after = (durable_progress(CONFIG, capture_before, **guard_args) if capture_guard else capture_progress(capture_before))
+        if verify_recorders is not None:
+            verify_recorders()
+        if bus_affected:
+            bus_guard.check()
         if not unchanged():
             raise ValueError('Protected producer changed during final release verification')
         for service in running:

@@ -22,6 +22,8 @@ command -v visudo >/dev/null
 [[ -x /usr/bin/ionice ]] || { echo 'Install util-linux for low-priority backup I/O.' >&2; exit 1; }
 revision=$(python3 "$HERE/source_revision.py" "$HERE/../..")
 [[ $revision =~ ^[a-f0-9]{40}$ ]] || { echo 'A clean committed Git checkout is required.' >&2; exit 1; }
+source "$HERE/guard-install.sh"
+guard_install_begin "$HERE"
 install -d -o root -g root -m 0755 /usr/local/lib/pendulum-backup
 install -o root -g root -m 0644 "$HERE/backup_snapshot.py" /usr/local/lib/pendulum-backup/snapshot.py
 install -o root -g root -m 0644 "$HERE/backup_receipt.py" /usr/local/lib/pendulum-backup/receipt.py
@@ -45,7 +47,7 @@ for mode in stream receipt; do
 done
 rule=$(mktemp)
 wrapper=$(mktemp)
-trap 'rm -f -- "$rule" "$wrapper"' EXIT
+trap 'status=$?; rm -f -- "$rule" "$wrapper"; guard_install_end "$status"' EXIT
 printf '#!/bin/sh\nexec /usr/bin/ionice -c3 /usr/bin/nice -n 10 /opt/pendulum/venv/bin/python -I /usr/local/lib/pendulum-backup/gold_backup_stream.py "$@"\n' > "$wrapper"
 install -o root -g root -m 0755 "$wrapper" /usr/local/sbin/pendulum-gold-backup
 printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/pendulum-backup-stream "", /usr/local/sbin/pendulum-backup-receipt "", /usr/local/sbin/pendulum-component-backup-stream "", /usr/local/sbin/pendulum-component-backup-receipt ""\n%s ALL=(pendulum) NOPASSWD: /usr/local/sbin/pendulum-gold-backup ""\n' "$operator" "$operator" > "$rule"

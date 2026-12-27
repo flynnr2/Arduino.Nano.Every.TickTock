@@ -3,6 +3,7 @@
 from contextlib import closing
 from datetime import datetime, timezone
 from itertools import islice
+import hashlib
 import json
 import math
 import os
@@ -22,6 +23,17 @@ PROC_ROOT = Path('/proc')
 MOTION_ROOT = Path('/var/lib/pendulum-motion/continuous')
 HEALTH_STATUS = Path('/var/log/pendulum-health/last-state.json')
 CLOCK_FLOOR = Path('/var/lib/systemd/timesync/clock')
+RECOVERY_STATUS = Path('/run/pendulum-i2c/status.json')
+RECOVERY_STATES = {'idle', 'waiting', 'verifying', 'recovering', 'quiescing',
+                   'exhausted', 'restore_failed', 'unavailable'}
+DIAGNOSTICS_RECEIPT = '/var/lib/pendulum-diagnostics/installed.json'
+DIAGNOSTICS_FILES = {
+    'pendulum-health.service': ('health', '/usr/local/lib/pendulum-diagnostics/reboot_health.py',
+                                '/etc/systemd/system/pendulum-health.service'),
+    'pendulum-clock-save.service': ('clock', '/usr/local/lib/pendulum-diagnostics/diagnostics_clock.py',
+                                     '/etc/systemd/system/pendulum-clock-save.service',
+                                     '/etc/systemd/system/pendulum-clock-save.timer'),
+}
 
 SERVICES = {
     'pendulum-raw.service': ('Raw Nano capture', 'Newest journal receipt'),
@@ -44,6 +56,7 @@ TIMERS = {
     'pendulum-thingspeak.service': 'pendulum-thingspeak.timer',
 }
 SYSTEMD_PROPERTIES = (
+    'FragmentPath', 'DropInPaths', 'NeedDaemonReload',
     'Id', 'LoadState', 'ActiveState', 'SubState', 'MainPID', 'NRestarts',
     'ExecMainStartTimestamp', 'ExecMainStartTimestampMonotonic', 'ExecStart',
     'NextElapseUSecRealtime', 'NextElapseUSecMonotonic', 'WatchdogTimestampMonotonic',
@@ -392,20 +405,108 @@ def _evidence(settings, config_dir, properties, epoch, monotonic):
     return successful, backlog
 
 
+def _trusted_file(path, limit, *, contents=False, cache=None, owner=0):
+    """Read a fixed local file. Reuse hashes while its trusted metadata matches."""
+    parent = path.parent.lstat()
+    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != owner or parent.st_mode & 0o022:
+        raise ValueError('Untrusted diagnostics directory')
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_mode & 0o022
+                or info.st_size > limit):
+            raise ValueError('Untrusted diagnostics file')
+        signature = (info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns)
+        if cache is not None and path in cache and cache[path][0] == signature:
+            return cache[path][1], max(info.st_mtime, info.st_ctime)
+        data = stream.read(limit + 1)
+        if len(data) != info.st_size or os.fstat(fd).st_ctime_ns != info.st_ctime_ns:
+            raise ValueError('Diagnostics file changed')
+        value = data if contents else hashlib.sha256(data).hexdigest()
+        if cache is not None:
+            cache[path] = signature, value
+        return value, max(info.st_mtime, info.st_ctime)
+
+
+def _diagnostic_revisions(properties, proc, cache, *, filesystem=Path('/'), owner=0):
+    """Verify known installed bytes against the independently installed host receipt."""
+    def installed(path, limit, **options):
+        return _trusted_file(filesystem / path.lstrip('/'), limit, owner=owner, **options)
+
+    verified = {}
+    try:
+        raw, _ = installed(DIAGNOSTICS_RECEIPT, 8192, contents=True)
+        receipt = _mapping(json.loads(raw))
+    except (OSError, ValueError, RecursionError):
+        return verified
+    hashes = _mapping(receipt.get('files'))
+    for unit, (component, script, *units) in DIAGNOSTICS_FILES.items():
+        revision = (_mapping(receipt.get('component_revisions')).get(component)
+                    if 'component_revisions' in receipt else receipt.get('revision'))
+        if not isinstance(revision, str) or not REVISION.fullmatch(revision):
+            continue
+        state = properties.get(unit, {})
+        loaded = [properties.get(Path(path).name, {}) for path in units]
+        if any(info.get('FragmentPath') != path or info.get('DropInPaths') != ''
+               or info.get('LoadState') != 'loaded' or info.get('NeedDaemonReload') != 'no'
+               for path, info in zip(units, loaded)):
+            continue
+        try:
+            files = {path: installed(path, 262144, cache=cache) for path in (script, *units)}
+        except (OSError, ValueError):
+            continue
+        if any(digest != hashes.get(path) for path, (digest, _) in files.items()):
+            continue
+        argv = ['/usr/bin/python3', '-I', script] + (['--save'] if component == 'clock' else [])
+        launch = re.match(r'^\{\s+path=([^\s;]+)\s+;\s+argv\[\]=([^;]+?)\s+;',
+                          state.get('ExecStart', ''))
+        if not launch or launch[1] != argv[0] or launch[2] != ' '.join(argv):
+            continue
+        if state.get('ActiveState') == 'inactive' and component == 'clock':
+            verified[unit] = revision, 'next_run'
+        elif state.get('ActiveState') == 'active':
+            pid = _uint(state.get('MainPID'))
+            cmdline = _small_file(proc / str(pid) / 'cmdline', 1024) if pid else None
+            started = _systemd_epoch(state.get('ExecMainStartTimestamp'))
+            if (cmdline == b'\0'.join(os.fsencode(arg) for arg in argv) + b'\0'
+                    and started is not None and files[script][1] <= started):
+                verified[unit] = revision, 'running'
+    return verified
+
+
+def _recovery_status(active, start, epoch, monotonic):
+    if active != 'active' or not start:
+        return None
+    saved = _document(RECOVERY_STATUS, 8192)
+    updated = _number(saved.get('updated_monotonic'))
+    state, attempts, blocked = (saved.get(k) for k in ('state', 'attempts', 'blocked'))
+    pending = saved.get('pending_restore', False)
+    if (updated is None or not start <= updated <= monotonic
+            or not isinstance(state, str) or state not in RECOVERY_STATES
+            or type(attempts) is not int or not 0 <= attempts <= 2
+            or type(blocked) is not bool or type(pending) is not bool):
+        return None
+    return dict(state=state, attempts=attempts, blocked=blocked, pending_restore=pending,
+                updated_utc=_epoch_iso(epoch - (monotonic - updated)))
+
+
 def _service_row(unit, properties, timer, epoch, monotonic, *, root, proc):
     start = _systemd_seconds(properties.get('ExecMainStartTimestampMonotonic'))
     state = _state(properties.get('ActiveState'))
     if properties.get('LoadState') == 'not-found':
         state = 'not-found'
-    return dict(
+    row = dict(
         unit=unit, label=SERVICES[unit][0], active_state=state,
         sub_state=_state(properties.get('SubState')),
-        revision=_revision(properties, root, proc),
+        revision=None if unit in DIAGNOSTICS_FILES else _revision(properties, root, proc),
         uptime_seconds=round(monotonic - start) if state == 'active' and start and start <= monotonic else None,
         restart_count=_uint(properties.get('NRestarts')) if state != 'not-found' else None,
         last_success_utc=None, last_success_label=SERVICES[unit][1],
         backlog=None, next_run_utc=_next_run(timer, epoch, monotonic),
     )
+    if unit == 'pendulum-i2c-recovery.service':
+        row['recovery'] = _recovery_status(state, start, epoch, monotonic)
+    return row
 
 
 class ServiceHealth:
@@ -416,6 +517,7 @@ class ServiceHealth:
         self.interval, self.root, self.proc = interval, root, proc
         self.lock = threading.Lock()
         self.next_probe = 0
+        self.diagnostic_hashes = {}
         self.probing = False
         self.cached = dict(sampled_utc=None, deployments=[], services=[
             _service_row(unit, {}, {}, 0, 0, root=root, proc=proc) for unit in SERVICES
@@ -431,10 +533,13 @@ class ServiceHealth:
             except (OSError, TypeError, ValueError, OverflowError):
                 successful, backlog = {}, {}
             prior = {row['unit']: row['last_success_utc'] for row in self.cached['services']}
+            diagnostics = _diagnostic_revisions(properties, self.proc, self.diagnostic_hashes)
             services = []
             for unit in SERVICES:
                 row = _service_row(unit, properties.get(unit, {}), properties.get(TIMERS.get(unit), {}),
                                    epoch, monotonic, root=self.root, proc=self.proc)
+                if unit in DIAGNOSTICS_FILES:
+                    row['revision'], row['revision_scope'] = diagnostics.get(unit, (None, None))
                 row.update(last_success_utc=_epoch_iso(successful.get(unit)) or prior[unit],
                            backlog=backlog.get(unit))
                 services.append(row)

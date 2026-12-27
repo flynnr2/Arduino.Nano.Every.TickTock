@@ -22,7 +22,7 @@ flowchart TD
     Raw --> Inbox[("Durable Nano inbox<br/>nano-inbox.sqlite3")]
     Env["SHT4x and BMP280"] --> Sensors["pendulum-sensors<br/>Temperature, humidity and pressure"]
     Sensors --> Weather[("Timestamped sensor history")]
-    Accel["SEN0405 accelerometer"] --> Motion["pendulum-motion<br/>Case movement and vibration"]
+    Accel["SEN0405 accelerometer · I²C-0 or I²C-1"] --> Motion["pendulum-motion<br/>Case movement and vibration"]
     Motion --> Chunks[("Motion files<br/>Samples, minute summaries and clips")]
 
     Inbox --> Acquire["pendulum-acquire<br/>Validate and enrich in receipt order"]
@@ -40,8 +40,8 @@ flowchart TD
     Results --> TS["pendulum-thingspeak<br/>Scheduled clock diary"]
     Status["systemd and worker status"] -.->|Health tab| Web
     Host["pendulum-health<br/>Host and reboot diagnostics"] -.-> Status
-    Bus["pendulum-i2c-recovery<br/>Shared bus recovery"] -.-> Sensors
-    Bus -.-> Motion
+    Bus["pendulum-i2c-recovery<br/>I²C-1 recovery"] -.-> Sensors
+    Bus -.->|Only on I²C-1| Motion
     Bus -.-> OLED
 
     classDef recorder fill:#d8f3e4,stroke:#177245,color:#103a27,stroke-width:2px
@@ -86,7 +86,7 @@ The two jobs have matching `.timer` units and normally sit idle between runs.
 | `pendulum-web`          | Serves the dashboard, Health tab, logbook, controls and downloads.        | Restarts                                      |
 | `pendulum-oled`         | Displays saved measurements and station health locally.                   | Restarts if enabled                           |
 | `pendulum-storage`      | Compresses, archives and retires completed segments after analysis.       | Finishes its current pass, then restarts      |
-| `pendulum-i2c-recovery` | Recovers the bus used by sensors, the accelerometer and the OLED.         | Restarts                                      |
+| `pendulum-i2c-recovery` | Clears I²C-1 for sensors, OLED and any motion logger on that bus.         | Restarts                                      |
 | `pendulum-health`       | Records host and reboot diagnostics.                                      | Managed separately                            |
 | `pendulum-thingspeak`   | Publishes the latest eligible saved point approximately hourly.           | Pauses, then resumes if enabled and validated |
 | `pendulum-clock-save`   | Saves a minimum time for the next boot every 15 minutes.                  | Managed separately                            |
@@ -272,6 +272,18 @@ leaves an inactive I²C recorder off. Each full-activation option authorises
 only its named interruption. Selective activations use the reviewed route
 to authorise replacement of the named workers.
 
+The installers verify preserved recorders by PID and systemd invocation.
+They check Nano journal progress and drop counters, fresh committed readings
+from both environmental devices, and completed motion minutes for continuity,
+read failures and FIFO overruns. Allow the minute covering the change to close.
+The check also runs during rollback. It detects a gap but cannot replace lost data.
+
+A full cutover or selective change to an active I²C-1 client requires a
+healthy, idle [recovery worker](I2C_RECOVERY.md). Resolve any reported bus
+problem before retrying. A dedicated I²C-0 motion update is independent of
+that check. [Host diagnostics](REBOOT_DIAGNOSTICS.md) have their
+own reviewed update plan and separate host setup.
+
 After activation, check the three recorder uptimes, consecutive PPS and
 swing sequences, fresh environmental samples and the latest motion minute
 summary. A dashboard-only update should change only the web revision and
@@ -292,7 +304,10 @@ while this tab is visible. A scheduled job normally sits idle between runs.
   release. Different revisions are expected after a selective update. A dash
   means a value is inapplicable or unavailable, including Git revisions for
   operating-system services.
-  For an idle ThingSpeak job, the revision identifies its next configured run.
+  For idle ThingSpeak and clock-save jobs the revision identifies the next
+  configured run. Host diagnostics show the verified running revision.
+- **I²C recovery** shows the most recent reported state separately from the
+  watchdog heartbeat. An idle state can persist for days between updates.
 - **Recent deployments** shows the last attempt and expands to recent outcomes.
   An attempt records its candidate revision, including after rollback. Read the
   installed revision in the service row to establish which release is selected.

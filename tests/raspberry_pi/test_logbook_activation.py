@@ -99,6 +99,7 @@ def test_dependency_and_platform_changes_reject_targeted_activation(module, key,
 
 @pytest.fixture
 def installation(tmp_path, monkeypatch, module):
+    monkeypatch.setattr(module.bus_guard, "check", lambda: None)
     data = tmp_path / 'data'
     data.mkdir()
     baseline_manifest = manifest()
@@ -1088,3 +1089,35 @@ def test_enrichment_rejects_legacy_or_mixed_recording_changes(installation):
         with pytest.raises(ValueError, match='independent raw|Separate enrichment|provisioned'):
             module.activate(candidate, 'b' * 40, route=route, capture_guard=True, check_only=True)
     assert not lifecycle(commands)
+
+
+@pytest.mark.parametrize('route', ['oled', 'sensors', 'motion', 'web-motion'])
+def test_bus_cutover_checks_again_after_preflight(worker_installation, monkeypatch, route):
+    module, _, _, candidate, _, _, _, commands = worker_installation
+    calls = []
+    def busy():
+        calls.append(1)
+        if len(calls) == 2:
+            raise ValueError('recovery in progress')
+    monkeypatch.setattr(module.bus_guard, 'check', busy)
+    with pytest.raises(ValueError, match='recovery in progress'):
+        module.activate(candidate, 'b' * 40, route=route, recovery_check=lambda: component_recovery('full', ()))
+    assert len(calls) == 2
+    assert not lifecycle(commands)
+
+
+def test_non_bus_update_does_not_require_bus_helper(worker_installation, monkeypatch):
+    module, _, _, candidate, _, _, _, commands = worker_installation
+    monkeypatch.setattr(module.bus_guard, 'check', lambda: pytest.fail('unrelated bus probe'))
+    module.activate(candidate, 'b' * 40, route='web', recovery_check=lambda: component_recovery('none', ()))
+    assert lifecycle(commands) == [('restart', module.WEB)]
+
+
+def test_dedicated_motion_update_is_independent_of_bus_one(worker_installation, monkeypatch):
+    module, _, _, candidate, _, config, _, commands = worker_installation
+    config.write_text(json.dumps(dict(json.loads(config.read_text()), motion_bus=0)))
+    (candidate / 'config.json').write_bytes(config.read_bytes())
+    (candidate / 'config-input.sha256').write_text(module.digest(config))
+    monkeypatch.setattr(module.bus_guard, 'check', lambda: pytest.fail('unrelated bus probe'))
+    module.activate(candidate, 'b' * 40, route='motion', recovery_check=lambda: component_recovery('full', ()))
+    assert lifecycle(commands) == [('restart', module.web.MOTION)]

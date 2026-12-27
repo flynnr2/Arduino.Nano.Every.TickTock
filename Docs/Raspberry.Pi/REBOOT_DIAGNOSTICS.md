@@ -4,26 +4,52 @@ The independent host recorder collects evidence of acquisition stalls,
 watchdog failures and service-control stalls. It uses the OS Python standard
 library and runs separately from the recorder, Nano serial port and watchdog.
 
-## Install a merged revision
+## Update an existing diagnostics installation
 
-Application and diagnostic source reaches the Pi through Git: commit, merge,
-then pull. A pull alone does not install either component. From the clean Pi
-checkout at the selected merged revision:
+Commit and merge the changes, then pull the selected revision on the Pi.
+The default command only plans. Review the changed files, proposed restart,
+timer state and component revisions before using the returned plan ID.
 
 ```sh
 git pull --ff-only
 bash Raspberry.Pi/deploy/install-diagnostics.sh --check
-sudo bash Raspberry.Pi/deploy/install-diagnostics.sh --revision MERGED_COMMIT
+sudo bash Raspberry.Pi/deploy/install-diagnostics.sh --revision MERGED_COMMIT --plan
+sudo bash Raspberry.Pi/deploy/install-diagnostics.sh --revision MERGED_COMMIT --activate --expect-plan PLAN_ID
 ```
 
-The installer checks the source revision and clean checkout, preserves the first
-previous diagnostics files under `/var/lib/pendulum-diagnostics/rollback`, and
-verifies installed hashes in `/var/lib/pendulum-diagnostics/installed.json`.
-It restarts only journald and the diagnostics recorder, enables the clock-save
-timer, and checks acquisition's PID and invocation remained unchanged. It does
-not install OS packages, update the application environment, or request a reboot.
-The existing ramoops configuration is retained; a new overlay requires a later
-planned boot. Conflicting overlay settings are rejected.
+The installer checks the clean checkout, eight installed files, systemd
+definitions and the root-owned receipt at
+`/var/lib/pendulum-diagnostics/installed.json`. It rechecks the plan under
+the application install lock. Investigate unexpected files or local changes
+before proceeding. A no-op preserves the existing receipt and all services.
+
+- Only changes to the active host recorder or its unit restart
+  `pendulum-health`. A fresh heartbeat must follow. An inactive recorder
+  stays inactive.
+- Clock changes take effect on a scheduled run. The installer never starts
+  clock-save or restarts or enables its timer during a routine update.
+  Changed unit files require systemd verification and a daemon reload.
+- Stress and network tools update for future use without running a test.
+- The installer verifies [recorder continuity](SERVICES.md) before writing
+  per-component revisions. A failed update restores the prior files and
+  receipt, rechecks the affected units and verifies recording again.
+  A power cut mid-update can leave drift requiring manual review.
+
+## Set up the host separately
+
+First installation, journald settings, boot configuration and changes to unit
+dependencies or privileges need separate review. Only after reviewing these
+host changes, run the following on the Pi Zero 2 W.
+
+```sh
+sudo bash Raspberry.Pi/deploy/install-diagnostics.sh --revision MERGED_COMMIT --setup-host
+```
+
+This saves existing files under `/var/lib/pendulum-diagnostics/rollback`,
+configures persistent logging and crash capture, restarts journald and host
+diagnostics, and enables the clock-save schedule. It checks the acquisition
+identity and preserved recorders. It never requests a reboot. A new ramoops
+overlay takes effect on a later planned boot. Conflicting settings are rejected.
 
 ## Evidence retained on the Pi
 

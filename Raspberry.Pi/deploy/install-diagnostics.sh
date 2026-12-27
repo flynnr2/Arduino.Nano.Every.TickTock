@@ -4,22 +4,39 @@ set -Eeuo pipefail
 DIAGNOSTICS_SOURCE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 python3 - "$DIAGNOSTICS_SOURCE" <<'PY'
 import ast, pathlib, sys
-for name in ('reboot_health.py', 'diagnostics_clock.py', 'diagnostics_receiver.py', 'install-diagnostics-receiver.py', 'diagnostics_stress.py', 'diagnostics_network.py'):
+for name in ('diagnostics_deployment.py', 'recording_guard.py', 'reboot_health.py', 'diagnostics_clock.py', 'diagnostics_receiver.py', 'install-diagnostics-receiver.py', 'diagnostics_stress.py', 'diagnostics_network.py'):
     ast.parse((pathlib.Path(sys.argv[1]) / name).read_text())
 PY
 if [[ ${1:-} == --check ]]; then
     bash -n "$DIAGNOSTICS_SOURCE/install-diagnostics.sh"
+    bash -n "$DIAGNOSTICS_SOURCE/guard-install.sh"
     echo 'Diagnostic installer inputs are valid; no changes made.'
     exit 0
 fi
-[[ $# == 2 && $1 == --revision && -n $2 ]] || { echo 'Usage: sudo bash install-diagnostics.sh --revision MERGED_COMMIT (or --check)' >&2; exit 2; }
+usage() {
+    echo 'Usage: install-diagnostics.sh --revision MERGED_COMMIT [--plan | --activate --expect-plan ID | --setup-host]' >&2
+    exit 2
+}
+[[ $# -ge 2 && $1 == --revision && -n $2 ]] || usage
 REVISION=$2
+shift 2
+mode=${1:---plan}
+case "$mode" in
+    --plan|--setup-host) [[ $# -le 1 ]] || usage ;;
+    --activate) [[ $# == 3 && $2 == --expect-plan && $3 =~ ^[a-f0-9]{64}$ ]] || usage ;;
+    *) usage ;;
+esac
+[[ $EUID == 0 && $(uname -s) == Linux ]] || { echo 'Run with sudo on the Pi.' >&2; exit 1; }
+if [[ $mode != --setup-host ]]; then
+    exec python3 -B "$DIAGNOSTICS_SOURCE/diagnostics_deployment.py" "$REVISION" "$@"
+fi
 REPOSITORY=$(git -C "$DIAGNOSTICS_SOURCE" rev-parse --show-toplevel)
-COMMIT=$(git -C "$REPOSITORY" rev-parse --verify "${REVISION}^{commit}")
+COMMIT=$(git -C "$REPOSITORY" rev-parse --verify --end-of-options "${REVISION}^{commit}")
 [[ $(git -C "$REPOSITORY" rev-parse HEAD) == "$COMMIT" ]] || { echo 'Checkout differs from selected revision.' >&2; exit 1; }
 [[ -z $(git -C "$REPOSITORY" status --porcelain) ]] || { echo 'Diagnostics installation requires a clean committed checkout.' >&2; exit 1; }
 git -C "$REPOSITORY" merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main || { echo 'Selected revision must have been merged into origin/main before installation.' >&2; exit 1; }
-[[ $EUID == 0 && $(uname -s) == Linux ]] || { echo 'Run with sudo on the Pi.' >&2; exit 1; }
+# Explicit host commissioning is the only mode that can modify persistent
+# logging, boot configuration, enablement or the clock-floor schedule.
 grep -q 'Raspberry Pi Zero 2 W' /proc/device-tree/model || { echo 'This crash-buffer configuration is for Raspberry Pi Zero 2 W only.' >&2; exit 1; }
 BOOT_CONFIG=/boot/firmware/config.txt
 [[ -f $BOOT_CONFIG && -f /boot/firmware/overlays/ramoops.dtbo ]] || { echo 'Pi boot configuration or ramoops overlay missing.' >&2; exit 1; }
@@ -32,14 +49,21 @@ active = re.findall(r'^\s*(dtoverlay\s*=\s*ramoops[^\n]*)', text, re.M)
 if active and active != [expected]:
     raise SystemExit('Existing ramoops configuration differs; review it before installation.')
 PY
+source "$DIAGNOSTICS_SOURCE/guard-install.sh"
+guard_install_begin "$DIAGNOSTICS_SOURCE"
 # Keep a reviewable rollback copy of diagnostics and prove capture invocation stays unchanged.
 BEFORE=$(systemctl show pendulum-acquire.service -p InvocationID -p ExecMainPID)
 ROLLBACK=/var/lib/pendulum-diagnostics/rollback
 install -d -m 0755 /usr/local/lib/pendulum-diagnostics /etc/systemd/journald.conf.d /var/lib/pendulum-diagnostics
 install -d -m 0700 "$ROLLBACK"
-for previous in /usr/local/lib/pendulum-diagnostics/reboot_health.py /etc/systemd/system/pendulum-health.service /etc/systemd/journald.conf.d/90-pendulum-diagnostics.conf; do
-    if [[ -f $previous && ! -f $ROLLBACK/$(basename "$previous") ]]; then cp -p "$previous" "$ROLLBACK/$(basename "$previous")"; fi
+ROLLBACK=$(mktemp -d "$ROLLBACK/setup.XXXXXXXX")
+for previous in /usr/local/lib/pendulum-diagnostics/{reboot_health,diagnostics_clock,diagnostics_network,diagnostics_stress}.py \
+    /etc/systemd/system/pendulum-{health.service,clock-save.service,clock-save.timer} \
+    /etc/systemd/journald.conf.d/90-pendulum-diagnostics.conf /var/lib/pendulum-diagnostics/installed.json "$BOOT_CONFIG"; do
+    [[ ! -L $previous ]] || { echo "Refusing redirected host path: $previous" >&2; exit 1; }
+    if [[ -f $previous ]]; then cp -p "$previous" "$ROLLBACK/$(basename "$previous")"; fi
 done
+echo "Saved diagnostics setup baseline under $ROLLBACK"
 # Preserve existing timesync owner and mode; chrony remains the sole synchronizer.
 if [[ ! -d /var/lib/systemd/timesync ]]; then install -d -m 0755 /var/lib/systemd/timesync; fi
 install -m 0644 "$DIAGNOSTICS_SOURCE/reboot_health.py" /usr/local/lib/pendulum-diagnostics/reboot_health.py

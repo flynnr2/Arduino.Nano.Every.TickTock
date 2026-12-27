@@ -85,6 +85,17 @@ function serviceCell(label,value,{note=null,className='',title=null}={}) {
  cell.append(mobileLabel,field);
  return cell;
 }
+function recoveryNote(recovery) {
+ const states = {idle:'Idle', waiting:'Waiting to retry', verifying:'Verifying bus release',
+  recovering:'Recovery in progress', quiescing:'Waiting for devices to close', exhausted:'Attempt budget exhausted',
+  restore_failed:'Restore failed', unavailable:'Recovery unavailable'};
+ if (!recovery || !Object.hasOwn(states,recovery.state)) return 'Recovery state unknown';
+ const details = [states[recovery.state]];
+ if (recovery.blocked) details.push('bus blocked');
+ if (recovery.pending_restore) details.push('restore pending');
+ details.push(`${recovery.attempts} of 2 attempts`);
+ return details.join(' · ');
+}
 function serviceRow(service) {
  const row = document.createElement('tr');
  row.setAttribute('role','row');
@@ -107,7 +118,10 @@ function serviceRow(service) {
   failed: ['Failed','attention'],
  };
  const [state,color] = Object.hasOwn(states,service.active_state) ? states[service.active_state] : ['Unknown',''];
+ const note = service.unit === 'pendulum-i2c-recovery.service' ? recoveryNote(service.recovery)
+  : next ? `Next run ${next}` : null;
  const revision = /^[0-9a-f]{40}$/i.test(service.revision || '') ? service.revision : null;
+ const revisionNote = {running:'Running process',next_run:'Next run'}[service.revision_scope];
  const restarts = Number.isSafeInteger(service.restart_count) && service.restart_count >= 0
   ? service.restart_count.toLocaleString() : '—';
  const success = serviceTimestamp(service.last_success_utc);
@@ -116,8 +130,9 @@ function serviceRow(service) {
   ? `${backlog.count.toLocaleString(undefined,{maximumFractionDigits:1})} ${backlog.unit}` : '—';
  row.append(
   name,
-  serviceCell('State',state,{note:next ? `Next run ${next}` : null,className:`service-state ${color}`}),
-  serviceCell('Installed revision',revision?.slice(0,12) || '—',{className:'service-revision',title:revision}),
+  serviceCell('State',state,{note,className:`service-state ${color}`}),
+  serviceCell('Installed revision',revision?.slice(0,12) || '—',
+   {className:'service-revision',title:revision,note:revision && revisionNote}),
   serviceCell('Uptime',serviceUptime(service.uptime_seconds)),
   serviceCell('Restarts',restarts),
   serviceCell('Last successful operation',success || '—',{note:success ? service.last_success_label : null}),

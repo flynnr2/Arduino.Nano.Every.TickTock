@@ -53,7 +53,7 @@ check_inputs() {
     bash -n "$SCRIPT_DIR/install.sh"
     bash -n "$SCRIPT_DIR/enable-thingspeak.sh"
     bash -n "$SCRIPT_DIR/thingspeak-setup.sh"
-    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/prepare_wheels.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/raw_release.py" "$SCRIPT_DIR/recorder_release.py" "$SCRIPT_DIR/capture_continuity.py" "$SCRIPT_DIR/drain-storage.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SCRIPT_DIR/publisher_activation.py" "$SCRIPT_DIR/worker_contracts.py" "$SCRIPT_DIR/deployment_history.py" "$SOURCE_DIR/../scripts/components.py"
+    python3 -c 'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text()) for p in sys.argv[1:]]' "$SCRIPT_DIR/source_revision.py" "$SCRIPT_DIR/prepare_wheels.py" "$SCRIPT_DIR/release_manifest.py" "$SCRIPT_DIR/raw_release.py" "$SCRIPT_DIR/recorder_release.py" "$SCRIPT_DIR/capture_continuity.py" "$SCRIPT_DIR/recording_guard.py" "$SCRIPT_DIR/bus_guard.py" "$SCRIPT_DIR/drain-storage.py" "$SCRIPT_DIR/runtime_support.py" "$SCRIPT_DIR/activate-web.py" "$SCRIPT_DIR/activate-logbook.py" "$SCRIPT_DIR/component_deployment.py" "$SCRIPT_DIR/deploy-components.py" "$SCRIPT_DIR/backup_rules.py" "$SCRIPT_DIR/component_backup.py" "$SCRIPT_DIR/publisher_activation.py" "$SCRIPT_DIR/worker_contracts.py" "$SCRIPT_DIR/deployment_history.py" "$SOURCE_DIR/../scripts/components.py"
     python3 "$SCRIPT_DIR/runtime_support.py" "$SOURCE_DIR/.." --check
     python3 - "$SOURCE_DIR" <<'PY'
 import ast
@@ -298,7 +298,12 @@ cleanup() {
             for item in "${active_units[@]}"; do systemctl is-active --quiet "$item" || restore_ok=0; done
         fi
         if ((restore_ok)); then
-            record_deployment rolled_back
+            if python3 -B "$SCRIPT_DIR/recording_guard.py" end "$rollback/recorders.json"; then
+                record_deployment rolled_back
+            else
+                echo 'Recording continuity was not confirmed after rollback. Inspect the streams.' >&2
+                record_deployment failed
+            fi
             echo 'Previous installation restored.' >&2
             if [[ $raw_mode == handover || $raw_mode == restart ]]; then echo 'Review the capture gap in the recording.' >&2; fi
         else
@@ -541,6 +546,7 @@ printf '%s\n' "${active_units[@]}" > "$rollback/active-units.txt"
 printf '%s\n' "${enabled_units[@]}" > "$rollback/enabled-units.txt"
 printf '%s\n' "${runtime_enabled_units[@]}" > "$rollback/runtime-enabled-units.txt"
 printf '%s\n' "$old_venv_kind" "$old_venv" > "$rollback/previous-environment.txt"
+python3 -B "$SCRIPT_DIR/bus_guard.py"
 "$release/venv/bin/python" -I "$SCRIPT_DIR/drain-storage.py" /var/lib/pendulum/config.json
 validate_candidate_settings >/dev/null
 if ((!skip_recovery_backup)); then check_recovery_backup; fi
@@ -563,6 +569,11 @@ done
 for name in ${preserved[@]+"${preserved[@]}"}; do
     [[ $(systemctl show "pendulum-$name.service" --property=InvocationID --value) == "$(cat "$pins/$name.invocation")" ]]
 done
+protected_recorders=(${preserved[@]+"${preserved[@]}"})
+if [[ $raw_mode == preserve ]]; then protected_recorders+=(raw); fi
+python3 -B "$SCRIPT_DIR/recording_guard.py" begin "$rollback/recorders.json" --preserved \
+    ${protected_recorders[@]+"${protected_recorders[@]}"}
+python3 -B "$SCRIPT_DIR/bus_guard.py"
 cutover=1
 thingspeak_stop_for_upgrade
 loaded_units=()
@@ -644,6 +655,8 @@ for name in ${preserved[@]+"${preserved[@]}"}; do
     fi
     echo "Preserved running $name recorder."
 done
+python3 -B "$SCRIPT_DIR/recording_guard.py" end "$rollback/recorders.json"
+python3 -B "$SCRIPT_DIR/bus_guard.py"
 cutover=0
 thingspeak_resume_after_upgrade
 record_deployment activated

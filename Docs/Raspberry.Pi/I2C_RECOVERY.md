@@ -1,10 +1,12 @@
 # Shared I²C bus recovery
 
-The OLED, SEN0405 accelerometer, SHT4x and BMP280 share hardware bus 1 on
-GPIO2/SDA and GPIO3/SCL. The OLED and motion logger each have their own service.
-One environmental sensor service handles both the SHT4x and BMP280. All three
-services use the same exclusive file lock as the recovery service. The
-unprivileged peripheral workers notify
+The OLED, SHT4x and BMP280 use hardware bus 1 on GPIO2/SDA and GPIO3/SCL.
+The SEN0405 accelerometer can share it or use [dedicated I²C-0](MOTION_LOGGER.md).
+Only bus 1 clients use the recovery lock and request a bus clear. On I²C-0
+the motion logger retries the device independently. The recovery helper
+cannot detach that controller or generate pulses on its pins.
+
+The unprivileged bus 1 workers notify
 `pendulum-i2c-recovery.service` of failures. This root-owned helper alone can
 detach and restore the controller using its fixed bus configuration. Serial
 acquisition runs separately.
@@ -116,6 +118,19 @@ systemctl status pendulum-i2c-recovery pendulum-sensors pendulum-motion pendulum
 journalctl -u pendulum-i2c-recovery -n 30
 sudo cat /run/pendulum-i2c/status.json
 ```
+
+## Interpreting historical evidence
+
+The journal records completed bus-clear attempts under `i2c_recovery` and
+exceptions under `i2c_recovery_error`. A request can find both lines high
+without issuing any pulses. Health shows the latest state and a separate
+watchdog timestamp. The attempt counter resets after a stable release.
+
+Where retained, inspect `environment` in `ANALYSIS.jsonl` and the health
+snapshots in `PI.CSV` for each device's `i2c_recovery` field. These snapshots
+can repeat or miss transitions. Check for a released bus followed by fresh,
+successful readings from the affected device. An idle observation, a long
+lock hold or a healthy watchdog alone cannot establish a successful recovery.
 
 ## Lock hold diagnostics
 
