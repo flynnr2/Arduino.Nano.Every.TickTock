@@ -742,3 +742,141 @@ def test_retirement_keeps_latest_nano_checkpoint_until_replaced(tmp_path):
     assert not storage.maintain_storage(config, now=NOW)['errors']
     assert not first.exists()
     assert (second / 'manifest.json').exists()
+
+
+def publish_active(config, directory, **updates):
+    log = dict(active=True, session=directory.parent.name, segment=int(directory.name[8:]),
+               path=str(directory), data_bytes=1024, space_check_age_seconds=2, space_check_error=None)
+    log.update(updates)
+    storage.atomic_json(config.runtime_dir / 'status.json',
+                        dict(updated_monotonic=storage.time.monotonic(), logging=log))
+
+
+@pytest.mark.parametrize('count', [0, 128])
+def test_live_poll_cost_independent_of_closed_archive(tmp_path, monkeypatch, count):
+    monkeypatch.setattr(storage.time, 'time', lambda: NOW)
+    config = settings(tmp_path, compression_enabled=False)
+    for number in range(1, count + 1):
+        directory, manifest = segment(config, number=number)
+        storage._compress(config.data_dir, directory, storage._new_state(config.data_dir, directory, manifest), config)
+    active, _ = segment(config, number=count + 1, closed=False)
+    publish_active(config, active)
+    worker = storage._Maintenance()
+    receipt = tmp_path / 'backup-status.json'
+    full = worker.step(config, receipt, None)
+    assert not full['blocked'] and full['unarchived_segments'] == count
+    original_catalogue = storage._fingerprint(config.data_dir / 'catalogue.json')
+    publish_active(config, active, data_bytes=8750)
+    reads = []
+    read = storage._read
+
+    def track(path, *args):
+        reads.append(path)
+        return read(path, *args)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('an idle poll must not enumerate, lock or read the closed archive')
+
+    monkeypatch.setattr(storage, '_read', track)
+    for name in ('_usage', '_segments', '_prune', '_expire_replay', 'catalogue', 'storage_lock'):
+        monkeypatch.setattr(storage, name, unexpected)
+    status = worker.step(config, receipt, None)
+    assert status['usage_bytes'] == 8750
+    assert status['reconciled_utc'] == full['reconciled_utc']
+    assert reads == [config.runtime_dir / 'status.json', active / 'manifest.json']
+    assert storage._fingerprint(config.data_dir / 'catalogue.json') == original_catalogue
+
+
+def test_catalogue_only_republished_on_content_changes(tmp_path, monkeypatch):
+    config = settings(tmp_path, compression_enabled=False)
+    segment(config)
+    segment(config, number=2)
+    storage.maintain_storage(config, now=NOW)
+    storage.maintain_storage(config, now=NOW)
+    path = config.data_dir / 'catalogue.json'
+    before = storage._fingerprint(path)
+    calls = []
+    usage = storage._usage
+
+    def track(root, **kwargs):
+        calls.append(root)
+        return usage(root, **kwargs)
+
+    monkeypatch.setattr(storage, '_usage', track)
+    storage.maintain_storage(config, now=NOW)
+    assert calls == [config.data_dir]  # no second tree walk without cleanup
+    assert storage._fingerprint(path) == before
+    path.write_text('corrupt')
+    storage.maintain_storage(config, now=NOW)
+    assert len(json.loads(path.read_text())['segments']) == 2
+
+
+def test_live_rotation_waits_for_analysis_then_updates_only_new_segment(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage.time, 'time', lambda: NOW)
+    config = archive_settings(tmp_path, compression_enabled=False)
+    first, _ = segment(config)
+    current, manifest = segment(config, number=2, closed=False)
+    publish_active(config, current)
+    worker = storage._Maintenance()
+    receipt = tmp_path / 'backup-status.json'
+    worker.step(config, receipt, None)
+    first_state = state(first)
+    manifest.update(closed_utc=datetime.fromtimestamp(NOW, timezone.utc).isoformat(), closed_reason='rotation',
+                    analysis_input_version=1, committed_bytes={'ANALYSIS.jsonl': manifest['files']['ANALYSIS.jsonl']['bytes']})
+    storage.atomic_json(current / 'manifest.json', manifest)
+    following, _ = segment(config, number=3, closed=False)
+    publish_active(config, following)
+    monkeypatch.setattr(storage, '_segments', lambda *a, **kw: pytest.fail('historical rescan on a single rotation'))
+    assert worker.step(config, receipt, None)['analysis_pending_segments'] == 1
+    assert not (current / 'lifecycle.json').exists()
+    identity = approve_analysis_input(config, current, manifest)
+    result = worker.step(config, receipt, None)
+    assert not result['analysis_pending_segments'] and not result['errors']
+    assert state(current)['archive']['verified'] and state(first) == first_state
+    assert not (following / 'lifecycle.json').exists()
+    assert [entry['id'] for entry in storage.catalogue(config.data_dir)['segments']] == [first_state['id'], identity]
+    assert worker.step(config, receipt, None)['last_attempted_segment'] == identity
+
+
+@pytest.mark.parametrize('trigger', ['periodic', 'receipt', 'audit', 'policy', 'pressure', 'reserve', 'uncertain',
+                                     'archive', 'missed', 'catalogue'])
+def test_live_worker_reconciles_on_uncertainty_or_due_work(tmp_path, monkeypatch, trigger):
+    monkeypatch.setattr(storage.time, 'time', lambda: NOW)
+    config = archive_settings(tmp_path, replay_expiry_enabled=True, min_free_mb=1)
+    active, _ = segment(config, closed=False)
+    publish_active(config, active)
+    worker = storage._Maintenance()
+    receipt = tmp_path / 'backup-status.json'
+    assert not worker.step(config, receipt, None)['blocked']
+    if trigger == 'periodic':
+        worker.deadline = 0
+    elif trigger == 'receipt':
+        receipt.write_text('{}')
+    elif trigger == 'audit':
+        monkeypatch.setattr(storage.time, 'time', lambda: NOW + storage.REPLAY_AUDIT_SECONDS)
+    elif trigger == 'policy':
+        config = SimpleNamespace(**{**vars(config), 'compression_enabled': False})
+    elif trigger == 'pressure':
+        publish_active(config, active, data_bytes=config.storage_budget_mb * 1024**2)
+    elif trigger == 'reserve':
+        monkeypatch.setattr(storage.shutil, 'disk_usage', lambda path: SimpleNamespace(free=1))
+    elif trigger == 'uncertain':
+        publish_active(config, active, space_check_age_seconds=60)
+    elif trigger == 'archive':
+        config.archive_dir.rename(tmp_path / 'disconnected')
+    elif trigger == 'missed':
+        later, _ = segment(config, number=3, closed=False)
+        publish_active(config, later)
+    elif trigger == 'catalogue':
+        (config.data_dir / 'catalogue.json').write_text('broken')
+    calls = []
+    full = storage.maintain_storage
+
+    def track(*args, **kwargs):
+        calls.append(True)
+        return full(*args, **kwargs)
+
+    monkeypatch.setattr(storage, 'maintain_storage', track)
+    result = worker.step(config, receipt, None)
+    assert calls == [True]
+    assert result['blocked'] == (trigger in {'archive', 'reserve'})

@@ -32,9 +32,11 @@ import stat
 import tempfile
 import threading
 import time
+from typing import NamedTuple
 
 from .common import atomic_json, utc_now
 from .config import load_settings
+from .exports import catalogue
 from .gold_inventory import note_package
 from .replay_retention import approve_replay_expiry, retired_replay_offset, waiting_for_backup
 
@@ -45,6 +47,7 @@ DIAGNOSTICS = frozenset({'RAW.jsonl', 'PI.CSV', 'STS.CSV'})
 DATA_FILES = MEASUREMENTS | SUMMARIES | DIAGNOSTICS | REPLAY_FILES
 CHUNK = 1024 * 1024
 REPLAY_AUDIT_SECONDS = 6 * 3600
+RECONCILE_SECONDS = 30 * 60
 
 
 class _StorageStopped(Exception):
@@ -154,6 +157,25 @@ def _seconds(value):
     return stamp.timestamp()
 
 
+def _closed_manifest(directory):
+    session = directory.parent
+    manifest = _read(directory / 'manifest.json', {})
+    if not isinstance(manifest, dict) or not manifest.get('closed_utc'):
+        return None
+    if not isinstance(manifest.get('files', {}), dict):
+        raise ValueError('manifest files must be an object')
+    if manifest.get('closed_reason') in {'failed', 'error', 'write_error'} or manifest.get('error'):
+        return None
+    _seconds(manifest['closed_utc'])
+    if manifest.get('started_utc'):
+        _seconds(manifest['started_utc'])
+    if manifest.get('session') != session.name or manifest.get('segment') != int(directory.name[8:]):
+        raise ValueError(f'segment identity mismatch: {directory}')
+    for member in directory.iterdir():
+        _regular(member)
+    return manifest
+
+
 def _segments(root, errors, *, stop=None):
     for session in sorted(root.iterdir()):
         _check_stop(stop)
@@ -168,21 +190,9 @@ def _segments(root, errors, *, stop=None):
             if not directory.is_dir() or not re.fullmatch(r'segment-\d{6,}', directory.name):
                 continue
             try:
-                manifest = _read(directory / 'manifest.json', {})
-                if not isinstance(manifest, dict) or not manifest.get('closed_utc'):
-                    continue
-                if not isinstance(manifest.get('files', {}), dict):
-                    raise ValueError('manifest files must be an object')
-                if manifest.get('closed_reason') in {'failed', 'error', 'write_error'} or manifest.get('error'):
-                    continue
-                _seconds(manifest['closed_utc'])
-                if manifest.get('started_utc'):
-                    _seconds(manifest['started_utc'])
-                if manifest.get('session') != session.name or manifest.get('segment') != int(directory.name[8:]):
-                    raise ValueError(f'segment identity mismatch: {directory}')
-                for member in directory.iterdir():
-                    _regular(member)
-                yield directory, manifest
+                manifest = _closed_manifest(directory)
+                if manifest is not None:
+                    yield directory, manifest
             except (OSError, ValueError, KeyError) as error:
                 errors.append(f'{directory}: {error}')
 
@@ -660,6 +670,7 @@ def _prune(settings, root, entries, archive_root, now, usage, free, *, stop=None
     blocked = []
     errors = []
     verified = set()
+    deleted = False
     ordered = sorted(entries, key=lambda entry: _seconds(entry[1]['closed_utc']))
     groups = ((DIAGNOSTICS, settings.diagnostic_retention_days),
               (MEASUREMENTS | REPLAY_FILES, settings.measurement_retention_days),
@@ -693,13 +704,14 @@ def _prune(settings, root, entries, archive_root, now, usage, free, *, stop=None
                     # Commit expiry first: a crash can leave an extra copy, never an unexplained missing one.
                     _save(directory / 'lifecycle.json', state)
                     path.unlink()
+                    deleted = True
                     _sync_dir(directory)
                     usage -= size
                     free += size
                 except (OSError, ValueError, KeyError, sqlite3.Error) as error:
                     errors.append(str(error))
                     blocked.append(state['id'])
-    return sorted(set(blocked)), errors
+    return sorted(set(blocked)), errors, deleted
 
 
 def _finish_retired(directory, archive_root, *, stop=None):
@@ -893,13 +905,14 @@ def maintain_storage(settings, *, now=None, backup_status_path=None, stop=None):
         errors.extend(replay_errors)
         usage = _usage(root, stop=stop)
         free = shutil.disk_usage(root).free
-        blocked, prune_errors = _prune(settings, root, entries, archive_root, now, usage, free, stop=stop)
+        blocked, prune_errors, deleted = _prune(settings, root, entries, archive_root, now, usage, free, stop=stop)
         errors.extend(prune_errors)
         retired, retire_errors = _retire_segments(settings, root, entries, archive_root, now, stop=stop)
         errors.extend(retire_errors)
         entries = [(directory, state) for directory, state in entries if state['id'] not in retired]
         known_states = [state for state in known_states if state['id'] not in retired]
-        usage = _usage(root, stop=stop)
+        if deleted or retired or prune_errors or retire_errors:
+            usage = _usage(root, stop=stop)
         free = shutil.disk_usage(root).free
         unarchived = [state for state in known_states if not state['archive'].get('verified')]
         total_duration = 0
@@ -944,20 +957,156 @@ def maintain_storage(settings, *, now=None, backup_status_path=None, stop=None):
             'blocked': bool(blocked or errors or usage >= budget or free < settings.min_free_mb * 1024**2),
         }
         _check_stop(stop)
-        _save(root / 'catalogue.json', {'format_version': 1, 'updated_utc': utc_now(),
-                                       'segments': [state for _, state in entries]})
+        status['reconciled_utc'] = status['updated_utc']
+        # The work cursor rotates independently of the catalogue's stable order.
+        states = sorted((state for _, state in entries), key=lambda item: item['id'])
+        try:
+            old = catalogue(root) if (root / 'catalogue.json').exists() else {}
+        except ValueError:
+            old = {}  # Rebuild corrupt catalogues from verified segment state.
+        _check_stop(stop)
+        if old.get('format_version') != 1 or old.get('segments') != states:
+            _save(root / 'catalogue.json', {'format_version': 1, 'updated_utc': utc_now(), 'segments': states})
         _save(runtime / 'storage.json', status)
         return status
 
 
+class _LiveInputs(NamedTuple):
+    directory: Path
+    usage: int
+    free: int
+    policy: tuple
+
+
+def _live_inputs(settings, receipt):
+    """Use acquisition's existing space observation as a scheduling hint only."""
+    root = _safe(settings.data_dir)
+    capture = _read(settings.runtime_dir / 'status.json')
+    age = time.monotonic() - capture['updated_monotonic']
+    log = capture['logging']
+    usage = log['data_bytes']
+    session, number = log['session'], log['segment']
+    if (not 0 <= age < 10 or log['active'] is not True or log.get('space_check_error')
+            or not 0 <= log['space_check_age_seconds'] < 60 - age
+            or type(usage) is not int or not 0 <= usage < settings.storage_budget_mb * 1024**2 * .9
+            or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', session)
+            or type(number) is not int or number < 1):
+        return None
+    directory = _safe(root / session / f'segment-{number:06d}')
+    if directory != Path(log['path']).absolute():
+        return None
+    manifest = _read(directory / 'manifest.json')
+    if (manifest['session'] != session or manifest['segment'] != number
+            or manifest.get('closed_utc') or manifest.get('error')):
+        return None
+    free = shutil.disk_usage(root).free
+    if free < settings.min_free_mb * 1024**2:
+        return None
+    archive = _archive_root(settings, root)
+    archive_id = None
+    if archive:
+        info = archive.stat()
+        archive_id = (info.st_dev, info.st_ino)
+    backup = None
+    if settings.replay_expiry_enabled and receipt.exists():
+        backup = _fingerprint(receipt)
+    return _LiveInputs(directory, usage, free, (settings, archive_id, backup))
+
+
+def _follow_rotation(settings, directory, status, stop):
+    """Follow one observed closure. No retention uses cached catalogue entries."""
+    root = _safe(settings.data_dir)
+    with storage_lock(root, stop=stop):
+        manifest = _closed_manifest(directory)
+        if not manifest or (directory / 'lifecycle.json').exists():
+            return False
+        if not analysis_consumed(root, directory, manifest):
+            status['analysis_pending_segments'] = 1
+            return True
+        state = _new_state(root, directory, manifest)
+        previous = catalogue(root)
+        if previous.get('format_version') != 1 or any(
+                item['id'] == state['id'] for item in previous['segments']):
+            return False
+        _compress(root, directory, state, settings, stop=stop)
+        _offload(root, directory, state, _archive_root(settings, root), settings, stop=stop)
+        _check_stop(stop)
+        previous['segments'].append(state)
+        previous['segments'].sort(key=lambda item: item['id'])
+        previous['updated_utc'] = utc_now()
+        _save(root / 'catalogue.json', previous)
+        status.update(analysis_pending_segments=0, last_attempted_segment=state['id'])
+        if not state['archive']['verified']:
+            status['unarchived_segments'] += 1
+            status['oldest_unarchived_utc'] = min(status['oldest_unarchived_utc'] or state['closed_utc'],
+                                                  state['closed_utc'])
+        return True
+
+
+class _Maintenance:
+    """Only a successful, unblocked reconciliation permits lightweight polls."""
+
+    def __init__(self):
+        self.status = None
+
+    def step(self, settings, receipt, stop):
+        _check_stop(stop)
+        try:
+            inputs = _live_inputs(settings, receipt)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            inputs = None
+        status, self.status = self.status, None  # Retry failures with a complete scan.
+        if (inputs and status and time.monotonic() < self.deadline
+                and inputs.policy == self.policy and self._poll(settings, inputs, status, stop)):
+            if not status['blocked']:
+                self.status = status
+            return status
+        status = maintain_storage(settings, backup_status_path=receipt, stop=stop)
+        if (inputs and status and not status['blocked'] and not status['pending_segments']
+                and not status['analysis_pending_segments'] and not status['replay_expired_segments']):
+            self.active, self.policy = inputs.directory, inputs.policy
+            self.deadline = time.monotonic() + RECONCILE_SECONDS
+            self.index = _fingerprint(settings.data_dir / 'catalogue.json')
+            self.status = status
+        return status
+
+    def _poll(self, settings, inputs, status, stop):
+        audit = status.get('replay_audit_epoch')
+        if audit is not None and not 0 <= time.time() - audit < REPLAY_AUDIT_SECONDS:
+            return False
+        directory, usage, free, _ = inputs
+        index = settings.data_dir / 'catalogue.json'
+        if not index.exists() or _fingerprint(index) != self.index:
+            return False
+        if directory != self.active:
+            if (directory.parent != self.active.parent
+                    or int(directory.name[8:]) != int(self.active.name[8:]) + 1
+                    or not _follow_rotation(settings, self.active, status, stop)):
+                return False
+            if not status['analysis_pending_segments']:
+                self.active = directory
+                self.index = _fingerprint(index)
+            free = shutil.disk_usage(settings.data_dir).free
+        available = max(0, min(status['budget_bytes'] - usage, free - status['reserve_bytes']))
+        rate = status['bytes_per_day_estimate']
+        status.update(updated_utc=utc_now(), usage_bytes=usage, free_bytes=free,
+                      seconds_until_full_estimate=available * 86400 / rate if rate else None,
+                      blocked=free < status['reserve_bytes'])
+        _check_stop(stop)
+        _save(settings.runtime_dir / 'storage.json', status)
+        return True
+
+
 def _worker_loop(settings, config_path, stop):
+    maintenance = _Maintenance()
     while not stop.is_set():
         try:
             settings = load_settings(config_path)
-            maintain_storage(settings, backup_status_path=config_path.parent / 'backup-status.json', stop=stop)
+            maintenance.step(settings, config_path.parent / 'backup-status.json', stop)
         except _StorageStopped:
             return
         except Exception as error:
+            maintenance = _Maintenance()
             # Keep the worker alive after an I/O failure, and expose a useful error.
             try:
                 _save(_safe(settings.runtime_dir) / 'storage.json', {
