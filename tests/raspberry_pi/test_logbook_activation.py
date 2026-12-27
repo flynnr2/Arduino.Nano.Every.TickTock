@@ -1033,3 +1033,22 @@ def test_storage_readiness_needs_a_new_healthy_pass(installation, monkeypatch, c
     else:
         with pytest.raises((ValueError, RuntimeError), match='blocked|fresh'):
             module.storage_ready()
+
+
+def test_compatible_analysis_scheduling_still_checks_context(analysis_sources):
+    from hashlib import sha256
+    module, old, new, inventory, source, context = analysis_sources
+    name = str(source.relative_to(new / 'venv'))
+    def install(root, interval):
+        current = copy.deepcopy(inventory)
+        payload = f'RECONCILE_SECONDS = {interval}\n'.encode()
+        (root / 'venv' / name).write_bytes(payload)
+        item = {'size': len(payload), 'sha256': sha256(payload).hexdigest()}
+        current['source'] = {'pi/pendulum_pi/analysis.py': item}
+        current['environment'][name] = item
+        return current
+    before, after = install(old, 300), install(new, 240)
+    module.analysis_contract(old, new, before, after)
+    context.write_text(context.read_text().replace('return []', 'return [1]'))
+    with pytest.raises(ValueError, match='Operator context'):
+        module.analysis_contract(old, new, before, after)

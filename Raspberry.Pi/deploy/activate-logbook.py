@@ -82,7 +82,7 @@ OBSERVER = '''if time.monotonic() >= next_logbook_observation:
 
 
 def analysis_contract(baseline_release, release, baseline, candidate):
-    """Keep analysis fixed or permit only the reviewed additive observer."""
+    """Allow scheduling-only changes or the reviewed additive observer, always checking context."""
     def tree(root, manifest):
         paths = [name for name in manifest['environment']
                  if name.endswith('/site-packages/pendulum_pi/analysis.py')]
@@ -92,48 +92,64 @@ def analysis_contract(baseline_release, release, baseline, candidate):
     old, new = tree(baseline_release, baseline), tree(release, candidate)
     dump = lambda node: ast.dump(node, include_attributes=False)
     if dump(old) != dump(new):
-        approved = [ast.parse(line).body[0] for line in (
-            'from .logbook import observe_runtime', 'from .results import saved_status',
-            'next_logbook_observation = 0.0', OBSERVER)]
-        # Removing the right statements from a wrong function/loop is insufficient:
-        # require their reviewed execution locations before comparing the remainder.
-        imports = [node for node in new.body if dump(node) in {dump(n) for n in approved[:2]}]
-        runs = [node for node in new.body if isinstance(node, ast.FunctionDef) and node.name == 'run_analysis']
-        if len(imports) != 2 or len(runs) != 1:
-            raise ValueError('Logbook observer imports/function placement differs from the reviewed contract')
-        run = runs[0]
-        placements = {}
-        for parent in ast.walk(run):
-            for _, value in ast.iter_fields(parent):
-                if isinstance(value, list):
-                    for index, node in enumerate(value):
-                        if isinstance(node, ast.AST):
-                            placements[id(node)] = (parent, value, index)
-        initializers = [node for node in ast.walk(run) if dump(node) == dump(approved[2])]
-        observers = [node for node in ast.walk(run) if dump(node) == dump(approved[3])]
-        if len(initializers) != 1 or len(observers) != 1:
-            raise ValueError('Exactly one reviewed logbook observer/initializer is required')
-        _, body, index = placements[id(initializers[0])]
-        expected_app = dump(ast.parse('app = Analysis(settings)').body[0])
-        if index == 0 or dump(body[index - 1]) != expected_app:
-            raise ValueError('Logbook observer initializer must follow analysis construction')
-        parent, body, index = placements[id(observers[0])]
-        if (not isinstance(parent, ast.While)
-                or dump(parent.test) != dump(ast.parse('not stop.is_set()', mode='eval').body)
-                or index + 1 >= len(body) or dump(body[index + 1]) != dump(ast.parse('app.publish()').body[0])):
-            raise ValueError('Logbook observer must run in the analysis loop immediately before publication')
-        expected = {dump(node) for node in approved}
-        counts = {key: 0 for key in expected}
-        class StripObserver(ast.NodeTransformer):
-            def visit(self, node):
-                key = dump(node)
-                if key in expected:
-                    counts[key] += 1
-                    return None
-                return super().visit(node)
-        stripped = StripObserver().visit(new)
-        if any(count != 1 for count in counts.values()) or dump(old) != dump(stripped):
-            raise ValueError('Analysis differs beyond the approved additive logbook observer')
+        try:
+            observer_contract(old, new)
+        except ValueError:
+            source = 'pi/pendulum_pi/analysis.py'
+            if baseline.get('source', {}).get(source) == candidate.get('source', {}).get(source):
+                raise
+            worker_contracts.analysis_contract(baseline_release, release, baseline, candidate)
+    context_contract(baseline_release, release, baseline, candidate)
+
+
+def observer_contract(old, new):
+    dump = lambda node: ast.dump(node, include_attributes=False)
+    approved = [ast.parse(line).body[0] for line in (
+        'from .logbook import observe_runtime', 'from .results import saved_status',
+        'next_logbook_observation = 0.0', OBSERVER)]
+    # Removing the right statements from a wrong function/loop is insufficient:
+    # require their reviewed execution locations before comparing the remainder.
+    imports = [node for node in new.body if dump(node) in {dump(n) for n in approved[:2]}]
+    runs = [node for node in new.body if isinstance(node, ast.FunctionDef) and node.name == 'run_analysis']
+    if len(imports) != 2 or len(runs) != 1:
+        raise ValueError('Logbook observer imports/function placement differs from the reviewed contract')
+    run = runs[0]
+    placements = {}
+    for parent in ast.walk(run):
+        for _, value in ast.iter_fields(parent):
+            if isinstance(value, list):
+                for index, node in enumerate(value):
+                    if isinstance(node, ast.AST):
+                        placements[id(node)] = (parent, value, index)
+    initializers = [node for node in ast.walk(run) if dump(node) == dump(approved[2])]
+    observers = [node for node in ast.walk(run) if dump(node) == dump(approved[3])]
+    if len(initializers) != 1 or len(observers) != 1:
+        raise ValueError('Exactly one reviewed logbook observer/initializer is required')
+    _, body, index = placements[id(initializers[0])]
+    expected_app = dump(ast.parse('app = Analysis(settings)').body[0])
+    if index == 0 or dump(body[index - 1]) != expected_app:
+        raise ValueError('Logbook observer initializer must follow analysis construction')
+    parent, body, index = placements[id(observers[0])]
+    if (not isinstance(parent, ast.While)
+            or dump(parent.test) != dump(ast.parse('not stop.is_set()', mode='eval').body)
+            or index + 1 >= len(body) or dump(body[index + 1]) != dump(ast.parse('app.publish()').body[0])):
+        raise ValueError('Logbook observer must run in the analysis loop immediately before publication')
+    expected = {dump(node) for node in approved}
+    counts = {key: 0 for key in expected}
+    class StripObserver(ast.NodeTransformer):
+        def visit(self, node):
+            key = dump(node)
+            if key in expected:
+                counts[key] += 1
+                return None
+            return super().visit(node)
+    stripped = StripObserver().visit(new)
+    if any(count != 1 for count in counts.values()) or dump(old) != dump(stripped):
+        raise ValueError('Analysis differs beyond the approved additive logbook observer')
+
+
+def context_contract(baseline_release, release, baseline, candidate):
+    dump = lambda node: ast.dump(node, include_attributes=False)
     # This shared helper also contains offline report formatting. Only those
     # three report functions may differ; its live context loader stays fixed.
     def context_tree(root, manifest):
@@ -409,7 +425,7 @@ def component_contract(route, state, release, candidate):
         if service_name(unit) in targets and not (state['producer_release'] / 'deployment' / unit).is_file():
             raise ValueError(f'Target must be provisioned by a full installation: {unit}')
     if 'analyze' in targets:
-        analysis_contract(state['producer_release'], release, state['producer'], candidate)
+        analysis_contract(state['releases']['analyze'], release, state['active']['analyze'], candidate)
     for name in ('sensors', 'oled'):
         current = state['active'][name]
         prior = state['releases'][name]
