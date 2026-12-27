@@ -1,22 +1,16 @@
 # Raspberry Pi hardware acceptance checks
 
-For a first run, use the [recording checklist](SETUP_CHECKLIST.md). Use this
-longer checklist to qualify your [hardware](WIRING.md). Complete only the
-checks that apply to your wiring.
-
-Use disposable test recordings for fault testing, or protect existing data
-beforehand. Power down before rewiring.
+Use the [first recording checklist](SETUP_CHECKLIST.md) for normal setup.
+Run the checks below to qualify [fitted hardware](WIRING.md). Use a test
+station with disposable recordings for fault and restart tests. Power down
+before rewiring.
 
 ## Recording an operating baseline
 
-Keep an acceptance record for your own installation: board and OS versions,
-installed source/dependency records, firmware build settings, selected wiring,
-service status and the checks completed below. Keep credentials, configuration,
-recordings and machine-specific logs private.
-
-A healthy process or status sample does not establish electrical or metrology
-acceptance. Record reboot, disconnect, power and retention-pressure checks
-separately, and identify the Nano's flashed binary and build settings.
+- [ ] Record board and OS versions, wiring, Nano binary and build settings,
+      [installed service revisions](SERVICES.md#pi-service-health) and dependencies.
+- [ ] Record measurements for each test, including gaps and recovery times.
+      Keep station settings, logs, credentials and recordings private.
 
 ## 1. Unpowered and initial electrical checks
 
@@ -43,7 +37,8 @@ and verify the [OLED screens and changed-page transfers](OLED.md).
 
 ## 2. OS and peripheral discovery
 
-With application services stopped:
+Before starting bus clients, run only the checks for fitted devices.
+Keep all workers and other diagnostic tools off the bus during scans.
 
 ```sh
 cat /etc/os-release
@@ -56,18 +51,18 @@ sudo i2cdetect -y 1 0x76 0x77
 sudo i2cdetect -y 1 0x3c 0x3d
 ```
 
-- [ ] `/dev/serial0` resolves to the GPS UART; no login prompt or OS boot
-      output is sent to GPS RX. GPS baud matches the module (default 9600).
-- [ ] Nano firmware uses Serial for both data and commands at 115200; acquisition
-      opens the observed Nano USB by-id path, never the GPS UART.
-- [ ] Once gpsd is deployed, it alone owns the GPS UART and polls continuously;
-      it does not probe the Nano USB port. Verify valid NMEA/fix data on the Pi
-      while Nano capture continues. In the breadboard PPS-only build, gpsd
-      receives NMEA independently of Nano capture. For Nano-owned GNSS, check
-      the receive-only profile below.
-- [ ] Bus 1 sees SHT4x, BMP280 and OLED at their configured addresses. Both
-      `sensor_bus` and `oled_bus` are `1`. Neither application workers nor
-      another diagnostic tool use the bus during these scans.
+- [ ] `pendulum-raw` opens the observed Nano USB by-id path at 115200.
+      The Nano uses this port for both data and commands.
+- [ ] For Pi GPS, `/dev/serial0` resolves to the GPS UART with no login console
+      or boot output. Only gpsd opens it, at the module baud rate (default
+      9600). Confirm fresh NMEA and fixes while Nano capture continues.
+      For Nano-owned GNSS, check the receive-only profile below.
+- [ ] Check fitted SHT4x, BMP280 and OLED addresses on I²C-1.
+      For [motion](WIRING.md#optional-case-motion), match `motion_bus` to
+      the wiring and check the corresponding `/dev/i2c-1` or `/dev/i2c-0`.
+
+Start the receiver and check the following.
+
 - [ ] The service account can open serial and I²C devices without running the
       application as root.
 - [ ] Restart `pendulum-sensors` and check the BMP280 channel is warming up
@@ -75,6 +70,9 @@ sudo i2cdetect -y 1 0x3c 0x3d
       conversion does not appear in sensor history or plots. Repeat after bus
       recovery; compare the first published pressure with subsequent readings.
 - [ ] Wi-Fi and SSH work with the GPIO UART/Bluetooth configuration applied.
+
+<details>
+<summary>Optional GNSS and timekeeping tests</summary>
 
 ### GPS/PPS and chrony acceptance
 
@@ -151,10 +149,12 @@ Nano-owned GNSS and a Pi monitor. Record results for the actual board.
 See [timekeeping for Nano-owned GNSS](TIMEKEEPING.md#nano-owned-gnss-receiver)
 and the [firmware stream contract](../Development/Firmware_Updates.md#shared-receiver-stream-for-the-pi).
 
+</details>
+
 ## 3. Join the Nano stream and verify output
 
 Keep the Nano running when the Pi receiver starts.
-[Check the services](INSTALL.md#verify-what-is-installed) and
+[Check the services](INSTALL.md#check-service-health) and
 [confirm the recording](SETUP_CHECKLIST.md#5-check-the-recording).
 
 - [ ] The receiver requests `emit meta`, validates metadata, and becomes ready
@@ -201,41 +201,35 @@ Use a recording long enough that downloading it takes several seconds.
 
 ## 5. Failure and recovery
 
-Use reversible tests with the service stopped when electrical changes are needed.
-Some cases are safer using replay or a disposable test data directory than on
-the only live recording.
+Test one fault at a time. Compare [service health](SERVICES.md#pi-service-health)
+with the recording before and after each test.
 
-- [ ] **Serial disconnected:** mark capture stale/disconnected; retain previous
-      logs. On reconnect, request metadata and resume only with a valid contract.
-- [ ] **Pi software restart:** verify USB power, Nano uptime and GPS/clock
-      continuity; mark a new receiver session and resume after metadata.
-      Accept missing measurements during downtime. Do not deliberately reset the
-      Nano, fabricate rows, or join counters across the gap without evidence.
-- [ ] **USB unplug/shared supply interruption:** expect the USB-powered Nano
-      to lose power; verify a fresh capture epoch is handled on reconnect.
-- [ ] **Nano restart:** detect its new epoch/metadata, separate incompatible
-      capture continuity, and resume with a clear diagnostic trail.
-- [ ] **One sensor unavailable:** make just that sensor unavailable using a
-      configuration/test harness or power-off rewire; show missing/stale values
-      while preserving serial acquisition and the other available readings.
-- [ ] **OLED unavailable:** with the shared bus electrically healthy, serial
-      logging and sensor acquisition continue; expose OLED failure and recovery.
-- [ ] **Shared I²C bus fault:** serial logging continues, but both sensors and
-      OLED may fail. Show stale/missing environmental values and peripheral
-      errors; verify recovery after the bus fault is removed. Separate workers
-      do not provide electrical bus or power-rail isolation.
-- [ ] **Wi-Fi lost:** recording continues locally. Reconnecting the browser shows
-      current status and the logs recorded during the outage.
-- [ ] **Malformed input or metadata mismatch:** preserve raw evidence, mark the
-      fault and refuse invalid capture rows; a later valid metadata replay can
-      restore readiness.
-- [ ] **Low/full storage:** use a disposable directory/filesystem or injected
-      write failure. Show an explicit storage fault, preserve existing logs,
-      and do not claim continued durable recording. Never fill the Pi root
-      filesystem merely to test this behaviour.
-- [ ] **Application crash/restart:** supervision restores the application and
-      opens a clearly identified session. The prior log remains readable to
-      its last complete row; report any recovery limitations.
+- [ ] **Restart enrichment.** Keep `pendulum-raw` running on the same boot
+      and connection. With a valid saved position, `pendulum-acquire` opens
+      an `enrichment_resumed` segment in the same session. Verify the backlog
+      drains, PPS and swing sequences continue without duplicates and no
+      commands replay.
+- [ ] **Restart analysis.** Verify `pendulum-analyze` resumes its saved model
+      and position. Check lag falls as results catch up.
+- [ ] **Restart each recorder separately.** Record any gap in the affected
+      stream. Verify the other enabled streams continue. Check Nano sequences,
+      fresh sensor readings and completed motion minutes.
+- [ ] **Disconnect USB or restart the Nano.** Verify stale status, renewed
+      metadata and a clear continuity boundary. USB power loss can reset the
+      Nano. Check a Pi reboot separately for missing measurements.
+- [ ] **Inject malformed data.** Retain raw evidence and reject invalid rows.
+      A metadata mismatch must block captures until the contract validates.
+- [ ] **Lose one peripheral.** Check missing or stale values and continued
+      sampling by the other devices on a healthy bus.
+- [ ] **Simulate a bus fault.** Confirm Nano recording continues. I²C-1
+      faults can affect sensors, OLED and shared motion. Check dedicated
+      motion separately. After [recovery](I2C_RECOVERY.md#hardware-acceptance),
+      confirm fresh readings from each affected device.
+- [ ] **Lose Wi-Fi.** Reconnect and check the files cover the outage.
+- [ ] **Simulate storage failure.** Inject a write error on test storage.
+      Verify the fault is visible, existing files survive and committed
+      receipts replay after recovery. Check [overflow and loss](DATA_FORMAT.md#readiness-gaps-and-failures).
+      Never fill the Pi root filesystem for this test.
 
 ## 6. Sustained operation and shutdown
 

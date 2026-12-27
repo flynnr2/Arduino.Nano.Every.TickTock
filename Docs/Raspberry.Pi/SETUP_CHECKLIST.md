@@ -24,18 +24,22 @@ before continuing. The GPIO port `/dev/serial0` is reserved for GPS.
 
 - [ ] Check `python3 --version` shows 3.11 or newer. Install Git if needed
       with `sudo apt update` followed by `sudo apt install git`.
-- [ ] Clone the project. If you already have a clean checkout of `main`, skip the clone.
+- [ ] Clone the project if you don’t already have a clean checkout of `main`.
 
 ```sh
 git clone https://github.com/flynnr2/Arduino.Nano.Every.TickTock.git \
   "$HOME/Arduino.Nano.Every.TickTock"
+```
+
+- [ ] Pull the merged revision and confirm the commit ID.
+
+```sh
 cd "$HOME/Arduino.Nano.Every.TickTock"
 git pull --ff-only
 git log -1 --oneline
 ```
 
-- [ ] Confirm the merged revision you want to install. Check the installer and
-      install its prerequisites.
+- [ ] Check the installer and install prerequisites.
 
 ```sh
 bash Raspberry.Pi/deploy/install.sh --check
@@ -44,10 +48,11 @@ sudo bash Raspberry.Pi/deploy/install.sh --install-prerequisites
 
 ## 3. Check the hardware and prepare the release
 
-- [ ] If fitting sensors or an OLED, power down the Pi before
-      [wiring the peripherals](WIRING.md#environmental-sensors-and-oled).
-      After startup, check `ls -l /dev/i2c-1`. If the device is missing,
-      [enable I²C](WIRING.md#raspberry-pi-os-configuration).
+- [ ] Power down before [wiring peripherals](WIRING.md#environmental-sensors-and-oled).
+      Sensors and OLED use I²C-1. The [motion logger](MOTION_LOGGER.md) can
+      share I²C-1 or use dedicated I²C-0.
+- [ ] After startup, check `ls -l /dev/i2c-1` for shared devices and
+      `ls -l /dev/i2c-0` for dedicated motion. If missing, [enable the bus](WIRING.md#raspberry-pi-os-configuration).
 - [ ] Keep the Pi on network time, or [set up GPS/PPS for Pi time](TIMEKEEPING.md#fresh-host-os-commissioning)
       **before activation**. The setup helper refuses running or enabled
       receiver services. The Nano’s PPS input works independently.
@@ -73,9 +78,9 @@ sudoedit "/opt/pendulum/releases/$release/config.json"
 - [ ] The settings are on one line. Find `/dev/serial0` and replace it with
       the Nano path from step 1.
       Keep the quotes around the path and leave `baudrate` at `115200`.
-- [ ] Set only the options for unfitted peripherals to `false`: `sensors_enabled`
-      for environmental sensors, `oled_enabled` for the display and
-      `motion_enabled` for the [SEN0405 accelerometer](MOTION_LOGGER.md).
+- [ ] Set `sensors_enabled`, `oled_enabled` or `motion_enabled` to `false`
+      for any devices you left out. For motion, set `motion_bus` to `1`
+      on the shared bus or `0` on the dedicated bus.
 - [ ] Save and close the editor. Check the output shows the right `serial_port`.
 
 ```sh
@@ -83,10 +88,8 @@ sudo "/opt/pendulum/releases/$release/venv/bin/python" -I -m pendulum_pi check-c
   --config "/opt/pendulum/releases/$release/config.json"
 ```
 
-- [ ] Start the receiver. This first-install command skips the optional
-      backup check for this activation only. If you already have a fresh
-      [full backup receipt](BACKUP.md), omit `--skip-recovery-backup`. Wait
-      for **Installed release**.
+- [ ] Start the receiver and wait for **Installed release**. This skips
+      the backup check once. No backup station is needed.
 
 ```sh
 sudo bash Raspberry.Pi/deploy/install.sh --revision "$revision" \
@@ -95,12 +98,13 @@ sudo bash Raspberry.Pi/deploy/install.sh --revision "$revision" \
 
 ## 5. Check the recording
 
-- [ ] For a new install, check the revision starts with the commit ID from
-      step 2. Confirm all three services report `active`.
+- [ ] Confirm all listed services report `active`. For a new install,
+      check the installed revision starts with the commit ID from step 2.
 
 ```sh
 cat /opt/pendulum/source-revision.txt
-systemctl is-active pendulum-raw pendulum-acquire pendulum-web
+systemctl is-active pendulum-raw pendulum-acquire pendulum-analyze \
+  pendulum-web pendulum-storage pendulum-i2c-recovery
 hostname -I
 ```
 
@@ -112,9 +116,12 @@ hostname -I
       and its latest segment. With PPS present and the pendulum swinging,
       click **Refresh** after several periods. Check that **Timing reference
       pulses** (`PCPS.CSV`) and **Pendulum periods** (`PCSW.CSV`) grow.
-- [ ] For a new install, check the fitted sensors and display in **Health → Pi
-      services**. Confirm [motion samples](MOTION_LOGGER.md#continuous-recordings)
-      if enabled.
+- [ ] In [Health → Pi services](SERVICES.md#pi-service-health), select **Refresh**.
+      Check that the enrichment backlog drains.
+- [ ] Under **Acquisition health**, open **Capture, storage and transport
+      details** and check for new drops.
+- [ ] For fitted devices, check fresh temperature, humidity and pressure,
+      an updating OLED and the next completed [motion minute](MOTION_LOGGER.md#continuous-recordings).
 
 If a check fails, see [service health](INSTALL.md#check-service-health) or
 [change the installed USB port](INSTALL.md#check-and-adjust-configuration).

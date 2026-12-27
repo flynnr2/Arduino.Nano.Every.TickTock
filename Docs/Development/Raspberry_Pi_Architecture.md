@@ -1,20 +1,24 @@
 # Capture and saved-result architecture
 
-Acquisition records captures. A separate causal analysis worker follows
-the durable journal and publishes one result for the dashboard, OLED and
-ThingSpeak.
+Three independent recorders collect Nano serial data, environmental readings
+and case motion. Enrichment and analysis can catch up from saved inputs.
+See the [service map](../Raspberry.Pi/SERVICES.md#process-map) for process
+names and the [design principles](Raspberry_Pi_Design_Principles.md) for
+resource and continuity requirements.
 
 ```mermaid
 flowchart LR
-    Nano --> Raw[Independent serial recorder]
-    Raw --> Inbox[(Durable Nano inbox)]
-    Inbox --> Capture[Protocol validation and enrichment]
-    Sensors[Timestamped sensor history] --> Capture
-    Capture --> Journal[Durable capture files and analysis journal]
-    Journal --> Analysis[Independent causal analysis]
-    Analysis --> SQLite[Saved state, cursor and sampled history]
+    Nano --> Inbox[(Durable Nano inbox)]
+    Environment --> Sensors[(Timestamped sensor history)]
+    Motion[Case motion] --> Chunks[(Samples, minutes and events)]
+    Inbox --> Capture[Validation and enrichment]
+    Sensors --> Capture
+    Capture --> Files[(Recording segments)]
+    Capture --> Journal[(Analysis journal)]
+    Journal --> Analysis[Causal analysis]
+    Analysis --> SQLite[(Saved model, cursor and history)]
     SQLite --> Consumers[Website, OLED and ThingSpeak]
-    Journal --> Backup[Verified off-device evidence copy]
+    Files --> Backup[Verified evidence copy]
     Backup --> Offline[Workstation historical analysis]
     Offline --> Prepared[Validated prepared response artifact]
     Prepared --> Viewer[Standalone offline HTML viewer]
@@ -73,8 +77,9 @@ Historical computations run offline after the retirement of the saved-view worke
 - `pendulum-oled` reads the same saved measurements and current health.
 - `pendulum-storage` compresses, archives and retires completed segments only
   after analysis has acknowledged their committed journal frontier.
-- `pendulum-i2c-recovery` is a separate privileged helper for bounded sensor/OLED
-  bus recovery; it does not own scientific analysis or serial capture.
+- `pendulum-i2c-recovery` monitors both buses. It can clear shared I²C-1.
+  Dedicated I²C-0 motion uses driver retries by default. Hardware clearing
+  requires [separate commissioning](../Raspberry.Pi/I2C_RECOVERY.md#dedicated-motion-recovery).
 - The optional `pendulum-thingspeak` timer reads the same saved result and
   uploads the latest eligible point approximately hourly. Failed network requests
   cannot block capture or analysis; the next timer invocation tries the latest
@@ -90,7 +95,7 @@ sequence counters, monotonic origin and pending PPS labels. Only then can the
 serial owner reclaim those input rows. The dedicated `nano-session.json` pointer
 keeps this manifest discoverable through rollback and retention. When restoring
 an earlier database snapshot, the writer allocates new receipt IDs above the
-last committed output position. On restart the worker resumes in a new
+last committed output position. With a valid cursor, enrichment resumes in a new
 segment of the same recording session and replays any pending input. A changed
 connection or boot starts a fresh continuity interval. Commands never replay.
 The inbox has a 128 MiB database limit, plus SQLite sidecars. A prolonged
@@ -155,9 +160,10 @@ models fail explicitly rather than skipping records with a fresh estimator.
 Historical plots continue to sample routine estimates every ten seconds, with
 validity transitions retained. The forecast's recent 120-result buffer is also
 checkpointed; it is not a complete historical forecast table. Existing history
-and older recordings are not automatically recomputed. The new replay journal
-is generated from installation onward and follows measurement retention, with
-verified archival required before local expiry.
+and older recordings are not automatically recomputed. Local replay journals follow measurement retention and
+require verified archival before local expiry. Nano and replay packages
+are separate. [Replay archive expiry](../Raspberry.Pi/STORAGE.md#replay-archive-retention)
+is off by default and requires verified backup evidence.
 
 Live History ranges refresh only while both the History tab and browser page
 are visible: every ten seconds below a day, thirty seconds for a day, and sixty
@@ -198,27 +204,12 @@ this architecture does not promise capture through arbitrary disk outages.
 
 ## Installation and local exercises
 
-Use the [first recording checklist](../Raspberry.Pi/SETUP_CHECKLIST.md) or
-[update instructions](../Raspberry.Pi/INSTALL.md). Pull merged source through
-Git on the Pi. Preparation builds a versioned environment, saves wheels and
-inventories and validates settings while capture continues. The live environment
-uses the standard-library APIs of the shared air-density and operator-context
-modules. The full scientific stack stays offline.
-
-```sh
-sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only
-```
-
-On an existing station, review the component plan and its backup requirements.
-Compatible component updates restart only their targets. Full activation keeps
-the raw, environmental and motion recorders running when their verified inputs
-match. Explicit gap flags authorize handover or replacement of running recorders.
-The full installer accepts a fresh same-host recovery receipt or an explicit
-waiver for that activation. It switches the environment symlink, installs the
-units and retains the previous environment, settings and units for rollback.
-Dependency builds and historical replay run outside the cutover. The installer
-preserves golden recordings and enriched data formats. Verify installed
-revisions separately from the checkout.
+Follow the [first recording](../Raspberry.Pi/SETUP_CHECKLIST.md) or
+[update checklist](../Raspberry.Pi/INSTALL.md). Check the live plan against
+each installed release. A full activation can preserve all three recorders.
+Review [restart effects](../Raspberry.Pi/SERVICES.md#what-a-restart-interrupts)
+and [deployment and rollback](../Raspberry.Pi/DEPLOYMENT.md) before accepting
+any gaps. Verify installed revisions separately from the Git checkout.
 
 For local demo/replay, run `analyze` alongside acquisition and `web`, using the
 same configuration. Run from the repository root with the Pi package installed;

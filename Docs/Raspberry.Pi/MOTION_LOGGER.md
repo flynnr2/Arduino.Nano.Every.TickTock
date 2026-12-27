@@ -1,6 +1,6 @@
 # SEN0405 motion logging
 
-The Pi installer enables the motion logger at boot. It samples the SEN0405
+The Pi installer enables the motion logger at boot by default. It samples the SEN0405
 three-axis accelerometer at 100 Hz alongside optical clock capture. The
 `motion_bus` setting defaults to bus 1, which uses the shared I²C recovery lock.
 The logger checks the LIS2DW12 identity before configuring the device and
@@ -27,6 +27,8 @@ Ordinary FIFO overruns never request pulses. See the
 [hardware checks and commissioning requirements](I2C_RECOVERY.md#dedicated-motion-recovery).
 Changing to this client requires a planned motion restart. Monitor-only
 installations can keep their previous motion release pinned until then.
+Check the `pendulum-motion` row in [Health → Pi services](SERVICES.md#pi-service-health)
+for the running release.
 
 ## Continuous recordings
 
@@ -53,7 +55,9 @@ Synchronome trial produced roughly 106 MiB of raw gzip chunks, about 38 GiB
 per year at the same rate. Motion data has its own directory outside the
 optical recording archive, dashboard, and routine station backup.
 
-Check the service and list recent summaries on the Pi.
+Check the service and list recent summaries on the Pi. Open the current
+session's `minute-summary.csv` and confirm rows advance after each complete
+minute. Check for sequence gaps and increases in read errors or FIFO overruns.
 
 ```sh
 systemctl status pendulum-motion.service
@@ -62,13 +66,15 @@ sudo -u pendulum find /var/lib/pendulum-motion/continuous -name minute-summary.c
 
 ## Start a trial
 
-On the Pi, run the command below using a deployed revision that includes
+Threshold clips are available only during a trial. Plan for a gap in the
+continuous recording. On the Pi, use a deployed revision that includes
 `record-motion`. Run as the `pendulum` service account so the logger can
 access the sensor and the shared lock. Stop the continuous service first to
 release the accelerometer for the trial. The output path must be new, with an
 existing parent, and outside the station's managed data, archive and runtime
 directories. This example creates a private parent in `/var/tmp` and records
-for two minutes.
+for two minutes. The trial defaults to address `0x19`. Add `--address 0x18`
+for the alternate address.
 
 ```sh
 trial_parent=$(sudo -u pendulum mktemp -d /var/tmp/pendulum-motion.XXXXXXXX)

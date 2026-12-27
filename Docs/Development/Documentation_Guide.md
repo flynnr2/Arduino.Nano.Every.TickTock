@@ -15,7 +15,9 @@ instructions.
 | Nano runtime commands              | [Command interface](Command_Interface_Contract.md)                                                                                |
 | Nano build settings                | [Compile-time settings](Config_Defines_Guide.md)                                                                                  |
 | Nano architecture and timing       | [Firmware overview](Implementation_Overview.md) and [capture timebase](Capture_Timebase_Architecture.md)                          |
-| Pi setup and service operation     | [Installation](../Raspberry.Pi/INSTALL.md), [wiring](../Raspberry.Pi/WIRING.md) and [timekeeping](../Raspberry.Pi/TIMEKEEPING.md) |
+| Pi setup and updates               | [First recording](../Raspberry.Pi/SETUP_CHECKLIST.md) and [updates](../Raspberry.Pi/INSTALL.md)                                   |
+| Pi services and releases           | [Service map](../Raspberry.Pi/SERVICES.md) and [deployment](../Raspberry.Pi/DEPLOYMENT.md)                                        |
+| Pi hardware and time               | [Wiring](../Raspberry.Pi/WIRING.md) and [timekeeping](../Raspberry.Pi/TIMEKEEPING.md)                                             |
 | Pi settings and routes             | [Configuration](../Raspberry.Pi/CONFIGURATION.md) and [HTTP API](../Raspberry.Pi/HTTP_API.md)                                     |
 | Pi formats and retention           | [Recording formats](../Raspberry.Pi/DATA_FORMAT.md) and [storage](../Raspberry.Pi/STORAGE.md)                                     |
 | Pi live metrics and controls       | [Observatory dashboard](../Raspberry.Pi/OBSERVATORY.md)                                                                           |

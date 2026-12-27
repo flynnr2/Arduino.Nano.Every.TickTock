@@ -1115,11 +1115,17 @@ Finish these cases before the restoration and final review in stage J.
 
 ## Upload and rollback
 
-Before updating an existing instrument, capture `emit startup`,
-`reference status` and the current saved settings. Keep the previous known-good
-HEX, manifest and receiver settings. Opening the USB port, uploading or power
-cycling can interrupt recording. Record the maintenance boundary, stop
-acquisition and close any other process using the port.
+Schedule a Nano recording gap and mark the maintenance boundary. If the Pi
+is connected, `pendulum-raw` owns USB. Release the port before opening a
+serial monitor. Environmental and motion recording can continue.
+
+```sh
+sudo systemctl stop pendulum-raw pendulum-acquire
+```
+
+Capture `emit startup`, `reference status` and the current saved settings.
+Keep the previous known-good HEX, manifest and receiver settings. Close the
+monitor and any other process using the port before uploading.
 
 To upload a new image use the [CLI procedure](../Nano.Every/Nano_Every_Quick_Start.md#upload-the-firmware)
 or the [IDE procedure](../Nano.Every/Nano_Every_Setup.md#build-and-upload).
@@ -1134,7 +1140,11 @@ arduino-cli upload --fqbn arduino:megaavr:nona4809:mode=off --port YOUR_PORT --i
 Retain the verification output. Reconnect at 115200 baud, request
 `emit startup` and verify the expected identity, receiver settings and
 `reference status`. Follow the [live capture checks](../Nano.Every/Nano_Every_Setup.md#check-capture-in-serial-monitor)
-and start a new recording. Saved settings can outlive a firmware update.
+and close the monitor. On a Pi station, reconnect USB, confirm the configured
+by-id path and run `sudo systemctl start pendulum-raw pendulum-acquire`.
+[Verify the recording](../Raspberry.Pi/SETUP_CHECKLIST.md#5-check-the-recording).
+
+Saved settings can outlive a firmware update.
 Avoid routine `reset defaults`, which overwrites them. For rollback, check
 EEPROM schema compatibility and receiver RAM/baud as well as the uploaded
 image. Follow the [EEPROM layout and recovery procedure](#eeprom-layout-and-recovery).

@@ -35,7 +35,7 @@ accordingly; see [logbook provenance](LOGBOOK.md#attribution-settings).
 
 Responses set `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
 `Referrer-Policy: no-referrer` and a same-origin content-security policy. There is
-no built-in TLS. Use the [deployment network guidance](INSTALL.md#administrator-token-and-network-access)
+no built-in TLS. Use the [deployment network guidance](CONFIGURATION.md#administrator-token-and-network-access)
 for access to credentials and recordings.
 
 The supplied server uses six request threads, at most 24 connections, backlog
@@ -119,10 +119,11 @@ sampling the service inventory.
 
 ## Status and live display
 
-`GET /api/status` combines acquisition's runtime `status.json`, independent
-`receiver.json`, saved `analysis.json` and storage's `storage.json`, rather than opening the UART or I²C devices. With no acquisition
-snapshot it returns a sparse object with derived health fields, not a fixed
-all-null acquisition schema. Normal snapshot groups include `version`, `source`,
+`GET /api/status` combines enrichment’s `status.json` and `receiver.json`
+with `analysis.json` and `storage.json`. The enrichment reader incorporates
+transport state from the raw worker’s `nano-receiver.json`. Web requests
+never open USB or I²C devices. Without an acquisition snapshot the response
+contains only a sparse set of fields including derived health. Normal snapshot groups include `version`, `source`,
 `boot_id`, `updated_utc`, `updated_monotonic`, `uptime_seconds`, `connected`,
 `ready`, `capture_stale`, `last_capture_age_seconds`, `transport`, `logging`,
 `counters`, `contract`, `latest`, `display`, `history`, `time_health`, `gps_health`,
@@ -338,8 +339,8 @@ Success is `201 {"event":{...}}`. The returned stable ID and revision 1 identify
 the durable record. A retry with the same `client_id` and matching content returns
 the existing event; conflicting reuse returns `409`. Internal source integrations
 use stable source IDs and automatic provenance; the public create route cannot
-submit automatic event types or spoof an automatic source. No external seismic
-or vibration feed is installed by this release. The analysis service observes
+submit automatic event types or spoof an automatic source. The logbook has no automatic feed from the
+[case motion recorder](MOTION_LOGGER.md) or external seismic services. The analysis service observes
 fresh acquisition status approximately every five seconds. After its first
 baseline it records evidenced application restarts, detected recording-gap
 intervals and an informational `processing-lag` event when delayed acquisition

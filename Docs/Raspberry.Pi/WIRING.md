@@ -2,7 +2,8 @@
 
 USB is the only connection between the Pi and Nano required for capture. Start
 with the [USB connection](#usb-between-nano-every-and-pi). If fitted, wire the
-[OLED and environmental sensors](#environmental-sensors-and-oled).
+[OLED and environmental sensors](#environmental-sensors-and-oled) or
+[SEN0405 accelerometer](#optional-case-motion).
 Use the GNSS wiring for your capture hardware if you also want GNSS to set Pi UTC.
 The [OS device setup](#raspberry-pi-os-configuration) covers the optional interfaces.
 
@@ -41,8 +42,7 @@ requires at least 4.5 V at the ATmega4809.
   for installation. If it is missing, check the OTG adapter and data cable.
   If ModemManager is installed and probing the Nano, disable it on this
   dedicated Pi with `sudo systemctl disable --now ModemManager.service`.
-- Set the Pi acquisition configuration's `serial_port` to that **Nano USB**
-  path. Reserve `/dev/serial0` for the GNSS receiver if fitted.
+- Set `serial_port` to that **Nano USB** path for `pendulum-raw`. Reserve `/dev/serial0` for the GNSS receiver if fitted.
 - Check that opening/reopening USB serial and rebooting the Pi do not reset
   the Nano unexpectedly. Avoid bootloader-touch operations during recording.
   Capture timestamps remain Nano-generated; USB arrival time is diagnostic only.
@@ -474,8 +474,8 @@ Follow each breakout's instructions for I²C mode and address selection.
 GPIO23 and GPIO24 are no longer used for the OLED.
 
 The sensor and OLED workers remain separate processes with independent retries,
-but an electrically stuck device on this shared bus can stop both sensor
-readings and display updates. Serial capture and logging remain independent of
+but a stuck bus can stop sensor readings, display updates and any motion
+logger sharing that bus. Serial capture and logging remain independent of
 I²C. General electrical guidance is in the
 [official GPIO documentation](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio-and-the-40-pin-header).
 
@@ -484,6 +484,20 @@ OLED and sensor transactions. All three devices support fast-mode I²C. If
 commissioning shows errors, select **100 kHz for the entire bus** and reboot.
 See [bus recovery and speed](I2C_RECOVERY.md) for device specifications,
 recovery limits and hardware acceptance.
+
+## Optional case motion
+
+With power off, connect the SEN0405 to **one** bus.
+
+- **Shared I²C-1** (default) — use GPIO2/3 with the environmental sensors
+  and OLED. Leave `motion_bus` at `1`.
+- **Dedicated I²C-0** — if the HAT ID pins and camera interface are free,
+  follow the [motion wiring and boot settings](MOTION_LOGGER.md) and set
+  `motion_bus` to `0`. The helper monitors this bus by default.
+  [Automatic clearing](I2C_RECOVERY.md#dedicated-motion-recovery) requires
+  separate commissioning.
+
+Check [motion samples](MOTION_LOGGER.md#continuous-recordings) after startup.
 
 ## Raspberry Pi OS configuration
 
@@ -564,10 +578,10 @@ regulator outputs separate. OLED and environmental sensors use the Pi rail.
 Use `sudo poweroff` before removing Pi power. An ordinary software reboot is
 expected to leave USB power present, but confirm Nano/GPS/clock continuity and
 USB-bridge behaviour on the assembled system. Disconnecting the Nano USB cable
-or removing the shared supply stops a USB-powered Nano. Neither a Pi reboot nor
-a USB power interruption has a durable measurement buffer: gaps are accepted,
-recorded where observable, and never reconstructed. On rejoin, acquisition
-requests `emit meta` from the **Nano USB port**, validates the contract and
-opens a new session without deliberately resetting the Nano.
+or removing the shared supply stops a USB-powered Nano. The Pi can replay receipts already
+committed to its inbox. Measurements missed while the Pi is down or the cable
+is disconnected cannot be recovered. On reconnect, `pendulum-raw` requests
+`emit meta` over USB. Enrichment validates the contract and starts a new
+continuity interval without deliberately resetting the Nano.
 
 Complete the [hardware acceptance checks](HARDWARE_TESTS.md) before unattended use.

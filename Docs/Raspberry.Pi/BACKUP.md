@@ -4,12 +4,15 @@ To deploy without a backup computer, the full installer accepts an explicit
 backup waiver for one activation. See the
 [first recording checklist](SETUP_CHECKLIST.md) or the
 [full update instructions](INSTALL.md#activate-the-full-application).
-Selective deployments follow the recovery rule in the component plan.
+Selective deployments enforce the [planned recovery rule](DEPLOYMENT.md#backup-rules)
+and cannot use this waiver.
 
 Make an encrypted off-device copy of recordings, archive data, station
 configuration, installed software, boot files and diagnostics. The backup
 takes consistent online copies of SQLite databases, including the logbook and
-its audit trail. Keep both the restic repository and its key available for
+its audit trail. [Continuous motion files](MOTION_LOGGER.md#continuous-recordings)
+under `/var/lib/pendulum-motion/continuous` need separate protection.
+Keep both the restic repository and its key available for
 recovery.
 
 For deployment, the [component plan](INSTALL.md#select-a-component-deployment)

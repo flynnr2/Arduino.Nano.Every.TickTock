@@ -1,6 +1,6 @@
 # Pendulum Pi services and data flow
 
-The Pi has three independent recorders. **Raw Nano capture** saves the serial
+The Pi supports three independent recorders. **Raw Nano capture** saves the serial
 stream, **environmental capture** samples the air around the clock, and
 **case motion** measures vibration of the case. An update to the dashboard,
 display or calculations can leave all three collecting evidence.
@@ -23,7 +23,7 @@ flowchart TD
     Env["SHT4x and BMP280"] --> Sensors["pendulum-sensors<br/>Temperature, humidity and pressure"]
     Sensors --> Weather[("Timestamped sensor history")]
     Accel["SEN0405 accelerometer · I²C-0 or I²C-1"] --> Motion["pendulum-motion<br/>Case movement and vibration"]
-    Motion --> Chunks[("Motion files<br/>Samples, minute summaries and clips")]
+    Motion --> Chunks[("Motion files<br/>Samples, minute summaries and events")]
 
     Inbox --> Acquire["pendulum-acquire<br/>Validate and enrich in receipt order"]
     GPSReport["GPS fix and satellite diagnostics"] -.-> Acquire
@@ -71,16 +71,21 @@ flowchart LR
 
 ## What runs on the Pi
 
-The standard station has ten continuous Pendulum services, two scheduled jobs
-and two time services. The table describes the normal roles. **Health → Pi
-services** shows the live state, installed revision and uptime of each one.
-The two jobs have matching `.timer` units and normally sit idle between runs.
+Check **Health → Pi services** for live state, installed revision and uptime.
+Use the rows that apply to your station.
+
+- Full activation uses `sensors_enabled`, `motion_enabled` and `oled_enabled`
+  to select the fitted peripherals. All three settings default to true.
+- [Host diagnostics](REBOOT_DIAGNOSTICS.md) include `pendulum-health` and
+  clock-save. [ThingSpeak](THINGSPEAK.md) and [GNSS time](TIMEKEEPING.md)
+  also have separate setup steps. The two scheduled jobs, clock-save and
+  ThingSpeak, normally sit idle between timer runs.
 
 | Service                 | What it does                                                              | During a full Pi application release          |
 | ----------------------- | ------------------------------------------------------------------------- | --------------------------------------------- |
 | `pendulum-raw`          | Owns the Nano serial port and saves timestamped bytes and fragments.      | Preserved unless its inputs change            |
 | `pendulum-sensors`      | Records SHT4x temperature and humidity and BMP280 pressure.               | Preserved unless its inputs change            |
-| `pendulum-motion`       | Records SEN0405 case vibration, minute summaries and triggered clips.     | Preserved unless its inputs change            |
+| `pendulum-motion`       | Records SEN0405 samples, minute summaries and events.                     | Preserved unless its inputs change            |
 | `pendulum-acquire`      | Validates Nano data, joins sensor readings and writes recording segments. | Restarts and replays pending receipts         |
 | `pendulum-analyze`      | Saves PPS timing, the 300-period mean, forecasts and history.             | Restarts and catches up from disk             |
 | `pendulum-web`          | Serves the dashboard, Health tab, logbook, controls and downloads.        | Restarts                                      |
@@ -139,8 +144,11 @@ leaves that process running. File names refer to
 The installer compares files and interpreter metadata. Even a comment-only
 edit in a shared file such as `common.py` can therefore affect all three.
 For a mixed release, combine the affected recorders. A retention change
-plus a motion logger change uses the full installer and can interrupt motion. A bus helper restart leaves the recording processes running,
-although a physical bus fault can disrupt several devices.
+plus a motion logger change uses the full installer and can interrupt motion.
+A helper restart leaves the recording processes running. A change to the
+motion client's existing `i2c_motion.py` requires a motion restart even on
+a monitor-only station. Check the installed motion release before
+[commissioning I²C-0 recovery](I2C_RECOVERY.md#dedicated-motion-recovery).
 
 Changes to packaged dependencies, incompatible platform changes, unclassified
 packaged files or a rejected selective compatibility check also require a
@@ -188,7 +196,7 @@ the environmental recorder itself.
 full recovery backup while restarting only web. Selective sensor and motion
 updates, storage changes and analysis discovery or scheduling changes also
 require full recovery evidence. See the
-[release and backup rules](INSTALL.md#select-a-component-deployment).
+[release and backup rules](DEPLOYMENT.md#backup-rules).
 
 ### Settings and work outside a release
 
@@ -226,13 +234,19 @@ affect several services at once.
 | GPS or time service       | Continues    | Continues    | Continues    | Verify the Pi's time reference afterwards.        |
 | Pi reboot or power loss   | Stops        | Stops        | Stops        | Recording resumes after startup.                  |
 
-After enrichment restarts on the same boot and connection, it opens a new
-segment in the same recording session and replays pending receipts. A segment
+With a valid saved position on the same boot and connection, enrichment
+restarts in a new segment of the same session and replays pending receipts. A segment
 boundary alone does not indicate a lost swing. Check the sequence numbers and
 loss counters on either side. The inbox has a 128 MiB database limit plus
 SQLite support files. A long outage can exhaust that limit or the disk reserve.
 Sensor history is bounded by both time and size, so an old reading may no
 longer be available when replay reaches it.
+
+After a failure, systemd waits 3 seconds before restarting continuous
+application services, except for motion (15 seconds). The separate host
+diagnostics service waits 10 seconds. Raw capture, enrichment, sensors,
+motion, OLED and I²C recovery have 30-second process watchdogs. Analysis
+has a 60-second watchdog. Web and storage have no systemd watchdog.
 
 ## How to check a proposed release
 
@@ -278,22 +292,28 @@ from both environmental devices, and completed motion minutes for continuity,
 read failures and FIFO overruns. Allow the minute covering the change to close.
 The check also runs during rollback. It detects a gap but cannot replace lost data.
 
-A full cutover or selective change to an active I²C-1 client requires a
-healthy, idle [recovery worker](I2C_RECOVERY.md). Resolve any reported bus
-problem before retrying. A dedicated I²C-0 motion update is independent of
-that check. [Host diagnostics](REBOOT_DIAGNOSTICS.md) have their
-own reviewed update plan and separate host setup.
+Check the [recovery worker](I2C_RECOVERY.md#monitor-both-buses) for each
+affected bus. Resolve any reported problem before retrying.
+
+- **Full update** — check both buses. I²C-1 requires a healthy, idle worker.
+  I²C-0 recovery must be idle if its status exists. A dedicated BSC0
+  reservation requires that status to be present.
+- **Selective update** — check only the buses used by the enabled workers
+  being replaced. An I²C-0 motion-only update checks dedicated recovery
+  independently of I²C-1.
 
 After activation, check the three recorder uptimes, consecutive PPS and
 swing sequences, fresh environmental samples and the latest motion minute
 summary. A dashboard-only update should change only the web revision and
-uptime. Check [installation and rollback](INSTALL.md) for the activation
-procedure.
+uptime. See the [activation checklist](INSTALL.md) and
+[rollback reference](DEPLOYMENT.md#release-provenance-and-rollback).
 
 The implementation lives in the [component registry](../../scripts/components.py),
 [live planner](../../Raspberry.Pi/deploy/deploy-components.py),
 [Nano release checks](../../Raspberry.Pi/deploy/raw_release.py) and
 [I²C recorder checks](../../Raspberry.Pi/deploy/recorder_release.py).
+
+<a id="pi-service-health"></a>
 
 ## Reading Health → Pi services
 
@@ -306,8 +326,9 @@ while this tab is visible. A scheduled job normally sits idle between runs.
   operating-system services.
   For idle ThingSpeak and clock-save jobs the revision identifies the next
   configured run. Host diagnostics show the verified running revision.
-- **I²C recovery** shows the most recent reported state separately from the
-  watchdog heartbeat. An idle state can persist for days between updates.
+- **I²C recovery** shows each bus's mode, state and counters separately from
+  the watchdog heartbeat. After a clear, check for fresh samples from the
+  affected recorder. An idle state can persist for days between updates.
 - **Recent deployments** shows the last attempt and expands to recent outcomes.
   An attempt records its candidate revision, including after rollback. Read the
   installed revision in the service row to establish which release is selected.
@@ -316,9 +337,10 @@ while this tab is visible. A scheduled job normally sits idle between runs.
   increase in that counter.
 - **Last successful operation** names the evidence behind the timestamp.
   A running process with an old measurement or file time deserves attention.
-- **Backlog** uses the unit shown in each row. A few unprocessed receipts
-  between commits are normal. A steadily growing count warrants checking
-  enrichment, storage and free space. Analysis lag is measured in seconds.
+- **Backlog** shows queued events for raw capture, unprocessed receipts for
+  enrichment, seconds of lag for analysis and pending segments for storage.
+  A few receipts between commits are normal. If the count keeps growing,
+  check enrichment, storage and free space.
 
 For implementation details see the [capture architecture](../Development/Raspberry_Pi_Architecture.md),
 [recording formats](DATA_FORMAT.md) and [service inventory API](HTTP_API.md#service-inventory).

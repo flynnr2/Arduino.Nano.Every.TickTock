@@ -20,10 +20,9 @@ dtparam=i2c_arm=on
 dtparam=i2c_arm_baudrate=400000
 ```
 
-**400 kHz applies to every device.** No worker or recovery operation changes the
-bus speed; rebinding restores the same device-tree configuration. Recovery
-clocks are manually paced low/release pulses while the controller is detached,
-not a change to its configured transaction speed.
+**400 kHz applies to every device on I²C-1.** Rebinding restores the same
+device-tree configuration. During recovery, the helper manually pulses the
+clock while the controller is detached.
 
 The [BMP280 datasheet](https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bmp280-ds001.pdf)
 supports I²C up to 3.4 MHz, the [SHT4x datasheet](https://sensirion.com/resource/datasheet/sht4x)
@@ -33,7 +32,7 @@ table 13-6 (PDF page 54), specifies a minimum 2.5 µs clock cycle (400 kHz).
 The boot parameter is in the [Raspberry Pi overlay reference](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README).
 
 If the assembled wiring is unreliable at 400 kHz, set
-`dtparam=i2c_arm_baudrate=100000` and reboot; all devices then run at 100 kHz.
+`dtparam=i2c_arm_baudrate=100000` and reboot. All I²C-1 devices then run at 100 kHz.
 Check 3.3 V pull-ups, parallel breakout resistors, rise times and wiring length.
 A device's speed rating does not prove the assembled bus will meet its timing.
 
@@ -75,8 +74,9 @@ until physical acceptance on a separate fixture. The explicit reservation
 is a root-owned regular file `/etc/pendulum-i2c0-dedicated` containing
 `dedicated-bsc0-v1` and a newline, with no group or other write permission.
 Commission only in a planned motion maintenance window. Check both the
-client revision and hardware before enabling. Never enable this during an
-uninterrupted recording run.
+motion and recovery service revisions in **Health → Pi services**. Each
+process reads the reservation at startup. After changing it, restart both
+during the window and verify the intended mode and fresh motion samples.
 
 A dedicated request after driver retries uses a separate lock, generation,
 two-attempt budget and `/run/pendulum-i2c/motion/status.json`. Only an
@@ -86,8 +86,8 @@ device tree, pin selection, kernel clients and open descriptors on all three
 adapters. Only the pin multiplexer is detached. The physical controllers
 stay bound. Restoration is recorded before detach and retried after worker
 restart, even following opt-out. To retire this mode, wait for idle buses,
-remove the reservation during maintenance and verify the restarted worker
-reports monitor mode.
+remove the reservation during maintenance and verify monitor mode after
+both services restart.
 
 ## What happens after an error on I²C-1
 
@@ -132,11 +132,11 @@ process watchdog. It never power-cycles a device or resets the Nano.
 
 ## Supported setup and diagnosis
 
-Automatic clock recovery is restricted to the **Pi Zero 2 W**, BCM2835 GPIO
-controller, hardware bus 1/BSC1 on GPIO2/3 in ALT0, and a fixed 100 or 400 kHz
-boot setting. It refuses another board/controller/pin mux and refuses bus 1
-when kernel I²C client devices are registered. Other buses retain normal driver
-retry behavior. Unsupported recovery is reported explicitly.
+**I²C-1 recovery** requires the Pi Zero 2 W, BCM2835 GPIO controller, BSC1
+on GPIO2/3 in ALT0 and a fixed 100 or 400 kHz boot setting. Registered kernel
+I²C clients on that bus block recovery. For I²C-0, use the separate
+[dedicated motion checks](#dedicated-motion-recovery). Other buses use driver
+retries only.
 
 Bus identity is checked through `/sys/bus/i2c/devices/i2c-1`; the legacy
 `/sys/class/i2c-adapter` directory is not required. The resolved adapter must
@@ -208,7 +208,11 @@ same boot. The hold and observation fields ending in `_ns` use nanoseconds.
 Automated tests exercise sequencing, locking, retries and failure paths with
 substitute GPIO/controllers. Physical acceptance remains outstanding:
 
-- Confirm all three addresses and stable sensor readings/display at 400 kHz.
+- On I²C-1, confirm the fitted devices respond at their configured addresses
+  and deliver stable readings or display updates at 400 kHz.
+- For dedicated motion, check the I²C-0 mode and confirm fresh minute
+  summaries. On a test fixture, verify that a fault on either bus leaves the
+  other bus and Nano recording, then check the affected stream resumes.
 - With a suitable controlled fault fixture, check SDA release after a partial
   transaction, the maximum nine recovery clocks and STOP on a logic analyzer.
 - Confirm permanently low SDA exhausts two attempts; low SCL produces no clocks.

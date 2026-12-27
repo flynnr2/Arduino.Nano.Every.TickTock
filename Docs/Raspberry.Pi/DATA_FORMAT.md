@@ -416,21 +416,24 @@ lifecycle file is storage-worker state, not an independently versioned public AP
 
 ## Readiness, gaps and failures
 
-The serial owner requests `emit meta` until CFG and both schemas validate. It
-preserves pre-readiness raw/status evidence but does not write capture rows
-under an unverified contract. Identical metadata replays are idempotent. Changed
-or invalid metadata and unknown tags require recovery; a malformed capture row
-is rejected individually. No Nano reset is sent merely to rejoin its stream.
+`pendulum-raw` sends `emit meta` until `pendulum-acquire` validates CFG
+and both schemas for that connection. Enrichment preserves pre-readiness
+raw/status evidence and withholds unverified capture rows. Repeated identical
+metadata is harmless. Changed or invalid metadata and unknown tags require
+recovery. A malformed capture row is rejected individually. Rejoining the
+stream requires no Nano reset.
 
-The serial reader has a bounded **8192-event** memory queue by default.
-While logging is enabled, `pendulum-raw` commits the original bytes, fragment
-flags, connection generation, boot identity, receipt clocks and measurement
-settings to `nano-inbox.sqlite3`. The database can grow to 128 MiB plus SQLite
-sidecars. The enrichment worker writes `RAW.jsonl` and the associated files,
-then publishes `nano_cursor` in the segment manifest with the committed lengths.
-The raw service reclaims only acknowledged rows. An enrichment restart resumes
-at that position. A logging pause sends live observations through a volatile
-local socket and excludes them from the inbox.
+The serial reader queues up to **8192 events** in memory by default. With
+logging enabled, `pendulum-raw` commits original bytes, fragment flags,
+connection generation, boot identity, receipt clocks and measurement settings
+to `nano-inbox.sqlite3`. The database limit is 128 MiB plus SQLite sidecars.
+With logging disabled, new observations use a volatile local socket.
+
+Enrichment writes `RAW.jsonl` and the associated files, then publishes
+`nano_cursor` and committed lengths in the segment manifest. Raw capture
+reclaims only acknowledged rows. With a valid cursor on the same boot and
+connection, enrichment resumes in a new segment of the same session and
+processes pending receipts in order. Commands never replay.
 
 Journal pressure or disk failure can eventually fill the receive queue.
 Overflow is counted and forces metadata recovery. Bytes arriving during a

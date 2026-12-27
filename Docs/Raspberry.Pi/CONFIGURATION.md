@@ -33,21 +33,24 @@ the metadata defaults are not substituted for device readings. An authenticated
 `POST /api/config` accepts only a nonempty patch of those fields. See the
 [HTTP reference](HTTP_API.md#configuration).
 
-In the tables, **Live** means the field is in `HOT_FIELDS`: acquisition reloads
-these fields about once a second, retaining its previous configuration and
-reporting `config_error` if loading fails. Storage reloads the entire file at
-each maintenance pass. Web requests load current settings individually, but the
-listener address and port are established at process startup. Sensor/OLED workers
-use startup settings. For fields marked **Restart**, edit the file, validate it
-and restart affected services; moving shared directories requires coordinating
-all services and their filesystem permissions. Although storage can pick up an
-archive path without a restart, the service permissions and mount must also
-allow it. The web service reads the token from the file on each protected
-request. Neither setting is exposed through the live-settings API.
+**Live** fields can be changed through the dashboard. `pendulum-raw` checks
+settings about twice a second, including logging, free-space reserve and
+measurement settings saved with receipts. Enrichment checks about once a
+second and reports `config_error` on failure. Both keep the last valid
+settings. Storage reloads at each pass. Web requests read current settings,
+including the token. Rotation and retention changes apply at the next
+relevant check.
 
-Live persistence does not guarantee immediate completion of work. Rotation
-thresholds take effect at recorder checks; retention/compression act on subsequent
-maintenance; existing measurements are never recalibrated by a display setting.
+For **Restart** fields, [edit and validate the file](INSTALL.md#check-and-adjust-configuration)
+first. Check [recording impact](SERVICES.md#what-a-restart-interrupts) before restarting.
+
+- Restart `pendulum-raw` for the Nano port. Both `pendulum-raw` and
+  `pendulum-acquire` read `queue_capacity` at startup.
+- Restart `pendulum-web` for the listener address or port.
+- Restart the affected `pendulum-sensors`, `pendulum-oled` or `pendulum-motion`
+  worker for device settings. Enable flags require **Full activation**.
+- Coordinate shared path changes across all services. Check mount availability,
+  ownership and systemd write permissions, including for the archive.
 
 ## Connection, paths and web access
 
@@ -62,13 +65,35 @@ maintenance; existing measurements are never recalibrated by a display setting.
 | `api_token`   | string    | empty string   | 24–512 characters or empty to disable admin writes       | Next request |
 
 `serial_port`, `web_host` and `api_token` reject characters with code points below
-32. Read-only monitoring and downloads do not require the administrator token.
-The built-in HTTP listener does not encrypt it; deployment access guidance is in
-[INSTALL.md](INSTALL.md#administrator-token-and-network-access).
+32. The installer enables LAN access by default.
 
 For Nano USB capture, replace `/dev/serial0` with the Nano's observed
 `/dev/serial/by-id/...` path. On the documented Pi wiring, gpsd uses
 `/dev/serial0`. [Wiring](WIRING.md)
+
+## Administrator token and network access
+
+Anyone who can reach the server can monitor, download and add logbook entries.
+Configuration changes and Nano control require the administrator token.
+Read it privately in your SSH terminal and paste it into the dashboard’s
+administrator field. The page keeps it in memory.
+
+```sh
+sudo python3 -c 'import json; print(json.load(open("/var/lib/pendulum/config.json"))["api_token"])'
+```
+
+Set `api_token` to an empty string to disable administrative changes.
+Permitted Nano reads and same-origin logbook entries remain available.
+
+HTTP sends recordings and the token unencrypted. Use a trusted network and
+keep port 8080 off the public internet. For an encrypted SSH tunnel, set
+`web_host` to `127.0.0.1`, restart `pendulum-web` and run this on your Mac.
+
+```sh
+ssh -N -L 8080:127.0.0.1:8080 USER@pendulum.local
+```
+
+Keep the terminal open and browse to `http://127.0.0.1:8080/`.
 
 ## Recording and storage
 
@@ -155,7 +180,9 @@ hexadecimal literals or strings. For example `0x77` is 119 and `0x3D` is 61.
 | `oled_contrast`           | integer   | 128     | 0–255; display contrast                                 | Restart         |
 
 Full activation sets the enabled state of the sensor, OLED and motion
-services from these flags.
+services from these flags. Keep `sensor_bus` and `oled_bus` at `1` for the
+documented wiring. Set `motion_bus` to `0` only for [dedicated motion](MOTION_LOGGER.md).
+[Hardware recovery on I²C-0](I2C_RECOVERY.md#dedicated-motion-recovery) is a separate opt-in.
 
 `sensor_stale_seconds` must be at least `sensor_interval_seconds`. Valid address
 ranges do not prove that the fitted device responds there. Per-device freshness

@@ -83,8 +83,8 @@ Gap and restart decisions use fresh acquisition status. A confirmed gap stays
 open until capture recovery is observed. These annotations describe detection
 times and acquisition state. Capture continues independently of logbook health.
 
-Internal integrations can record idempotent source events; this release does not
-install a new Raspberry Shake or vibration sensor polling service.
+Internal integrations can record idempotent source events. The logbook does
+not poll Raspberry Shake or import [case motion recordings](MOTION_LOGGER.md).
 
 The logbook API returns the optional
 [station reference](OBSERVATORY.md#station-reference) as contextual evidence.
@@ -97,7 +97,7 @@ Events and their revisions live in **`data_dir/logbook.sqlite3`**, separate from
 the capture and sampled-history databases. Browser settings alone are not the
 logbook. The data directory must be writable by the web-service account.
 
-The existing [off-device backup](BACKUP.md) snapshots every SQLite database under
+The optional [full backup](BACKUP.md) snapshots every SQLite database under
 the data directory using SQLite’s online backup API and checks its integrity.
 That includes the logbook once created. Do not copy a live database without its
 transaction state or treat its WAL/SHM files as an independent backup. Browser-local
@@ -105,17 +105,14 @@ preferences can be re-entered; saved event attribution remains in the database.
 
 ## Deployment
 
-Pull the reviewed merged revision through Git. Prepare a release and use the
-[component deployment plan](INSTALL.md#select-a-component-deployment) to see
-which services and backup scopes are required. Follow the
-[targeted logbook activation procedure](INSTALL.md#update-logbook-web-and-analysis-without-interrupting-capture)
-when the plan selects analysis/web. It covers the preflight, recovery proof,
-activation and installed-revision checks.
+Use the [live plan](INSTALL.md#select-a-component-deployment) to identify
+services and [backup requirements](DEPLOYMENT.md#backup-rules). For
+`analysis-web`, follow [Activate selected services](INSTALL.md#activate-selected-services).
 
 After activation, verify that the form stays visible after Save/Cancel, a saved
 entry survives a web-service restart, source attribution distinguishes observed
-values from overrides, timeline/chart links work, and the next verified backup
-contains an integrity-checked logbook database. Test with clearly labelled operator
+values from overrides, timeline/chart links work, and any configured backup
+includes an integrity-checked logbook database. Test with clearly labelled operator
 observations; do not seed the live log with synthetic service or disturbance events.
 
 The [HTTP reference](HTTP_API.md#operator-logbook) describes the transport contract.

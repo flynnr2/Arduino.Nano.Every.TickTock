@@ -197,10 +197,14 @@ is not proof that a future boot has used it.
 
 ## Acquisition stall evidence
 
-The acquisition runtime publisher records the current operation in the main loop,
-recorder and serial thread. It keeps up to three bounded Python stack samples
+`pendulum-acquire` reports its main loop, segment writer and inbox reader.
+Its stack samples cover enrichment. The USB reader runs in `pendulum-raw`.
+For serial stalls, also check `/run/pendulum/nano-receiver.json` for the
+last committed receipt, transport drops and journal errors.
+
+The enrichment process keeps up to three bounded Python stack samples
 in RAM and records function names, files and line numbers. A five-second operation
-qualifies for a stall sample. Every ten seconds the independent recorder also
+qualifies for a stall sample. Every ten seconds `pendulum-health` also
 checks acquisition process CPU, scheduling and I/O counters and available stage
 evidence. Borrowed PIDs and stale acquisition documents are checked against
 process and boot identity. A Python-wide freeze can prevent the application from

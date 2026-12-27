@@ -1,14 +1,19 @@
 # Recording storage, archives and downloads
 
-The recorder rotates measurements, diagnostics, raw evidence and summaries
-as one set. The storage service compresses and archives completed sets, then
-expires eligible local copies. The web service exports complete selected
-segments by session.
+The [three recorders](SERVICES.md#process-map) have separate storage paths.
+
+- **Nano** — `pendulum-raw` commits receipts to `nano-inbox.sqlite3`.
+  `pendulum-acquire` writes and rotates measurements, diagnostics, raw evidence
+  and summaries together. Storage compresses and archives closed segments,
+  then expires eligible local copies. The web service exports selected segments.
+- **Environment** — `sensor-history.sqlite3` retains up to two days within
+  64 MiB. Enrichment joins readings to Nano receipts by boot and receipt time.
+- **Case motion** — [continuous files](MOTION_LOGGER.md#continuous-recordings)
+  stay outside the Nano archive and routine backup.
 
 Derived [display history](DATA_FORMAT.md#observatory-display-history) has its
-own budget and counts toward local usage. Segment archives contain capture
-evidence, while the [off-device backup](BACKUP.md) also covers the history
-database.
+own budget and counts toward local usage. The optional [full backup](BACKUP.md)
+includes the history database.
 
 ## Defaults
 
@@ -47,7 +52,7 @@ trigger rotation.
 
 ## Background maintenance and failure policy
 
-The recorder checks filesystem free space and total data-directory usage in a
+The enrichment worker checks free space and data-directory usage in a
 background thread every five seconds, with at most one scan running. It charges
 new writes against the last estimate while a scan is in progress. Recording
 pauses if the estimate reaches either configured limit or is a minute old. It
@@ -100,11 +105,17 @@ preserved. Under storage pressure, eligible archived diagnostics are removed
 first, then measurements. Summaries expire only at their own age limit. Retention periods are targets, not
 guarantees during pressure. Cleanup aims to reduce budget usage from the 90%
 high-water mark to the 80% low-water mark while restoring the free-space reserve.
-If no eligible files can be removed, recording stops at its storage limit and
-reports the fault. This is an application budget, not a filesystem quota:
-concurrent writes, temporary files and closure metadata can briefly overshoot
-it. The independent free-space reserve and maintenance headroom are essential. Capture loss while recording is stopped is counted; it is
-not replayed later. Archive growth requires separate capacity/backup planning.
+If nothing can expire, segment writing stops at the application limit and
+reports a fault. Concurrent writes, temporary files and closing metadata can
+briefly exceed the budget. Leave free space for maintenance and plan archive
+capacity separately.
+
+While logging is enabled, raw capture can continue until the inbox reaches
+128 MiB (plus SQLite sidecars) or the free-space reserve intervenes. If a
+write fails, the raw worker retries the batch in memory. Its finite queue
+can overflow. After recovery, enrichment retries committed receipts from the
+last saved position. Dropped input cannot be reconstructed. With logging
+disabled, new observations are live only.
 
 Storage health is published separately from capture health. Check both. A
 running acquisition process is not proof that maintenance or offload succeeded.

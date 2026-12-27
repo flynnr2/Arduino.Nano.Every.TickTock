@@ -8,19 +8,21 @@ recordings. For commissioning, use the [hardware checklist](HARDWARE_TESTS.md).
 
 ## Dashboard views
 
-The dashboard has six tabs. **Overview** shows the existing 300-period rate,
-current motion and environment, with a small freshness notice. Breakbeam centring
-remains available as an expandable live diagnostic. **History** keeps the seven
-synchronised stacked charts, shared range, cursor, zoom, session controls, CIPM-2007
-air density and recorded estimator settings. **Cycle shape** shows the
-live tick/tock timing and motion patterns and their variation across repeated
-15-period cycles. **Configuration** keeps Pi live settings and supported current
-Nano firmware controls separate. **Data & storage** contains
-recordings, date-range exports, archive/storage status and externally recorded
-backup status. **Health** contains acquisition, transport, GPS receiver,
-NMEA/PPS and Pi UTC reference details. All Health and Data & storage sections start
-collapsed, including the individual time-reference sections. Tabs support arrow,
-Home and End keys.
+- **Overview** shows the 300-period rate, optical motion, environment, freshness and
+  expandable breakbeam centring diagnostics.
+- **History** links seven charts with a shared range, cursor, zoom and session
+  controls. It includes CIPM-2007 air density and recorded estimator settings.
+- **Cycle shape** compares tick/tock timing and motion over 15-period cycles.
+- **Configuration** separates live Pi settings from Nano controls.
+- **Data & storage** lists recordings, date-range exports, archives, storage
+  and any reported backup status.
+- **Health** opens with [Pi services](SERVICES.md#pi-service-health). Select
+  **Refresh** to check each installed revision, uptime, last success and
+  backlog. Check the units in each row. **Recent deployments** shows the
+  attempted revision even after rollback. Expand the other panels for
+  capture, transport, peripherals, GPS, PPS and Pi UTC.
+
+Use the arrow, Home and End keys to switch tabs.
 
 Live History refreshes while its tab and browser page are visible. Cycle
 shape uses the regular status response. Use the
@@ -52,8 +54,8 @@ IP/browser defaults, optional location and manual overrides are separately
 collapsible. Saved events are linked to the history charts as markers or intervals;
 drafts have none. These annotations do not alter measured values or continuity.
 
-The logbook database is durable application data, independently backed up with
-the recording data. Browser-local preferences are not the event store. See
+Events live in the Pi’s logbook database. Browser preferences stay local.
+An optional [full backup](BACKUP.md) includes the database. See
 [LOGBOOK.md](LOGBOOK.md) for attribution, source-event semantics and deployment.
 
 ## Period, rate and display timebase
@@ -70,8 +72,8 @@ from that same period and shared by the displays and publisher. History uses
 stored mean values; legacy EWMA values are never substituted into this series.
 
 The Pi display's PPS calibration rejects early extra captures using an
-expected-edge candidate;
-the raw recorder still receives every parsed capture before that filtering.
+expected-edge candidate. With logging enabled, `pendulum-raw` saves the
+original bytes before validation or filtering.
 Cold start accepts a one-second interval within ±10% of nominal. Once
 calibrated, its acceptance window is ±1.25 ms around the predicted next edge.
 A late edge establishes only a recovery candidate. The frequency estimator
@@ -88,14 +90,18 @@ retains earlier mean observations if period continuity was preserved. After an
 expired calibration, resumed values are provisional until 300 fresh
 calibrated periods replace them. Missing time does not count towards filling.
 
-A new capture session/serial timeline, sequence discontinuity in periods, invalid
-period intervals or capture silence of ten seconds starts new display estimates.
-There is no nominal-frequency fallback before qualified PPS calibration. Restarting the acquisition
-process starts fresh clock, sequence and forecast state. Restarting only analysis
-resumes its exact saved causal state and replay position. For a short acquisition restart,
-a bounded checkpoint of calibrated individual periods can prime the mean after
-fresh PPS qualification and a current period. The checkpoint must have been
-saved less than 600 seconds ago; its latest 300 samples are reused provisionally. The dashboard shows “Restored / provisional”, checkpoint
+With a valid saved position on the same boot and USB connection, restarting
+`pendulum-acquire` resumes the session in a new segment. Restarting
+`pendulum-analyze` restores its saved model and replay position. A processing
+delay alone leaves the estimates intact.
+
+A new capture timeline, recorded loss, period sequence break, invalid
+interval or ten seconds of capture silence resets estimates. Calibration
+requires qualified PPS. On an eligible new serial session, a checkpoint
+less than 600 seconds old can prime the mean with up to 300 calibrated
+periods after fresh PPS qualification and a current period.
+
+The dashboard shows “Restored / provisional”, checkpoint
 age and fresh coverage; the OLED shows `MEAN300per restored`. Restored samples leave in capture order and never count towards the required 300 fresh complete periods. Same-boot age uses
 the monotonic clock. Across Pi boots both the saved and current UTC must be
 verified; an initially incorrect boot date cannot admit old samples. Incompatible,
@@ -108,7 +114,8 @@ its stricter fresh, locked PPS requirement and skips holdover observations.
 
 ## Velocity and estimated amplitude
 
-The motion panel reports latest tick and tock passage speeds in mm/s and angular
+The motion panel uses Nano optical measurements. The [case accelerometer](MOTION_LOGGER.md)
+records separately. The panel reports tick and tock passage speeds in mm/s and angular
 semi-amplitudes in degrees, plus arithmetic means of the latest 300 valid fresh
 periods. Each crossing is converted before averaging: speed is `3.79 / B`, with B
 in seconds, and semi-amplitude is `speed * P / (2*pi*1242)` radians, with the full

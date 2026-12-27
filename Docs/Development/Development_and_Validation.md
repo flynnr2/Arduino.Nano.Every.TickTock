@@ -267,16 +267,12 @@ and native registers.
 
 ## Deployment and hardware checks
 
-On the target Pi, run the prerequisites check before installing.
-
-```sh
-bash Raspberry.Pi/deploy/install.sh --check
-```
-
-Follow the [Pi installation guide](../Raspberry.Pi/INSTALL.md) and verify the
-installed revision separately from the checkout. Use the
+Use the [first recording checklist](../Raspberry.Pi/SETUP_CHECKLIST.md) or
+[update checklist](../Raspberry.Pi/INSTALL.md). The installer's `--check`
+validates local inputs only. Verify [installed revisions](../Raspberry.Pi/DEPLOYMENT.md#release-provenance-and-rollback)
+separately from the checkout. Use the
 [hardware acceptance checklist](../Raspberry.Pi/HARDWARE_TESTS.md) for power,
-input levels, shared I²C, GNSS, storage and continuous operation. Record the
+input levels, fitted I²C buses, GNSS, storage and continuous operation. Record the
 board, build, settings and measured results for the physical checks.
 
 ## Documentation verification
