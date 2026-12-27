@@ -1,4 +1,4 @@
-"""Bounded bus clear for the Pi Zero 2 W's dedicated hardware I2C bus 1.
+"""Independent, bounded I²C recovery on the Zero 2 W.
 
 Run only through pendulum-i2c-recovery.service. The helper accepts no paths,
 commands, bus numbers or pins from clients. Workers keep their ordinary user.
@@ -10,6 +10,7 @@ import os
 import stat
 from pathlib import Path
 import signal
+from queue import SimpleQueue
 import socket
 import struct
 import threading
@@ -18,6 +19,7 @@ import uuid
 
 from .common import atomic_json, notify_watchdog, read_json
 from .i2c_monitor import Monitor
+from . import i2c_motion
 from .i2c_bus import RECOVERY_DIR, BusBusy, bus_lock
 
 
@@ -270,6 +272,7 @@ class BusWorker:
         self.deadline = None
         self.next_init = 0
         self.ready = False
+        self.restore_only = False
 
     def request(self):
         self.monitor.fault(self.key)
@@ -289,8 +292,11 @@ class BusWorker:
             with self.lock():
                 if not self.ready:
                     recovery.startup()
+                    if self.restore_only:
+                        recovery.state.update(state='idle', blocked=False, attempts=0, error=None)
+                        recovery.publish()
                     self.ready = True
-                completed = recovery.step(requested)
+                completed = recovery.step(requested) if not self.restore_only else False
                 if requested:
                     self.deadline = None
             if completed:
@@ -316,12 +322,69 @@ class BusWorker:
             self.next_init = self.clock() + 30
 
 
+class MotionRecovery:
+    """At most one outstanding BSC0 operation. A blocked mux cannot stall BSC1."""
+    def __init__(self, monitor, *, directory=i2c_motion.DIRECTORY, factory=None, enabled=None):
+        from .i2c_zero import PiBus0
+        self.enabled = i2c_motion.dedicated() if enabled is None else enabled
+        self.monitor = monitor
+        self.thread = None
+        self.events = SimpleQueue()
+        self.worker = None
+        self.requested = False
+        self.previous = None
+        # Complete interrupted driver restoration even after opt-out. Never
+        # initiate a new operation based on a telemetry file or a legacy fault.
+        prior = read_json(directory / 'status.json', {}) or {}
+        if self.enabled or prior.get('pending_restore'):
+            self.worker = BusWorker('0', factory or PiBus0, self, lambda: i2c_motion.motion_lock(directory),
+                                    directory, grace=0)
+            self.worker.restore_only = not self.enabled
+            monitor.buses['0']['mode'] = 'automatic' if self.enabled else 'unavailable'
+
+    def event(self, *args):
+        self.events.put(args)
+
+    def request(self):
+        if self.enabled:
+            self.requested = True
+
+    def tick(self):
+        worker = self.worker
+        if worker is None or self.thread is not None and self.thread.is_alive():
+            return
+        while not self.events.empty():
+            self.monitor.event(*self.events.get_nowait())
+        state = worker.recovery.state
+        if state['state'] != 'idle':
+            self.monitor.state('0', state['state'])
+        elif self.previous and self.previous != 'idle':
+            self.monitor.state('0', 'retrying')
+        self.previous = state['state']
+        if not self.enabled and not state.get('pending_restore'):
+            return
+        if self.requested:
+            self.requested = False
+            worker.deadline = worker.clock()  # Already retried by the client.
+        now = worker.clock()
+        if now < worker.next_init or (worker.ready and not worker.recovery.due(
+                worker.deadline is not None, now)):
+            return
+        self.thread = threading.Thread(target=worker.tick, name='i2c0-incident', daemon=True)
+        self.thread.start()
+
+    def close(self):
+        if self.thread is not None:
+            self.thread.join(timeout=5)
+
+
 def run():
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     monitor = Monitor()
     shared = BusWorker('1', PiBus1, monitor, lambda: bus_lock(RECOVERY_DIR, owner='recovery'), RECOVERY_DIR)
+    motion = MotionRecovery(monitor)
     socket_path = RECOVERY_DIR / 'request.sock'
     socket_path.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as server:
@@ -330,15 +393,20 @@ def run():
         server.settimeout(.5)
         while not stop.is_set():
             try:
-                if server.recv(16) == b'fault':
+                request = server.recv(16)
+                if request == b'fault':
                     shared.request()
+                elif request == i2c_motion.REQUEST:
+                    motion.request()
             except socket.timeout:
                 pass
             if stop.is_set():
                 break
             shared.tick()
+            motion.tick()
             monitor.tick(shared.recovery.state)
             notify_watchdog()
+    motion.close()
     socket_path.unlink(missing_ok=True)
 
 

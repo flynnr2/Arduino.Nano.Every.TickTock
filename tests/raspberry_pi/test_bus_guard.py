@@ -100,3 +100,16 @@ def test_failed_systemd_query_cannot_authorize_first_install(station):
     station.guard.STATUS.unlink()
     with pytest.raises(ValueError, match='Cannot check'):
         station.guard.check()
+
+
+def test_dedicated_recovery_only_blocks_its_own_guard(station):
+    guard = station.guard
+    directory = guard.STATUS.parent / 'motion'
+    directory.mkdir()
+    path = directory / 'status.json'
+    path.write_text(json.dumps(dict(station.status, pending_restore=True)))
+    guard.check()
+    with pytest.raises(ValueError, match='Dedicated'):
+        guard.check_motion()
+    path.write_text(json.dumps(station.status))
+    guard.check_motion()

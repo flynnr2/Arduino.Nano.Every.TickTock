@@ -97,6 +97,11 @@ command arguments, private file paths, log contents and station credentials.
 The I²C worker row includes `recovery` with `state`, `attempts`, `blocked`,
 `pending_restore` and `updated_utc` from the current invocation. Missing or
 invalid evidence yields null. The separate watchdog time measures liveness.
+The same row can include `recovery_buses`, keyed by `0` and `1`. Each bus
+reports mode, state, observed faults, persistent incidents, attempts, releases,
+failures, resumptions and the latest event with its UTC timestamp. Counters
+cover observed events since boot. Unavailable evidence yields null. See
+[recovery evidence](I2C_RECOVERY.md) for interpretation.
 The host diagnostics and clock-save rows include `revision_scope` as `running`,
 `next_run` or null. The probe checks the installed files against the diagnostics
 receipt and loaded units. Unverified revisions remain null.

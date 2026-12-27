@@ -162,7 +162,7 @@ class Monitor:
             except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
                 continue
             if kind == 'i2c_error':
-                if baseline:
+                if baseline and self.cursor is None:
                     self.state('0', 'retrying')
                 else:
                     self.fault('0')
@@ -182,11 +182,17 @@ class Monitor:
             self.next_clients = now + 5
             if clients_healthy(self.awaiting['1'], now):
                 self.resumed('1')
+        if (shared['state'] in ('quiescing', 'recovering', 'waiting', 'exhausted')
+                and self.buses['1']['state'] == 'retrying'):
+            self.event('1', 'persistent')
         if shared['state'] != 'idle' or '1' not in self.awaiting:
             self.state('1', shared['state'])
+        elif self.buses['1']['state'] not in ('retrying', 'persistent'):
+            self.state('1', 'persistent')
         if self.dirty:
             try:
-                atomic_json(self.path, dict(updated_monotonic=now, buses=self.buses, motion_cursor=self.cursor, awaiting=self.awaiting))
+                atomic_json(self.path, dict(updated_monotonic=now, buses=self.buses,
+                                            motion_cursor=self.cursor, awaiting=self.awaiting))
                 self.path.chmod(0o640)
                 self.dirty = False
             except OSError:

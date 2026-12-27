@@ -588,13 +588,16 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                 if settings.get(key) is False}
     workers = tuple(unit for unit in targets if unit != PUBLISHER)
     running = tuple(unit for unit in workers if unit not in disabled)
-    # The privileged helper owns I²C-1 only. Dedicated motion on I²C-0
-    # can retry independently while the shared bus is recovering.
+    # Only check the controllers used by the selected workers.
     bus_affected = any(unit in running and settings.get(key, 1) == 1
                        for unit, key in ((web.MOTION, 'motion_bus'), (SENSORS, 'sensor_bus'),
                                          (OLED, 'oled_bus')))
-    if bus_affected:
-        bus_guard.check()
+    def check_buses():
+        if bus_affected:
+            bus_guard.check()
+        if web.MOTION in running and settings.get('motion_bus', 1) == 0:
+            bus_guard.check_motion()
+    check_buses()
     timer_guard = None
     if PUBLISHER in targets:
         timer_guard = publisher.preflight(systemctl, baseline_release, active['thingspeak'][0],
@@ -683,8 +686,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                 state['recovery'] = recovery
         if not unchanged() or metadata(targets) != prior:
             raise ValueError('Protected producer or target metadata changed before cutover')
-        if bus_affected:
-            bus_guard.check()
+        check_buses()
         cutover = True
         _activation_started = time.monotonic()
         for service in targets:
@@ -722,8 +724,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
         capture_after = (durable_progress(CONFIG, capture_before, **guard_args) if capture_guard else capture_progress(capture_before))
         if verify_recorders is not None:
             verify_recorders()
-        if bus_affected:
-            bus_guard.check()
+        check_buses()
         if not unchanged():
             raise ValueError('Protected producer changed during final release verification')
         for service in running:

@@ -14,7 +14,9 @@ def test_recovery_service_and_worker_coordination_permissions():
     assert service['WorkingDirectory'] == '/opt/pendulum'
     assert service['WatchdogSec'] == '30' and service['NoNewPrivileges'] == 'true'
     assert set(service['ReadWritePaths'].split()) == {
-        '/run/pendulum-i2c', '/sys/bus/platform/drivers/i2c-bcm2835', '/var/lib/pendulum-i2c/recovery'}
+        '/run/pendulum-i2c', '/sys/bus/platform/drivers/i2c-bcm2835', '/var/lib/pendulum-i2c/recovery',
+        '-/sys/bus/platform/drivers/i2c-mux-pinctrl/bind',
+        '-/sys/bus/platform/drivers/i2c-mux-pinctrl/unbind'}
     for name in ('sensors', 'oled', 'motion'):
         worker = ConfigParser(interpolation=None, strict=False)
         worker.read(DEPLOY / f'pendulum-{name}.service')

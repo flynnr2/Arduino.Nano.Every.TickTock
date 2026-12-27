@@ -2,9 +2,9 @@
 
 The OLED, SHT4x and BMP280 use hardware bus 1 on GPIO2/SDA and GPIO3/SCL.
 The SEN0405 accelerometer can share it or use [dedicated I²C-0](MOTION_LOGGER.md).
-Only bus 1 clients use the recovery lock and request a bus clear. On I²C-0
-the motion logger retries the device independently. The recovery helper
-cannot detach that controller or generate pulses on its pins.
+The existing worker monitors both buses. By default it clears I²C-1 only.
+On I²C-0 the motion logger retries independently. Hardware recovery on that
+bus requires [separate commissioning](#dedicated-motion-recovery).
 
 The unprivileged bus 1 workers notify
 `pendulum-i2c-recovery.service` of failures. This root-owned helper alone can
@@ -37,13 +37,65 @@ If the assembled wiring is unreliable at 400 kHz, set
 Check 3.3 V pull-ups, parallel breakout resistors, rise times and wiring length.
 A device's speed rating does not prove the assembled bus will meet its timing.
 
-## What happens after an error
+## Monitor both buses
+
+**Health → Pi services** shows a separate mode, state and counters per bus.
+The worker reads the active motion writer's event stream every five seconds
+from its existing loop. It reads at most 64 KiB per check. Missing or stale
+evidence is unknown. A new observer starts at the recent tail and skips old
+faults. This is operational telemetry with gaps possible at observer startup,
+rotation or overload. No log record authorizes electrical recovery.
+
+I²C-0 faults count observed motion driver errors. A new generation with
+samples confirms resumed recording. I²C-1 faults count client inspection
+requests, including failed initialization. A repeat during an open incident
+or a confirmed stuck bus indicates persistence. Fresh sensor and OLED status
+confirm resumption. A disabled or unavailable client can leave resumption
+unconfirmed. FIFO overruns are separate.
+
+The boot-local counters in `/run/pendulum-i2c/monitor.json` survive worker
+restarts. The root-owned `/var/lib/pendulum-i2c/recovery/bus-events.jsonl`
+keeps transitions and electrical results, with one rotation at 128 KiB.
+Repeated fault messages are limited to one per bus per minute in that log.
+A release means both lines returned high. Check the separate resumption
+event to establish whether data flowed afterwards.
+
+## Dedicated motion recovery
+
+The supported Zero 2 W layout has BSC0 as I²C-11. Its pin multiplexer exposes
+I²C-0 on GPIO0/1 and I²C-10 on the camera/display pins GPIO44/45. HDMI DDC
+uses a different controller. A mux detach affects **both BSC0 channels**.
+Keep monitor mode if firmware, a HAT EEPROM, camera, display or another
+process may use any part of BSC0. A descriptor scan cannot exclude a new
+uncoordinated opener.
+
+Automatic recovery requires a compatible motion client and administrator
+reservation of the entire BSC0 hierarchy. Leave the reservation absent
+until physical acceptance on a separate fixture. The explicit reservation
+is a root-owned regular file `/etc/pendulum-i2c0-dedicated` containing
+`dedicated-bsc0-v1` and a newline, with no group or other write permission.
+Commission only in a planned motion maintenance window. Check both the
+client revision and hardware before enabling. Never enable this during an
+uninterrupted recording run.
+
+A dedicated request after driver retries uses a separate lock, generation,
+two-attempt budget and `/run/pendulum-i2c/motion/status.json`. Only an
+incident or initialization needs a temporary thread. A stalled BSC0 sysfs
+operation cannot take the I²C-1 lock. The worker checks controller identity,
+device tree, pin selection, kernel clients and open descriptors on all three
+adapters. Only the pin multiplexer is detached. The physical controllers
+stay bound. Restoration is recorded before detach and retried after worker
+restart, even following opt-out. To retire this mode, wait for idle buses,
+remove the reservation during maintenance and verify the restarted worker
+reports monitor mode.
+
+## What happens after an error on I²C-1
 
 1. A peripheral retains its last good values/age, closes its failed connection
    and requests recovery. Ordinary initialization retries still back off up to
    60 seconds. Invalid readings and address NACKs can request inspection but
    cannot themselves cause recovery pulses.
-2. The helper takes the same exclusive file lock used around every sensor
+2. After a two-second retry window the helper takes the same exclusive file lock used around every sensor
    initialization/measurement and OLED initialization/transfer. It observes
    GPIO2/3 without changing their pin functions. Both lines high means no bus
    recovery and no attempt consumed.
@@ -101,9 +153,9 @@ bus clearing is unavailable.
 
 All userspace bus users must obey the shared lock: do not run `i2cdetect`,
 independent sensor scripts or another display service while the application is
-running. Install/start the helper with both workers stopped. The installer does
-this; manual installs without its runtime files retain ordinary retries and
-report recovery unavailable.
+running. Use the installer to verify the buses are idle and preserve stable
+lock files. Manual installs without the runtime files retain ordinary retries
+and report recovery unavailable.
 
 Recovery state is readable in `/run/pendulum-i2c/status.json`, the service
 journal, the sensor health records and the OLED health record. The usual API
