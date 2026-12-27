@@ -28,6 +28,7 @@ from .logbook import observe_runtime
 from .results import saved_status
 
 STATE_VERSION = (1, MEAN_MODEL, MODEL, VERSION)
+RECONCILE_SECONDS = 300
 HISTORY_STATE = ('session', '_previous', '_segment', '_segment_reasons', '_continuity',
                  '_pending', '_dropped_seen', '_last_gap', '_last_written_mono',
                  '_last_written_segment', '_start_mono', '_start_epoch', '_writes', '_last_prune', '_health')
@@ -83,7 +84,8 @@ class Analysis:
         self.checkpoint.start()
         self.health = {'state': 'waiting', 'error': None, 'processed_records': 0}
         self.last_scan = float('-inf')
-        self.paths = []
+        self.scan_hint = None
+        self.paths = {}
 
     def state(self):
         objects = {name: pack(obj.__dict__) for name, obj in
@@ -144,13 +146,40 @@ class Analysis:
             self.result['display'] = rated_display(snapshot, self.result['display']['target_period_s'])
         self.checkpoint.pending = state.get('priming_pending')
 
-    def discover(self):
+    def _discovery_hint(self):
+        # Recording._open replaces this marker after publishing each manifest,
+        # even on rotation within a session. Status can arrive late or be stale.
+        # Neither hint supplies a path, ordering or a committed byte count.
+        try:
+            marker = (self.settings.data_dir / 'last_session.json').stat()
+            stamp = (marker.st_ino, marker.st_mtime_ns)
+        except FileNotFoundError:
+            stamp = None
+        status = read_json(self.settings.runtime_dir / 'status.json')
+        logging = status.get('logging') if isinstance(status, dict) else None
+        if isinstance(logging, dict):
+            return stamp, logging.get('session'), logging.get('segment')
+        return stamp, None, None
+
+    def _offset(self, path):
+        row = self.connection.execute('SELECT offset FROM analysis_offsets WHERE path=?', (path,)).fetchone()
+        return row[0] if row else 0
+
+    def discover(self, hint=None):
+        # Observe the hint before walking so rotations during a scan cause
+        # another reconciliation. Always include any intervening segments.
+        if hint is None:
+            hint = self._discovery_hint()
         # previous_session links retain acquisition order across wall-clock steps.
         manifests = {}
         for path in self.settings.data_dir.glob('*/segment-*/manifest.json'):
             if any(p.is_symlink() for p in (path, path.parent, path.parent.parent)):
                 continue
-            info = read_json(path, {}) or {}
+            info = read_json(path)
+            if info is None:
+                if not path.exists():
+                    continue
+                raise ValueError('Saved capture manifest is unreadable')
             if ANALYSIS_INPUT in info.get('files', {}):
                 manifests.setdefault(info['session'], []).append((path, info))
         sessions, visiting = [], set()
@@ -162,8 +191,18 @@ class Analysis:
             sessions.append(session)
         for session in sorted(manifests):
             visit(session)
-        self.paths = [path.parent.relative_to(self.settings.data_dir).as_posix()
-                      for session in sessions for path, _ in sorted(manifests[session], key=lambda p: p[1]['segment'])]
+        paths = {path.parent.relative_to(self.settings.data_dir).as_posix():
+                 (info.get('committed_bytes', {}).get(ANALYSIS_INPUT, 0), bool(info.get('closed_utc')))
+                 for session in sessions
+                 for path, info in sorted(manifests[session], key=lambda p: p[1]['segment'])}
+        for path, (limit, _) in self.paths.items():
+            if path in paths:
+                if paths[path][0] < limit:
+                    raise ValueError('Committed analysis input moved backwards')
+            elif self._offset(path) < limit:
+                raise ValueError('Unconsumed analysis input disappeared')
+        self.paths = paths
+        self.scan_hint = hint
         self.last_scan = time.monotonic()
 
     def consume(self, value, path, offset, *, batch=False):
@@ -244,9 +283,11 @@ class Analysis:
                                    self.result['observed_epoch'], self.result['time_health'], force=force)
 
     def step(self, max_records=128):
-        if time.monotonic() - self.last_scan >= 5:
-            self.discover()
+        hint = self._discovery_hint()
+        if hint != self.scan_hint or time.monotonic() - self.last_scan >= RECONCILE_SECONDS:
+            self.discover(hint)
         processed = 0
+        finished = []
         before = json.loads(json.dumps(self.state(), allow_nan=False))
         health_before = dict(self.health)
         try:
@@ -255,21 +296,28 @@ class Analysis:
             # close before that commit, so replay does not need the export lock:
             # holding it here makes unrelated archive work stall live results.
             with self.connection:
-                offsets = dict(self.connection.execute('SELECT path,offset FROM analysis_offsets'))
-                for path in self.paths:
-                    manifest_path = self.settings.data_dir / path / 'manifest.json'
-                    manifest = read_json(manifest_path)
-                    if manifest is None:
-                        if not manifest_path.exists():
-                            # An already consumed segment can retire between
-                            # discovery and this pass. It has no input to replay.
-                            continue
-                        raise ValueError('Saved capture manifest is unreadable')
-                    limit = manifest.get('committed_bytes', {}).get(ANALYSIS_INPUT, 0)
-                    offset = offsets.get(path, 0)
+                for path, (limit, closed) in self.paths.items():
+                    offset = self._offset(path)
+                    # Closed manifests are immutable. The cursor alone proves
+                    # when a closed segment no longer needs routine polling.
+                    if not closed:
+                        manifest_path = self.settings.data_dir / path / 'manifest.json'
+                        manifest = read_json(manifest_path)
+                        if manifest is None:
+                            if not manifest_path.exists() and offset == limit:
+                                finished.append(path)
+                                continue
+                            raise ValueError('Saved capture manifest is unreadable')
+                        frontier = manifest.get('committed_bytes', {}).get(ANALYSIS_INPUT, 0)
+                        if frontier < limit:
+                            raise ValueError('Committed analysis input moved backwards')
+                        limit, closed = frontier, bool(manifest.get('closed_utc'))
+                        self.paths[path] = limit, closed
                     if limit < offset:
                         raise ValueError('Committed analysis input moved backwards')
                     if limit == offset:
+                        if closed:
+                            finished.append(path)
                         continue
                     with secure_open(self.settings.data_dir, path + '/' + ANALYSIS_INPUT) as stream:
                         stream.seek(offset)
@@ -282,6 +330,8 @@ class Analysis:
                             processed += 1
                             if processed % 8 == 0:
                                 notify_watchdog()
+                        if closed and stream.tell() == limit:
+                            finished.append(path)
                     if processed >= max_records:
                         break
                 if processed:
@@ -289,7 +339,11 @@ class Analysis:
         except Exception:
             self.restore(before)
             self.health = health_before
+            self.last_scan = float('-inf')
             raise
+        # Never forget closed work across a rolled-back transaction.
+        for path in finished:
+            del self.paths[path]
         if processed:
             self.submit_checkpoint()
         self.health.update(state='caught_up' if processed < max_records else 'catching_up', error=None)

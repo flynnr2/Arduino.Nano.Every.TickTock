@@ -450,3 +450,160 @@ def test_logbook_failure_does_not_interrupt_analysis_publication(tmp_path, monke
     assert all(b[0] - a[0] >= 5 for a, b in zip(observations, observations[1:]))
     assert all(root == settings.data_dir and snapshot == {'fresh': True}
                for _, root, snapshot in observations)
+
+
+@pytest.mark.parametrize('archive_size', [1, 512])
+def test_steady_analysis_polls_only_the_open_segment(rig, monkeypatch, archive_size):
+    from pendulum_pi import analysis
+
+    worker = Analysis(rig.settings)
+    try:
+        for segment in range(1, archive_size + 1):
+            path = f'past/segment-{segment:06d}'
+            atomic_json(rig.settings.data_dir/path/'manifest.json', {
+                'session': 'past', 'segment': segment, 'closed_utc': '2026-01-01T00:00:00Z',
+                'files': {ANALYSIS_INPUT: {'bytes': 123}}, 'committed_bytes': {ANALYSIS_INPUT: 123}})
+            worker.connection.execute('INSERT INTO analysis_offsets VALUES (?,123)', (path,))
+        worker.connection.commit()
+        assert worker.step() == 0
+        captures(rig, 0, 2)
+        rig.recorder.sync()
+        reads, queries = [], []
+        read = analysis.read_json
+
+        def observe(path, *args):
+            if path.name == 'manifest.json':
+                reads.append(path.parent)
+            return read(path, *args)
+
+        monkeypatch.setattr(analysis, 'read_json', observe)
+        worker.connection.set_trace_callback(queries.append)
+        assert worker.step() == 2
+        assert worker.step() == 0
+        assert reads == [rig.recorder.path] * 2
+        offsets = [q for q in queries if q.startswith('SELECT') and 'analysis_offsets' in q]
+        assert len(offsets) == 2 and all('WHERE path=' in q for q in offsets)
+    finally:
+        worker.close()
+
+
+def test_missed_rotations_and_new_session_replay_in_order_with_stale_status(rig, monkeypatch):
+    captures(rig, 0, 2)
+    rig.recorder.sync()
+    atomic_json(rig.settings.runtime_dir/'status.json', rig.snapshot())
+    worker = Analysis(rig.settings)
+    try:
+        assert worker.step() == 2
+        first = rig.recorder.path
+        captures(rig, 2, 4)
+        assert rig.recorder.close('rotation')
+        rig.recorder._open()
+        second = rig.recorder.path
+        captures(rig, 4, 6)
+        rig.recorder.start('service_start_serial')
+        captures(rig, 6, 8)
+        rig.recorder.sync()
+        consumed = []
+        consume = worker.consume
+
+        def trace(value, path, *args, **kwargs):
+            if value['tag'] == 'CPS':
+                consumed.append((rig.settings.data_dir/path, value['values']['seq']))
+            return consume(value, path, *args, **kwargs)
+
+        monkeypatch.setattr(worker, 'consume', trace)
+        while worker.step(max_records=2) == 2:
+            pass
+        assert consumed == [(first, 2), (first, 3), (second, 4), (second, 5),
+                            (rig.recorder.path, 6), (rig.recorder.path, 7)]
+        assert len(worker.paths) == 1
+    finally:
+        worker.close()
+
+
+@pytest.mark.parametrize('status_changed', [False, True])
+def test_status_change_or_periodic_reconciliation_recovers_a_missed_hint(rig, status_changed):
+    from pendulum_pi.analysis import RECONCILE_SECONDS
+
+    worker = Analysis(rig.settings)
+    try:
+        assert worker.step() == 0
+        # Simulate a missing marker update. Status is only a trigger. It must
+        # never supply the path or extend the manifest's committed frontier.
+        directory = rig.settings.data_dir/'additional'/'segment-000001'
+        atomic_json(directory/'manifest.json', {
+            'session': 'additional', 'segment': 1, 'files': {ANALYSIS_INPUT: {}},
+            'committed_bytes': {ANALYSIS_INPUT: 0}})
+        if status_changed:
+            atomic_json(rig.settings.runtime_dir/'status.json', {'logging': {
+                'session': 'additional', 'segment': 1, 'path': '../../invalid',
+                'committed_bytes': {ANALYSIS_INPUT: 100}}})
+        else:
+            worker.last_scan -= RECONCILE_SECONDS
+        assert worker.step() == 0
+        assert 'additional/segment-000001' in worker.paths
+    finally:
+        worker.close()
+
+
+def test_closed_cursor_regression_is_detected_on_reconciliation(rig):
+    captures(rig, 0, 3)
+    assert rig.recorder.close()
+    worker = Analysis(rig.settings)
+    try:
+        catch_up(worker)
+        assert not worker.paths
+        path = rig.recorder.path/'manifest.json'
+        manifest = json.loads(path.read_text())
+        manifest['committed_bytes'][ANALYSIS_INPUT] -= 1
+        atomic_json(path, manifest)
+        worker.last_scan = float('-inf')
+        with pytest.raises(ValueError, match='backwards'):
+            worker.step()
+    finally:
+        worker.close()
+
+
+def test_closed_work_survives_failed_commit_and_cannot_disappear(rig, monkeypatch):
+    captures(rig, 0, 3)
+    assert rig.recorder.close()
+    worker = Analysis(rig.settings)
+    try:
+        def fail():
+            raise sqlite3.OperationalError('injected failure after draining the closed segment')
+
+        with monkeypatch.context() as m:
+            m.setattr(worker, 'save_state', fail)
+            with pytest.raises(sqlite3.OperationalError):
+                worker.step()
+        assert worker.health['processed_records'] == 0
+        assert worker.connection.execute('SELECT COUNT(*) FROM analysis_offsets').fetchone()[0] == 0
+        path = rig.recorder.path/'manifest.json'
+        hidden = path.rename(path.with_suffix('.hidden'))
+        with pytest.raises(ValueError, match='disappeared'):
+            worker.step()
+        hidden.rename(path)
+        assert worker.step() == 4
+        assert worker.step() == 0
+        assert not worker.paths
+    finally:
+        worker.close()
+
+
+def test_pending_capture_cannot_shrink_to_an_already_committed_cursor(rig):
+    captures(rig, 0, 3)
+    rig.recorder.sync()
+    worker = Analysis(rig.settings)
+    try:
+        assert worker.step(max_records=1) == 1
+        path = rig.recorder.path/'manifest.json'
+        manifest = json.loads(path.read_text())
+        manifest['committed_bytes'][ANALYSIS_INPUT] = worker.result['capture_provenance']['offset']
+        atomic_json(path, manifest)
+        # Detect both the routine check and the recovery rescan.
+        for _ in range(2):
+            with pytest.raises(ValueError, match='backwards'):
+                worker.step()
+        assert worker.health['processed_records'] == 1
+    finally:
+        worker.close()
