@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="740" viewBox="0 0 1200 740" role="img" aria-labelledby="title desc">
+  <title id="title">30 mm photogate circuit</title>
+  <desc id="desc">A 220 ohm resistor and TSAL6100 infrared LED are in series across 5 volts. The OPL561 receiver drives gate 3 of an SN74AHCT125N, which drives Nano Every D9. The output is high when the beam is blocked.</desc>
+  <defs>
+    <g id="power" fill="none" stroke="#163347" stroke-width="3"><path d="M0 0v-14m-10 0h20"/></g>
+    <g id="ground" fill="none" stroke="#163347" stroke-width="3"><path d="M0 0v10m-13 0h26m-21 6h16m-11 6h6"/></g>
+    <marker id="ray" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="m0 0 6 3-6 3z" fill="#b35714"/></marker>
+  </defs>
+  <style>
+    text{font-family:Arial,Helvetica,sans-serif;fill:#163347}
+    .title{font-size:40px;font-weight:bold}.subtitle{font-size:19px;fill:#456171}
+    .section{font-size:15px;font-weight:bold;letter-spacing:1.8px;fill:#207163}
+    .part{font-size:20px;font-weight:bold}.label{font-size:17px}.small{font-size:15px}
+    .wire,.symbol{fill:none;stroke:#163347;stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
+    .symbol{fill:#fff}.optical{fill:none;stroke:#b35714;stroke-width:2.5;marker-end:url(#ray)}
+  </style>
+  <rect width="1200" height="740" fill="#fff"/>
+  <text x="38" y="62" class="title">30 mm photogate circuit</text>
+  <text x="40" y="95" class="subtitle">Continuous 940 nm illumination  /  5 V capture supply  /  high when blocked</text>
+  <path d="M40 120H1160" stroke="#9fb2ba"/>
+  <text x="40" y="157" class="section">EMITTER</text>
+  <text x="440" y="157" class="section">RECEIVER</text>
+  <text x="797" y="157" class="section">EXISTING CAPTURE ELECTRONICS</text>
+  <path d="M765 170v306" stroke="#aec1c6" stroke-dasharray="5 6" fill="none"/>
+
+  <text x="126" y="199" text-anchor="middle" class="label">+5 V</text>
+  <use href="#power" x="126" y="223"/>
+  <path class="wire" d="M126 223v15m0 49v45m0 34v63"/>
+  <rect class="symbol" x="115" y="238" width="22" height="49"/>
+  <text x="153" y="254" class="part">R1</text><text x="153" y="279" class="label">220 Ω, ¼ W</text>
+  <path class="symbol" d="M109 332h34l-17 32z"/>
+  <path class="wire" d="M108 366h36"/>
+  <text x="91" y="330" class="small">A</text><text x="91" y="382" class="small">K</text>
+  <text x="38" y="408" class="part">D1</text>
+  <text x="164" y="400" class="label">TSAL6100</text>
+  <use href="#ground" x="126" y="429"/>
+  <path class="optical" d="m148 341 25-18m-19 30 26-18"/>
+  <path class="optical" d="M207 341h212" stroke-dasharray="7 7"/>
+  <text x="307" y="321" text-anchor="middle" class="small" style="fill:#944008">Through both masks</text>
+
+  <text x="507" y="199" text-anchor="middle" class="label">+5 V</text>
+  <use href="#power" x="507" y="223"/>
+  <path class="wire" d="M507 223v57m0 105v44"/>
+  <text x="520" y="258" class="small">3 · VCC</text>
+  <rect class="symbol" x="441" y="280" width="134" height="105" rx="3"/>
+  <text x="508" y="326" text-anchor="middle" class="part">U1</text>
+  <text x="508" y="354" text-anchor="middle" class="label">OPL561</text>
+  <text x="520" y="418" class="small">1 · GND</text>
+  <use href="#ground" x="507" y="429"/>
+  <path class="wire" d="M575 337h259"/>
+  <text x="587" y="321" class="small">2 · OUT</text>
+  <text x="791" y="322" class="small">9 · 3A</text>
+  <circle cx="680" cy="337" r="4" fill="#163347"/>
+  <text x="680" y="366" text-anchor="middle" class="small">Detector signal</text>
+
+  <text x="839" y="227" class="part">U2C</text>
+  <text x="839" y="253" class="label">SN74AHCT125N</text>
+  <path class="symbol" d="M834 283v108l106-54z"/>
+  <circle class="symbol" cx="882" cy="374" r="7"/>
+  <path class="wire" d="M882 381v48m58-92h188"/>
+  <text x="899" y="401" class="small">10 · /3OE</text>
+  <use href="#ground" x="882" y="429"/>
+  <text x="955" y="322" class="small">8 · 3Y</text>
+  <circle class="symbol" cx="1134" cy="337" r="6"/>
+  <text x="1139" y="368" text-anchor="end" class="part">Nano Every</text>
+  <text x="1139" y="392" text-anchor="end" class="label">D9 / PB0</text>
+
+  <rect x="40" y="486" width="538" height="205" rx="5" fill="#f0f6f5"/>
+  <rect x="595" y="486" width="565" height="205" rx="5" fill="#f0f6f5"/>
+  <text x="63" y="519" class="section">RECEIVER BYPASS</text>
+  <text x="620" y="519" class="section">BUFFER POWER AND BYPASS</text>
+  <g class="wire">
+    <path d="M108 574v22m-16 0h32m-32 9h32m-16 0v32"/>
+    <path d="M663 574v22m-16 0h32m-32 9h32m-16 0v32"/>
+  </g>
+  <use href="#power" x="108" y="574"/><use href="#ground" x="108" y="637"/>
+  <use href="#power" x="663" y="574"/><use href="#ground" x="663" y="637"/>
+  <text x="108" y="548" text-anchor="middle" class="small">+5 V</text>
+  <text x="663" y="548" text-anchor="middle" class="small">+5 V</text>
+  <text x="153" y="585" class="part">C1 · 100 nF ceramic</text>
+  <text x="153" y="616" class="label">Across U1 pins 3 and 1.</text>
+  <text x="153" y="644" class="label">Keep leads short at the receiver.</text>
+  <text x="714" y="585" class="part">C2 · 100 nF ceramic</text>
+  <text x="714" y="616" class="label">U2 pin 14 to +5 V, pin 7 to GND.</text>
+  <text x="714" y="644" class="label">Fit C2 close to these pins.</text>
+  <text x="40" y="722" class="small">All ground symbols connect to the common capture ground. R1 can sit at the stationary supply end.</text>
+</svg>

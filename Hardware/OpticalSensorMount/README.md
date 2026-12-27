@@ -1,5 +1,16 @@
 # OPB912W55Z weighted sensor mount
 
+For a 30 mm clear gap, see the [Wide30 photogate](Wide30/README.md).
+The centred stage uses a spring-loaded drive, a removable side spring and
+two vertical hold-downs. The conversion head fits the original adjustable
+carriage. Both use a TSAL6100, an OPL561 and interchangeable slit masks.
+
+For a single sensor with screw adjustment, see the
+[adjustable mount](Adjustable/README.md). It includes STEP solids, A1 print
+files and a fitting guide. The fixed designs below retain their original
+dimensions. When checking screw length, the Rev C W-series drawing shows
+2.54 mm mounting ears and a 2.03 mm slot floor.
+
 First prototype, dimensioned from the **W-series wire-termination drawing** on
 page 2 of the TT Electronics OPB900–OPB913 datasheet, **Issue A, September 2016**.
 The [manufacturer's public series datasheet](https://www.ttelectronics.com/TTElectronics/media/ProductFiles/Datasheet/OPB900-913.pdf)
