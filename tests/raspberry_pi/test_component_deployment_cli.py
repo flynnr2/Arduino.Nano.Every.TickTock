@@ -131,6 +131,7 @@ def test_offline_full_plan_classifies_raw_impact(offline, capsys, unit_changed):
 def live(tmp_path, monkeypatch):
     root = tmp_path / 'app'
     root.mkdir()
+    monkeypatch.setattr(cli.recording_guard, 'snapshot', lambda **kw: {})
     monkeypatch.setattr(cli, 'ROOT', root)
     monkeypatch.setattr(cli, 'CONFIG', tmp_path / 'config.json')
     monkeypatch.setattr(cli, 'UNITS', tmp_path / 'units')
@@ -468,3 +469,24 @@ def test_history_records_verified_selective_result_only(live, monkeypatch, mode,
     else:
         cli.main(args + [mode, '--route', 'web'])
     assert events == ([] if mode == '--check' else [(root, REVISION, 'web', ('web',), outcome)])
+
+
+@pytest.mark.parametrize('route,excluded', [('web', ('web',)), ('sensors-motion', ('sensors', 'motion'))])
+def test_guard_only_excludes_explicit_targets(live, monkeypatch, route, excluded):
+    root, args = live
+    (root / 'install.lock').touch()
+    calls = []
+    def snapshot(*, config, exclude):
+        assert config == cli.CONFIG and exclude == excluded
+        return {'example': 1}
+    def activate(*args, verify_recorders, on_rollback, **kwargs):
+        verify_recorders()
+        on_rollback()
+        raise ValueError('synthetic rollback')
+    monkeypatch.setattr(cli.recording_guard, 'snapshot', snapshot)
+    monkeypatch.setattr(cli.recording_guard, 'progress', calls.append)
+    monkeypatch.setattr(cli, 'backend', lambda name: SimpleNamespace(activate=activate))
+    monkeypatch.setattr(cli, 'live_plan', lambda *args: plan(route))
+    with pytest.raises(ValueError, match='synthetic rollback'):
+        cli.main(args + ['--activate', '--route', route])
+    assert calls == [{'example': 1}] * 2

@@ -315,7 +315,7 @@ def validate_paths(release):
     return config_hash
 
 
-def activate(release, revision, *, check_only=False, recovery_check=None, capture_guard=False, on_rollback=None):
+def activate(release, revision, *, check_only=False, recovery_check=None, capture_guard=False, on_rollback=None, verify_recorders=None):
     config_hash = validate_paths(release)
     baseline_path = (ROOT / 'installed-manifest.json').resolve(strict=True)
     baseline_release = baseline_path.parent
@@ -421,6 +421,8 @@ def activate(release, revision, *, check_only=False, recovery_check=None, captur
         verify(release, revision)
         if capture_guard:
             new_receipt['capture_progress'] = {'before': capture_before, 'after': capture_progress(CONFIG, capture_before)}
+        if verify_recorders is not None:
+            verify_recorders()
         if not unchanged():
             raise ValueError('Producer service identity or configuration changed during web activation')
         systemctl('is-active', '--quiet', WEB)

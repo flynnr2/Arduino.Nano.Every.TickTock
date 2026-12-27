@@ -520,7 +520,7 @@ def worker_ready(service, release):
 
 
 def activate(release, revision, *, check_only=False, recovery_check=None,
-             route='analysis-web', capture_guard=False, on_rollback=None):
+             route='analysis-web', capture_guard=False, on_rollback=None, verify_recorders=None):
     global _activation_started
     if route in {'none', 'full'}:
         raise ValueError('Invalid multi-service activation scope')
@@ -710,6 +710,8 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
         verify(baseline_release)
         verify(release, revision)
         capture_after = (durable_progress(CONFIG, capture_before, **guard_args) if capture_guard else capture_progress(capture_before))
+        if verify_recorders is not None:
+            verify_recorders()
         if not unchanged():
             raise ValueError('Protected producer changed during final release verification')
         for service in running:

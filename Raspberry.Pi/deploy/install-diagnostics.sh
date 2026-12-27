@@ -32,6 +32,8 @@ active = re.findall(r'^\s*(dtoverlay\s*=\s*ramoops[^\n]*)', text, re.M)
 if active and active != [expected]:
     raise SystemExit('Existing ramoops configuration differs; review it before installation.')
 PY
+source "$DIAGNOSTICS_SOURCE/guard-install.sh"
+guard_install_begin "$DIAGNOSTICS_SOURCE"
 # Keep a reviewable rollback copy of diagnostics and prove capture invocation stays unchanged.
 BEFORE=$(systemctl show pendulum-acquire.service -p InvocationID -p ExecMainPID)
 ROLLBACK=/var/lib/pendulum-diagnostics/rollback

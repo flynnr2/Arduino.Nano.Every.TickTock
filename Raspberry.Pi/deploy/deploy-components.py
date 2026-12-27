@@ -16,6 +16,7 @@ from backup_rules import check_recovery, recovery_status
 from raw_release import RAW_UNIT, capture_change, capture_gap, raw_inputs_changed
 from release_manifest import verify
 import recorder_release
+import recording_guard
 import deployment_history
 from source_revision import source_revision
 
@@ -247,12 +248,17 @@ def main(argv=None):
             activator = backend('web' if standalone_web(plan) else 'logbook')
             route_args = {} if standalone_web(plan) else {'route': plan['route']}
             result = 'failed'
+            before = recording_guard.snapshot(config=CONFIG, exclude=route_policy(plan['route'])['targets'])
+            def verify_recorders():
+                recording_guard.progress(before)
             def restored():
                 nonlocal result
+                verify_recorders()
                 result = 'rolled_back'
             try:
                 activator.activate(release, revision, check_only=args.check, recovery_check=recovery_check,
-                                   capture_guard=True, on_rollback=restored, **route_args)
+                                   capture_guard=True, on_rollback=restored,
+                                   verify_recorders=verify_recorders, **route_args)
                 result = 'activated'
             finally:
                 if args.activate:

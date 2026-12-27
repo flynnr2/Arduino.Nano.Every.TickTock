@@ -23,4 +23,6 @@ done
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/thingspeak-setup.sh"
+source "$SCRIPT_DIR/guard-install.sh"
+guard_install_begin "$SCRIPT_DIR"
 thingspeak_validate_and_enable

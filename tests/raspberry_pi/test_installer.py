@@ -49,6 +49,10 @@ source_revision=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 active_units=() enabled_units=() runtime_enabled_units=()
 failed_start=0
 python3() {
+    if [[ $1 == -B && $2 == "$SCRIPT_DIR/recording_guard.py" ]]; then
+        echo "$3 ${*:5}" >> "$HOST_ROOT/recorder-checks"
+        return
+    fi
     if [[ $1 == -B && $2 == "$SCRIPT_DIR/deployment_history.py" ]]; then
         command python3 "$@"
         return
@@ -223,6 +227,10 @@ def test_full_activation_reunifies_services_and_preserves_rollback(
         return
 
     assert result.returncode == (25 if fail_drain else 23 if fail_start else 0), result.stderr
+    if not fail_drain:
+        begin, end = (tmp_path / 'recorder-checks').read_text().splitlines()
+        assert begin.split() == ['begin', '--preserved', *preserved, *(['raw'] if raw_mode == 'preserve' else [])]
+        assert end.strip() == 'end'
     history = root / 'deployment-history.json'
     if not fail_drain:
         event, = json.loads(history.read_text())['events']
