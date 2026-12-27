@@ -116,6 +116,34 @@ def test_inventory_ignores_oversized_history(tmp_path):
     assert health._recent_deployments(tmp_path) == []
 
 
+def test_i2c_recovery_is_separate_from_systemd_liveness(tmp_path, monkeypatch):
+    status = tmp_path / 'status.json'
+    monkeypatch.setattr(health, 'RECOVERY_STATUS', status)
+    properties = dict(ActiveState='active', SubState='running', ExecMainStartTimestampMonotonic='1000000')
+
+    def sample():
+        return health._service_row('pendulum-i2c-recovery.service', properties, {}, 1000, 900,
+                                   root=tmp_path, proc=tmp_path)
+
+    assert sample()['recovery'] is None
+    data = dict(state='restore_failed', attempts=2, blocked=True, pending_restore=True,
+                updated_monotonic=5, error='private backend exception')
+    status.write_text(json.dumps(data))
+    row = sample()
+    assert row['active_state'] == 'active'
+    assert row['last_success_label'] == 'Last watchdog heartbeat'
+    assert row['recovery'] == dict(state='restore_failed', attempts=2, blocked=True,
+                                   pending_restore=True, updated_utc=health._epoch_iso(105))
+    for invalid in [dict(state='unrecognised'), dict(attempts=True), dict(blocked=0),
+                    dict(updated_monotonic=0.5), dict(updated_monotonic=901)]:
+        status.write_text(json.dumps(dict(data, **invalid)))
+        assert sample()['recovery'] is None
+    status.write_text(json.dumps(dict(state='idle', attempts=0, blocked=False, updated_monotonic=4)))
+    assert sample()['recovery']['pending_restore'] is False
+    properties['ActiveState'] = 'inactive'
+    assert sample()['recovery'] is None
+
+
 def test_evidence_uses_durable_frontier_weather_and_saved_upload(tmp_path, monkeypatch):
     settings = Settings(data_dir=tmp_path / 'data', runtime_dir=tmp_path / 'run')
     settings.data_dir.mkdir()

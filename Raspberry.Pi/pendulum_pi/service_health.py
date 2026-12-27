@@ -22,6 +22,9 @@ PROC_ROOT = Path('/proc')
 MOTION_ROOT = Path('/var/lib/pendulum-motion/continuous')
 HEALTH_STATUS = Path('/var/log/pendulum-health/last-state.json')
 CLOCK_FLOOR = Path('/var/lib/systemd/timesync/clock')
+RECOVERY_STATUS = Path('/run/pendulum-i2c/status.json')
+RECOVERY_STATES = {'idle', 'waiting', 'verifying', 'recovering', 'quiescing',
+                   'exhausted', 'restore_failed', 'unavailable'}
 
 SERVICES = {
     'pendulum-raw.service': ('Raw Nano capture', 'Newest journal receipt'),
@@ -392,12 +395,28 @@ def _evidence(settings, config_dir, properties, epoch, monotonic):
     return successful, backlog
 
 
+def _recovery_status(active, start, epoch, monotonic):
+    if active != 'active' or not start:
+        return None
+    saved = _document(RECOVERY_STATUS, 8192)
+    updated = _number(saved.get('updated_monotonic'))
+    state, attempts, blocked = (saved.get(k) for k in ('state', 'attempts', 'blocked'))
+    pending = saved.get('pending_restore', False)
+    if (updated is None or not start <= updated <= monotonic
+            or not isinstance(state, str) or state not in RECOVERY_STATES
+            or type(attempts) is not int or not 0 <= attempts <= 2
+            or type(blocked) is not bool or type(pending) is not bool):
+        return None
+    return dict(state=state, attempts=attempts, blocked=blocked, pending_restore=pending,
+                updated_utc=_epoch_iso(epoch - (monotonic - updated)))
+
+
 def _service_row(unit, properties, timer, epoch, monotonic, *, root, proc):
     start = _systemd_seconds(properties.get('ExecMainStartTimestampMonotonic'))
     state = _state(properties.get('ActiveState'))
     if properties.get('LoadState') == 'not-found':
         state = 'not-found'
-    return dict(
+    row = dict(
         unit=unit, label=SERVICES[unit][0], active_state=state,
         sub_state=_state(properties.get('SubState')),
         revision=_revision(properties, root, proc),
@@ -406,6 +425,9 @@ def _service_row(unit, properties, timer, epoch, monotonic, *, root, proc):
         last_success_utc=None, last_success_label=SERVICES[unit][1],
         backlog=None, next_run_utc=_next_run(timer, epoch, monotonic),
     )
+    if unit == 'pendulum-i2c-recovery.service':
+        row['recovery'] = _recovery_status(state, start, epoch, monotonic)
+    return row
 
 
 class ServiceHealth:

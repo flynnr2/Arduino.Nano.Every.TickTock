@@ -25,6 +25,7 @@ from source_revision import source_revision
 from capture_continuity import paths as recording_paths
 import publisher_activation as publisher
 import worker_contracts
+import bus_guard
 from component_deployment import (route_policy, OLED_SOURCE, SENSOR_SOURCE, dispatch_legacy,
                                   oled_module_contract, override_state, override_text, peripheral_changes,
                                   service_label, service_paths, service_release, worker_source)
@@ -525,6 +526,9 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
     if route in {'none', 'full'}:
         raise ValueError('Invalid multi-service activation scope')
     targets = tuple(f'pendulum-{service}.service' for service in route_policy(route)['targets'])
+    bus_affected = bool({web.MOTION, SENSORS, OLED}.intersection(targets))
+    if bus_affected:
+        bus_guard.check()
     config_hash = validate_paths(release)
     baseline_path = (ROOT / 'installed-manifest.json').resolve(strict=True)
     baseline_release = baseline_path.parent
@@ -675,6 +679,8 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                 state['recovery'] = recovery
         if not unchanged() or metadata(targets) != prior:
             raise ValueError('Protected producer or target metadata changed before cutover')
+        if bus_affected:
+            bus_guard.check()
         cutover = True
         _activation_started = time.monotonic()
         for service in targets:
@@ -712,6 +718,8 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
         capture_after = (durable_progress(CONFIG, capture_before, **guard_args) if capture_guard else capture_progress(capture_before))
         if verify_recorders is not None:
             verify_recorders()
+        if bus_affected:
+            bus_guard.check()
         if not unchanged():
             raise ValueError('Protected producer changed during final release verification')
         for service in running:

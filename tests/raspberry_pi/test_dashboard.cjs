@@ -31,6 +31,9 @@ const inventory={sampled_utc:'2026-11-10T12:00:00Z',deployments:[
   backlog:{count:1.4,unit:'seconds'}},
  {unit:'pendulum-sensors.service',label:'Environmental readings',active_state:'failed',sub_state:'failed',
   restart_count:2},
+ {unit:'pendulum-i2c-recovery.service',label:'I²C recovery',active_state:'active',sub_state:'running',
+  recovery:{state:'restore_failed',attempts:2,blocked:true,pending_restore:true},
+  last_success_utc:'2026-11-10T11:59:59Z',last_success_label:'Last watchdog heartbeat'},
 ]};
 const state={source:'serial',healthy:true,connected:true,ready:true,capture_stale:false,last_capture_age_seconds:.2,logging:{enabled:true,active:true},display:{available:true,timebase:'PPS',target_period_s:2,window:{period_us:2000000,beats_per_minute:60,gain_seconds_per_day:.2,count:300,learning:false}},environment:{}};
 const document={getElementById(id){assert(nodes[id],`Missing shipped DOM element: ${id}`);return nodes[id];},createElement(tag){const e=new Element();e.tagName=tag;return e;},querySelectorAll(selector){if(selector==='[data-view]')return tabs;if(selector==='[data-range]')return ranges;if(selector==='[data-go]')return [];throw Error(selector);}};
@@ -175,6 +178,10 @@ module.exports=(async()=>{
  assert.equal(serviceField(1,6)[0].textContent,'—');
  assert.equal(serviceField(2,6)[0].textContent,`${(1.4).toLocaleString()} seconds`);
  assert.equal(serviceField(3,1)[0].textContent,'Failed');
+ assert.equal(serviceField(4,1)[0].textContent,'Running');
+ assert.equal(serviceField(4,1)[1].textContent,'Restore failed · bus blocked · restore pending · 2 of 2 attempts');
+ assert.equal(serviceField(4,5)[1].textContent,'Last watchdog heartbeat');
+ delete inventory.services[4].recovery;
  const inventoryPoll=intervals.find(fn=>fn===context.refreshServiceInventory);
  inventoryFailure=true;await inventoryPoll();
  assert.match(nodes['service-inventory-notice'].textContent,/Showing the last available/);
@@ -184,6 +191,7 @@ module.exports=(async()=>{
  assert.equal(nodes['service-deployment-empty'].hidden,false);
  assert.equal(nodes['service-deployment-events'].children.length,0);
  assert.equal(nodes['service-inventory-notice'].textContent,'');
+ assert.equal(serviceField(4,1)[1].textContent,'Recovery state unknown');
  nodes['tab-health'].onkeydown({key:'Home',preventDefault(){}});assert.equal(nodes['view-overview'].hidden,false);
  const inventoryReads=requests.filter(r=>r.url==='/api/health/services').length;
  await inventoryPoll();
