@@ -40,8 +40,8 @@ flowchart TD
     Results --> TS["pendulum-thingspeak<br/>Scheduled clock diary"]
     Status["systemd and worker status"] -.->|Health tab| Web
     Host["pendulum-health<br/>Host and reboot diagnostics"] -.-> Status
-    Bus["pendulum-i2c-recovery<br/>I²C-1 recovery"] -.-> Sensors
-    Bus -.->|Only on I²C-1| Motion
+    Bus["pendulum-i2c-recovery<br/>I²C recovery"] -.-> Sensors
+    Bus -.->|Monitor · I²C-0 clear optional| Motion
     Bus -.-> OLED
 
     classDef recorder fill:#d8f3e4,stroke:#177245,color:#103a27,stroke-width:2px
@@ -86,7 +86,7 @@ The two jobs have matching `.timer` units and normally sit idle between runs.
 | `pendulum-web`          | Serves the dashboard, Health tab, logbook, controls and downloads.        | Restarts                                      |
 | `pendulum-oled`         | Displays saved measurements and station health locally.                   | Restarts if enabled                           |
 | `pendulum-storage`      | Compresses, archives and retires completed segments after analysis.       | Finishes its current pass, then restarts      |
-| `pendulum-i2c-recovery` | Clears I²C-1 for sensors, OLED and any motion logger on that bus.         | Restarts                                      |
+| `pendulum-i2c-recovery` | Monitors both buses and clears I²C-1. I²C-0 clear needs opt-in.           | Restarts                                      |
 | `pendulum-health`       | Records host and reboot diagnostics.                                      | Managed separately                            |
 | `pendulum-thingspeak`   | Publishes the latest eligible saved point approximately hourly.           | Pauses, then resumes if enabled and validated |
 | `pendulum-clock-save`   | Saves a minimum time for the next boot every 15 minutes.                  | Managed separately                            |

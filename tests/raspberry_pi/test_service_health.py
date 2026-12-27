@@ -203,6 +203,45 @@ def test_i2c_recovery_is_separate_from_systemd_liveness(tmp_path, monkeypatch):
     assert sample()['recovery'] is None
 
 
+def test_i2c_bus_monitor_validates_each_bus_and_current_invocation(tmp_path, monkeypatch):
+    monkeypatch.setattr(health, 'RECOVERY_STATUS', tmp_path / 'status.json')
+    monitor = tmp_path / 'monitor.json'
+    properties = dict(ActiveState='active', ExecMainStartTimestampMonotonic='1000000')
+
+    def sample():
+        row = health._service_row('pendulum-i2c-recovery.service', properties, {}, 1000, 900,
+                                  root=tmp_path, proc=tmp_path)
+        assert row['recovery'] is None
+        return row['recovery_buses']
+
+    assert sample() is None
+    first = dict(mode='monitor', state='persistent', faults=7, persistent=1, attempts=0,
+                 releases=0, failures=0, resumed=1, last_event='resumed',
+                 last_event_utc='1970-01-01T00:10:00Z', private='never publish')
+    second = dict(first, mode='automatic', state='verifying', attempts=3, releases=2, failures=1)
+    data = dict(updated_monotonic=5, buses={'0': first, '1': second})
+    monitor.write_text(json.dumps(data))
+    buses = sample()
+    assert set(buses) == {'0', '1'}
+    assert buses['0'] == {**{key: value for key, value in first.items() if key != 'private'},
+                          'last_event_utc': health._epoch_iso(600)}
+    assert buses['1']['attempts'] == 3  # Total across incidents.
+    for key, bad in [('faults', True), ('attempts', -1), ('mode', []), ('state', {})]:
+        monitor.write_text(json.dumps(dict(data, buses={'0': dict(first, **{key: bad}), '1': second})))
+        assert set(sample()) == {'1'}
+    for bad in [dict(last_event='private exception'), dict(last_event_utc='invalid'),
+                dict(last_event_utc=health._epoch_iso(1001))]:
+        monitor.write_text(json.dumps(dict(data, buses={'0': dict(first, **bad)})))
+        assert sample()['0']['last_event'] is None
+        assert sample()['0']['last_event_utc'] is None
+    for bad in (.9, 901, None):
+        monitor.write_text(json.dumps(dict(data, updated_monotonic=bad)))
+        assert sample() is None
+    monitor.write_text(json.dumps(data))
+    properties['ActiveState'] = 'inactive'
+    assert sample() is None
+
+
 def test_evidence_uses_durable_frontier_weather_and_saved_upload(tmp_path, monkeypatch):
     settings = Settings(data_dir=tmp_path / 'data', runtime_dir=tmp_path / 'run')
     settings.data_dir.mkdir()

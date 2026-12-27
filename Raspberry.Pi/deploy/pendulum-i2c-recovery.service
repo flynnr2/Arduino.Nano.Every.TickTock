@@ -22,7 +22,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/run/pendulum-i2c /sys/bus/platform/drivers/i2c-bcm2835 /var/lib/pendulum-i2c/recovery
+ReadWritePaths=/run/pendulum-i2c /sys/bus/platform/drivers/i2c-bcm2835 /var/lib/pendulum-i2c/recovery -/sys/bus/platform/drivers/i2c-mux-pinctrl/bind -/sys/bus/platform/drivers/i2c-mux-pinctrl/unbind
 
 [Install]
 WantedBy=multi-user.target

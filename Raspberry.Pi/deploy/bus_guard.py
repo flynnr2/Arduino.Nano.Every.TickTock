@@ -28,6 +28,20 @@ def service_state():
     return properties
 
 
+def check_motion():
+    # Older stations run the dedicated logger with driver retries only.
+    path = STATUS.parent / 'motion/status.json'
+    if not os.path.lexists(path):
+        if os.path.lexists('/etc/pendulum-i2c0-dedicated'):
+            raise ValueError('Dedicated I²C recovery evidence is missing')
+        return
+    status = document(path)
+    if (status.get('state') != 'idle' or status.get('blocked') is not False
+            or status.get('pending_restore', False) is not False
+            or status.get('attempts') != 0 or status.get('error') is not None):
+        raise ValueError('Dedicated I²C recovery must be idle before changing motion')
+
+
 def check():
     """Accept first provisioning or an idle report from the healthy, current helper."""
     service = service_state()
@@ -62,5 +76,6 @@ def check():
 if __name__ == '__main__':
     try:
         check()
+        check_motion()
     except ValueError as error:
         raise SystemExit(str(error)) from None

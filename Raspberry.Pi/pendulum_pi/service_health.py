@@ -26,6 +26,9 @@ CLOCK_FLOOR = Path('/var/lib/systemd/timesync/clock')
 RECOVERY_STATUS = Path('/run/pendulum-i2c/status.json')
 RECOVERY_STATES = {'idle', 'waiting', 'verifying', 'recovering', 'quiescing',
                    'exhausted', 'restore_failed', 'unavailable'}
+MONITOR_STATES = RECOVERY_STATES | {'unknown', 'retrying', 'persistent'}
+MONITOR_EVENTS = ('fault', 'persistent', 'attempt', 'released', 'failed', 'resumed')
+MONITOR_COUNTERS = ('faults', 'persistent', 'attempts', 'releases', 'failures', 'resumed')
 DIAGNOSTICS_RECEIPT = '/var/lib/pendulum-diagnostics/installed.json'
 DIAGNOSTICS_FILES = {
     'pendulum-health.service': ('health', '/usr/local/lib/pendulum-diagnostics/reboot_health.py',
@@ -490,6 +493,30 @@ def _recovery_status(active, start, epoch, monotonic):
                 updated_utc=_epoch_iso(epoch - (monotonic - updated)))
 
 
+def _recovery_buses(active, start, epoch, monotonic):
+    if active != 'active' or not start:
+        return None
+    # The helper writes on transitions. An idle snapshot stays current for its invocation.
+    saved = _document(RECOVERY_STATUS.with_name('monitor.json'), 8192)
+    updated = _number(saved.get('updated_monotonic'))
+    if updated is None or not start <= updated <= monotonic:
+        return None
+    buses = {}
+    for number in ('0', '1'):
+        bus = _mapping(_mapping(saved.get('buses')).get(number))
+        mode, state = bus.get('mode'), bus.get('state')
+        counters = {key: _integer(bus.get(key)) for key in MONITOR_COUNTERS}
+        if (mode not in ('monitor', 'automatic', 'unavailable') or not isinstance(state, str)
+                or state not in MONITOR_STATES or None in counters.values()):
+            continue
+        event, stamp = bus.get('last_event'), _utc_epoch(bus.get('last_event_utc'))
+        valid_event = event in MONITOR_EVENTS and stamp is not None and stamp <= epoch
+        buses[number] = dict(mode=mode, state=state, **counters,
+                             last_event=event if valid_event else None,
+                             last_event_utc=_epoch_iso(stamp) if valid_event else None)
+    return buses or None
+
+
 def _service_row(unit, properties, timer, epoch, monotonic, *, root, proc):
     start = _systemd_seconds(properties.get('ExecMainStartTimestampMonotonic'))
     state = _state(properties.get('ActiveState'))
@@ -506,6 +533,7 @@ def _service_row(unit, properties, timer, epoch, monotonic, *, root, proc):
     )
     if unit == 'pendulum-i2c-recovery.service':
         row['recovery'] = _recovery_status(state, start, epoch, monotonic)
+        row['recovery_buses'] = _recovery_buses(state, start, epoch, monotonic)
     return row
 
 
