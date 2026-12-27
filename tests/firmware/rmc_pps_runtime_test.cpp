@@ -21,6 +21,7 @@
 static uint32_t now, seen, edgeMs, tick, ppsDrops, irDrops, traceDrops, afterRawDelay;
 static uint8_t selectorPin;
 static bool publishRaw, uartAvailable, publishReferenceEvents=true;
+static bool publishFractions=true;
 static std::deque<PpsCapture> captures;
 static std::deque<uint8_t> incoming;
 static std::string outgoing, duringRaw;
@@ -74,6 +75,7 @@ bool sendCanonicalPpsSample(const CanonicalPpsSample& cap) {
 char* tryAcquireFormatBuffer(FormatBufferOwner) { return format; }
 void releaseFormatBuffer(FormatBufferOwner) {}
 bool trySendStatusFromOwnedBuffer(FormatBufferOwner,StatusCode,char* line) {
+  if (!publishFractions && std::string(line).find("RMC_FRAC,")==0) return false;
   if (!publishReferenceEvents && std::string(line).find("REF_EVT,")==0) return false;
   status.emplace_back(line);
   return true;
@@ -326,6 +328,43 @@ int main() {
     assert(outgoing.empty() && !referencePpsAllowed());
   }
 
+  warm();
+  auto fractionRows=[]() {
+    std::vector<std::string> rows;
+    for (const auto& line:status) if (line.find("RMC_FRAC,")==0) rows.push_back(line);
+    return rows;
+  };
+  assert(fractionRows().empty());
+  emitReferenceStatus();
+#if ENABLE_RMC_STATS
+  assert(status.back().find(",rmc_seen=71,frac_seen=0,frac_lost=0")!=std::string::npos);
+  // An outlier fails timing validation but must survive serial backpressure.
+  publishFractions=false;
+  edge(); report(71,320,'A',".1234");
+  for (int i=0;i<5;++i) run();
+  assert(!grace() && fractionRows().empty());
+  publishFractions=true;
+  now+=100;
+  run();
+  assert(fractionRows().size()==1);
+  inject(rmc(71,'A',".1234")+rmc(72,'A',".000001")+rmc(73,'V',".9999"),true);
+  assert(fractionRows().size()==1); // No formatting on the receive-only path.
+  for (int i=0;i<10;++i) run();
+  assert((fractionRows()==std::vector<std::string>{
+      "RMC_FRAC,1,123400,0,850392071,72,65","RMC_FRAC,1,123400,0,850392071,73,65",
+      "RMC_FRAC,1,1,0,850392072,74,65","RMC_FRAC,1,999900,0,850392073,75,86"}));
+  inject(rmc(74,'A',".001")+rmc(75,'A',".002")+rmc(76,'A',".003")+rmc(77,'A',".004"),true);
+  for (int i=0;i<10;++i) run();
+  assert(fractionRows().size()==7 && fractionRows().back()=="RMC_FRAC,1,3000,1,850392076,78,65");
+  inject(rmc(78,'A',".0000001")+rmc(79,'A',"")+rmc(80,'A',".0000"));
+  emitReferenceStatus();
+  assert(status.back().find(",rmc_seen=81,frac_seen=8,frac_lost=1")!=std::string::npos);
+#else
+  assert(status.back().find(",rmc_seen=")==std::string::npos);
+  edge(); report(71,320,'A',".1234");
+  for (int i=0;i<5;++i) run();
+  assert(fractionRows().empty());
+#endif
   warm();
   unsigned before=labels();
   report(70,440,'A',".0");

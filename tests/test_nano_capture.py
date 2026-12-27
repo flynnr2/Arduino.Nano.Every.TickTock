@@ -41,6 +41,21 @@ def test_fractional_hold_trigger_survives_status_capture(tmp_path):
     assert rows(tmp_path / "STS.CSV")[-1]["raw"] == event.decode().rstrip()
 
 
+def test_rmc_distribution_preserves_duplicate_timestamps_and_counters(tmp_path):
+    events = (b"STS,PROGRESS_UPDATE,RMC_FRAC,1,123400,0,850392071,72,65\n"
+              b"STS,PROGRESS_UPDATE,RMC_FRAC,1,123400,0,850392071,73,65\n"
+              b"STS,PROGRESS_UPDATE,ref,src=gnss,rmc_seen=75,frac_seen=2,frac_lost=0\n")
+    with nano.Capture(tmp_path) as capture:
+        cfg = CFG.replace(b"canonical_pps_v1", b"canonical_pps_v2")
+        schema = b"SCH,CPS,canonical_pps_v2,seq,edge_tcb0,gps_status,holdover_age_ms,drop_pps\n"
+        capture.feed(cfg + SW_SCHEMA + schema + events)
+        assert capture.ready
+        assert not capture.malformed
+    records = rows(tmp_path / "STS.CSV")[-3:]
+    assert [row["family"] for row in records] == ["RMC_FRAC", "RMC_FRAC", "ref"]
+    assert [row["raw"] for row in records] == events.decode().splitlines()
+
+
 def test_delayed_pps_estimate_keeps_original_capture_and_receipt(tmp_path):
     from tools.derive_pps_utc import derive
 

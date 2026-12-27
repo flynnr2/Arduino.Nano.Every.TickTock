@@ -155,7 +155,7 @@ static_assert(static_cast<uint32_t>(MAIN_CLOCK_HZ) == static_cast<uint32_t>(F_CP
 #endif
 
 #ifndef ENABLE_TCB_LATENCY_TRACE_ALL
-#define ENABLE_TCB_LATENCY_TRACE_ALL 1
+#define ENABLE_TCB_LATENCY_TRACE_ALL 0
 #endif
 
 // Only every-event tracing carries raw capture diagnostics in the CPS row.

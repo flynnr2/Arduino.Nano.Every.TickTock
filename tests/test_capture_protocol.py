@@ -54,14 +54,14 @@ def test_python_capture_schemas_match_shared_header():
 
 
 @pytest.mark.parametrize("options,fw_version,window,pps_schema", [
-    pytest.param((), "0.0.0-dev", (40, 850), "canonical_pps_v1", id="default"),
+    pytest.param((), "0.0.0-dev", (40, 850), "canonical_pps_v2", id="default"),
     pytest.param(('-DFW_VERSION="long-' + "x" * 400 + '"',),
-                 "long-" + "x" * 400, (40, 850), "canonical_pps_v1", id="oversized"),
+                 "long-" + "x" * 400, (40, 850), "canonical_pps_v2", id="oversized"),
     pytest.param(("-DPPS_UTC_MIN_MS=50", "-DPPS_UTC_MAX_MS=800"),
-                 "0.0.0-dev", (50, 800), "canonical_pps_v1", id="measured-window"),
-    pytest.param(("-DENABLE_GNSS_CONTROL=0",), "0.0.0-dev", None, "canonical_pps_v1", id="pps-only-target"),
-    pytest.param(("-DENABLE_TCB_LATENCY_TRACE_ALL=0",), "0.0.0-dev", (40, 850),
-                 "canonical_pps_v2", id="spike-only"),
+                 "0.0.0-dev", (50, 800), "canonical_pps_v2", id="measured-window"),
+    pytest.param(("-DENABLE_GNSS_CONTROL=0",), "0.0.0-dev", None, "canonical_pps_v2", id="pps-only-target"),
+    pytest.param(("-DENABLE_TCB_LATENCY_TRACE_ALL=1",), "0.0.0-dev", (40, 850),
+                 "canonical_pps_v1", id="every-event"),
     pytest.param(("-DENABLE_TCB_LATENCY_DIAG=0", "-DENABLE_TCB_LATENCY_TRACE_ALL=0"),
                  "0.0.0-dev", (40, 850), "canonical_pps_v2", id="capture-only"),
 ])
@@ -119,8 +119,10 @@ def test_firmware_serialization_round_trips_through_host(tmp_path, options, fw_v
     assert row["latency16"] == ("" if compact else str(2**16 - 1))
     assert row["now32"] == ("" if compact else str(2**32 - 1))
     assert len(row) == 15
-    assert row["pps_utc"] == ("2000-01-01T00:00:00Z" if compact else "")
-    assert row["pps_utc_source"] == ("nmea_rmc" if compact else "")
+    # Only associate the injected label when CFG actually advertised pairing.
+    paired = compact and "pps_utc=rmc_v1" in expected_cfg
+    assert row["pps_utc"] == ("2000-01-01T00:00:00Z" if paired else "")
+    assert row["pps_utc_source"] == ("nmea_rmc" if paired else "")
     assert all(row[field] == "" for field in logger.ENV_FIELDS)
 
 

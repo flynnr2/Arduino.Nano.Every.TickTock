@@ -60,6 +60,9 @@ flowchart LR
    [A.11 Carrier guide](Hardware/NanoEveryCarrier/README.md).
 2. Build and flash the firmware for your clock and receiver.
    [Nano Quick Start](Docs/Nano.Every/Nano_Every_Quick_Start.md)
+   Production reports latency summaries and traces spikes. For full edge traces
+   or RMC timestamp statistics, see the
+   [diagnostic build profiles](Docs/Development/Development_and_Validation.md#wrapper-build-profiles).
 3. For a computer recording, follow the [first recording guide](tools/README.md).
    Check for PPS rows in `PCPS.CSV` and period capture rows in `PCSW.CSV`.
    To record on a Pi, follow the [headless Pi setup](#set-up-a-headless-pi).

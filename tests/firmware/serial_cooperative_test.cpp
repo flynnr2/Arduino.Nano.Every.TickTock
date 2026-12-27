@@ -186,7 +186,7 @@ int main() {
   resetTransport();
   printCsvHeader();
   expected = std::string("SCH,CSW,") + CANONICAL_SWING_SCHEMA_ID + "," + CANONICAL_SWING_SCHEMA + "\n" +
-             "SCH,CPS," + CANONICAL_PPS_SCHEMA_ID + "," + CANONICAL_PPS_SCHEMA + "\n";
+             "SCH,CPS," + EMITTED_PPS_SCHEMA_ID + "," + EMITTED_PPS_SCHEMA + "\n";
   CanonicalSwingSample swing{};
   swing.seq = swing.edge0_tcb0 = swing.edge1_tcb0 = swing.edge2_tcb0 = swing.edge3_tcb0 =
       swing.edge4_tcb0 = swing.drop_ir = swing.drop_pps = swing.drop_swing = UINT32_MAX;
@@ -196,7 +196,11 @@ int main() {
   pps.seq = pps.edge_tcb0 = pps.holdover_age_ms = pps.now32 = pps.drop_pps = UINT32_MAX;
   pps.gps_status = HOLDOVER; pps.cap16 = pps.latency16 = UINT16_MAX;
   assert(sendCanonicalPpsSample(pps));
-  expected += "CPS,4294967295,4294967295," + std::to_string(unsigned(HOLDOVER)) + ",4294967295,65535,65535,4294967295,4294967295\n";
+  expected += "CPS,4294967295,4294967295," + std::to_string(unsigned(HOLDOVER)) + ",4294967295,";
+#if CPS_HAS_CAPTURE_DIAGNOSTICS
+  expected += "65535,65535,4294967295,";
+#endif
+  expected += "4294967295\n";
   assert(accepted == expected && rxDropped == 0);
 
   // Genuine short driver writes complete, and failed tails are fenced before

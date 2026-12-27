@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-#include "Config.h"
+#include "BufferDiagnosticsConfig.h"
 
 // Share queue bookkeeping across snapshot types. AVR LTO would otherwise
 // specialize the same saturation/wrap logic for each static producer queue.

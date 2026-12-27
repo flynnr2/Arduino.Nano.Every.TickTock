@@ -76,15 +76,21 @@ def test_source_and_document_changes_are_dirty(repo, kind):
     assert "-DBUILD_DIRTY=1" in " ".join(plan["command"])
 
 
-@pytest.mark.parametrize("profile,latency,trace_all", [
-    ("production", 1, 1), ("capture-only", 0, 0), ("latency-trace", 1, 1), ("spike-only", 1, 0),
+@pytest.mark.parametrize("profile,latency,trace_all,gps_diags,rmc_stats", [
+    ("production", 1, 0, 1, 0),
+    ("capture-only", 0, 0, 0, 0),
+    ("every-event", 1, 1, 1, 0),
+    ("latency-trace", 1, 1, 1, 0),
+    ("spike-only", 1, 0, 0, 0),
+    ("gnss-stats", 0, 0, 1, 1),
 ])
-def test_compile_profiles_and_macro_quoting(repo, profile, latency, trace_all):
+def test_compile_profiles_and_macro_quoting(repo, profile, latency, trace_all, gps_diags, rmc_stats):
     output = repo.parent / "outside build with spaces"
     plan = nano.build_plan(repo, output, profile)
     assert plan["latency_diagnostics"] is bool(latency)
-    assert plan["gnss_diagnostics"] is bool(trace_all)
+    assert plan["gnss_diagnostics"] is bool(gps_diags)
     assert plan["every_event_traces"] is bool(trace_all)
+    assert plan["rmc_stats"] is bool(rmc_stats)
     command = plan["command"]
     assert command[:3] == ["arduino-cli", "compile", "--clean"]
     assert command[command.index("--fqbn") + 1] == "arduino:megaavr:nona4809:mode=off"
@@ -100,9 +106,10 @@ def test_compile_profiles_and_macro_quoting(repo, profile, latency, trace_all):
     for flags in (cpp, c):
         assert "-fno-inline-functions-called-once" in flags.split()
         assert "DUAL_PPS_PROFILING" not in flags
-        assert f"-DENABLE_GNSS_DIAGNOSTICS={trace_all}" in flags
+        assert f"-DENABLE_GNSS_DIAGNOSTICS={gps_diags}" in flags
         assert f"-DENABLE_TCB_LATENCY_DIAG={latency}" in flags
         assert f"-DENABLE_TCB_LATENCY_TRACE_ALL={trace_all}" in flags
+        assert f"-DENABLE_RMC_STATS={rmc_stats}" in flags
         assert "ADAFRUIT_PPS_UTC" not in flags
         assert "-DPPS_UTC_MIN_MS=40" in flags
         assert "-DPPS_UTC_MAX_MS=850" in flags
@@ -122,26 +129,31 @@ def test_compile_profiles_and_macro_quoting(repo, profile, latency, trace_all):
     ("pps-only", 0), ("neo-m8t", 1), ("neo-f10t", 2), ("max-m10s", 3),
     ("zed-f9t", 4), ("adafruit", 5),
 ])
-def test_target_selection_does_not_disable_production_traces(repo, monkeypatch, capsys,
-                                                            target, target_id):
+def test_default_production_settings_by_target(repo, monkeypatch, capsys, target, target_id):
     monkeypatch.setattr(nano, "ROOT", repo)
     assert nano.main(["--dry-run", "--gnss-target", target,
                       "--build-path", str(repo / "build/nano")]) == 0
     plan = json.loads(capsys.readouterr().out)
+    assert plan["profile"] == "production"
     assert plan["gnss_target"] == target
     assert plan["gnss_target_id"] == target_id
     assert plan["gnss_diagnostics"] is (target != "pps-only")
     assert plan["pps_utc"] is (target != "pps-only")
-    assert plan["every_event_traces"] is True
+    assert plan["every_event_traces"] is False
+    assert plan["rmc_stats"] is False
     for prop in ("compiler.cpp.extra_flags=", "compiler.c.extra_flags="):
         flags = next(arg for arg in plan["command"] if arg.startswith(prop)).split()
         assert f"-DGNSS_TARGET={target_id}" in flags
         assert "-DENABLE_TCB_LATENCY_DIAG=1" in flags
-        assert "-DENABLE_TCB_LATENCY_TRACE_ALL=1" in flags
+        assert "-DENABLE_TCB_LATENCY_TRACE_ALL=0" in flags
 
 
 @pytest.mark.parametrize("profile,option,enabled", [
-    ("capture-only", "--gps-diags", True), ("production", "--no-gps-diags", False),
+    ("capture-only", "--gps-diags", True),
+    ("spike-only", "--gps-diags", True),
+    ("production", "--no-gps-diags", False),
+    ("every-event", "--no-gps-diags", False),
+    ("gnss-stats", "--no-gps-diags", False),
 ])
 def test_gps_diagnostics_override(repo, monkeypatch, capsys, profile, option, enabled):
     monkeypatch.setattr(nano, "ROOT", repo)
@@ -149,7 +161,14 @@ def test_gps_diagnostics_override(repo, monkeypatch, capsys, profile, option, en
     plan = json.loads(capsys.readouterr().out)
     assert plan["gnss_diagnostics"] is enabled
     assert f"-DENABLE_GNSS_DIAGNOSTICS={int(enabled)}" in " ".join(plan["command"])
-    assert plan["every_event_traces"] is (profile == "production")
+    assert plan["every_event_traces"] is (profile == "every-event")
+    assert plan["rmc_stats"] is (profile == "gnss-stats")
+
+
+def test_gnss_stats_requires_gnss_receiver(repo, monkeypatch, capsys):
+    monkeypatch.setattr(nano, "ROOT", repo)
+    assert nano.main(["--dry-run", "--profile", "gnss-stats", "--gnss-target", "pps-only"]) == 1
+    assert "gnss-stats profile requires a GNSS receiver" in capsys.readouterr().err
 
 
 def test_specialized_build_can_change_utc_window_and_disable_canary(repo, monkeypatch, capsys):
@@ -165,7 +184,7 @@ def test_specialized_build_can_change_utc_window_and_disable_canary(repo, monkey
     assert "-DPPS_UTC_MAX_MS=800" in flags
     assert "-DENABLE_STACK_CANARY_STS=0" in flags
     assert "-DENABLE_TCB_LATENCY_DIAG=1" in flags
-    assert "-DENABLE_TCB_LATENCY_TRACE_ALL=1" in flags
+    assert "-DENABLE_TCB_LATENCY_TRACE_ALL=0" in flags
 
 
 @pytest.mark.parametrize("window", [(0, 0), (29, 850), (50, 50), (50, 901)])

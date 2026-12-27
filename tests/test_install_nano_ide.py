@@ -67,7 +67,10 @@ def test_nano_build_menu_has_default_and_all_choices(ide, stock):
     ]
     options = ide.render_platform_options(stock)
     assert options.count("-DGNSS_TARGET={build.gnss_target}") == 2
-    assert options.count("-DENABLE_TCB_LATENCY_TRACE_ALL=1") == 2
+    assert options.count("-DENABLE_TCB_LATENCY_DIAG=1") == 2
+    assert options.count("-DENABLE_TCB_LATENCY_TRACE_ALL=0") == 2
+    assert options.count("-DENABLE_GNSS_DIAGNOSTICS=1") == 2
+    assert options.count("-DENABLE_RMC_STATS=0") == 2
     assert options.count("-DENABLE_BUFFER_DIAGNOSTICS=1") == 2
     assert f"compiler.c.elf.extra_flags={ide.LINK_FLAGS}\n" in options
     assert f"tools.avrdude.cmd.path={Path(stock['tools.avrdude.path']).as_posix()}/bin/avrdude\n" in options

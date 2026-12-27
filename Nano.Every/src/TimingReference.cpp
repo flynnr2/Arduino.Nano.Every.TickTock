@@ -553,12 +553,21 @@ void emitCurrentReferenceStatus() {
   char* line=tryAcquireFormatBuffer(FORMAT_OWNER);
   if(!line)return;
   const int n=REF_SNPRINTF(line,CSV_PAYLOAD_MAX,REF_FORMAT(
-      "ref,src=%s,stable=%u,model=%s,baud=%lu,cfg=%u,err=%u,bad=%lu,eligible=%u,pps=%u,pps_health=%u,blocked=%s,external_ok=%u,v=2,ref_fail=%04x,seq=%lu,lost=%lu,ms=%lu,rmc_invalid=%lu,rx=%02x"),
+      "ref,src=%s,stable=%u,model=%s,baud=%lu,cfg=%u,err=%u,bad=%lu,eligible=%u,pps=%u,pps_health=%u,blocked=%s,external_ok=%u,v=2,ref_fail=%04x,seq=%lu,lost=%lu,ms=%lu,rmc_invalid=%lu,rx=%02x")
+#if ENABLE_RMC_STATS
+      ",rmc_seen=%lu,frac_seen=%lu,frac_lost=%lu"
+#endif
+      ,
       selector.external()?"external":"gnss",unsigned(selector.stable()),receiver.model(),
       (unsigned long)receiver.baud(),unsigned(lastState),unsigned(lastError),
       (unsigned long)lastBadFrames,unsigned(referencePpsAllowed()),unsigned(ppsReferenceStatus()),unsigned(ppsHealthValid()),
       Tunables::opticalBlockedHigh?"HIGH":"LOW",unsigned(Tunables::externalPpsQualified),unsigned(failureMask),
-      (unsigned long)eventSequence,(unsigned long)referenceEvents.lost(),(unsigned long)evaluationMs,(unsigned long)lastInvalidRmc,unsigned(receiver.rmc().rxEvidence()));
+      (unsigned long)eventSequence,(unsigned long)referenceEvents.lost(),(unsigned long)evaluationMs,(unsigned long)lastInvalidRmc,unsigned(receiver.rmc().rxEvidence())
+#if ENABLE_RMC_STATS
+      ,(unsigned long)receiver.rmc().rmcSeen,(unsigned long)receiver.rmc().fracSeen,
+      (unsigned long)receiver.rmc().fractions.lost()
+#endif
+      );
   if(n>0 && n<int(CSV_PAYLOAD_MAX))
     sendStatusFromOwnedBuffer(FORMAT_OWNER,StatusCode::ProgressUpdate,line);
   releaseFormatBuffer(FORMAT_OWNER);
@@ -576,6 +585,23 @@ void reportReferenceAt(uint32_t now) {
     emitCurrentReferenceStatus();
     lastReport=now;
   }
+#if ENABLE_RMC_STATS
+  else if (const auto* event=receiver.rmc().fractions.front()) {
+    static bool retry=false;
+    static uint32_t lastFailure;
+    if (retry && uint32_t(now-lastFailure)<100) return;
+    char* line=tryAcquireFormatBuffer(FORMAT_OWNER);
+    if (!line) return;
+    const int n=snprintf(line,CSV_PAYLOAD_MAX,"RMC_FRAC,1,%lu,%lu,%lu,%lu,%u",
+        (unsigned long)event->fractionUs,(unsigned long)receiver.rmc().fractions.lost(),
+        (unsigned long)event->utc,(unsigned long)event->ordinal,unsigned(event->status));
+    retry=!(n>0 && n<int(CSV_PAYLOAD_MAX) &&
+        trySendStatusFromOwnedBuffer(FORMAT_OWNER,StatusCode::ProgressUpdate,line));
+    releaseFormatBuffer(FORMAT_OWNER);
+    if (retry) lastFailure=now;
+    else receiver.rmc().fractions.pop();
+  }
+#endif
 }
 }
 uint8_t referenceBufferHighWater() { return referenceEvents.highWater(); }

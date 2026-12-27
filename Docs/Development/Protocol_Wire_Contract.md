@@ -72,13 +72,15 @@ period record and increments `drop_swing` by one. Serial loss must also be check
 
 ## PPS records
 
-The every-event profile declares `SCH,CPS,canonical_pps_v1,...` with eight fields:
+The `every-event` profile and its `latency-trace` alias declare the
+eight-field `SCH,CPS,canonical_pps_v1,...` layout.
 
 ```text
 seq,edge_tcb0,gps_status,holdover_age_ms,cap16,latency16,now32,drop_pps
 ```
 
-Spike-only and capture-only declare `SCH,CPS,canonical_pps_v2,...` with five fields:
+The `production`, `spike-only`, `capture-only` and `gnss-stats` profiles
+declare the five-field `SCH,CPS,canonical_pps_v2,...` layout.
 
 ```text
 seq,edge_tcb0,gps_status,holdover_age_ms,drop_pps
@@ -96,9 +98,9 @@ the in-memory struct order or binary widths. Capture values are nonnegative
 integer tokens without signs, decimal points or scientific notation.
 
 Both schemas carry the same edge timestamp, sequence and PPS health. Eligible
-captures can receive a PPS UTC label in either schema. In spike-only, the PPS
-`LT` record carries the raw latency evidence for an event that meets the
-threshold. Capture-only emits neither `LT` nor `LTS`.
+captures can receive a PPS UTC label in either schema. In `production` and
+`spike-only`, the PPS `LT` record carries the raw latency evidence for events
+that meet the threshold. `capture-only` and `gnss-stats` omit `LT` and `LTS`.
 
 Each queued raw capture is emitted before classification. GPS state and holdover
 age therefore describe the preceding processing state; a row does not prove
@@ -163,7 +165,7 @@ Every build emits its identity at startup and on both metadata replay commands.
 This synthetic row shows the fields in wire order.
 
 ```text
-STS,PROGRESS_UPDATE,build_id,git=0123456789ab,dirty=0,flags=0078,pps_utc=1,stack_canary=1,gnss_target=adafruit,gnss_diag=1,buf=1
+STS,PROGRESS_UPDATE,build_id,git=0123456789ab,dirty=0,flags=0068,pps_utc=1,stack_canary=1,gnss_target=adafruit,gnss_diag=1,buf=1
 ```
 
 `git` is the wrapper-injected 12-character Git revision; `dirty` is `0`, `1`, or
@@ -182,7 +184,8 @@ or confirmation of which device was programmed.
 The `buf` field identifies UART and buffer diagnostics. A stock-core build
 with `buf=0` lacks the integrity evidence needed for the GNSS single-report
 recovery path. It still supports ordinary acquisition. A missing field on an
-older build leaves this capability unknown.
+older build leaves this capability unknown. The `gnss-stats` profile appends
+`rmc_stats=1` to identify [RMC fraction statistics](#rmc-fraction-statistics).
 
 ## Effective settings
 
@@ -277,12 +280,12 @@ producers contribute zero. The `--no-buffer-diagnostics` build omits the
 
 ## Capture-latency diagnostics
 
-Production emits `STS,PROGRESS_UPDATE,LTS,...` every five seconds and
-`STS,PROGRESS_UPDATE,LT,...` for every retained optical or PPS capture event.
-`spike-only` keeps the summaries and emits LT for retained events at or above
-the configured spike threshold. The same mode applies to optical tick, optical
-tock and PPS. `capture-only` omits LT and LTS. `latency-trace` is a compatibility
-alias for production. Both reduced-output profiles use the compact PPS schema.
+Production and `spike-only` emit `STS,PROGRESS_UPDATE,LTS,...` every five
+seconds and `STS,PROGRESS_UPDATE,LT,...` for retained events at or above the
+configured spike threshold. The same mode applies to optical tick, optical
+tock and PPS. `every-event` emits LT for every retained capture and keeps the
+summaries. `latency-trace` remains an alias for `every-event`.
+`capture-only` and `gnss-stats` omit LT and LTS.
 
 LT payloads use `m` (foreground milliseconds), `s` (source-local edge/sequence
 index), `t` (TCB number), `e` (`T`/`K` optical tick/tock or `P` PPS), `x`
@@ -327,17 +330,17 @@ All builds emit these compact keys in `CFG` and its mirrored `STS cfg` record.
 | `cps` | PPS schema ID (`canonical_pps_v1` or `canonical_pps_v2`) |
 | `fw`  | Firmware version string                                  |
 
-At nominal 16 MHz, the every-event configuration record has this form
-(`<version>` is the build's `FW_VERSION`):
+This example shows the production configuration record at 16 MHz.
+`<version>` is the build's `FW_VERSION`.
 
 ```text
-CFG,pv=3,nhz=16000000,cst=CSW,css=canonical_swing_v2,cpt=CPS,cps=canonical_pps_v1,fw=<version>
+CFG,pv=3,nhz=16000000,cst=CSW,css=canonical_swing_v2,cpt=CPS,cps=canonical_pps_v2,fw=<version>
 ```
 
 `STS,PROGRESS_UPDATE,cfg,...` mirrors the same key/value payload.
-`STS,PROGRESS_UPDATE,schema,sts=5,eeprom=<version>,css=canonical_swing_v2,cps=canonical_pps_v1`
-reports the status, EEPROM and capture schema versions.
-Spike-only and capture-only advertise `cps=canonical_pps_v2` in each record.
+`STS,PROGRESS_UPDATE,schema,sts=5,eeprom=<version>,css=canonical_swing_v2,cps=canonical_pps_v2`
+reports the status, EEPROM and capture schema versions. The every-event build
+advertises `cps=canonical_pps_v1` in each record.
 
 Hosts must validate `CFG` and both `SCH` declarations before accepting data.
 Replay of identical metadata is idempotent. A changed contract requires a new
@@ -375,3 +378,37 @@ do not include it.
 See [timing diagnostic versions](Timing_Diagnostics.md#rmc-recovery-diagnostics-reference-version-2)
 for legacy masks and [RMC recovery](RMC_PPS_Recovery.md) for admission, deadlines
 and next-edge recovery.
+
+## RMC fraction statistics
+
+The `gnss-stats` profile counts all successfully parsed RMC timestamps before
+PPS association, tolerance and RMC status checks. Repeats count individually.
+The total includes timestamps with zero fraction, including explicit `.0000`
+and timestamps without a decimal point. Each successfully parsed nonzero
+fraction enters a bounded diagnostic queue. The decimal wire fields follow
+this layout.
+
+```text
+STS,PROGRESS_UPDATE,RMC_FRAC,1,<fraction_us>,<lost>,<utc>,<ordinal>,<status>
+```
+
+- `fraction_us` is the nonzero fraction in integer microseconds within the
+  reported second, from 1 through 999999.
+- `lost` is the cumulative count of diagnostic records dropped because the
+  queue was full.
+- `utc` is whole seconds since `2000-01-01T00:00:00Z` on the same calendar
+  timescale as PPS UTC.
+- `ordinal` is the one-based index across all successfully parsed RMC
+  timestamps, including timestamps with zero fraction.
+- `status` is the RMC status byte as a decimal ASCII code, such as `65`
+  for `A` or `86` for `V`. A missing or multi-character status field is
+  represented by `0`.
+
+Periodic `ref` status adds `rmc_seen`, `frac_seen` and `frac_lost` for the
+cumulative totals of parsed timestamps, parsed nonzero fractions and diagnostic
+queue drops. These statistics cover RMC input independently of the
+`REF_EVT` field `frac_us`, which records the trigger for a reporting hold.
+For each boot, take the difference between `rmc_seen` and `frac_seen` at
+the same snapshot to count whole seconds. Match fraction rows through that
+ordinal and report any missing rows separately. Receiver reconfiguration
+preserves the counters. A Nano reset starts a new series.

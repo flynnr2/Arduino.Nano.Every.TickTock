@@ -78,11 +78,14 @@ void emitBuildIdentity() {
   const int n = snprintf(line, CSV_PAYLOAD_MAX,
                          "build_id,git=%s,dirty=%s,flags=%04x,pps_utc=%u,stack_canary=%u,gnss_target=" GNSS_TARGET_NAME
 #if ENABLE_GNSS_DIAGNOSTICS && GNSS_HAS_RECEIVER
-                         ",gnss_diag=1,buf=%u",
+                         ",gnss_diag=1,buf=%u"
 #else
-                         ",gnss_diag=0,buf=%u",
+                         ",gnss_diag=0,buf=%u"
 #endif
-                         GIT_SHA, StsHeader::dirtyField(),
+#if ENABLE_RMC_STATS
+                         ",rmc_stats=1"
+#endif
+                         , GIT_SHA, StsHeader::dirtyField(),
                          (unsigned int)StsHeader::identityFlags(),
                          (unsigned int)StsHeader::ppsUtcField(),
                          (unsigned int)StsHeader::stackCanaryField(),

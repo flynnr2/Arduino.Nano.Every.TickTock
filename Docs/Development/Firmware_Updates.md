@@ -78,9 +78,9 @@ interpretation, not the captured timestamp correction.
 
 Use the [stamped build wrapper](Development_and_Validation.md#nano-board-build)
 and retain its manifest and binary hash for every candidate. The wrapper
-profiles set `ENABLE_TCB_LATENCY_DIAG`, `ENABLE_TCB_LATENCY_TRACE_ALL` and
-the default for `ENABLE_GNSS_DIAGNOSTICS`. The separate `--gnss-target` setting selects
-one receiver or PPS only. Every GNSS target includes RMC recovery and PPS UTC
+profiles set `ENABLE_TCB_LATENCY_DIAG`, `ENABLE_TCB_LATENCY_TRACE_ALL`, `ENABLE_RMC_STATS` and
+the default for `ENABLE_GNSS_DIAGNOSTICS`. The separate `--gnss-target` setting
+selects one receiver or PPS only. Every GNSS target includes RMC recovery and PPS UTC
 association with the provisional 40–850 ms window. The wrapper accepts measured bounds with
 `--pps-utc-window-ms MIN MAX`. Stack watermark reporting runs every 10 seconds
 by default and can be disabled with `--no-stack-canary`. `build_id` reports
@@ -89,16 +89,20 @@ assume the default external main clock and
 the remaining default selectors. Retain the complete settings and mask for
 custom builds.
 
-| Profile         | Purpose                                          | Latency diagnostics / every-event trace                  | Default identity mask | Validation use                                                               |
-| --------------- | ------------------------------------------------ | -------------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------- |
-| `production`    | Normal operation                                 | `1` / `1`, LTS every 5 s and LT for every retained event | `0078`                | Main functional, persistence, receiver, source-switch, H3a and combined load |
-| `spike-only`    | Trace spikes on all three capture channels       | `1` / `0`, LTS every 5 s and thresholded LT              | `0068`                | Compare latency tracing with reduced output                                  |
-| `capture-only`  | Capture baseline without latency instrumentation | `0` / `0`                                                | `0060`                | H3a corrected CSW/CPS comparison and instrumentation-effect baseline         |
-| `latency-trace` | Compatibility alias for `production`             | `1` / `1`, LTS every 5 s and LT for every retained event | `0078`                | Same acceptance checks as `production`                                       |
+| Profile        | Latency diagnostics / every-event trace                | GNSS-target mask | Validation use                                                            |
+| -------------- | ------------------------------------------------------ | ---------------- | ------------------------------------------------------------------------- |
+| `production`   | `1` / `0`, LTS every 5 s and thresholded LT            | `0068`           | Functional, persistence, receiver, source-switch and combined-load checks |
+| `spike-only`   | `1` / `0`, LTS every 5 s and thresholded LT            | `0068`           | Spike tracing with RMC-only receiver output by default                    |
+| `capture-only` | `0` / `0`                                              | `0060`           | H3a corrected CSW/CPS comparison and instrumentation-effect baseline      |
+| `every-event`  | `1` / `1`, LTS every 5 s and LT for each retained edge | `0078`           | H3a raw latency and counter comparison                                    |
+| `gnss-stats`   | `0` / `0`                                              | `0060`           | Measure RMC timestamp fractions and diagnostic queue loss                 |
 
-`production` and `latency-trace` default to GSA at 1 Hz and GSV every five
-seconds. `capture-only` and `spike-only` default to RMC-only NMEA. The
-`--gps-diags` and `--no-gps-diags` overrides leave the latency profile intact.
+`latency-trace` remains an alias for `every-event`. The `production`,
+`every-event` and `gnss-stats` profiles default to GSA at 1 Hz and GSV
+every five seconds. `capture-only` and `spike-only` default to RMC-only NMEA.
+The `--gps-diags` and `--no-gps-diags` overrides control GSA/GSV on GNSS
+targets. `gnss-stats` requires a GNSS target and adds
+[RMC fraction statistics](Protocol_Wire_Contract.md#rmc-fraction-statistics).
 
 Restart breadcrumbs, clock diagnostics and periodic serial reports can be
 selected for specific investigations. Build and measure the exact configuration
@@ -128,7 +132,7 @@ receivers do not establish electrical compatibility or absolute PPS accuracy.
 | Shared GNSS stream for the Pi                            | UBX/PMTK output setup/readback for RMC-only and GSA/GSV profiles, plus real-gpsd integration for both                                                                                                            | G: conditioned TX fan-out, Pi TX disconnected, baud, fresh TPV, SKY when enabled and passive gpsd `-n -b`. Verify chrony UTC/PPS second association.                 |
 | Compact metadata and startup/command behavior            | Required CFG/SCH, schema/config/eep/ref and structured replies retained; `emit meta` remains metadata-only; startup/replay/command regressions                                                                   | B1–B4: actual boot/open/replay recordings, command behavior and both host consumers; confirm compact reset output without missing ACK/config records                 |
 | Git identity, wrapper and CI artifacts                   | Known/unknown/dirty `build_id`, stable masks, boot/`emit startup`, wrapper profile flags, safe build paths, exact compiler command and manifest; CI retains toolchain/build/manifest reports                     | A5/B1: match loaded device identity to the reviewed clean source, manifest and binary hash; no installed revision is inferred from a compile                         |
-| Production latency diagnostics                           | LTS cadence/statistics, every-event LT by default, explicit spike-only LT, trace drops and diagnostic-off compile checks                                                                                         | H1/H3: combined traffic/load, host draining and trace-drop assessment on production against the capture-only baseline                                                |
+| Production latency diagnostics                           | LTS cadence/statistics, spike-only LT by default, explicit every-event LT, trace drops and diagnostic-off compile checks                                                                                         | H1/H3: combined traffic/load, host draining and trace-drop assessment on production against the capture-only baseline                                                |
 | Retained forensic and serial diagnostics                 | Host coverage for both timebases and the individual breadcrumbs, clock/handoff and serial reporting settings; build-fit checks for the exact diagnostic selectors used                                           | H1–H5: retain reset/clock/transport evidence from the selected configuration; check load and observed stack margin                                                   |
 | Retired dual-PPS mechanism and unused selectors/counters | Reject legacy selector definitions; remove snapshots/pairing/EDGE/SUMMARY and unused coherent-overflow observation counters; preserve historical bit assignments; verify active overflow/timebase logic retained | H3/H3a: continuity and rollover on real inputs, using offline CSW/CPS and optional LT pairing instead of firmware pair counters                                      |
 | Compiler outlining and capture invariants                | Both C/C++ retain `-mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once`; compile supported profiles and run reconstruction sweeps plus linked four-LDS/six-tick checks                | H2–H5: actual capture timing in both polarities, rollover/load continuity, measured stack reserve and extended soak; build/static SRAM totals alone are insufficient |
@@ -999,8 +1003,8 @@ This checklist does not install/update the Pi application or change its services
    cadence, never row sequence equality or USB arrival order. Exclude/segment
    gaps, drop-counter changes, resets and ambiguous or missing pairs. Do not
    pair an optical falling edge one pulse-width later to a PPS rising edge.
-4. **Capture raw context with production.** For the raw comparison build
-   `python3 tools/build_nano.py --build-path build/production`.
+4. **Capture raw context with every-event tracing.** Build with
+   `python3 tools/build_nano.py --profile every-event --build-path build/every-event`.
    Retain LT events with `t=1,e=T/K` for optical and `t=2,e=P` for PPS, using
    the saved polarity/timestamps to select physical rises. `c` is raw `cap16`,
    `l` is `latency16`, `n` is raw `CNT`, and `x` is corrected shared time.

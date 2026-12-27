@@ -20,8 +20,8 @@ def summary(now, drops, tick, tock, pps):
 
 
 @pytest.mark.parametrize("trace_all,trace_flags", [
-    pytest.param(False, ["-DENABLE_TCB_LATENCY_TRACE_ALL=0"], id="spike-only"),
-    pytest.param(True, [], id="default-all-events"),
+    pytest.param(False, [], id="default-spike-only"),
+    pytest.param(True, ["-DENABLE_TCB_LATENCY_TRACE_ALL=1"], id="every-event"),
 ])
 def test_shared_latency_queue_processing_and_wire(tmp_path, trace_all, trace_flags):
     compiler = shutil.which("c++")
