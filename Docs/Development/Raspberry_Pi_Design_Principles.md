@@ -116,17 +116,28 @@ not measurements of a particular station.
     before deleting data. Test with both small and large synthetic archives
     and compare steady operation separately from catch-up and maintenance.
 
-## Provisional resource and integrity targets
+## Investigation thresholds
 
-| Signal                                       | Initial target                                                |
-| -------------------------------------------- | ------------------------------------------------------------- |
-| Mean CPU during normal operation             | Below 25% of total CPU capacity                               |
-| Sustained CPU                                | Below 50% of total CPU capacity                               |
-| Available memory                             | At least 100 MiB under normal load                            |
-| Swap and thermal pressure                    | No sustained swap traffic or thermal throttling               |
-| Nano, environment and case motion            | No missing samples or overruns attributable to normal Pi work |
-| Deployments                                  | Zero unrelated recorder restarts                              |
-| Queues, caches, retries and operational logs | Explicit size, time or attempt limits                         |
+Use the resource thresholds to decide what to investigate. Crossing one does
+not automatically block a release or justify more optimisation. Some workloads
+may reasonably exceed a threshold. Record the duration, frequency, cause if
+known and impact on recording, latency and recovery. Accept a measured
+trade-off when further savings would cost more in complexity, risk or lost
+functionality than they would return. Revisit that decision if conditions
+change. Always report actual loss, overruns and restarts separately. A resource
+trade-off never authorises an interruption to recording.
+
+| Signal                                       | When to investigate                                         |
+| -------------------------------------------- | ----------------------------------------------------------- |
+| Average total CPU                            | Above 25% of total CPU capacity                             |
+| Average storage CPU                          | Above 3% of total CPU capacity                              |
+| Average analysis CPU                         | Above 7% of total CPU capacity                              |
+| Minimum available memory                     | Below 125 MiB                                               |
+| Recording losses                             | Any missing samples or overruns in any of the three streams |
+| Sustained CPU                                | Five-minute average above 50% of total CPU capacity         |
+| Swap and thermal pressure                    | Sustained swap traffic or any thermal throttling            |
+| Deployments                                  | Any unrelated recorder restart                              |
+| Queues, caches, retries and operational logs | Missing or ineffective size, time or attempt limits         |
 
 Use aggregate CPU time across all logical cores on a 0–100% scale. Report
 I/O wait separately. Record the sampling interval, mean, peak interval and
