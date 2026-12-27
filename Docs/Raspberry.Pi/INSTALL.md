@@ -84,6 +84,29 @@ The validated, sorted constraints are retained and hashed with the release. An
 incompatible dependency requirement fails preparation before capture is stopped.
 New installations without an existing environment resolve dependencies normally.
 
+On a versioned station, ordinary `--prepare-only` runs can reuse the shared
+installation's verified third-party wheels. Python, platform, both package
+definitions and the installed dependency inventory must match. The installer
+copies the wheels into a new release, builds both application packages from the
+reviewed Git staging tree in one disposable build environment, and installs
+into a fresh virtual environment. It keeps the producer's pip and setuptools
+versions for this build. Those two tools may still require network access.
+The application and driver installation uses the local wheel directory with
+frozen runtime constraints. Import checks, `pip check`, configuration validation
+and manifest verification still run. Preparation never switches service paths.
+
+A new installation, unsupported toolchain, changed package definitions or
+different platform uses the conventional build. A failed inventory check or
+a build error stops preparation. Investigate any integrity failure before
+retrying. To compare with a fresh wheel build while retaining the installed
+runtime constraints, use the following command.
+
+```sh
+sudo bash Raspberry.Pi/deploy/install.sh --revision REVIEWED_COMMIT --prepare-only --rebuild-dependencies
+```
+
+This option cannot be combined with activation or a dependency upgrade.
+
 To deliberately refresh Python dependencies within the committed project ranges,
 prepare a separate candidate with the explicit opt-in:
 
