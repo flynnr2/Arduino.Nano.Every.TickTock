@@ -8,8 +8,8 @@ a failed upload or a software update.
 Use these principles when designing and reviewing changes. The
 [service map and release index](../Raspberry.Pi/SERVICES.md) describes what
 runs today. The [capture architecture](Raspberry_Pi_Architecture.md) explains
-the mechanisms behind it. The targets below are engineering proposals,
-not measurements of a particular station.
+the mechanisms behind it. Use the measured baseline below to compare changes
+and the investigation thresholds to decide when to look more closely.
 
 ## Protect the evidence
 
@@ -122,6 +122,28 @@ not measurements of a particular station.
     components, restart only the processes that need it and require recovery
     evidence proportionate to the change. Reuse the common planner, activation,
     verification and rollback mechanisms. Keep ongoing resource costs minimal.
+
+## Reference baseline
+
+Use the **27 December 2026 post-cleanup measurement** as the baseline for
+normal recording on the Pi Zero 2 W. It replaces the pre-cleanup reference.
+Sample every ten seconds for five minutes (31 observations, 30 intervals).
+Use the same CPU and memory definitions below. Compare changes against this
+reference even when both measurements are within the investigation thresholds.
+
+| Signal                    | Five-minute baseline |
+| ------------------------- | -------------------- |
+| Average total CPU         | 14.59%               |
+| Average storage CPU       | 0.01%                |
+| Average analysis CPU      | 3.81%                |
+| Minimum available memory  | 199.0 MiB            |
+| Detected recording losses | 0 across all streams |
+
+Storage performed routine checks only. Measure startup and archive
+reconciliation separately. The wider two-hour sample included release work
+and averaged 19.2% total CPU with a minimum of 151.4 MiB available. Use it
+as context for mixed workloads. The baseline was measured before activating
+the updated motion client and reflashing the Nano.
 
 ## Investigation thresholds
 
