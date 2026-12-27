@@ -132,3 +132,11 @@ def test_refuse_unexpected_unit_or_invalid_packaged_input(station):
     (kwargs['units'] / 'pendulum-sensors.service').write_text('unexpected')
     with pytest.raises(ValueError, match='Unverified installed unit'):
         recorders.actions(state, release, candidate, **kwargs)
+
+
+def test_dedicated_coordinator_changes_only_its_motion_client(station):
+    state, release, candidate, kwargs = station
+    module(state['producer_release'], state['producer'], 'i2c_motion', 'INITIAL = True')
+    module(release, candidate, 'i2c_motion', 'CHANGED = True')
+    assert recorders.actions(state, release, candidate, **kwargs) == {
+        'sensors': 'preserve', 'motion': 'restart'}

@@ -454,3 +454,49 @@ def test_motion_writer_surfaces_a_disk_error_and_stops_writing_pending_batches()
             queued_second.set()
 
     assert written == [first]
+
+
+@pytest.mark.parametrize(('failures', 'expected'), [(1, []), (2, []), (3, [3]), (6, [3, 6])])
+def test_dedicated_motion_retries_then_requests_after_closing(monkeypatch, failures, expected):
+    attempts, requests, closed = [], [], []
+    class Coordinator:
+        number = 0
+
+        @contextmanager
+        def transaction(self):
+            yield 'stable'
+
+        def request_recovery(self):
+            assert closed == attempts
+            requests.append(len(attempts))
+
+    class Stop:
+        def is_set(self):
+            return len(attempts) == failures
+
+        def wait(self, delay):
+            assert delay == motion.DEVICE_RETRY_SECONDS
+            return self.is_set()
+
+    def open_sensor():
+        attempts.append(len(attempts) + 1)
+        def identify():
+            raise OSError('I/O failure')
+        return SimpleNamespace(identify=identify, bus=SimpleNamespace(deinit=lambda: closed.append(len(attempts))))
+
+    monkeypatch.setattr(motion, '_sensor_opener', lambda *_: open_sensor)
+    motion._record(Coordinator(), 0x19, None, lambda *a, **kw: None, Stop())
+    assert requests == expected
+
+
+@pytest.mark.parametrize('reserve', [True, False])
+def test_automatic_coordination_only_with_dedicated_reservation(tmp_path, monkeypatch, reserve):
+    runtime = tmp_path / 'runtime'
+    runtime.mkdir()
+    settings = replace(Settings(), motion_bus=0, runtime_dir=runtime, data_dir=tmp_path / 'data',
+                       min_free_mb=0)
+    selected = []
+    monkeypatch.setattr(motion.i2c_motion, 'dedicated', lambda: reserve)
+    monkeypatch.setattr(motion, '_record', lambda coordinator, *args: selected.append(coordinator))
+    motion.run_motion(settings, Event(), tmp_path / 'motion')
+    assert isinstance(selected[0], motion.i2c_motion.MotionCoordinator if reserve else motion.BusCoordinator)

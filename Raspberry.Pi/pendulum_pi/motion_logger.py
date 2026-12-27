@@ -1,4 +1,4 @@
-"""SEN0405 accelerometer recording on the shared Pi I²C bus."""
+"""SEN0405 accelerometer recording on a shared or dedicated Pi I²C bus."""
 from __future__ import annotations
 
 from collections import deque
@@ -12,7 +12,7 @@ import struct
 from threading import Event
 import time
 
-from . import i2c_bus
+from . import i2c_bus, i2c_motion
 from .common import boot_id, notify_watchdog
 from .i2c_bus import BusBusy, BusCoordinator, BusSuspended
 from .i2c_diagnostics import observe_lock_owner
@@ -255,7 +255,7 @@ def _record(coordinator, address, duration, enqueue, stop):
             except BusBusy:
                 bus_busy_polls += 1
                 bus_acquired_ms = time.monotonic_ns() // 1_000_000
-                if bus_busy_polls % OWNER_PROBE_POLL_INTERVAL == FIRST_OWNER_PROBE_POLL:
+                if coordinator.number == 1 and bus_busy_polls % OWNER_PROBE_POLL_INTERVAL == FIRST_OWNER_PROBE_POLL:
                     enqueue(event=('i2c_lock_owner', (epoch_start_ms + bus_acquired_ms - started_ms) / 1000, {
                         'busy_polls': bus_busy_polls, 'poll_monotonic_ms': bus_acquired_ms,
                     }))
@@ -274,7 +274,11 @@ def _record(coordinator, address, duration, enqueue, stop):
                     enqueue(event=('i2c_error', time.time(), {'error': str(error)}))
                     if continuous and consecutive_errors == 1:
                         print(f'Motion sensor read or setup failed ({error})')
-                        if isinstance(error, OSError):
+                    if continuous and isinstance(error, OSError):
+                        # On dedicated BSC0 let two full five-second driver
+                        # retries finish before requesting a line inspection.
+                        if (coordinator.number == 1 and consecutive_errors == 1
+                                or coordinator.number == 0 and consecutive_errors % 3 == 0):
                             coordinator.request_recovery()
                     if not continuous and consecutive_errors >= MAX_READ_ERRORS:
                         raise OSError('Repeated LIS2DW12 read or configuration failures') from error
@@ -433,7 +437,9 @@ def _capture_motion(settings, output, address, duration, threshold, stop):
                            model='LIS2DW12', sample_rate_hz=100, full_scale_g=2,
                            threshold_mg=threshold, duration_seconds=duration)
             with _ordered_writer(recorder) as enqueue:
-                _record(BusCoordinator(bus, owner='motion'), address, duration, enqueue, stop)
+                coordinator = (i2c_motion.MotionCoordinator() if bus == 0 and i2c_motion.dedicated()
+                               else BusCoordinator(bus, owner='motion'))
+                _record(coordinator, address, duration, enqueue, stop)
             if not recorder.samples and not continuous:
                 raise OSError('The accelerometer produced no usable samples')
             recorder.event('stop', time.time(), samples=recorder.samples,
