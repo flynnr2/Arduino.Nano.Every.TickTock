@@ -986,3 +986,50 @@ def test_publisher_pin_never_starts_or_stops_a_service(worker_installation, monk
     assert events[:4] == ['publisher_contract', 'preflight', 'wait_idle', 'verify']
     assert not lifecycle(commands)
     assert all(path.exists() != fault for path in module.paths_for(module.PUBLISHER))
+
+
+@pytest.mark.parametrize('fault', ['none', 'drain', 'precutover', 'status'])
+def test_storage_activation_drains_only_storage_and_restores_on_failure(worker_installation, monkeypatch, fault):
+    module, root, baseline, candidate, units, config, _, commands = worker_installation
+    # Simulate the trusted system directory used by the real storage grant.
+    monkeypatch.setattr(module.web, 'trusted_storage_path', lambda *a, **kw: 'trusted')
+    def drain(release):
+        commands.append(('drain', module.STORAGE))
+        if fault == 'drain':
+            raise ValueError('busy pass')
+        if fault == 'precutover':
+            config.write_text(config.read_text() + ' ')
+    monkeypatch.setattr(module, 'drain_storage', drain)
+    if fault == 'status':
+        def blocked(*args):
+            raise ValueError('blocked after start')
+        monkeypatch.setattr(module, 'worker_ready', blocked)
+    def apply():
+        module.activate(candidate, 'b' * 40, route='storage',
+                        recovery_check=lambda: component_recovery('full', ()))
+    if fault == 'none':
+        apply()
+    else:
+        with pytest.raises(ValueError, match='busy pass|metadata changed|blocked after start'):
+            apply()
+    expected = {'none': 1, 'drain': 0, 'precutover': 1, 'status': 2}[fault]
+    assert lifecycle(commands) == [('start', module.STORAGE)] * expected
+    assert all(path.exists() == (fault == 'none') for path in module.paths_for(module.STORAGE))
+    assert [cmd[0] for cmd in commands if cmd[0] in {'drain', 'start'}] == (
+        ['drain'] if fault == 'drain' else ['drain', 'start'] * expected)
+
+
+@pytest.mark.parametrize('condition', ['ok', 'stale', 'blocked'])
+def test_storage_readiness_needs_a_new_healthy_pass(installation, monkeypatch, condition):
+    module, _, _, _, _, config, data, _ = installation
+    config.write_text(json.dumps({'runtime_dir': str(data)}))
+    status = data / 'storage.json'
+    status.write_text(json.dumps(dict(blocked=condition == 'blocked', errors=[], pending_segments=2)))
+    if condition == 'stale':
+        os.utime(status, (1, 1))
+    monkeypatch.setattr(module, 'systemctl', lambda *args: '1000000')
+    if condition == 'ok':
+        module.storage_ready()
+    else:
+        with pytest.raises((ValueError, RuntimeError), match='blocked|fresh'):
+            module.storage_ready()

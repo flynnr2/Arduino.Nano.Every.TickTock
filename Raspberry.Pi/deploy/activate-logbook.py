@@ -23,6 +23,7 @@ sys.dont_write_bytecode = True
 from release_manifest import verify, verify_backup_status
 from source_revision import source_revision
 import publisher_activation as publisher
+import worker_contracts
 from component_deployment import (route_policy, OLED_SOURCE, SENSOR_SOURCE, dispatch_legacy,
                                   oled_module_contract, override_state, override_text, peripheral_changes,
                                   service_label, service_paths, service_release, worker_source)
@@ -38,7 +39,8 @@ TARGETS = (ANALYSIS, WEB)
 PUBLISHER = publisher.SERVICE
 SENSORS = 'pendulum-sensors.service'
 OLED = 'pendulum-oled.service'
-WORKER_IMPORTS = {SENSORS: ('pendulum_pi.peripherals', 'pendulum_pi.sensor_history'),
+WORKER_IMPORTS = {STORAGE: ('pendulum_pi.storage',),
+                  SENSORS: ('pendulum_pi.peripherals', 'pendulum_pi.sensor_history'),
                   web.MOTION: ('pendulum_pi.motion_logger', 'pendulum_pi.motion_recording'),
                   OLED: ('pendulum_pi.peripherals', 'pendulum_pi.oled', 'pendulum_pi.font5x7')}
 systemctl, digest, atomic_bytes = web.systemctl, web.digest, web.atomic_bytes
@@ -54,7 +56,7 @@ def _shared():
 
 def allowed_source(name):
     return web.web_source(name) or worker_source(name) or name in {
-        publisher.SOURCE,
+        publisher.SOURCE, 'pi/pendulum_pi/storage.py',
         'pi/pendulum_pi/analysis.py', 'pi/pendulum_pi/logbook.py',
         'runtime/pendulum_analysis/operator_context.py',
         'pi/pendulum_analysis/operator_context.py'}
@@ -174,7 +176,7 @@ def snapshot(baseline_release, targets=TARGETS):
 
 def storage_override_snapshot(baseline_release):
     _shared()
-    return web.storage_override_snapshot(baseline_release)
+    return web.storage_override_snapshot(baseline_release, allow_pin=True)
 
 
 def web_ready(release):
@@ -401,6 +403,8 @@ def component_contract(route, state, release, candidate):
                 raise ValueError('ThingSpeak must first be provisioned by a full installation')
         publisher.publisher_contract(state['releases']['thingspeak'], release,
                                      state['active']['thingspeak'], candidate)
+    if 'storage' in targets:
+        worker_contracts.storage_contract(state['releases']['storage'], release, state['active']['storage'], candidate)
     for unit in WORKER_IMPORTS:
         if service_name(unit) in targets and not (state['producer_release'] / 'deployment' / unit).is_file():
             raise ValueError(f'Target must be provisioned by a full installation: {unit}')
@@ -417,8 +421,46 @@ def component_contract(route, state, release, candidate):
             oled_module_contract(prior, release, current, candidate)
 
 
+def storage_permissions(snapshot):
+    # The command and pin are verified separately. Preserve every other loaded
+    # property and the identity, permissions and bytes of any archive grant.
+    files = snapshot['files']
+    return (files if files and len(files) > 2 else None,
+            [line for line in snapshot['effective'].splitlines()
+             if not line.startswith(('ExecStart=', 'DropInPaths='))])
+
+
+def drain_storage(release):
+    subprocess.run([str(release / 'venv/bin/python'), '-I', str(Path(__file__).with_name('drain-storage.py')),
+                    str(CONFIG)], check=True)
+    if systemctl('show', STORAGE, '--property=ActiveState', '--value') != 'inactive':
+        raise ValueError('Storage must be inactive after a clean drain')
+
+
+def storage_ready():
+    runtime = Path(json.loads(CONFIG.read_text())['runtime_dir'])
+    status = runtime / 'storage.json'
+    started = int(systemctl('show', STORAGE, '--property=ExecMainStartTimestampMonotonic', '--value')) / 1e6
+    for _ in range(180):
+        try:
+            with status.open() as handle:
+                age = time.time() - os.fstat(handle.fileno()).st_mtime
+                saved = json.load(handle)
+            if 0 <= age and 0 < started <= time.monotonic() - age and started >= _activation_started:
+                if (saved.get('blocked') is False and saved.get('errors') == [] and
+                        type(saved.get('pending_segments')) is int and saved['pending_segments'] >= 0):
+                    return
+                raise RuntimeError('Storage reported a blocked or incomplete first pass')
+        except (FileNotFoundError, json.JSONDecodeError):
+            pass
+        time.sleep(1)
+    raise ValueError('Storage did not publish a fresh maintenance result')
+
+
 def worker_ready(service, release):
     web.loaded_release_command(release, service_name(service))
+    if service == STORAGE:
+        return storage_ready()
     if service not in {SENSORS, OLED}:
         return
     from capture_continuity import document, paths
@@ -495,10 +537,17 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
     pointers_before = {name: (ROOT / name).read_bytes() for name in ('source-revision.txt', 'requirements-installed.txt')}
     raw_pointer = ROOT / 'raw-venv'
     raw_before = os.readlink(raw_pointer) if web.RAW in units else None
+    def storage_unchanged():
+        now = storage_override_snapshot(baseline_release)
+        if STORAGE not in targets:
+            return now == storage_before
+        if systemctl('show', STORAGE, '--property=DropInPaths', '--value').split() != now['dropins']:
+            return False
+        return storage_permissions(now) == storage_permissions(storage_before)
     def unchanged():
         return (digest(CONFIG) == config_hash and snapshot(baseline_release, targets) == before and
                 metadata(protected) == protected_before and
-                storage_override_snapshot(baseline_release) == storage_before and
+                storage_unchanged() and
                 (ROOT / 'venv').resolve(strict=True) == baseline_release / 'venv' and
                 (ROOT / 'installed-manifest.json').resolve(strict=True) == baseline_path and
                 (raw_before is None or os.readlink(raw_pointer) == raw_before) and
@@ -578,7 +627,17 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
             states[service]['recovery'] = recovery
     cutover = False
     restarted = []
+    drained = False
     try:
+        if STORAGE in targets:
+            try:
+                drain_storage(release)
+                drained = True
+            except BaseException:
+                # A timeout while waiting for the lock leaves the original worker alone.
+                if systemctl('show', STORAGE, '--property=ActiveState', '--value') in {'inactive', 'failed'}:
+                    systemctl('start', STORAGE)
+                raise
         if PUBLISHER in targets:
             publisher.wait_idle(systemctl)
         if recovery_check is not None:
@@ -600,7 +659,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
             publisher.verify(systemctl, release, CONFIG, UNITS, timer_guard)
         for service in running:
             restarted.append(service)
-            systemctl('restart', service)
+            systemctl('start' if service == STORAGE else 'restart', service)
             systemctl('is-active', '--quiet', service)
         identities = {service: systemctl('show', service, '--property=MainPID,InvocationID,ActiveState') for service in workers}
         time.sleep(3)
@@ -639,8 +698,16 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
             temporary.symlink_to(release / 'manifest.json')
             os.replace(temporary, pointer)
     except BaseException:
+        if drained and not cutover:
+            systemctl('start', STORAGE)
+            systemctl('is-active', '--quiet', STORAGE)
         if cutover:
             failures = []
+            if STORAGE in restarted:
+                try:
+                    drain_storage(release)
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    failures.append(f'Storage rollback drain: {error}')
             if PUBLISHER in targets:
                 try:
                     publisher.wait_idle(systemctl)
@@ -668,9 +735,11 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                 systemctl('daemon-reload')
             except (OSError, subprocess.CalledProcessError) as error:
                 failures.append(str(error))
+            if drained and STORAGE not in restarted:
+                restarted.append(STORAGE)
             for service in restarted:
                 try:
-                    systemctl('restart', service)
+                    systemctl('start' if service == STORAGE else 'restart', service)
                     systemctl('is-active', '--quiet', service)
                 except (OSError, subprocess.CalledProcessError) as error:
                     failures.append(str(error))

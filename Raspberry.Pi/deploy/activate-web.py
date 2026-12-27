@@ -207,7 +207,7 @@ def trusted_storage_path(path, *, directory=False):
     return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
 
 
-def storage_override_snapshot(baseline_release):
+def storage_override_snapshot(baseline_release, *, allow_pin=False):
     """Accept only the existing archive write grant and preserve its loaded state."""
     directory = UNITS / (STORAGE + '.d')
     override = directory / 'override.conf'
@@ -217,6 +217,11 @@ def storage_override_snapshot(baseline_release):
         parent = trusted_storage_path(UNITS, directory=True)
         folder = trusted_storage_path(directory, directory=True)
         entries = sorted(directory.iterdir())
+        pin = directory / '90-pendulum-storage-release.conf'
+        if allow_pin and pin in entries:
+            trusted_storage_path(pin)
+            entries.remove(pin)
+            drops.append(str(pin))
         if entries:
             if entries != [override]:
                 raise ValueError('Storage service has unexpected override files')
@@ -239,7 +244,7 @@ def storage_override_snapshot(baseline_release):
             if systemctl('show', STORAGE, '--property=NeedDaemonReload', '--value') != 'no':
                 raise ValueError('Storage service has pending configuration changes')
             files = (parent, folder, signature, hashlib.sha256(content).hexdigest())
-            drops = [str(override)]
+            drops.append(str(override))
         else:
             files = (parent, folder)
     effective = systemctl('show', STORAGE, '--property='

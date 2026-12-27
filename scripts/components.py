@@ -107,6 +107,10 @@ COMPONENTS = {
         paths=("Raspberry.Pi/pendulum_pi/history.py",),
         requires=("pi",), python=(), dashboard=(),
     ),
+    "pi-storage": dict(
+        paths=("Raspberry.Pi/pendulum_pi/storage.py",),
+        requires=("pi",), python=(), dashboard=(),
+    ),
     "pi-analysis-runtime": dict(
         paths=("Raspberry.Pi/pendulum_pi/analysis.py",),
         requires=("pi",), python=(), dashboard=(),
@@ -267,7 +271,7 @@ def validation_owners(path):
 
 # Bare systemd service names; the optional publisher may be absent or disabled.
 SERVICE_NAMES = ("i2c-recovery", "raw", "acquire", "analyze", "sensors", "motion", "oled", "web", "storage", "thingspeak")
-SELECTIVE_ORDER = ("analyze", "web", "sensors", "motion", "oled", "thingspeak")
+SELECTIVE_ORDER = ("analyze", "web", "sensors", "motion", "oled", "storage", "thingspeak")
 
 
 def route_name(targets):
@@ -298,6 +302,7 @@ for _name in ("pi-web", "pi-static", "pi-history", "logbook-ui"):
     COMPONENTS[_name]["deployment"] = dict(services=("web",), route="web")
 for _name in ("logbook", "pi-runtime-context"):
     COMPONENTS[_name]["deployment"] = dict(services=("analyze", "web"), route="analysis-web")
+COMPONENTS["pi-storage"]["deployment"] = dict(services=("storage",), route="storage")
 COMPONENTS["pi-analysis-runtime"]["deployment"] = dict(services=("analyze",), route="analyze")
 COMPONENTS["pi-runtime-density"]["deployment"] = dict(services=("analyze", "web"), route="full")
 COMPONENTS["pi-motion"]["deployment"] = dict(services=("motion",), route="motion")

@@ -57,6 +57,7 @@ def test_source_path(staged, canonical):
     ('pi/pendulum_pi/history.py', 'web', ['web'], 'full'),
     ('pi/pendulum_pi/logbook.py', 'analysis-web', ['analyze', 'web'], 'component'),
     ('runtime/pendulum_analysis/operator_context.py', 'analysis-web', ['analyze', 'web'], 'none'),
+    ('pi/pendulum_pi/storage.py', 'storage', ['storage'], 'full'),
     ('pi/pendulum_pi/thingspeak.py', 'thingspeak', ['thingspeak'], 'none'),
     ('pi/pendulum_pi/motion_logger.py', 'motion', ['motion'], 'full'),
     ('pi/pendulum_pi/motion_recording.py', 'motion', ['motion'], 'full'),

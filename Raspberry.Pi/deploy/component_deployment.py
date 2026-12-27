@@ -28,7 +28,8 @@ source_owners = _registry.source_owners
 ID = re.compile(r'[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z-[0-9]+')
 OVERRIDE_SCRIPTS = {'web': 'activate-web.py', 'analyze': 'activate-logbook.py',
                     'sensors': 'activate-logbook.py', 'motion': 'activate-logbook.py',
-                    'oled': 'activate-logbook.py', 'thingspeak': 'deploy-components.py'}
+                    'oled': 'activate-logbook.py', 'thingspeak': 'deploy-components.py',
+                    'storage': 'activate-logbook.py'}
 WORKER_COMPONENTS = frozenset({'pi-sensors', 'pi-motion', 'pi-oled'})
 SENSOR_SOURCE = 'pi/pendulum_pi/peripherals.py'
 OLED_SOURCE = 'pi/pendulum_pi/oled.py'
@@ -373,6 +374,8 @@ def describe_actions(plan):
     targets = [name for name in planned if name not in plan['protected_services']]
     plan['target_services'] = targets
     plan['actions'] = {name: 'restart' if name in targets else 'preserve' for name in SERVICE_NAMES}
+    if 'storage' in targets:
+        plan['actions']['storage'] = 'drain_restart'
     if 'thingspeak' in targets and plan['route'] != 'full':
         plan['actions']['thingspeak'] = 'next_scheduled_run'
 
@@ -416,7 +419,13 @@ def override_state(service, *, root, units):
     directory = override.parent
     if directory.is_symlink() or override.is_symlink() or receipt.is_symlink():
         raise ValueError(f'Unexpected symlink in {service} activation metadata')
-    if directory.exists() and any(path != override for path in directory.iterdir()):
+    allowed = {override}
+    if service == 'storage':
+        # The activator separately verifies the grant bytes, owner and effective paths.
+        grant = directory / 'override.conf'
+        if grant.is_file() and not grant.is_symlink():
+            allowed.add(grant)
+    if directory.exists() and any(path not in allowed for path in directory.iterdir()):
         raise ValueError(f'Unmanaged {service} service overrides must be reviewed first')
     temporary = pointer.with_suffix('.next')
     if temporary.exists() or temporary.is_symlink():
