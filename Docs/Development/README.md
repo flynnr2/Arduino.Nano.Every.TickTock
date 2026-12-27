@@ -16,6 +16,7 @@
 - [RMC progression and PPS recovery](RMC_PPS_Recovery.md)
 - [Timing failure diagnostics](Timing_Diagnostics.md)
 - [Nano memory and telemetry budget](Memory_and_Telemetry_Budget.md)
+- [Pendulum Pi design principles and resource targets](Raspberry_Pi_Design_Principles.md)
 - [Raspberry Pi capture and saved-result architecture](Raspberry_Pi_Architecture.md)
 
 ## Interfaces and configuration

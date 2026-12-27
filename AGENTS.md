@@ -9,6 +9,11 @@
   remote with `git remote get-url origin`. Use the active production checkout
   or a worktree descended from the production handover commit `74955b5`. If a
   task starts in the old checkout, switch to production before writing files.
+- For Pi design, implementation and review, follow the
+  [Pendulum Pi design principles](Docs/Development/Raspberry_Pi_Design_Principles.md).
+  Protect the three recording streams, keep work bounded on the Pi Zero 2 W
+  and justify new services with operational evidence. Use the resource
+  targets as provisional guidance when comparing before and after measurements.
 - Deploy Pi application changes through Git from merged production revisions.
   Verify the installed application revision separately from the source checkout.
 - Keep original recordings, station configuration and private evidence outside
