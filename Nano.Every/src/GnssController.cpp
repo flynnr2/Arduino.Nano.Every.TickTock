@@ -59,7 +59,7 @@ bool GnssController::takeTxByte(uint8_t& byte) {
 }
 // UBX-CFG-VALSET keys: u-blox F10 TIM 3.02 interface description,
 // configuration groups TP, TMODE. Values use RAM layer only.
-bool GnssController::key(uint8_t i,uint32_t& k,uint32_t& v,uint8_t& size) const {
+bool GnssController::valset(uint8_t* p,uint8_t& len) const {
   struct KeyValue {
     uint32_t key;
     uint32_t value;
@@ -102,15 +102,16 @@ bool GnssController::key(uint8_t i,uint32_t& k,uint32_t& v,uint8_t& size) const 
     {0x20030001, 0},       // Enable selected timing mode after readback.
   };
   constexpr uint8_t firstTimingModeField = 22;
+  const uint8_t i = step_;
   if (i >= sizeof(fields) / sizeof(fields[0]) ||
       (i >= firstTimingModeField && targetProfile() == 3)) return false;
 
-  k = fields[i].key;
-  v = fields[i].value;
+  const uint32_t k = fields[i].key;
+  uint32_t v = fields[i].value;
   // Key bits 30:28 encode the storage width. Codes 1 (logical) and 2
   // both use one byte. Codes 3 and 4 use two and four bytes respectively.
   const uint8_t sizeCode = k >> 28;
-  size = sizeCode <= 2 ? 1 : (sizeCode == 3 ? 2 : 4);
+  const uint8_t size = sizeCode <= 2 ? 1 : (sizeCode == 3 ? 2 : 4);
   switch (i - firstTimingModeField) {
     case 2: v = uint32_t(settings_.xCm); break;
     case 3: v = uint32_t(settings_.yCm); break;
@@ -120,6 +121,9 @@ bool GnssController::key(uint8_t i,uint32_t& k,uint32_t& v,uint8_t& size) const 
     case 9: v = settings_.surveySeconds; break;
     case 11: v = settings_.timingMode; break;
   }
+  len=8+size;
+  p[1]=1; // version 0, RAM layer, no transaction
+  put32(p+4,k);put32(p+8,v);
   return true;
 }
 bool GnssController::config(uint8_t& id,uint8_t* p,uint8_t& len) const {
@@ -139,10 +143,8 @@ bool GnssController::config(uint8_t& id,uint8_t* p,uint8_t& len) const {
       p[1]=ids[step_-4];p[2]=rates[step_-4];
     } else return false;
   } else {
-    uint32_t k,v;uint8_t size;
-    if(!key(step_,k,v,size))return false;
-    id=0x8a;len=8+size;p[1]=1; // version 0, RAM layer, no transaction
-    put32(p+4,k);put32(p+8,v);
+    id=0x8a;
+    return valset(p,len);
   }
   return true;
 }
@@ -157,8 +159,10 @@ void GnssController::request(uint32_t now) {
       if(step_==2) { p[0]=1;frame(6,0,p,1); }
       else if(step_>=4) { config(id,p,len);frame(6,1,p,2); }
       else frame(6,step_==0?0x31:step_==1?0x3d:8,nullptr,0);
-    } else { uint32_t k,v;uint8_t size;key(step_,k,v,size);
-      memset(p,0,8);put32(p+4,k);frame(6,0x8b,p,8); // RAM readback layer 0
+    } else {
+      config(id,p,len);
+      p[1]=0; // VALGET uses RAM layer 0 and stops after the key.
+      frame(6,0x8b,p,8);
     }
   }
   deadline_=now+1200;
@@ -229,8 +233,10 @@ void GnssController::received(uint32_t now) {
       if(step_>=4)matches=rxLen_==8 && rx_[0]==p[0] && rx_[1]==p[1] && rx_[3]==p[2];
       else matches=rxLen_==len && !memcmp(rx_,p,len);
     } else if(targetProfile()!=1 && id_==0x8b) {
-      uint32_t k,v;uint8_t size;key(step_,k,v,size);
-      matches=rxLen_==uint16_t(8+size) && rx_[0]==1 && rx_[1]==0 && rx_[2]==0 && rx_[3]==0 && u32(rx_+4)==k && !memcmp(rx_+8,p+8,size);
+      // VALGET returns the same key and value as VALSET, with a version 1
+      // header, RAM layer 0 and position 0. Check the entire expected reply.
+      p[0]=1; p[1]=0;
+      matches=rxLen_==len && !memcmp(rx_,p,len);
     } else return;
     if(!matches) { state_=State::Failed;error_=Error::Readback;return; }
     advance(now);return;

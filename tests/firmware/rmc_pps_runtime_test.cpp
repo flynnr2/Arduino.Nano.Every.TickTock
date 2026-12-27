@@ -20,7 +20,7 @@
 
 static uint32_t now, seen, edgeMs, tick, ppsDrops, irDrops, traceDrops, afterRawDelay;
 static uint8_t selectorPin;
-static bool publishRaw, uartAvailable;
+static bool publishRaw, uartAvailable, publishReferenceEvents=true;
 static std::deque<PpsCapture> captures;
 static std::deque<uint8_t> incoming;
 static std::string outgoing, duringRaw;
@@ -74,6 +74,7 @@ bool sendCanonicalPpsSample(const CanonicalPpsSample& cap) {
 char* tryAcquireFormatBuffer(FormatBufferOwner) { return format; }
 void releaseFormatBuffer(FormatBufferOwner) {}
 bool trySendStatusFromOwnedBuffer(FormatBufferOwner,StatusCode,char* line) {
+  if (!publishReferenceEvents && std::string(line).find("REF_EVT,")==0) return false;
   status.emplace_back(line);
   return true;
 }
@@ -245,7 +246,7 @@ static void setup(uint32_t start=10000U) {
   incoming.clear(); outgoing.clear(); duringRaw.clear();
   raw.clear(); status.clear();
   ppsDrops=irDrops=traceDrops=uartErrors=afterRawDelay=0;
-  publishRaw=uartAvailable=true;
+  publishRaw=uartAvailable=publishReferenceEvents=true;
   resetRuntimeStateAfterTunablesChange();
   startup_output_ready=true;
   Tunables::receiverProfile=GNSS_TARGET;
@@ -277,6 +278,25 @@ static std::string estimate() {
   return "";
 }
 static bool grace() { return referenceFailureMask() & ReferenceFailure::ReportingGrace; }
+static void assertGraceEventFractions(size_t first, unsigned fraction) {
+  unsigned entries=0, exits=0;
+  for (size_t i=first;i<status.size();++i) {
+    const auto& line=status[i];
+    if (line.find("REF_EVT,v=2,")!=0) continue;
+    const auto prev=line.find(",prev="), fail=line.find(",fail=");
+    assert(prev!=std::string::npos && fail!=std::string::npos);
+    const bool wasGrace=std::stoul(line.substr(prev+6),nullptr,16) & ReferenceFailure::ReportingGrace;
+    const bool isGrace=std::stoul(line.substr(fail+6),nullptr,16) & ReferenceFailure::ReportingGrace;
+    const bool entered=!wasGrace && isGrace;
+    entries+=entered;
+    exits+=wasGrace && !isGrace;
+    const auto field=line.find(",frac_us=");
+    assert(field!=std::string::npos);
+    const auto end=line.find(',',field+1);
+    assert(line.substr(field,end-field)==",frac_us="+std::to_string(entered?fraction:0));
+  }
+  assert(entries==1U && exits==1U);
+}
 static void warm(uint32_t start=10000U,uint32_t lastLag=320U) {
   setup(start);
   for (unsigned s=0;s<70;++s) {
@@ -317,6 +337,7 @@ int main() {
   assert(!grace() && gpsStatus==GpsStatus::HOLDOVER && !referencePpsAllowed());
   return 0;
 #endif
+  auto firstEvent=status.size();
   establishCandidate();
   const uint32_t held=gFreqDiscipliner.applied(), fast=gFreqDiscipliner.fast();
   assert(raw.back().gps_status==GpsStatus::HOLDOVER && labels()==before);
@@ -333,9 +354,35 @@ int main() {
   assert(estimate()=="PPS_UTC_EST,1,"+std::to_string(estimated.seq)+","+
       std::to_string(estimated.edge_tcb0)+",850392071");
   report(77);
+  assertGraceEventFractions(firstEvent,0);
   assert(labels()==before);
   slot(78);
   assert(raw.back().gps_status==GpsStatus::LOCKED && labels()==before+1);
+
+  // A near-boundary fraction can consume the one reporting exception.
+  // The captured slot and UTC second are identified without rounding that RMC.
+  for (bool early:{false,true}) {
+    warm(UINT32_MAX-75000U);
+    before=labels();
+    firstEvent=status.size();
+    // Retry the early event after the next report changes the parser's observations.
+    publishReferenceEvents=!early;
+    edge(); report(early?70:71,320,'A',early?".9999":".001");
+    auto skipped=raw.back();
+    assert(grace() && gpsStatus==GpsStatus::HOLDOVER && estimate().empty());
+    for (unsigned second=72;second<=76;++second) {
+      slot(second);
+      if (second==72U) publishReferenceEvents=true;
+      assert(grace() && gpsStatus==GpsStatus::HOLDOVER &&
+          labels()==before && estimate().empty());
+    }
+    edge();
+    assert(gpsStatus==GpsStatus::LOCKED && raw.back().gps_status==GpsStatus::HOLDOVER);
+    assert(estimate().find("PPS_UTC_EST,1,"+std::to_string(skipped.seq)+","+
+        std::to_string(skipped.edge_tcb0)+",")==0);
+    run();
+    assertGraceEventFractions(firstEvent,early?999900U:1000U);
+  }
 
 #if GNSS_HAS_UBLOX
   // A native TP fault and its recovery behind the same software input drain
@@ -361,25 +408,6 @@ int main() {
   return 0;
 #endif
 
-  // A near-boundary fraction can consume the one reporting exception.
-  // The captured slot and UTC second are identified without rounding that RMC.
-  for (bool early:{false,true}) {
-    warm(UINT32_MAX-75000U);
-    before=labels();
-    edge(); report(early?70:71,320,'A',early?".999":".001");
-    auto skipped=raw.back();
-    assert(grace() && gpsStatus==GpsStatus::HOLDOVER && estimate().empty());
-    for (unsigned second=72;second<=76;++second) {
-      slot(second);
-      assert(grace() && gpsStatus==GpsStatus::HOLDOVER &&
-          labels()==before && estimate().empty());
-    }
-    edge();
-    assert(gpsStatus==GpsStatus::LOCKED && raw.back().gps_status==GpsStatus::HOLDOVER);
-    assert(estimate().find("PPS_UTC_EST,1,"+std::to_string(skipped.seq)+","+
-        std::to_string(skipped.edge_tcb0)+",")==0);
-  }
-
   // An out-of-tolerance fraction or another incomplete slot loses recovery.
   for (bool inside:{false,true}) {
     warm();
@@ -392,6 +420,7 @@ int main() {
 
   // Silent slots use the same five-match path and deadline.
   warm(UINT32_MAX-75000U);
+  firstEvent=status.size();
   edge();
   for (unsigned second=72;second<=76;++second) {
     slot(second);
@@ -399,6 +428,8 @@ int main() {
   }
   edge();
   assert(gpsStatus==GpsStatus::LOCKED && !estimate().empty());
+  run();
+  assertGraceEventFractions(firstEvent,0);
 
   // The configured holdover limit is measured from the original loss,
   // even when the proof is timely and millis wraps before the resume edge.

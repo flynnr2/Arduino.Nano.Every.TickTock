@@ -32,6 +32,15 @@ def rows(path):
         return list(csv.DictReader(stream))
 
 
+def test_fractional_hold_trigger_survives_status_capture(tmp_path):
+    event = (b"STS,PROGRESS_UPDATE,REF_EVT,v=2,seq=9,ms=100000,prev=0000,fail=8020,"
+             b"lost=0,src=0,cfg=4,err=0,bad=0,nav_age=999,step=0,step_known=1,"
+             b"rmc=65,parse=10,rmc_invalid=0,rx=08,frac_us=999900\n")
+    with nano.Capture(tmp_path) as capture:
+        capture.feed(META + event)
+    assert rows(tmp_path / "STS.CSV")[-1]["raw"] == event.decode().rstrip()
+
+
 def test_delayed_pps_estimate_keeps_original_capture_and_receipt(tmp_path):
     from tools.derive_pps_utc import derive
 

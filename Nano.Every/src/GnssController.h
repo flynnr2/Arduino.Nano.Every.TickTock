@@ -82,7 +82,7 @@ class GnssController {
   void received(uint32_t now);
   void advance(uint32_t now);
   bool config(uint8_t& id, uint8_t* payload, uint8_t& len) const;
-  bool key(uint8_t index, uint32_t& key, uint32_t& value, uint8_t& size) const;
+  bool valset(uint8_t* payload, uint8_t& len) const;
 };
 
 class ReferenceSelector {

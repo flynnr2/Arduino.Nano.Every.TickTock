@@ -367,6 +367,11 @@ File schemas and missing-value semantics are in the
 selects version 2 meanings for their embedded reference mask. State `3` remains
 holdover and is excluded from strict qualified calibration.
 
+The additive `REF_EVT` field `frac_us` records the RMC fraction that started
+a reporting hold, in microseconds (1–999999). Zero means no fractional trigger
+on this transition. Treat an absent field as unknown. Periodic `ref` records
+do not include it.
+
 See [timing diagnostic versions](Timing_Diagnostics.md#rmc-recovery-diagnostics-reference-version-2)
 for legacy masks and [RMC recovery](RMC_PPS_Recovery.md) for admission, deadlines
 and next-edge recovery.

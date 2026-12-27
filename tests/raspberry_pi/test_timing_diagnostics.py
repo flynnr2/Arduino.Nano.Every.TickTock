@@ -370,13 +370,16 @@ def test_unknown_reference_versions_are_preserved_without_guessing():
 def test_v2_reference_and_versioned_pps_replay_do_not_change_capture_contract(acquisition):
     app = acquisition
     send(app, REF_DIAG.replace(b'v=1', b'v=2').replace(b'ref_fail=0000', b'ref_fail=8000'))
-    send(app, REF_EVT.replace(b'v=1', b'v=2').replace(b'parse=9', b'parse=10'))
+    trigger = (REF_EVT.rstrip().replace(b'v=1', b'v=2').replace(b'parse=9', b'parse=10')
+               .replace(b'step=-2', b'step=0').replace(b'fail=80a4', b'fail=8020'))
+    send(app, trigger + b',rx=08,frac_us=999900\n')
     send(app, PPS_DIAG.rstrip(b'\n') + b',rv=2\n')
     snapshot = app.snapshot()['timing_diagnostics']
     assert snapshot['current']['reference']['version'] == 2
     assert snapshot['current']['reference']['masks']['ref_fail']['value'] == 0x8000
     assert snapshot['current']['pps']['values']['rv'] == 2
     assert snapshot['recent_transitions'][-1]['labels']['parse'].startswith('Different fractional')
+    assert snapshot['recent_transitions'][-1]['extra_fields']['frac_us'] == '999900'
 
 
 @pytest.mark.parametrize('version', [b'2', b'02'])
