@@ -34,6 +34,10 @@ const inventory={sampled_utc:'2026-11-10T12:00:00Z',deployments:[
  {unit:'pendulum-i2c-recovery.service',label:'I²C recovery',active_state:'active',sub_state:'running',
   recovery:{state:'restore_failed',attempts:2,blocked:true,pending_restore:true},
   last_success_utc:'2026-11-10T11:59:59Z',last_success_label:'Last watchdog heartbeat'},
+ {unit:'pendulum-clock-save.service',label:'Boot clock save',active_state:'inactive',
+  revision,revision_scope:'next_run'},
+ {unit:'pendulum-health.service',label:'Host diagnostics',active_state:'active',
+  revision,revision_scope:'running'},
 ]};
 const state={source:'serial',healthy:true,connected:true,ready:true,capture_stale:false,last_capture_age_seconds:.2,logging:{enabled:true,active:true},display:{available:true,timebase:'PPS',target_period_s:2,window:{period_us:2000000,beats_per_minute:60,gain_seconds_per_day:.2,count:300,learning:false}},environment:{}};
 const document={getElementById(id){assert(nodes[id],`Missing shipped DOM element: ${id}`);return nodes[id];},createElement(tag){const e=new Element();e.tagName=tag;return e;},querySelectorAll(selector){if(selector==='[data-view]')return tabs;if(selector==='[data-range]')return ranges;if(selector==='[data-go]')return [];throw Error(selector);}};
@@ -181,6 +185,8 @@ module.exports=(async()=>{
  assert.equal(serviceField(4,1)[0].textContent,'Running');
  assert.equal(serviceField(4,1)[1].textContent,'Restore failed · bus blocked · restore pending · 2 of 2 attempts');
  assert.equal(serviceField(4,5)[1].textContent,'Last watchdog heartbeat');
+ assert.equal(serviceField(5,2)[1].textContent,'Next run');
+ assert.equal(serviceField(6,2)[1].textContent,'Running process');
  delete inventory.services[4].recovery;
  const inventoryPoll=intervals.find(fn=>fn===context.refreshServiceInventory);
  inventoryFailure=true;await inventoryPoll();

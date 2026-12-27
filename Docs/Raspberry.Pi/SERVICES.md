@@ -272,6 +272,17 @@ leaves an inactive I²C recorder off. Each full-activation option authorises
 only its named interruption. Selective activations use the reviewed route
 to authorise replacement of the named workers.
 
+The installers verify preserved recorders by PID and systemd invocation.
+They check Nano journal progress and drop counters, fresh committed readings
+from both environmental devices, and completed motion minutes for continuity,
+read failures and FIFO overruns. Allow the minute covering the change to close.
+The check also runs during rollback. It detects a gap but cannot replace lost data.
+
+A full cutover or selective change to sensors, motion or OLED requires a
+healthy, idle [recovery worker](I2C_RECOVERY.md). Resolve any reported bus
+problem before retrying. [Host diagnostics](REBOOT_DIAGNOSTICS.md) have their
+own reviewed update plan and separate host setup.
+
 After activation, check the three recorder uptimes, consecutive PPS and
 swing sequences, fresh environmental samples and the latest motion minute
 summary. A dashboard-only update should change only the web revision and
@@ -292,7 +303,10 @@ while this tab is visible. A scheduled job normally sits idle between runs.
   release. Different revisions are expected after a selective update. A dash
   means a value is inapplicable or unavailable, including Git revisions for
   operating-system services.
-  For an idle ThingSpeak job, the revision identifies its next configured run.
+  For idle ThingSpeak and clock-save jobs the revision identifies the next
+  configured run. Host diagnostics show the verified running revision.
+- **I²C recovery** shows the most recent reported state separately from the
+  watchdog heartbeat. An idle state can persist for days between updates.
 - **Recent deployments** shows the last attempt and expands to recent outcomes.
   An attempt records its candidate revision, including after rollback. Read the
   installed revision in the service row to establish which release is selected.

@@ -15,6 +15,11 @@
   `chrony` and `pps-tools` through the [timekeeping guide](TIMEKEEPING.md).
 - **Dashboard** — Use a web browser on the same local network.
 
+For host diagnostics use the separate [diagnostics plan](REBOOT_DIAGNOSTICS.md).
+Review [recorder checks](SERVICES.md) before activation. Verification can take
+a minute while waiting for a completed motion summary. A busy or unverifiable
+I²C recovery worker defers bus changes. Review its status before retrying.
+
 ## Installation sequence
 
 1. Follow the [OS checklist](SETUP_CHECKLIST.md), with GNSS timekeeping in

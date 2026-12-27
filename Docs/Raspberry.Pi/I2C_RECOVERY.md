@@ -117,6 +117,19 @@ journalctl -u pendulum-i2c-recovery -n 30
 sudo cat /run/pendulum-i2c/status.json
 ```
 
+## Interpreting historical evidence
+
+The journal records completed bus-clear attempts under `i2c_recovery` and
+exceptions under `i2c_recovery_error`. A request can find both lines high
+without issuing any pulses. Health shows the latest state and a separate
+watchdog timestamp. The attempt counter resets after a stable release.
+
+Where retained, inspect `environment` in `ANALYSIS.jsonl` and the health
+snapshots in `PI.CSV` for each device's `i2c_recovery` field. These snapshots
+can repeat or miss transitions. Check for a released bus followed by fresh,
+successful readings from the affected device. An idle observation, a long
+lock hold or a healthy watchdog alone cannot establish a successful recovery.
+
 ## Lock hold diagnostics
 
 The bus clients and recovery service measure holds of at least 50 ms with the

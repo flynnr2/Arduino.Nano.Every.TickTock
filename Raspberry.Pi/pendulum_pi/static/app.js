@@ -121,6 +121,7 @@ function serviceRow(service) {
  const note = service.unit === 'pendulum-i2c-recovery.service' ? recoveryNote(service.recovery)
   : next ? `Next run ${next}` : null;
  const revision = /^[0-9a-f]{40}$/i.test(service.revision || '') ? service.revision : null;
+ const revisionNote = {running:'Running process',next_run:'Next run'}[service.revision_scope];
  const restarts = Number.isSafeInteger(service.restart_count) && service.restart_count >= 0
   ? service.restart_count.toLocaleString() : '—';
  const success = serviceTimestamp(service.last_success_utc);
@@ -130,7 +131,8 @@ function serviceRow(service) {
  row.append(
   name,
   serviceCell('State',state,{note,className:`service-state ${color}`}),
-  serviceCell('Installed revision',revision?.slice(0,12) || '—',{className:'service-revision',title:revision}),
+  serviceCell('Installed revision',revision?.slice(0,12) || '—',
+   {className:'service-revision',title:revision,note:revision && revisionNote}),
   serviceCell('Uptime',serviceUptime(service.uptime_seconds)),
   serviceCell('Restarts',restarts),
   serviceCell('Last successful operation',success || '—',{note:success ? service.last_success_label : null}),
