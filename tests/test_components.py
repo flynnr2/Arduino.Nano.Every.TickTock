@@ -48,7 +48,7 @@ def test_narrow_runtime_owners_preserve_broad_validation_consumers(name):
 def test_deployment_services_and_routes_are_closed_sets():
     for definition in components.COMPONENTS.values():
         deployment = definition["deployment"]
-        assert deployment["route"] in components.DEPLOYMENT_ROUTES
+        components.route_policy(deployment["route"])
         assert set(deployment["services"]) <= set(components.SERVICE_NAMES)
 
 
@@ -114,3 +114,17 @@ def test_validation_aliases_do_not_reassign_runtime_deployment_ownership():
         assert components.validation_owners(source)
         assert components.source_owners(source) == [owner]
     assert components.source_owners("tools/build_nano.py") == []
+
+
+def test_composable_routes_are_canonical_and_exclude_unapproved_targets():
+    from itertools import combinations
+    import pytest
+
+    for count in range(len(components.SELECTIVE_ORDER) + 1):
+        for selected in combinations(components.SELECTIVE_ORDER, count):
+            name = components.route_name(reversed(selected))
+            assert components.route_policy(name)["targets"] == selected
+    assert components.route_name({"web", "analyze", "motion"}) == "analysis-web-motion"
+    for invalid in ("raw", "raw-web", "web-web", "web-analyze", "analyze-web", "full-web", ""):
+        with pytest.raises(ValueError):
+            components.route_policy(invalid)

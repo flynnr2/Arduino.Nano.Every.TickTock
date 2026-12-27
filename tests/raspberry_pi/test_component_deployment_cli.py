@@ -38,7 +38,7 @@ def plan(route):
     requirements = cli._registry.backup_requirements(owners, route=route)
     return {
         'route': route, 'plan_id': 'synthetic-plan', 'full_reasons': [],
-        'restart_services': list(cli.DEPLOYMENT_ROUTES[route]['restarts']),
+        'restart_services': list(cli.route_policy(route)['restarts']),
         'protected_services': [], 'capture_interruption': route == 'full',
         'components': owners, 'backup_requirements': requirements,
         'backup_policy': requirements['policy'],
@@ -328,7 +328,7 @@ def test_selective_contract_rejection_returns_explicit_full_report(monkeypatch, 
     report = cli.source_contract(plan(route), {'producer': manifest(), 'active': {'web': manifest()}},
                                  tmp_path, manifest('b'))
     assert report['route'] == 'full'
-    assert report['restart_services'] == list(cli.DEPLOYMENT_ROUTES['full']['restarts'])
+    assert report['restart_services'] == list(cli.route_policy('full')['restarts'])
     assert report['backup_policy'] == 'full'
     assert report['backup_requirements']['policy'] == 'full'
     assert report['capture_interruption'] is True

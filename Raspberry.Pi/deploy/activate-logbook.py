@@ -22,7 +22,7 @@ import time
 sys.dont_write_bytecode = True
 from release_manifest import verify, verify_backup_status
 from source_revision import source_revision
-from component_deployment import (DEPLOYMENT_ROUTES, OLED_SOURCE, SENSOR_SOURCE, dispatch_legacy,
+from component_deployment import (route_policy, OLED_SOURCE, SENSOR_SOURCE, dispatch_legacy,
                                   oled_module_contract, override_state, override_text, peripheral_changes,
                                   service_label, service_paths, service_release, worker_source)
 
@@ -391,7 +391,7 @@ def persist_rollback(prior, checkpoint, release, baseline_release, config_hash):
 
 def component_contract(route, state, release, candidate):
     compatible(state['producer'], candidate)
-    targets = DEPLOYMENT_ROUTES[route]['targets']
+    targets = route_policy(route)['targets']
     for unit in WORKER_IMPORTS:
         if service_name(unit) in targets and not (state['producer_release'] / 'deployment' / unit).is_file():
             raise ValueError(f'Target must be provisioned by a full installation: {unit}')
@@ -445,9 +445,9 @@ def worker_ready(service, release):
 def activate(release, revision, *, check_only=False, recovery_check=None,
              route='analysis-web', capture_guard=False):
     global _activation_started
-    if route in {'none', 'full', 'web'} or route not in DEPLOYMENT_ROUTES:
+    if route in {'none', 'full', 'web'}:
         raise ValueError('Invalid multi-service activation scope')
-    targets = tuple(f'pendulum-{service}.service' for service in DEPLOYMENT_ROUTES[route]['targets'])
+    targets = tuple(f'pendulum-{service}.service' for service in route_policy(route)['targets'])
     config_hash = validate_paths(release)
     baseline_path = (ROOT / 'installed-manifest.json').resolve(strict=True)
     baseline_release = baseline_path.parent

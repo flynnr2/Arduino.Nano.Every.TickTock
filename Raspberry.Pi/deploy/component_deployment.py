@@ -23,7 +23,7 @@ _registry = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_registry)
 COMPONENTS = _registry.COMPONENTS
 SERVICE_NAMES = _registry.SERVICE_NAMES
-DEPLOYMENT_ROUTES = _registry.DEPLOYMENT_ROUTES
+route_policy = _registry.route_policy
 source_owners = _registry.source_owners
 ID = re.compile(r'[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z-[0-9]+')
 OVERRIDE_SCRIPTS = {'web': 'activate-web.py', 'analyze': 'activate-logbook.py',
@@ -320,8 +320,8 @@ def plan_deployment(baseline, candidate, active=None, *, source_releases=None):
                 if deployment is None:
                     blockers.add(f'No deployment contract declared for {owner}')
                     continue
-                if (deployment['route'] not in DEPLOYMENT_ROUTES or
-                        set(deployment['services']) - set(SERVICE_NAMES)):
+                route_policy(deployment['route'])
+                if set(deployment['services']) - set(SERVICE_NAMES):
                     raise ValueError(f'Invalid deployment contract for {owner}')
                 if not deployment['services']:
                     blockers.add(f'Packaged runtime source has no deployment contract: {path}')
@@ -338,14 +338,13 @@ def plan_deployment(baseline, candidate, active=None, *, source_releases=None):
     elif not affected:
         route = 'none'
     else:
-        targets = {target for name in routes for target in DEPLOYMENT_ROUTES[name]['targets']}
-        route = next((name for name, definition in DEPLOYMENT_ROUTES.items()
-                      if set(definition['targets']) == targets and affected <= targets), 'full')
+        targets = {target for name in routes for target in route_policy(name)['targets']}
+        route = _registry.route_name(targets) if affected <= targets else 'full'
         if route == 'full':
             blockers.add('The affected services have no approved selective activation contract')
     if 'full' in routes:
         blockers.add('Affected components require the existing full installer')
-    policy = DEPLOYMENT_ROUTES[route]
+    policy = route_policy(route)
     result = dict(
         schema=1, route=route, candidate_revision=candidate['source_revision'],
         producer_revision=baseline['source_revision'],
@@ -353,7 +352,7 @@ def plan_deployment(baseline, candidate, active=None, *, source_releases=None):
         components=[name for name in COMPONENTS if name in components],
         affected_services=[service for service in SERVICE_NAMES if service in affected],
         restart_services=list(policy['restarts']),
-        protected_services=[service for service in SERVICE_NAMES if service not in policy['restarts']],
+        protected_services=[service for service in SERVICE_NAMES if service not in policy['targets']],
         optional_services=['thingspeak'], capture_interruption='raw' in policy['restarts'],
         backup_policy=_registry.backup_requirements(components, route=route)['policy'],
         backup_requirements=_registry.backup_requirements(components, route=route),
@@ -363,8 +362,17 @@ def plan_deployment(baseline, candidate, active=None, *, source_releases=None):
             'producer': fingerprint(baseline), 'candidate': fingerprint(candidate),
             **{service: fingerprint(manifest) for service, manifest in active.items()}},
     )
+    describe_actions(result)
     result['plan_id'] = fingerprint(result)
     return result
+
+
+def describe_actions(plan):
+    # Recompute after live checks exempt protected recorders from a full release.
+    planned = route_policy(plan['route'])['targets']
+    targets = [name for name in planned if name not in plan['protected_services']]
+    plan['target_services'] = targets
+    plan['actions'] = {name: 'restart' if name in targets else 'preserve' for name in SERVICE_NAMES}
 
 
 def release_path(root, name):

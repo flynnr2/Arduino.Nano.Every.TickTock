@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from component_deployment import (DEPLOYMENT_ROUTES, fingerprint, installed_state,
+from component_deployment import (describe_actions, route_policy, fingerprint, installed_state,
                                   plan_deployment, release_path, _registry)
 from backup_rules import check_recovery, recovery_status
 from raw_release import RAW_UNIT, capture_change, capture_gap, raw_inputs_changed
@@ -53,7 +53,7 @@ def source_contract(plan, state, release, candidate):
 
 
 def require_full(plan, reason):
-    plan.update(route='full', restart_services=list(DEPLOYMENT_ROUTES['full']['restarts']),
+    plan.update(route='full', restart_services=list(route_policy('full')['restarts']),
                 protected_services=[], capture_interruption=True, contract_status='full_installer_required')
     plan['full_reasons'] = sorted({*plan['full_reasons'], reason})
 
@@ -61,6 +61,7 @@ def require_full(plan, reason):
 def finalize_plan(plan):
     plan['backup_requirements'] = _registry.backup_requirements(plan.get('components', ()), route=plan['route'])
     plan['backup_policy'] = plan['backup_requirements']['policy']
+    describe_actions(plan)
     plan.pop('plan_id', None)
     plan['plan_id'] = fingerprint(plan)
     return plan
@@ -152,7 +153,7 @@ def main(argv=None):
     mode.add_argument('--activate', action='store_true', help='execute the explicitly named planned route')
     parser.add_argument('--release', help='prepared release ID on this Pi')
     parser.add_argument('--revision', help='committed source revision matching the checkout and release')
-    parser.add_argument('--route', choices=tuple(DEPLOYMENT_ROUTES), help='required reviewed scope for activation')
+    parser.add_argument('--route', help='required reviewed scope for activation')
     parser.add_argument('--allow-capture-gap', action='store_true',
                         help='authorize raw capture handover or restart during explicit full activation')
     for name in recorder_release.RECORDERS:
@@ -164,6 +165,11 @@ def main(argv=None):
     parser.add_argument('--service-manifest', action='append', default=[], metavar='SERVICE=FILE',
                         help='offline active service manifest; does not certify live provenance')
     args = parser.parse_args(argv)
+    if args.route is not None:
+        try:
+            route_policy(args.route)
+        except ValueError as error:
+            parser.error(str(error))
     if args.allow_capture_gap and (not args.activate or args.route != 'full'):
         parser.error('--allow-capture-gap requires --activate --route full')
     approved = {s for s in recorder_release.RECORDERS if getattr(args, f'allow_{s}_gap')}

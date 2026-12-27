@@ -1,7 +1,6 @@
 """Shared source ownership, validation consumers, and bounded deployment impact."""
 from __future__ import annotations
 
-from itertools import combinations
 
 
 SUITES = ("analysis", "firmware", "capture", "historical", "pi", "tooling", "publication")
@@ -268,20 +267,26 @@ def validation_owners(path):
 
 # Bare systemd service names; the optional publisher may be absent or disabled.
 SERVICE_NAMES = ("i2c-recovery", "raw", "acquire", "analyze", "sensors", "motion", "oled", "web", "storage", "thingspeak")
-DEPLOYMENT_ROUTES = {
-    "none": dict(targets=(), restarts=()),
-    "web": dict(targets=("web",), restarts=("web",)),
-    "analyze": dict(targets=("analyze",), restarts=("analyze",)),
-    "analysis-web": dict(targets=("analyze", "web"), restarts=("analyze", "web")),
-    "full": dict(targets=SERVICE_NAMES, restarts=SERVICE_NAMES),
-}
-for _route in ("none", "web", "analyze", "analysis-web"):
-    for _count in (1, 2, 3):
-        for _workers in combinations(("sensors", "motion", "oled"), _count):
-            _name = "-".join((_route, *_workers) if _route != "none" else _workers)
-            _targets = (*DEPLOYMENT_ROUTES[_route]["targets"], *_workers)
-            DEPLOYMENT_ROUTES[_name] = dict(targets=_targets, restarts=_targets)
-del _route, _count, _workers, _name, _targets
+SELECTIVE_ORDER = ("analyze", "web", "sensors", "motion", "oled")
+
+
+def route_name(targets):
+    """Canonical CLI spelling, including the original analysis-web alias."""
+    selected = set(targets)
+    if not selected <= set(SELECTIVE_ORDER):
+        raise ValueError("Unknown selective deployment target")
+    name = "-".join(service for service in SELECTIVE_ORDER if service in selected)
+    return name.replace("analyze-web", "analysis-web") or "none"
+
+
+def route_policy(route):
+    if route == "full":
+        return dict(targets=SERVICE_NAMES, restarts=SERVICE_NAMES)
+    targets = () if route == "none" else tuple(route.replace("analysis-web", "analyze-web").split("-"))
+    if route_name(targets) != route:
+        raise ValueError("Invalid deployment route or target order")
+    return dict(targets=targets, restarts=targets)
+
 
 # Validation dependency expansion does not grant deployment permissions. Only
 # the source-owning component supplies deployment impact for a changed file.
@@ -330,8 +335,7 @@ del _definition, _name
 
 def backup_requirements(components, *, route, force_full=False):
     """Union source owners' recovery data; test consumers never add backup work."""
-    if route not in DEPLOYMENT_ROUTES:
-        raise ValueError("Unknown deployment route for backup planning")
+    route_policy(route)
     scopes, reasons = set(), []
     policy = "full" if force_full or route == "full" else "none"
     if route != "none":
