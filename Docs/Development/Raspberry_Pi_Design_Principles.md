@@ -108,6 +108,14 @@ not measurements of a particular station.
     Measure the change under comparable conditions. Retain a reliable existing
     design when the likely benefit does not justify extra load or risk.
 
+16. **Keep routine work independent of archive size.** As recordings
+    accumulate, the cost of handling the next measurement should stay roughly
+    constant. Follow new data and outstanding work incrementally. Give
+    historical reconciliation, integrity checks and recovery explicit triggers,
+    resource limits and time to yield to recording. Recheck the evidence
+    before deleting data. Test with both small and large synthetic archives
+    and compare steady operation separately from catch-up and maintenance.
+
 ## Provisional resource and integrity targets
 
 | Signal                                       | Initial target                                                |

@@ -608,6 +608,53 @@ def test_replay_expiry_requires_verified_batch_and_resumes_after_unlink_failure(
     assert not directory.exists()
 
 
+@pytest.mark.parametrize('trigger', ['matching_receipt', 'audit_due', 'clock_backwards'])
+def test_frozen_batch_waits_cheaply_then_rechecks_before_deleting(tmp_path, monkeypatch, trigger):
+    from pendulum_pi import replay_retention
+
+    config = archive_settings(tmp_path, replay_expiry_enabled=True)
+    directory, manifest = segment(config, age=8)
+    identity = approve_analysis_input(config, directory, manifest)
+    receipt = tmp_path / 'backup-status.json'
+    replay = config.archive_dir / '.replay' / identity / 'ANALYSIS.jsonl.gz'
+
+    def run(now):
+        return storage.maintain_storage(config, now=now, backup_status_path=receipt)
+
+    assert run(NOW)['replay_expiry_pending_segments'] == 1
+    with sqlite3.connect(config.data_dir / 'observatory-history.sqlite3') as db:
+        token = db.execute('SELECT token FROM analysis_retirement_batch').fetchone()[0]
+    monkeypatch.setattr(replay_retention, '_backup_token', lambda path: 'unrelated')
+    calls = []
+    digest = storage._digest
+
+    def counted(path, **kwargs):
+        calls.append(path)
+        return digest(path, **kwargs)
+
+    monkeypatch.setattr(storage, '_digest', counted)
+    for now in (NOW + 60, NOW + storage.REPLAY_AUDIT_SECONDS - 1):
+        result = run(now)
+        assert result['replay_expiry_pending_segments'] == 1
+        assert result['replay_audit_epoch'] == NOW
+        assert not result['errors']
+    assert replay not in calls
+    replay.write_bytes(b'damaged after staging')
+    if trigger == 'matching_receipt':
+        monkeypatch.setattr(replay_retention, '_backup_token', lambda path: token)
+        now = NOW + storage.REPLAY_AUDIT_SECONDS - 1
+    elif trigger == 'audit_due':
+        now = NOW + storage.REPLAY_AUDIT_SECONDS
+    else:
+        now = NOW - 1
+    status = run(now)
+    assert replay in calls
+    assert status['blocked'] and status['replay_audit_epoch'] is None
+    assert any('checksum mismatch' in error for error in status['errors'])
+    assert replay.exists() and (directory / replay.name).exists()
+    assert replay_retention.retired_replay_offset(config.data_dir, identity) is None
+
+
 def test_combined_archive_is_rejected_without_mutation(tmp_path):
     config = archive_settings(tmp_path, replay_expiry_enabled=True)
     directory, manifest = segment(config, age=8)
