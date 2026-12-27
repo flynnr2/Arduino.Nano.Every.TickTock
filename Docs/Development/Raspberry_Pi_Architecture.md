@@ -50,6 +50,13 @@ retrospective saved-view worker is retired; historical computations are offline.
 - `pendulum-analyze` follows `ANALYSIS.jsonl` in recording order. It owns the PPS
   clock, 300-period mean, causal forecast and history. Results, complete model
   state and replay offsets are saved in one SQLite transaction per batch.
+  The worker polls open and unconsumed journals. It removes a closed journal
+  from routine polling only after the committed cursor reaches the end.
+  Startup, a changed recording marker or session, recovery after an error
+  and a five-minute interval trigger ordered discovery. A hint can trigger a
+  scan but only a manifest can establish the committed byte count. An
+  unreadable manifest for a known pending input stops advancement. Unrelated
+  unreadable legacy metadata is counted in `health.unreadable_manifests`.
 - `pendulum-web` reads saved results and bounded history queries. Its six tabs
   are Overview, History, Cycle shape, Configuration, Data & storage and Health.
   Cycle shape uses the live median optical-motion profile already present in
