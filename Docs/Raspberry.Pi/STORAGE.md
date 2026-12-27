@@ -64,6 +64,27 @@ When compression scratch space is unavailable, complete originals can be
 archived without compression so verified retention can still recover space.
 Retrying maintenance does not duplicate successful transfers.
 
+Between full checks, the worker polls the active manifest, recent acquisition
+space measurements, available disk space and archive identity. A single
+rotation in the same session can be processed directly once analysis catches
+up. Startup, uncertain or stale observations, missed transitions, a backlog,
+pressure or a changed policy, archive or backup receipt trigger reconciliation.
+Normal polling reconciles at the first pass after 30 minutes. The configured
+interval is the sleep after a pass finishes.
+
+In `storage.json`, `updated_utc` records the latest check and `reconciled_utc`
+identifies the last full pass. Check errors and blocked state separately.
+The catalogue timestamp changes when its contents change. An idle poll
+neither republishes the catalogue nor holds the exclusive export lock.
+
+With replay expiry enabled, an intact staged batch can wait for its own
+verified full-backup receipt without repeatedly reading and decompressing
+the same files. A matching receipt triggers full verification before deletion.
+An audit is due after six hours, measured from `replay_audit_epoch` (Unix
+seconds). Changed cursor evidence and invalid audit times also require a new
+check. Interrupted approved cleanup can resume independently. An installer
+backup waiver never authorises replay deletion.
+
 The local `catalogue.json` lists completed sets and file availability.
 [Metadata formats](DATA_FORMAT.md#manifest-and-catalogue-metadata) define its
 relationship to the immutable closed manifest and mutable lifecycle state. Expired
@@ -87,9 +108,9 @@ not replayed later. Archive growth requires separate capacity/backup planning.
 
 Storage health is published separately from capture health. Check both. A
 running acquisition process is not proof that maintenance or offload succeeded.
-Downloads hold a shared storage lock while streaming; maintenance uses the
-exclusive lock. New catalogue/export requests receive a retryable busy response
-during maintenance instead of occupying every web worker. Acquisition and causal
+Downloads hold a shared storage lock while streaming. Reconciliation and
+rotation processing use the exclusive lock. New catalogue/export requests
+receive a retryable busy response while it is held. Acquisition and causal
 analysis do not wait for this lock. Maintenance preserves replay inputs until
 analysis has committed its cursor; analysis closes each input before committing.
 This lets live results advance while older recordings are archived or expired.
