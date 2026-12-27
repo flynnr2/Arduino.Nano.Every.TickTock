@@ -100,6 +100,9 @@ class Analysis:
                     last_loss=self.last_loss, result=self.result,
                     priming_pending=self.checkpoint.pending)
 
+    def _state_json(self):
+        return json.dumps(self.state(), allow_nan=False, separators=(',', ':'))
+
     def restore(self, state):
         version = state.get('version')
         legacy = version == [1, LEGACY_MEAN_MODEL, MODEL, VERSION]
@@ -171,8 +174,9 @@ class Analysis:
         if hint is None:
             hint = self._discovery_hint()
         unreadable = 0
-        # previous_session links retain acquisition order across wall-clock steps.
-        manifests = {}
+        # Retain only ordering and commit metadata. The full manifests also
+        # contain settings, headers and diagnostics for every recorded stream.
+        segments, previous = {}, {}
         for path in self.settings.data_dir.glob('*/segment-*/manifest.json'):
             if any(p.is_symlink() for p in (path, path.parent, path.parent.parent)):
                 continue
@@ -191,20 +195,23 @@ class Analysis:
                 unreadable += 1
                 continue
             if ANALYSIS_INPUT in info.get('files', {}):
-                manifests.setdefault(info['session'], []).append((path, info))
-        sessions, visiting = [], set()
-        def visit(session):
-            if session in visiting or session not in manifests:
-                return
-            visiting.add(session)
-            visit(manifests[session][0][1].get('previous_session'))
-            sessions.append(session)
-        for session in sorted(manifests):
-            visit(session)
-        paths = {path.parent.relative_to(self.settings.data_dir).as_posix():
-                 (info.get('committed_bytes', {}).get(ANALYSIS_INPUT, 0), bool(info.get('closed_utc')))
-                 for session in sessions
-                 for path, info in sorted(manifests[session], key=lambda p: p[1]['segment'])}
+                session = info['session']
+                previous.setdefault(session, info.get('previous_session'))
+                segments.setdefault(session, []).append((
+                    info['segment'], path.parent.relative_to(self.settings.data_dir).as_posix(),
+                    info.get('committed_bytes', {}).get(ANALYSIS_INPUT, 0), bool(info.get('closed_utc'))))
+
+        # Follow predecessors across wall-clock steps without a Python stack
+        # frame per session. Popping each link also bounds malformed cycles.
+        paths = {}
+        for session in sorted(segments):
+            chain = []
+            while session in previous:
+                chain.append(session)
+                session = previous.pop(session)
+            for current in reversed(chain):
+                for _, path, limit, closed in sorted(segments.pop(current)):
+                    paths[path] = limit, closed
         for path, (limit, _) in self.paths.items():
             if path in paths:
                 if paths[path][0] < limit:
@@ -219,7 +226,7 @@ class Analysis:
     def consume(self, value, path, offset, *, batch=False):
         if value.get('version') != 1 or value.get('tag') not in ('CSW', 'CPS'):
             raise ValueError('Unsupported saved capture input')
-        before = None if batch else json.loads(json.dumps(self.state(), allow_nan=False))
+        before = None if batch else self._state_json()
         try:
             config = value['settings']
             settings = replace(self.settings, **config)
@@ -270,7 +277,7 @@ class Analysis:
         except Exception:
             if not batch:
                 self.connection.rollback()
-                self.restore(before)
+                self.restore(json.loads(before))
             raise
         if not batch:
             self.submit_checkpoint()
@@ -286,7 +293,7 @@ class Analysis:
 
     def save_state(self):
         self.connection.execute('INSERT OR REPLACE INTO analysis_state VALUES (1,?)',
-                                (json.dumps(self.state(), allow_nan=False, separators=(',', ':')),))
+                                (self._state_json(),))
 
     def submit_checkpoint(self, *, force=False):
         if self.result and self.result['source'] == 'serial' and self.result['boot_id'] == self.checkpoint.boot_id:
@@ -299,8 +306,7 @@ class Analysis:
             self.discover(hint)
         processed = 0
         finished = []
-        before = json.loads(json.dumps(self.state(), allow_nan=False))
-        health_before = dict(self.health)
+        before = None
         try:
             # Maintenance pins every replay input until this transaction's
             # cursor is committed (storage.analysis_consumed). All input streams
@@ -337,7 +343,12 @@ class Analysis:
                             raw = stream.readline(min(remaining, 65536) + 1)
                             if not raw.endswith(b'\n') or len(raw) > min(remaining, 65536):
                                 raise ValueError('Incomplete or oversized record within committed frontier')
-                            self.consume(json.loads(raw), path, stream.tell(), batch=True)
+                            value = json.loads(raw)
+                            if before is None:
+                                # Save one rollback image immediately before
+                                # mutation. Decode it only on transaction failure.
+                                before = self._state_json(), dict(self.health)
+                            self.consume(value, path, stream.tell(), batch=True)
                             processed += 1
                             if processed % 8 == 0:
                                 notify_watchdog()
@@ -348,8 +359,9 @@ class Analysis:
                 if processed:
                     self.save_state()
         except Exception:
-            self.restore(before)
-            self.health = health_before
+            if before is not None:
+                state, self.health = before
+                self.restore(json.loads(state))
             self.last_scan = float('-inf')
             raise
         # Never forget closed work across a rolled-back transaction.

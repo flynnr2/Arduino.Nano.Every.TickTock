@@ -627,3 +627,61 @@ def test_pending_capture_cannot_shrink_to_an_already_committed_cursor(rig):
         assert worker.health['processed_records'] == 1
     finally:
         worker.close()
+
+
+def test_idle_worker_skips_rollback_image_and_mutating_batch_takes_only_one(rig, monkeypatch):
+    worker = Analysis(rig.settings)
+    snapshots = []
+    state = worker.state
+
+    def observe():
+        snapshots.append(worker.health['processed_records'])
+        return state()
+
+    monkeypatch.setattr(worker, 'state', observe)
+    try:
+        assert worker.step() == 0
+        assert not snapshots
+        captures(rig, 0, 3)
+        rig.recorder.sync()
+        assert worker.step() == 4
+        assert worker.step() == 0
+        # The second image is the durable state committed with all four inputs.
+        assert snapshots == [0, 4]
+    finally:
+        worker.close()
+
+
+def test_discovery_preserves_long_reverse_clock_chain_without_full_manifests(tmp_path, monkeypatch):
+    import gc
+    import weakref
+    from pendulum_pi import analysis
+
+    settings = Settings(data_dir=tmp_path/'data', runtime_dir=tmp_path/'run')
+    worker = Analysis(settings)
+    sessions = [f'past-{i:04d}' for i in reversed(range(1100))]
+    paths = [settings.data_dir/session/'segment-000001'/'manifest.json' for session in sessions]
+    previous = dict(zip(sessions, [None, *sessions[:-1]]))
+    references = []
+
+    class Manifest(dict):
+        pass
+
+    def read(path):
+        session = path.parent.parent.name
+        value = Manifest(session=session, segment=1, previous_session=previous[session],
+                         files={ANALYSIS_INPUT: {}}, committed_bytes={ANALYSIS_INPUT: 0})
+        if len(references) == len(sessions) - 1:
+            gc.collect()
+            # At most the preceding manifest is still in the loop variable.
+            assert sum(ref() is not None for ref in references) <= 1
+        references.append(weakref.ref(value))
+        return value
+
+    try:
+        monkeypatch.setattr(type(settings.data_dir), 'glob', lambda *_: iter(reversed(paths)))
+        monkeypatch.setattr(analysis, 'read_json', read)
+        worker.discover(hint=(None, None, None))
+        assert list(worker.paths) == [f'{s}/segment-000001' for s in sessions]
+    finally:
+        worker.close()
