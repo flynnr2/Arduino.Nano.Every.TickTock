@@ -118,6 +118,15 @@ not measurements of a particular station.
 
 ## Provisional resource and integrity targets
 
+Use the resource thresholds to decide what to investigate. Crossing one does
+not automatically block a release or justify more optimisation. Some workloads
+may reasonably exceed a threshold. Record the duration, frequency, cause if
+known and impact on recording, latency and recovery. Accept a measured
+trade-off when further savings would cost more in complexity, risk or lost
+functionality than they would return. Revisit that decision if conditions
+change. Always report actual loss, overruns and restarts separately. A resource
+trade-off never authorises an interruption to recording.
+
 | Signal                                       | Initial target                                                |
 | -------------------------------------------- | ------------------------------------------------------------- |
 | Mean CPU during normal operation             | Below 25% of total CPU capacity                               |
