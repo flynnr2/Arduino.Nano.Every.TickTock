@@ -1,10 +1,12 @@
 # Shared I²C bus recovery
 
-The OLED, SEN0405 accelerometer, SHT4x and BMP280 share hardware bus 1 on
-GPIO2/SDA and GPIO3/SCL. The OLED and motion logger each have their own service.
-One environmental sensor service handles both the SHT4x and BMP280. All three
-services use the same exclusive file lock as the recovery service. The
-unprivileged peripheral workers notify
+The OLED, SHT4x and BMP280 use hardware bus 1 on GPIO2/SDA and GPIO3/SCL.
+The SEN0405 accelerometer can share it or use [dedicated I²C-0](MOTION_LOGGER.md).
+Only bus 1 clients use the recovery lock and request a bus clear. On I²C-0
+the motion logger retries the device independently. The recovery helper
+cannot detach that controller or generate pulses on its pins.
+
+The unprivileged bus 1 workers notify
 `pendulum-i2c-recovery.service` of failures. This root-owned helper alone can
 detach and restore the controller using its fixed bus configuration. Serial
 acquisition runs separately.

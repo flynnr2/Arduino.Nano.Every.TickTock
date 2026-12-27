@@ -1111,3 +1111,13 @@ def test_non_bus_update_does_not_require_bus_helper(worker_installation, monkeyp
     monkeypatch.setattr(module.bus_guard, 'check', lambda: pytest.fail('unrelated bus probe'))
     module.activate(candidate, 'b' * 40, route='web', recovery_check=lambda: component_recovery('none', ()))
     assert lifecycle(commands) == [('restart', module.WEB)]
+
+
+def test_dedicated_motion_update_is_independent_of_bus_one(worker_installation, monkeypatch):
+    module, _, _, candidate, _, config, _, commands = worker_installation
+    config.write_text(json.dumps(dict(json.loads(config.read_text()), motion_bus=0)))
+    (candidate / 'config.json').write_bytes(config.read_bytes())
+    (candidate / 'config-input.sha256').write_text(module.digest(config))
+    monkeypatch.setattr(module.bus_guard, 'check', lambda: pytest.fail('unrelated bus probe'))
+    module.activate(candidate, 'b' * 40, route='motion', recovery_check=lambda: component_recovery('full', ()))
+    assert lifecycle(commands) == [('restart', module.web.MOTION)]

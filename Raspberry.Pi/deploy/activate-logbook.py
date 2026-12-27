@@ -526,9 +526,6 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
     if route in {'none', 'full'}:
         raise ValueError('Invalid multi-service activation scope')
     targets = tuple(f'pendulum-{service}.service' for service in route_policy(route)['targets'])
-    bus_affected = bool({web.MOTION, SENSORS, OLED}.intersection(targets))
-    if bus_affected:
-        bus_guard.check()
     config_hash = validate_paths(release)
     baseline_path = (ROOT / 'installed-manifest.json').resolve(strict=True)
     baseline_release = baseline_path.parent
@@ -591,6 +588,13 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                 if settings.get(key) is False}
     workers = tuple(unit for unit in targets if unit != PUBLISHER)
     running = tuple(unit for unit in workers if unit not in disabled)
+    # The privileged helper owns I²C-1 only. Dedicated motion on I²C-0
+    # can retry independently while the shared bus is recovering.
+    bus_affected = any(unit in running and settings.get(key, 1) == 1
+                       for unit, key in ((web.MOTION, 'motion_bus'), (SENSORS, 'sensor_bus'),
+                                         (OLED, 'oled_bus')))
+    if bus_affected:
+        bus_guard.check()
     timer_guard = None
     if PUBLISHER in targets:
         timer_guard = publisher.preflight(systemctl, baseline_release, active['thingspeak'][0],

@@ -22,7 +22,7 @@ flowchart TD
     Raw --> Inbox[("Durable Nano inbox<br/>nano-inbox.sqlite3")]
     Env["SHT4x and BMP280"] --> Sensors["pendulum-sensors<br/>Temperature, humidity and pressure"]
     Sensors --> Weather[("Timestamped sensor history")]
-    Accel["SEN0405 accelerometer"] --> Motion["pendulum-motion<br/>Case movement and vibration"]
+    Accel["SEN0405 accelerometer · I²C-0 or I²C-1"] --> Motion["pendulum-motion<br/>Case movement and vibration"]
     Motion --> Chunks[("Motion files<br/>Samples, minute summaries and clips")]
 
     Inbox --> Acquire["pendulum-acquire<br/>Validate and enrich in receipt order"]
@@ -40,8 +40,8 @@ flowchart TD
     Results --> TS["pendulum-thingspeak<br/>Scheduled clock diary"]
     Status["systemd and worker status"] -.->|Health tab| Web
     Host["pendulum-health<br/>Host and reboot diagnostics"] -.-> Status
-    Bus["pendulum-i2c-recovery<br/>Shared bus recovery"] -.-> Sensors
-    Bus -.-> Motion
+    Bus["pendulum-i2c-recovery<br/>I²C-1 recovery"] -.-> Sensors
+    Bus -.->|Only on I²C-1| Motion
     Bus -.-> OLED
 
     classDef recorder fill:#d8f3e4,stroke:#177245,color:#103a27,stroke-width:2px
@@ -86,7 +86,7 @@ The two jobs have matching `.timer` units and normally sit idle between runs.
 | `pendulum-web`          | Serves the dashboard, Health tab, logbook, controls and downloads.        | Restarts                                      |
 | `pendulum-oled`         | Displays saved measurements and station health locally.                   | Restarts if enabled                           |
 | `pendulum-storage`      | Compresses, archives and retires completed segments after analysis.       | Finishes its current pass, then restarts      |
-| `pendulum-i2c-recovery` | Recovers the bus used by sensors, the accelerometer and the OLED.         | Restarts                                      |
+| `pendulum-i2c-recovery` | Clears I²C-1 for sensors, OLED and any motion logger on that bus.         | Restarts                                      |
 | `pendulum-health`       | Records host and reboot diagnostics.                                      | Managed separately                            |
 | `pendulum-thingspeak`   | Publishes the latest eligible saved point approximately hourly.           | Pauses, then resumes if enabled and validated |
 | `pendulum-clock-save`   | Saves a minimum time for the next boot every 15 minutes.                  | Managed separately                            |
@@ -278,9 +278,10 @@ from both environmental devices, and completed motion minutes for continuity,
 read failures and FIFO overruns. Allow the minute covering the change to close.
 The check also runs during rollback. It detects a gap but cannot replace lost data.
 
-A full cutover or selective change to sensors, motion or OLED requires a
+A full cutover or selective change to an active I²C-1 client requires a
 healthy, idle [recovery worker](I2C_RECOVERY.md). Resolve any reported bus
-problem before retrying. [Host diagnostics](REBOOT_DIAGNOSTICS.md) have their
+problem before retrying. A dedicated I²C-0 motion update is independent of
+that check. [Host diagnostics](REBOOT_DIAGNOSTICS.md) have their
 own reviewed update plan and separate host setup.
 
 After activation, check the three recorder uptimes, consecutive PPS and
