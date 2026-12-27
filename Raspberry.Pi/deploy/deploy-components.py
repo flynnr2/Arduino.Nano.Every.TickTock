@@ -31,12 +31,20 @@ def backend(name):
     return module
 
 
+def standalone_web(plan):
+    # The shared activator also validates previously redirected workers against
+    # their own release, even if the current request changes only the web UI.
+    return plan['route'] == 'web' and all(
+        plan.get('service_revisions', {}).get(name) == plan.get('producer_revision')
+        for name in ('thingspeak', 'analyze'))
+
+
 def source_contract(plan, state, release, candidate):
     """Planning metadata never expands an existing activator's permissions."""
     try:
-        if plan['route'] == 'web':
+        if standalone_web(plan):
             backend('web').compatible(state['active']['web'], candidate)
-        elif plan['route'] == 'analysis-web':
+        elif plan['route'] == 'analysis-web' and 'releases' not in state:
             activator = backend('logbook')
             activator.compatible(state['producer'], candidate)
             activator.analysis_contract(state['producer_release'], release, state['producer'], candidate)
@@ -235,8 +243,8 @@ def main(argv=None):
             # The full installer owns this same lock and its unchanged recovery
             # gate. Release ours before handing over; it re-verifies the release.
         else:
-            activator = backend('web' if plan['route'] == 'web' else 'logbook')
-            route_args = {} if plan['route'] == 'web' else {'route': plan['route']}
+            activator = backend('web' if standalone_web(plan) else 'logbook')
+            route_args = {} if standalone_web(plan) else {'route': plan['route']}
             activator.activate(release, revision, check_only=args.check, recovery_check=recovery_check,
                                capture_guard=True, **route_args)
             return

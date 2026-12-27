@@ -267,7 +267,7 @@ def validation_owners(path):
 
 # Bare systemd service names; the optional publisher may be absent or disabled.
 SERVICE_NAMES = ("i2c-recovery", "raw", "acquire", "analyze", "sensors", "motion", "oled", "web", "storage", "thingspeak")
-SELECTIVE_ORDER = ("analyze", "web", "sensors", "motion", "oled")
+SELECTIVE_ORDER = ("analyze", "web", "sensors", "motion", "oled", "thingspeak")
 
 
 def route_name(targets):
@@ -285,7 +285,7 @@ def route_policy(route):
     targets = () if route == "none" else tuple(route.replace("analysis-web", "analyze-web").split("-"))
     if route_name(targets) != route:
         raise ValueError("Invalid deployment route or target order")
-    return dict(targets=targets, restarts=targets)
+    return dict(targets=targets, restarts=tuple(name for name in targets if name != "thingspeak"))
 
 
 # Validation dependency expansion does not grant deployment permissions. Only
@@ -304,7 +304,7 @@ COMPONENTS["pi-motion"]["deployment"] = dict(services=("motion",), route="motion
 COMPONENTS["pi-motion-unit"]["deployment"] = dict(services=("motion",), route="full")
 COMPONENTS["pi-sensors"]["deployment"] = dict(services=("sensors",), route="sensors")
 COMPONENTS["pi-oled"]["deployment"] = dict(services=("oled",), route="oled")
-COMPONENTS["pi-thingspeak"]["deployment"] = dict(services=("thingspeak",), route="full")
+COMPONENTS["pi-thingspeak"]["deployment"] = dict(services=("thingspeak",), route="thingspeak")
 COMPONENTS["pi-time-health"]["deployment"] = dict(
     services=("acquire", "analyze", "oled", "web", "thingspeak"), route="full")
 del _definition, _name
@@ -328,6 +328,7 @@ for _definition in COMPONENTS.values():
 for _name in ("pi-static", "logbook-ui", "pi-runtime-context"):
     COMPONENTS[_name]["backup"] = dict(policy="none", scopes=())
 COMPONENTS["logbook"]["backup"] = dict(policy="component", scopes=("logbook",))
+COMPONENTS["pi-thingspeak"]["backup"] = dict(policy="none", scopes=())
 COMPONENTS["pi-oled"]["backup"] = dict(policy="none", scopes=())
 COMPONENTS["pi-web"]["backup"] = dict(policy="component", scopes=("configuration", "logbook"))
 del _definition, _name

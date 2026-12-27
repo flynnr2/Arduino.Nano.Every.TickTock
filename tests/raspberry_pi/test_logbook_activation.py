@@ -959,3 +959,30 @@ def test_analysis_and_web_receipts_store_latest_cutover_recovery_evidence(instal
         receipt = json.loads((root/(name+'-activation.json')).read_text())
         assert receipt['recovery'] == evidence[-1]
         assert receipt['recovery']['receipts'][0]['snapshot_id'] == '3'*64
+
+
+@pytest.mark.parametrize('fault', [False, True])
+def test_publisher_pin_never_starts_or_stops_a_service(worker_installation, monkeypatch, fault):
+    module, root, baseline, candidate, units, _, _, commands = worker_installation
+    for unit in (module.PUBLISHER, module.publisher.TIMER):
+        for directory in (baseline / 'deployment', candidate / 'deployment', units):
+            (directory / unit).write_text('synthetic unit')
+    events = []
+    def verify(*args):
+        events.append('verify')
+        if fault:
+            raise ValueError('timer changed')
+    for name in ('preflight', 'wait_idle', 'publisher_contract'):
+        monkeypatch.setattr(module.publisher, name, lambda *args, n=name: events.append(n))
+    monkeypatch.setattr(module.publisher, 'verify', verify)
+    def apply():
+        module.activate(candidate, 'b' * 40, route='thingspeak',
+                        recovery_check=lambda: component_recovery('none', ()))
+    if fault:
+        with pytest.raises(ValueError, match='timer changed'):
+            apply()
+    else:
+        apply()
+    assert events[:4] == ['publisher_contract', 'preflight', 'wait_idle', 'verify']
+    assert not lifecycle(commands)
+    assert all(path.exists() != fault for path in module.paths_for(module.PUBLISHER))

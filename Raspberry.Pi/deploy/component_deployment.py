@@ -28,7 +28,7 @@ source_owners = _registry.source_owners
 ID = re.compile(r'[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z-[0-9]+')
 OVERRIDE_SCRIPTS = {'web': 'activate-web.py', 'analyze': 'activate-logbook.py',
                     'sensors': 'activate-logbook.py', 'motion': 'activate-logbook.py',
-                    'oled': 'activate-logbook.py'}
+                    'oled': 'activate-logbook.py', 'thingspeak': 'deploy-components.py'}
 WORKER_COMPONENTS = frozenset({'pi-sensors', 'pi-motion', 'pi-oled'})
 SENSOR_SOURCE = 'pi/pendulum_pi/peripherals.py'
 OLED_SOURCE = 'pi/pendulum_pi/oled.py'
@@ -373,6 +373,8 @@ def describe_actions(plan):
     targets = [name for name in planned if name not in plan['protected_services']]
     plan['target_services'] = targets
     plan['actions'] = {name: 'restart' if name in targets else 'preserve' for name in SERVICE_NAMES}
+    if 'thingspeak' in targets and plan['route'] != 'full':
+        plan['actions']['thingspeak'] = 'next_scheduled_run'
 
 
 def release_path(root, name):
@@ -400,6 +402,9 @@ def service_paths(service, *, root, units):
 
 def override_text(release, service, config):
     service_label(service)
+    if service == 'thingspeak':
+        import publisher_activation
+        return publisher_activation.override_text(release, config)
     return (f'# Managed by {OVERRIDE_SCRIPTS[service]}; full activation removes this override.\n'
             '[Service]\nExecStart=\n'
             f'ExecStart={release}/venv/bin/python -I -m pendulum_pi {service} --config {config}\n')

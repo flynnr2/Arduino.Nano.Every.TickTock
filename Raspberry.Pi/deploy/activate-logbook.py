@@ -22,6 +22,7 @@ import time
 sys.dont_write_bytecode = True
 from release_manifest import verify, verify_backup_status
 from source_revision import source_revision
+import publisher_activation as publisher
 from component_deployment import (route_policy, OLED_SOURCE, SENSOR_SOURCE, dispatch_legacy,
                                   oled_module_contract, override_state, override_text, peripheral_changes,
                                   service_label, service_paths, service_release, worker_source)
@@ -34,6 +35,7 @@ WEB, STORAGE, DROPIN, ID = web.WEB, web.STORAGE, web.DROPIN, web.ID
 ANALYSIS = 'pendulum-analyze.service'
 ANALYSIS_DROPIN = '90-pendulum-analysis-release.conf'
 TARGETS = (ANALYSIS, WEB)
+PUBLISHER = publisher.SERVICE
 SENSORS = 'pendulum-sensors.service'
 OLED = 'pendulum-oled.service'
 WORKER_IMPORTS = {SENSORS: ('pendulum_pi.peripherals', 'pendulum_pi.sensor_history'),
@@ -52,6 +54,7 @@ def _shared():
 
 def allowed_source(name):
     return web.web_source(name) or worker_source(name) or name in {
+        publisher.SOURCE,
         'pi/pendulum_pi/analysis.py', 'pi/pendulum_pi/logbook.py',
         'runtime/pendulum_analysis/operator_context.py',
         'pi/pendulum_analysis/operator_context.py'}
@@ -392,6 +395,12 @@ def persist_rollback(prior, checkpoint, release, baseline_release, config_hash):
 def component_contract(route, state, release, candidate):
     compatible(state['producer'], candidate)
     targets = route_policy(route)['targets']
+    if 'thingspeak' in targets:
+        for unit in (PUBLISHER, publisher.TIMER):
+            if not (state['producer_release'] / 'deployment' / unit).is_file():
+                raise ValueError('ThingSpeak must first be provisioned by a full installation')
+        publisher.publisher_contract(state['releases']['thingspeak'], release,
+                                     state['active']['thingspeak'], candidate)
     for unit in WORKER_IMPORTS:
         if service_name(unit) in targets and not (state['producer_release'] / 'deployment' / unit).is_file():
             raise ValueError(f'Target must be provisioned by a full installation: {unit}')
@@ -445,7 +454,7 @@ def worker_ready(service, release):
 def activate(release, revision, *, check_only=False, recovery_check=None,
              route='analysis-web', capture_guard=False):
     global _activation_started
-    if route in {'none', 'full', 'web'}:
+    if route in {'none', 'full'}:
         raise ValueError('Invalid multi-service activation scope')
     targets = tuple(f'pendulum-{service}.service' for service in route_policy(route)['targets'])
     config_hash = validate_paths(release)
@@ -457,9 +466,11 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
         raise ValueError('Shared producer environment differs from installed manifest')
     baseline, candidate = verify(baseline_release), verify(release, revision)
     units = (*web.producer_units(baseline_release), WEB)
+    if (baseline_release / 'deployment' / PUBLISHER).is_file():
+        units += (PUBLISHER,)
     if set(targets) - set(units):
         raise ValueError('Target services must be provisioned by a full installation')
-    managed = tuple(unit for unit in units if unit in (*TARGETS, *WORKER_IMPORTS))
+    managed = tuple(unit for unit in units if unit in (*TARGETS, *WORKER_IMPORTS, PUBLISHER))
     active = {service_name(unit): service_release(service_name(unit), baseline_release, baseline,
                                                  root=ROOT, config=CONFIG, units=UNITS, verify=verify)
               for unit in managed}
@@ -496,7 +507,12 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
     disabled = {unit for unit, key in ((SENSORS, 'sensors_enabled'), (web.MOTION, 'motion_enabled'),
                                         (OLED, 'oled_enabled'))
                 if settings.get(key) is False}
-    running = tuple(unit for unit in targets if unit not in disabled)
+    workers = tuple(unit for unit in targets if unit != PUBLISHER)
+    running = tuple(unit for unit in workers if unit not in disabled)
+    timer_guard = None
+    if PUBLISHER in targets:
+        timer_guard = publisher.preflight(systemctl, baseline_release, active['thingspeak'][0],
+                                          release, CONFIG, UNITS)
     for unit in units:
         installed = UNITS / unit
         if installed.is_symlink() or installed.read_bytes() != (baseline_release / 'deployment' / unit).read_bytes():
@@ -504,6 +520,10 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
         drops = systemctl('show', unit, '--property=DropInPaths', '--value').split()
         active_release = active.get(service_name(unit))
         expected = [active_release[2]] if active_release and active_release[2] else []
+        if unit == PUBLISHER:
+            if drops != expected:
+                raise ValueError('Unexpected publisher override')
+            continue
         if expected and (capture_guard or unit not in targets):
             web.loaded_release_command(active_release[0], service_name(unit))
         if unit == STORAGE:
@@ -516,7 +536,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
         elif unit != web.MOTION or unit in running:
             systemctl('is-active', '--quiet', unit)
     subprocess.run([str(release / 'venv/bin/python'), '-I', '-m', 'pip', 'check'], check=True)
-    imports = {ANALYSIS: ('pendulum_pi.analysis', 'pendulum_pi.logbook'),
+    imports = {PUBLISHER: ('pendulum_pi.thingspeak',), ANALYSIS: ('pendulum_pi.analysis', 'pendulum_pi.logbook'),
                WEB: ('pendulum_pi.web', 'pendulum_pi.history'), **WORKER_IMPORTS}
     modules = ', '.join(name for unit in targets for name in imports[unit])
     subprocess.run(['runuser', '-u', 'pendulum', '--', str(release / 'venv/bin/python'), '-I', '-c',
@@ -559,6 +579,8 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
     cutover = False
     restarted = []
     try:
+        if PUBLISHER in targets:
+            publisher.wait_idle(systemctl)
         if recovery_check is not None:
             recovery = recovery_check()
             for state in states.values():
@@ -574,16 +596,17 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
         systemctl('daemon-reload')
         if not unchanged():
             raise ValueError('Protected producer or storage settings changed during daemon-reload')
-        # Stop/restart no other service: acquisition keeps recording throughout.
+        if PUBLISHER in targets:
+            publisher.verify(systemctl, release, CONFIG, UNITS, timer_guard)
         for service in running:
             restarted.append(service)
             systemctl('restart', service)
             systemctl('is-active', '--quiet', service)
-        identities = {service: systemctl('show', service, '--property=MainPID,InvocationID,ActiveState') for service in targets}
+        identities = {service: systemctl('show', service, '--property=MainPID,InvocationID,ActiveState') for service in workers}
         time.sleep(3)
         for service in running:
             systemctl('is-active', '--quiet', service)
-        for service in targets:
+        for service in workers:
             if systemctl('show', service, '--property=MainPID,InvocationID,ActiveState') != identities[service]:
                 raise ValueError('Target service restarted during its activation check')
         readiness = {ANALYSIS: analysis_ready, WEB: web_ready}
@@ -603,9 +626,11 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
             raise ValueError('Protected producer changed during final release verification')
         for service in running:
             systemctl('is-active', '--quiet', service)
-        for service in targets:
+        for service in workers:
             if systemctl('show', service, '--property=MainPID,InvocationID,ActiveState') != identities[service]:
                 raise ValueError('Target service identity changed before provenance publication')
+        if PUBLISHER in targets:
+            publisher.verify(systemctl, release, CONFIG, UNITS, timer_guard)
         for service in targets:
             states[service]['capture_progress'] = {'before': capture_before, 'after': capture_after}
             _, target_receipt, pointer = paths_for(service)
@@ -616,6 +641,11 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
     except BaseException:
         if cutover:
             failures = []
+            if PUBLISHER in targets:
+                try:
+                    publisher.wait_idle(systemctl)
+                except (ValueError, OSError, subprocess.CalledProcessError) as error:
+                    failures.append(str(error))
             for service in targets:
                 override, target_receipt, pointer = paths_for(service)
                 operations = [(pointer.with_suffix('.next'), None),

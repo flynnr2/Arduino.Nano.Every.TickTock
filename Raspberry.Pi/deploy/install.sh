@@ -10,7 +10,7 @@ RAW_UNIT=pendulum-raw.service
 RETIRED_UNITS=(pendulum-views.service)
 THINGSPEAK_UNITS=(pendulum-thingspeak.timer pendulum-thingspeak.service)
 MANAGED_UNITS=("${SERVICES[@]/%/.service}" "${RETIRED_UNITS[@]}" "${THINGSPEAK_UNITS[@]}")
-COMPONENT_OVERRIDES=(web:web analyze:analysis sensors:sensors motion:motion oled:oled)
+COMPONENT_OVERRIDES=(web:web analyze:analysis sensors:sensors motion:motion oled:oled thingspeak:thingspeak)
 RELEASE_RECORDS=(source-revision.txt requirements-installed.txt installed-manifest.json)
 for override in "${COMPONENT_OVERRIDES[@]}"; do
     label=${override#*:}
