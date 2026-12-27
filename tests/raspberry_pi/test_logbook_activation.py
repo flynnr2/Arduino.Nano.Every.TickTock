@@ -1052,3 +1052,39 @@ def test_compatible_analysis_scheduling_still_checks_context(analysis_sources):
     context.write_text(context.read_text().replace('return []', 'return [1]'))
     with pytest.raises(ValueError, match='Operator context'):
         module.analysis_contract(old, new, before, after)
+
+
+@pytest.mark.parametrize('caught_up', [True, False])
+def test_enrichment_handover_is_conditional_on_durable_receipts(worker_installation, monkeypatch, caught_up):
+    module, root, baseline, candidate, units, config, _, commands = worker_installation
+    calls = []
+    def snapshot(path, *, acquire_restart):
+        calls.append(('snapshot', path, acquire_restart))
+        return {'cursor': 10}
+    def progress(path, before, *, acquire_restart):
+        assert before == {'cursor': 10}
+        calls.append(('proof', path, acquire_restart))
+        if not caught_up:
+            raise ValueError('not caught up')
+        return {'cursor': 15}
+    monkeypatch.setitem(sys.modules, 'capture_continuity', SimpleNamespace(
+        capture_snapshot=snapshot, capture_progress=progress))
+    def apply():
+        module.activate(candidate, 'b' * 40, route='acquire', capture_guard=True,
+                        recovery_check=lambda: component_recovery('none', ()))
+    if caught_up:
+        apply()
+    else:
+        with pytest.raises(ValueError, match='not caught up'):
+            apply()
+    assert calls == [('snapshot', config, True), ('proof', config, True)]
+    assert lifecycle(commands) == [('restart', module.ACQUIRE)] * (1 if caught_up else 2)
+    assert all(path.exists() == caught_up for path in module.paths_for(module.ACQUIRE))
+
+
+def test_enrichment_rejects_legacy_or_mixed_recording_changes(installation):
+    module, _, _, candidate, _, _, _, commands = installation
+    for route in ('acquire', 'acquire-sensors', 'acquire-motion'):
+        with pytest.raises(ValueError, match='independent raw|Separate enrichment|provisioned'):
+            module.activate(candidate, 'b' * 40, route=route, capture_guard=True, check_only=True)
+    assert not lifecycle(commands)

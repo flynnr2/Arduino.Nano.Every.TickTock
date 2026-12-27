@@ -37,9 +37,11 @@ ANALYSIS = 'pendulum-analyze.service'
 ANALYSIS_DROPIN = '90-pendulum-analysis-release.conf'
 TARGETS = (ANALYSIS, WEB)
 PUBLISHER = publisher.SERVICE
+ACQUIRE = 'pendulum-acquire.service'
 SENSORS = 'pendulum-sensors.service'
 OLED = 'pendulum-oled.service'
-WORKER_IMPORTS = {STORAGE: ('pendulum_pi.storage',),
+WORKER_IMPORTS = {ACQUIRE: ('pendulum_pi.service', 'pendulum_pi.gps_health'),
+                  STORAGE: ('pendulum_pi.storage',),
                   SENSORS: ('pendulum_pi.peripherals', 'pendulum_pi.sensor_history'),
                   web.MOTION: ('pendulum_pi.motion_logger', 'pendulum_pi.motion_recording'),
                   OLED: ('pendulum_pi.peripherals', 'pendulum_pi.oled', 'pendulum_pi.font5x7')}
@@ -57,6 +59,7 @@ def _shared():
 def allowed_source(name):
     return web.web_source(name) or worker_source(name) or name in {
         publisher.SOURCE, 'pi/pendulum_pi/storage.py',
+        'pi/pendulum_pi/gps_health.py', 'pi/pendulum_pi/service.py',
         'pi/pendulum_pi/analysis.py', 'pi/pendulum_pi/logbook.py',
         'runtime/pendulum_analysis/operator_context.py',
         'pi/pendulum_analysis/operator_context.py'}
@@ -419,6 +422,12 @@ def component_contract(route, state, release, candidate):
                 raise ValueError('ThingSpeak must first be provisioned by a full installation')
         publisher.publisher_contract(state['releases']['thingspeak'], release,
                                      state['active']['thingspeak'], candidate)
+    if 'acquire' in targets:
+        if {'sensors', 'motion'}.intersection(targets):
+            raise ValueError('Separate enrichment changes from recorder changes')
+        if not (state['producer_release'] / 'deployment' / web.RAW).is_file():
+            raise ValueError('Enrichment requires an independent raw recorder')
+        worker_contracts.acquire_contract(state['releases']['acquire'], release, state['active']['acquire'], candidate)
     if 'storage' in targets:
         worker_contracts.storage_contract(state['releases']['storage'], release, state['active']['storage'], candidate)
     for unit in WORKER_IMPORTS:
@@ -538,9 +547,12 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
                        release, candidate)
     receipt = backup_receipt() if recovery_check is None else None
     recovery = recovery_check() if recovery_check is not None else None
+    if ACQUIRE in targets and not capture_guard:
+        raise ValueError('Enrichment activation requires the raw journal guard')
+    guard_args = {'acquire_restart': True} if ACQUIRE in targets else {}
     if capture_guard:
         from capture_continuity import capture_progress as durable_progress, capture_snapshot as durable_snapshot
-        capture_before = durable_snapshot(CONFIG)
+        capture_before = durable_snapshot(CONFIG, **guard_args)
     else:
         capture_before = capture_snapshot()
     before = snapshot(baseline_release, targets)
@@ -696,7 +708,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
             raise ValueError('Protected service identity or configuration changed during activation')
         verify(baseline_release)
         verify(release, revision)
-        capture_after = (durable_progress(CONFIG, capture_before) if capture_guard else capture_progress(capture_before))
+        capture_after = (durable_progress(CONFIG, capture_before, **guard_args) if capture_guard else capture_progress(capture_before))
         if not unchanged():
             raise ValueError('Protected producer changed during final release verification')
         for service in running:
@@ -769,7 +781,7 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
           ('Existing recovery verification: ' + receipt['verified_utc'] + ' (no full-cutover age gate)\n'
            if receipt is not None else 'Component recovery evidence: ' + json.dumps(recovery, sort_keys=True) + '\n') +
           f'Preserved target rollback: {rollback}\n'
-          'Shared environment, acquisition and other protected service identities unchanged.')
+          'Shared environment and protected service identities unchanged.')
 
 
 def main():

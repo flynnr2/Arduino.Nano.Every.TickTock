@@ -143,8 +143,16 @@ COMPONENTS = {
                 "tests/raspberry_pi/test_thingspeak_deploy.py", "tests/raspberry_pi/test_saved_views.py",
                 "tests/raspberry_pi/test_results.py"),
     ),
+    "pi-gps": dict(
+        paths=("Raspberry.Pi/pendulum_pi/gps_health.py",),
+        requires=("pi-time-health",), python=(), dashboard=(),
+    ),
+    "pi-enrichment": dict(
+        paths=("Raspberry.Pi/pendulum_pi/service.py",),
+        requires=("pi",), python=(), dashboard=(),
+    ),
     "pi-time-health": dict(
-        paths=("Raspberry.Pi/pendulum_pi/time_health.py", "Raspberry.Pi/pendulum_pi/gps_health.py"),
+        paths=("Raspberry.Pi/pendulum_pi/time_health.py",),
         requires=("analysis-contracts", "web-assets"), dashboard=("tests/raspberry_pi/test_live.cjs",),
         python=("tests/raspberry_pi/test_time_health.py", "tests/raspberry_pi/test_gps_health.py",
                 "tests/raspberry_pi/test_gpsd_nmea_integration.py",
@@ -271,7 +279,7 @@ def validation_owners(path):
 
 # Bare systemd service names; the optional publisher may be absent or disabled.
 SERVICE_NAMES = ("i2c-recovery", "raw", "acquire", "analyze", "sensors", "motion", "oled", "web", "storage", "thingspeak")
-SELECTIVE_ORDER = ("analyze", "web", "sensors", "motion", "oled", "storage", "thingspeak")
+SELECTIVE_ORDER = ("acquire", "analyze", "web", "sensors", "motion", "oled", "storage", "thingspeak")
 
 
 def route_name(targets):
@@ -310,6 +318,8 @@ COMPONENTS["pi-motion-unit"]["deployment"] = dict(services=("motion",), route="f
 COMPONENTS["pi-sensors"]["deployment"] = dict(services=("sensors",), route="sensors")
 COMPONENTS["pi-oled"]["deployment"] = dict(services=("oled",), route="oled")
 COMPONENTS["pi-thingspeak"]["deployment"] = dict(services=("thingspeak",), route="thingspeak")
+for _name in ("pi-gps", "pi-enrichment"):
+    COMPONENTS[_name]["deployment"] = dict(services=("acquire",), route="acquire")
 COMPONENTS["pi-time-health"]["deployment"] = dict(
     services=("acquire", "analyze", "oled", "web", "thingspeak"), route="full")
 del _definition, _name
@@ -330,7 +340,7 @@ BACKUP_POLICIES = {
 }
 for _definition in COMPONENTS.values():
     _definition["backup"] = dict(policy="full", scopes=()) if _definition["deployment"]["services"] else dict(policy="none", scopes=())
-for _name in ("pi-static", "logbook-ui", "pi-runtime-context"):
+for _name in ("pi-static", "logbook-ui", "pi-runtime-context", "pi-gps", "pi-enrichment"):
     COMPONENTS[_name]["backup"] = dict(policy="none", scopes=())
 COMPONENTS["logbook"]["backup"] = dict(policy="component", scopes=("logbook",))
 COMPONENTS["pi-thingspeak"]["backup"] = dict(policy="none", scopes=())

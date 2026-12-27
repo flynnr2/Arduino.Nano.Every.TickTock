@@ -29,7 +29,7 @@ ID = re.compile(r'[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z-[0-9]+')
 OVERRIDE_SCRIPTS = {'web': 'activate-web.py', 'analyze': 'activate-logbook.py',
                     'sensors': 'activate-logbook.py', 'motion': 'activate-logbook.py',
                     'oled': 'activate-logbook.py', 'thingspeak': 'deploy-components.py',
-                    'storage': 'activate-logbook.py'}
+                    'storage': 'activate-logbook.py', 'acquire': 'activate-logbook.py'}
 WORKER_COMPONENTS = frozenset({'pi-sensors', 'pi-motion', 'pi-oled'})
 SENSOR_SOURCE = 'pi/pendulum_pi/peripherals.py'
 OLED_SOURCE = 'pi/pendulum_pi/oled.py'
@@ -374,6 +374,8 @@ def describe_actions(plan):
     targets = [name for name in planned if name not in plan['protected_services']]
     plan['target_services'] = targets
     plan['actions'] = {name: 'restart' if name in targets else 'preserve' for name in SERVICE_NAMES}
+    if 'acquire' in targets and plan['route'] != 'full':
+        plan['actions']['acquire'] = 'restart_and_verify_journal'
     if 'storage' in targets:
         plan['actions']['storage'] = 'drain_restart'
     if 'thingspeak' in targets and plan['route'] != 'full':

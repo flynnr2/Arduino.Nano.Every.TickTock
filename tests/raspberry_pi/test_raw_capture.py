@@ -42,15 +42,23 @@ def input_lines(seq):
             f'CSW,{seq},0,15600000,16000000,31600000,32000000,0,0,0\n').encode()
 
 
-def test_restart_enrichment_with_inflight_raw_and_commands(tmp_path):
+def test_restart_enrichment_with_inflight_raw_and_commands(tmp_path, monkeypatch):
     master, slave = pty.openpty()
     processes = []
     config = tmp_path / 'config.json'
     data = tmp_path / 'data'
     package = Path(__file__).resolve().parents[2] / 'Raspberry.Pi'
 
+    monkeypatch.syspath_prepend(str(package / 'deploy'))
+    from capture_continuity import capture_progress, capture_snapshot
+
     def launch(*module):
-        process = subprocess.Popen([sys.executable, '-m', *module, '--config', str(config)],
+        # Non-Linux hosts lack /proc's boot UUID. Supply one synthetic clock
+        # epoch to both subprocesses so the production guard can fail closed.
+        start = ("import sys, runpy, pendulum_pi.common as common; "
+                 "common.boot_id = lambda: 'synthetic-boot'; "
+                 "sys.argv.pop(0); runpy.run_module(sys.argv[0], run_name='__main__')")
+        process = subprocess.Popen([sys.executable, '-c', start, *module, '--config', str(config)],
                                    cwd=package, stderr=subprocess.PIPE)
         processes.append(process)
         return process
@@ -90,6 +98,9 @@ def test_restart_enrichment_with_inflight_raw_and_commands(tmp_path):
                 metadata += (','.join(['SCH', tag, schema, *fields]) + '\n').encode()
             os.write(master, metadata + input_lines(1))
             wait_until(lambda: recorded(1), processes)
+            wait_until(lambda: read_json(runtime / 'status.json', {}).get('latest', {}).get(
+                'CSW', {}).get('seq') == 1, processes)
+            before = capture_snapshot(config, acquire_restart=True)
             session = read_json(data / 'last_session.json')['session']
             stop(worker)
             generation = next(committed())[1]['nano_cursor']['generation']
@@ -98,6 +109,8 @@ def test_restart_enrichment_with_inflight_raw_and_commands(tmp_path):
                 wait_until(lambda: db.execute('SELECT 1 FROM events WHERE raw=?',
                                               (input_lines(9).splitlines(True)[1],)).fetchone(), processes)
             worker = launch('pendulum_pi', 'acquire')
+            after = capture_progress(config, before, acquire_restart=True)
+            assert after['journal']['committed_id'] >= after['journal']['catch_up_id']
             wait_until(lambda: recorded(9), processes)
             os.write(master, input_lines(10))
             stop(worker, crash=True)

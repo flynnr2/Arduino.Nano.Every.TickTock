@@ -36,7 +36,7 @@ def standalone_web(plan):
     # their own release, even if the current request changes only the web UI.
     return plan['route'] == 'web' and all(
         plan.get('service_revisions', {}).get(name) == plan.get('producer_revision')
-        for name in ('thingspeak', 'storage', 'analyze'))
+        for name in ('thingspeak', 'storage', 'analyze', 'acquire'))
 
 
 def source_contract(plan, state, release, candidate):
