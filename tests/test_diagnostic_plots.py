@@ -122,6 +122,33 @@ def test_exports_preserve_latency_tails_and_local_phase_gaps(tmp_path, traces):
     assert tick.loc[255, "captures"] == 2
 
 
+def test_each_shoulder_excludes_its_own_main_peak(tmp_path, monkeypatch):
+    latencies = {
+        "IR tick": [68] * 65 + [73] * 3 + [84] * 2,
+        "IR tock": [68] * 65 + [73] * 4 + [92],
+        "PPS trace": [79] * 100 + [83] * 8 + [84] * 2 + [96] * 3,
+    }
+    traces = pd.concat([pd.DataFrame({"channel": channel, "x": 200, "l": values, "c": 1})
+                        for channel, values in latencies.items()], ignore_index=True)
+    save_figure = plots._save_figure
+
+    def check_shoulder(fig, root, name, caption, embedded):
+        if name == "capture_latency":
+            shoulders = fig.axes[1::2]
+            assert [sum(bar.get_height() for bar in axis.patches) for axis in shoulders] == [5, 5, 5]
+            assert [axis.get_ylim()[1] for axis in shoulders] == pytest.approx([4.48] * 3)
+        return save_figure(fig, root, name, caption, embedded)
+
+    monkeypatch.setattr(plots, "_save_figure", check_shoulder)
+    paired = plots.make_comparison_plots(traces, tmp_path, embedded=False)
+    assert paired["metadata"]["baseline_mode_cycles"] == 68
+    assert paired["metadata"]["shoulder_cycles"] == [73, 96]
+    populations = paired["metadata"]["channels"]
+    assert [row["shoulder_baseline_cycles"] for row in populations] == [68, 68, 79]
+    assert [row["shoulder_low_cycles"] for row in populations] == [73, 73, 84]
+    assert [row["shoulder_records"] for row in populations] == [5, 5, 5]
+
+
 @pytest.mark.parametrize(("maximum", "scale"), [(196, "linear"), (65535, "symlog")])
 def test_full_latency_histogram_labels_its_left_edge(tmp_path, monkeypatch, maximum, scale):
     traces = pd.DataFrame({"channel": ["IR tick", "IR tock", "PPS trace"],

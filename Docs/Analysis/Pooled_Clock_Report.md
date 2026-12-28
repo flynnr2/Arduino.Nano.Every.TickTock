@@ -177,6 +177,40 @@ verified publication. Evidence or calculation changes refresh affected days.
 The detailed timing charts use the selected days' observations. The nightly
 report action builds a seven-day swing view and a one-day acquisition view.
 
+### Acquisition trace coverage and Nano builds
+
+All four acquisition tabs use the preceding completed GMT day by default.
+The shared overview shows receipt windows, trace counts and observed coverage.
+The build summary above the tabs shows the recorded Nano revisions, flags, trace
+modes and counts. The overview also includes gaps and a recording breakdown.
+
+- **TCB0 wraps** opens first and shows wrap-phase and latency distributions for
+  the available IR and PPS captures.
+- **IR/PPS arrivals** compares arrivals paired within each continuous counter run
+  before pooling the results.
+- **PPS ISR & oscillator** shows frequency and Allan deviation from eligible
+  sealed PPS intervals and the local TCB2 phase of validated captures.
+- **IR ISR** shows local TCB1 phase and capture continuity from eligible
+  every-event IR traces.
+
+Nano build identity comes from the recorded `build_id` in STS or the matching
+RAW stream, and can carry through a recording boundary when the saved capture
+cursor and timing evidence establish continuity. A Nano startup extract can
+confirm which boot emitted a build identity if it can be tied to the recording.
+The report defaults to assuming the same build for eligible trace groups whose
+identity remains missing, and marks that assumption in the coverage. Recorded
+build changes and build modes are retained. Spike-only telemetry is excluded
+from the full latency distributions.
+
+Add `--assert-same-build` to the daily `report` action or an explicit acquisition
+report to fail if recorded build identities disagree. A conflict leaves the
+previous verified publication in place.
+
+```sh
+python -m pendulum_analysis.review.daily_publication RUN acquisition \
+  --from YYYY-MM-DD --through YYYY-MM-DD --out REPORT_DIRECTORY --assert-same-build
+```
+
 Raw captures, collections and PPS-only inputs still use the suite through
 `pendulum-analyze` or `python -m pendulum_analysis.suite`. They produce the checked
 measurement products required by the daily report.

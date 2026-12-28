@@ -226,6 +226,7 @@ def plot_ir_pps_phase(eligible, bins, root, *, embedded, timeline_basis="Host re
         _plot_rate_and_counts(rate, counts, bins)
         caption = (
             f"Time from the preceding PPS to each eligible IR capture. The timeline uses {timeline_basis}. "
+            "Minute medians are drawn separately within each continuous run. "
             "The lower panel shows flags per 1,000 captures and the capture count in each phase bin. "
             "The exact pair CSV retains every capture at its original value."
         )

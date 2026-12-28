@@ -214,13 +214,14 @@ def _minima_runs(counts):
             if len(run) >= MINIMUM_RUN_LENGTH]
 
 
-def _plot_histograms(histograms, rows, root, prefix, baseline, low, high, max_latency, ceiling, embedded):
-    fig, axes = _axes("Full latency distribution", "Away-from-wrap shoulder", rows)
+def _plot_histograms(histograms, rows, root, prefix, low, high, max_latency, ceiling, embedded):
+    subtitles = [f"{row['near_wrap_records']:,} near wrap\n{row['shoulder_records']:,} in shoulder" for row in rows]
+    fig, axes = _axes("Full latency distribution", "Away-from-wrap shoulder", rows, row_subtitles=subtitles)
     maximum_count = 1
     shoulder_maximum = 1
     xmin = min((int(counts.index.min()) for counts in histograms if len(counts)), default=0)
     wide_tail = max_latency > 3 * ceiling
-    for (histogram, shoulder), counts in zip(axes, histograms):
+    for (histogram, shoulder), counts, row in zip(axes, histograms, rows):
         if counts.empty:
             _empty(histogram, "No retained captures")
             _empty(shoulder, "No retained captures")
@@ -237,10 +238,10 @@ def _plot_histograms(histograms, rows, root, prefix, baseline, low, high, max_la
                 histogram.scatter(counts.index[visible], tops[visible], s=8, color=color,
                                   linewidths=0, zorder=3)
         maximum_count = max(maximum_count, int((away + near).max()))
-        shoulder_count = away.loc[low:high]
+        shoulder_count = away.loc[row["shoulder_low_cycles"]:row["shoulder_high_cycles"]]
         shoulder_count = shoulder_count[shoulder_count.gt(0)]
         if shoulder_count.empty:
-            _empty(shoulder, "No away-from-wrap captures\nin the shared shoulder range")
+            _empty(shoulder, "No away-from-wrap captures\nin this channel’s shoulder")
         else:
             shoulder.bar(shoulder_count.index, shoulder_count, width=.86, color=BLUE)
             shoulder_maximum = max(shoulder_maximum, int(shoulder_count.max()))
@@ -273,10 +274,10 @@ def _plot_histograms(histograms, rows, root, prefix, baseline, low, high, max_la
         ncol=2, frameon=False, fontsize=11,
     )
     caption = (
-        "Stacked one-cycle bins include every retained capture. The shoulder shows only "
-        f"away-from-wrap captures from {low:,} through {high:,} cycles. The lower cutoff "
-        f"is the modal latency across the included captures ({baseline:,} cycles) plus five."
-        if baseline is not None
+        "Stacked one-cycle bins include every retained capture. Each away-from-wrap shoulder starts "
+        "five cycles above that channel’s most common away-from-wrap latency and extends up to "
+        "95 cycles beyond that cutoff. The shoulder panels share both axes."
+        if any(row["records"] for row in rows)
         else "No retained captures were available for this comparison."
     )
     if wide_tail:
@@ -413,10 +414,7 @@ def _make_plots(traces, root, channel_specs, prefix, embedded):
     records["phase"] = (records.x + half_period) % CAPTURE_COUNTER_PERIOD - half_period
     records["near_wrap"] = records.phase.between(WRAP_LEFT, WRAP_RIGHT)
     baseline = int(records.l.mode().iloc[0]) if len(records) else None
-    low = (baseline if baseline is not None else 0) + 5
-    ceiling = max(250, low + 95)
-    away = records.loc[~records.near_wrap, "l"]
-    high = max(low, min(int(away.max()), low + 95)) if len(away) else low
+    ceiling = max(250, (baseline or 0) + 100)
     max_latency = int(records.l.max()) if len(records) else 0
 
     rows, histograms, point_counts, wrap_coordinates = [], [], [], []
@@ -424,6 +422,9 @@ def _make_plots(traces, root, channel_specs, prefix, embedded):
         frame = records.loc[records.channel.eq(channel)]
         near = frame.loc[frame.near_wrap]
         away = frame.loc[~frame.near_wrap, "l"]
+        shoulder_baseline = int(away.mode().iloc[0]) if len(away) else None
+        low = shoulder_baseline + 5 if shoulder_baseline is not None else None
+        high = max(low, min(int(away.max()), low + 95)) if low is not None else None
         histogram = frame.groupby(["l", "near_wrap"]).size().unstack(fill_value=0)
         histogram = histogram.reindex(columns=[False, True], fill_value=0).rename(columns={
             False: "away_from_wrap_captures", True: "near_wrap_captures",
@@ -450,9 +451,9 @@ def _make_plots(traces, root, channel_specs, prefix, embedded):
             "full_histogram_records": len(frame),
             "away_wrap_records": len(away),
             "near_wrap_records": len(near),
-            "shoulder_records": int(away.between(low, high).sum()),
-            "away_below_shoulder": int(away.lt(low).sum()),
-            "away_above_shoulder": int(away.gt(high).sum()),
+            "shoulder_records": int(away.between(low, high).sum()) if low is not None else 0,
+            "away_below_shoulder": int(away.lt(low).sum()) if low is not None else 0,
+            "away_above_shoulder": int(away.gt(high).sum()) if high is not None else 0,
             "near_wrap_plotted": plotted,
             "near_wrap_above_latency_ceiling": len(near) - plotted,
             "wrap_distinct_phases": int(plotted_counts.phase.nunique()),
@@ -461,15 +462,19 @@ def _make_plots(traces, root, channel_specs, prefix, embedded):
             "wrap_minimum_runs": len(_minima_runs(plotted_counts)),
             "wrap_first_phase_cycles": WRAP_LEFT,
             "wrap_last_phase_cycles": WRAP_RIGHT,
+            "shoulder_baseline_cycles": shoulder_baseline,
             "shoulder_low_cycles": low,
             "shoulder_high_cycles": high,
             "wrap_latency_ceiling_cycles": ceiling,
             "sample_filter_adjustment_cycles": delay,
         })
 
+    shoulder_rows = [row for row in rows if row["shoulder_baseline_cycles"] is not None]
+    low = min((row["shoulder_low_cycles"] for row in shoulder_rows), default=5)
+    high = max((row["shoulder_high_cycles"] for row in shoulder_rows), default=5)
     with plt.rc_context(PLOT_STYLE):
         histogram, wide_tail = _plot_histograms(
-            histograms, rows, root, prefix, baseline, low, high, max_latency, ceiling, embedded,
+            histograms, rows, root, prefix, low, high, max_latency, ceiling, embedded,
         )
         wrap, max_count = _plot_wrap(point_counts, rows, root, prefix, ceiling, embedded)
     pd.DataFrame(rows).to_csv(root / counts_file, index=False)
@@ -481,6 +486,8 @@ def _make_plots(traces, root, channel_specs, prefix, embedded):
     html_rows = [{
         "Channel": _channel_name(row["channel"]),
         "Full histogram": f"{row['full_histogram_records']:,}",
+        "Shoulder range (cycles)": (f"{row['shoulder_low_cycles']:,}–{row['shoulder_high_cycles']:,}"
+                                    if row["shoulder_baseline_cycles"] is not None else "Unavailable"),
         "Shoulder shown": f"{row['shoulder_records']:,}",
         "Away below shoulder": f"{row['away_below_shoulder']:,}",
         "Away above shoulder": f"{row['away_above_shoulder']:,}",

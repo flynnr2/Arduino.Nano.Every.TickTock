@@ -27,12 +27,16 @@ class _Links(HTMLParser):
     def __init__(self):
         super().__init__()
         self.files = []
-        self.ids = set()
+        self.ids = []
+        self.tabs = []
 
     def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if attributes.get("role") == "tab":
+            self.tabs.append((attributes.get("id"), attributes.get("aria-selected")))
         for name, value in attrs:
             if name == "id":
-                self.ids.add(value)
+                self.ids.append(value)
             if name in ("href", "src") and value:
                 url = urlsplit(value)
                 if url.path:
@@ -86,15 +90,31 @@ def _verify_swing_details(out, start, end, count):
             _local_asset(out, out, chunk["url"])
 
 
-def _verify_acquisition_details(out, start, end, panel_counts):
+def _verify_acquisition_details(out, start, end, panel_counts, *, build_identity=None):
     page = _check_page(out, out / "report.html")
-    if not {"tab-pps", "tab-ir-oscillator", "tab-ir-pps", "nano-health", "pi-health"} <= page.ids:
-        raise ValueError("Acquisition report is missing the standard diagnostic layout")
+    timing_tabs = [("tab-tcb0-wraps", "true"), ("tab-ir-pps", "false"),
+                   ("tab-pps", "false"), ("tab-ir-oscillator", "false")]
+    shared = {"diagnostic-overview", "trace-builds"}
+    tab_ids = [anchor for anchor, _ in timing_tabs]
+    order = [anchor for anchor in page.ids if anchor in shared or anchor in tab_ids]
+    if (page.tabs != timing_tabs or set(order[:2]) != shared or order[2:] != tab_ids
+            or not {"nano-health", "pi-health"} <= set(page.ids)):
+        raise ValueError("Acquisition report has an invalid standard diagnostic layout")
     coverage = read_json(out / "diagnostics/evidence.json")["coverage"]
     if (_stamp(coverage["request_start_utc"]) != start or _stamp(coverage["request_end_utc"]) != end
             or any(not start <= _stamp(coverage[key]) < end
                    for key in ("first_receipt_utc", "last_receipt_utc") if coverage.get(key))):
         raise ValueError("Acquisition trace evidence does not fit the report window")
+    if build_identity is not None:
+        segments = coverage["segments"]
+        count = coverage["trace_records"]
+        if (coverage["build_identity_policy"] != build_identity or not coverage["pooled"]
+                or sum(coverage["channels"].values()) != count
+                or sum(row["selected_trace_records"] for row in segments) != count):
+            raise ValueError("Pooled acquisition trace counts or build policy disagree with the report")
+        if any(not start <= _stamp(row[key]) < end for row in segments
+               for key in ("first_receipt_utc", "last_receipt_utc") if row.get(key)):
+            raise ValueError("An acquisition trace recording extends outside the report window")
     if (any(row["eligible"] for row in panel_counts)
             and "diagnostics/plots/pps_frequency.png" not in page.files):
         raise ValueError("Acquisition report is missing the PPS diagnostic charts")
@@ -148,10 +168,11 @@ def verify_daily_reports(run, out, audit, swing, acquisition):
     swing_page = _check_page(out, out / "report.html")
     if "latest-day" not in swing_page.ids or (sum(counts) and not {
         "assessment", "general", "quality",
-    } <= swing_page.ids):
+    } <= set(swing_page.ids)):
         raise ValueError("Swing Analysis is missing the daily summary or detailed layout")
     _verify_swing_details(out, start, end, sum(counts))
-    _verify_acquisition_details(out / "acquisition", end - DAY, end, acquisition["panels"])
+    _verify_acquisition_details(out / "acquisition", end - DAY, end, acquisition["panels"],
+                                build_identity=acquisition.get("trace_build_identity_policy"))
     return dict(status="verified", start_utc=start, end_utc=end,
                 days=7, rows=sum(counts), acquisition_captures=pps_counts[0])
 
@@ -208,7 +229,7 @@ def _promote(replacements, backup, last_check):
         raise
 
 
-def install_daily_reports(run, *, presentation_source=None):
+def install_daily_reports(run, *, presentation_source=None, build_identity="assume"):
     """Install both verified daily views without requiring full-history combined products."""
     from pendulum_analysis import daily
     from .__main__ import _previous_daily_history
@@ -239,7 +260,7 @@ def install_daily_reports(run, *, presentation_source=None):
         stage = Path(directory)
         out = stage / "analysis_report"
         swing = build_swing_daily(run, out, previous=_previous_daily_history(run))
-        acquisition = build_acquisition_daily(run, out / "acquisition")
+        acquisition = build_acquisition_daily(run, out / "acquisition", build_identity=build_identity)
         checked = verify_daily_reports(run, out, audit, swing, acquisition)
         inventory = {p.relative_to(out).as_posix(): sha256(p) for p in sorted(out.rglob("*")) if p.is_file()}
         daily._write(out / "build.json", dict(
@@ -295,7 +316,11 @@ def main(argv=None):
     parser.add_argument("--from", dest="start", type=date.fromisoformat, required=True)
     parser.add_argument("--through", type=date.fromisoformat, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--assert-same-build", action="store_true",
+                        help="Fail if recorded Nano build identities disagree in the acquisition window")
     args = parser.parse_args(argv)
+    if args.assert_same_build and args.report != "acquisition":
+        parser.error("--assert-same-build applies to acquisition diagnostics")
     run, out = args.run.resolve(), args.out.resolve()
     if out.exists() or out.is_relative_to(run) or run.is_relative_to(out):
         parser.error("Use a new output directory outside the audited run.")
@@ -303,11 +328,14 @@ def main(argv=None):
         parser.error("The through date must be on or after the from date.")
     start = datetime.combine(args.start, datetime.min.time(), timezone.utc).timestamp()
     end = datetime.combine(args.through + timedelta(days=1), datetime.min.time(), timezone.utc).timestamp()
-    builder = build_swing_daily if args.report == "swing" else build_acquisition_daily
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".requested-report-", dir=out.parent) as temporary:
         stage = Path(temporary)
-        builder(run, stage, start_epoch=start, end_epoch=end)
+        if args.report == "swing":
+            build_swing_daily(run, stage, start_epoch=start, end_epoch=end)
+        else:
+            build_acquisition_daily(run, stage, start_epoch=start, end_epoch=end,
+                                    build_identity="assert" if args.assert_same_build else "assume")
         _check_page(stage, stage / "report.html")
         stage.rename(out)
     print(out / "report.html")

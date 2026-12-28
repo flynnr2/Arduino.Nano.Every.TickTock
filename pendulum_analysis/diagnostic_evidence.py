@@ -24,11 +24,13 @@ U16 = 1 << 16
 U32 = 1 << 32
 SPIKE_CYCLES = 160  # Firmware default in Config.h; compare with reported LTS counts.
 SUMMARY_PERIOD_MS = 5000
+TRACE_COVERAGE_GAP_SECONDS = SUMMARY_PERIOD_MS / 1000
 HEALTH_PERIOD_SECONDS = 30
 TRACE_COLUMNS = (
     "x", "l", "c", "n", "t", "e", "s", "m", "ts_ms", "receipt_epoch", "channel",
     "elapsed_min", "counter_consistent", "source", "cohort", "source_row", "mode",
 )
+POOLED_TRACE_COLUMNS = (*TRACE_COLUMNS, "nominal_hz", "identity_basis", "session", "segment")
 SUMMARY_FIELDS = ("n", "l", "min", "max", "sp")
 COUNTERS = (
     "lines", "malformed", "fragments", "before_ready", "duplicates", "swing_missing",
@@ -45,6 +47,8 @@ class _Wire:
     text: str
     ts_ms: int | None
     epoch: float | None
+    source: str | None = None
+    conflicting_builds: tuple[_Wire, ...] = ()
 
     @property
     def key(self):
@@ -174,6 +178,7 @@ def _read_source(path, manifest, notices):
         logical_name = {"sts": "STS.CSV", "raw": "RAW.jsonl", "pi": "PI.CSV"}.get(metadata["kind"])
         limit = _nonnegative(limits.get(logical_name))
         if limit is not None and not compressed:
+            metadata["complete_committed_prefix"] = limit <= len(blob)
             if limit > len(blob):
                 # An exported prefix can be shorter than its segment's later manifest.
                 notices.append(f"{path} is shorter than the manifest's committed length. "
@@ -183,6 +188,7 @@ def _read_source(path, manifest, notices):
         if compressed:
             blob = gzip.decompress(blob)
             if limit is not None:
+                metadata["complete_committed_prefix"] = limit <= len(blob)
                 if limit > len(blob):
                     notices.append(f"{path} decodes to less than the manifest's committed length. "
                                    "Evidence covers the supplied prefix.")
@@ -268,7 +274,7 @@ def _read_raw(text, issues):
 
 
 def _family(wire):
-    parts = wire.text.split(",")
+    parts = wire.text.split(",", 3)
     return parts[2] if len(parts) >= 3 and parts[1] == "PROGRESS_UPDATE" else None
 
 
@@ -301,6 +307,68 @@ def _pair_status(sts, raw, sts_metadata, raw_metadata):
     return result, metadata
 
 
+def _paired_raw_markers(sts, raw, comparison):
+    """Recover markers in exact matching trace streams without replacing STS captures."""
+    if not comparison["ordered_timestamp_and_text_equal"]:
+        return sts
+    families = {"build_id", "Begin setup() ...", "rstfr", "setup_entry_none", "cfg", "build"}
+    # Each slot is the source order between two LT anchors. A marker in RAW can
+    # be inserted there when the receiver timestamps also locate its position.
+    def slots(rows):
+        index = 0
+        for row in rows:
+            yield index, row
+            if _family(row) == "LT":
+                index += 1
+
+    if any(row.ts_ms is None for row in sts if _family(row) == "LT"):
+        return sts
+    for stream in (sts, raw):
+        times = [row.ts_ms for row in stream if row.ts_ms is not None]
+        if any(left > right for left, right in zip(times, times[1:])):
+            return sts
+    existing = defaultdict(list)
+    for slot, row in slots(sts):
+        family = _family(row)
+        if family in families:
+            existing[slot, family, row.ts_ms].append(row)
+    markers = defaultdict(list)
+    conflicts = defaultdict(list)
+    for slot, row in slots(raw):
+        family = _family(row)
+        if row.ts_ms is None or family not in families:
+            continue
+        key = slot, family, row.ts_ms
+        witness = replace(row, source=comparison["raw_source"])
+        if key not in existing:
+            markers[slot].append(witness)
+        elif family == "build_id":
+            try:
+                raw_identity = _build(witness, include_options=True)
+                sts_identities = [_build(status, include_options=True) for status in existing[key]]
+            except ValueError:
+                continue
+            if raw_identity not in sts_identities:
+                conflicts[key].append(witness)
+    if not markers and not conflicts:
+        return sts
+    result = []
+    for slot, row in slots(sts):
+        family = _family(row)
+        if pending := markers.get(slot):
+            if family == "LT":
+                result.extend(markers.pop(slot))
+            elif row.ts_ms is not None:
+                count = sum(marker.ts_ms <= row.ts_ms for marker in pending)
+                result.extend(pending[:count])
+                del pending[:count]
+        if witnesses := conflicts.get((slot, family, row.ts_ms)):
+            row = replace(row, conflicting_builds=tuple(witnesses))
+        result.append(row)
+    result.extend(markers.get(comparison["sts_lt_records"], ()))
+    return result
+
+
 def _fields(wire):
     fields = {}
     for part in wire.text.split(",")[3:]:
@@ -311,14 +379,19 @@ def _fields(wire):
     return fields
 
 
-def _build(wire):
+def _build(wire, *, include_options=False):
     values = _fields(wire)
     flags = values.get("flags", "")
     if not values.get("git") or values.get("dirty") not in {"0", "1", "unknown"} or not re.fullmatch(r"[0-9a-fA-F]{1,4}", flags):
         raise ValueError("Malformed build identity")
     bits = int(flags, 16)
     mode = {0: "disabled", 8: "spike_only", 24: "every_event"}.get(bits & 24, "unknown")
-    return {"git": values["git"], "dirty": values["dirty"], "flags": flags, "mode": mode}
+    build = {"git": values["git"], "dirty": values["dirty"], "flags": flags, "mode": mode}
+    if include_options:
+        excluded = {"git", "dirty", "flags"}
+        build.update(flags=f"{bits:04x}", options=tuple(sorted((key, value) for key, value in values.items()
+                                                              if key not in excluded)))
+    return build
 
 
 def _trace(wire):
@@ -346,22 +419,26 @@ def _summary(wire):
 
 
 def _wire_metadata(wire, source):
-    return dict(source=source, source_row=wire.row, ts_ms=wire.ts_ms, receipt_epoch=wire.epoch)
+    return dict(source=wire.source or source, source_row=wire.row, ts_ms=wire.ts_ms, receipt_epoch=wire.epoch)
 
 
 def _rollback(previous, current):
     return previous is not None and current is not None and ((current - previous) % U32) >= U32 // 2
 
 
-def _nano_cohorts(rows, metadata, manifest, nano, issues):
+def _nano_cohorts(rows, metadata, manifest, nano, issues, *, pool_traces=False):
     source = metadata["path"]
-    manifest_hz = _nonnegative(_object(_object(manifest.get("contract")).get("cfg")).get("nhz"))
+    cfg = _object(_object(manifest.get("contract")).get("cfg"))
+    manifest_hz = _nonnegative(cfg.get("nhz"))
+    if pool_traces and not manifest_hz:
+        manifest_hz = _nonnegative(_object(manifest.get("capture_timing")).get("nominal_hz")) or None
     cohorts = []
 
     def new(reason, setup=False):
         cohort = dict(id=f"{source}#{len(cohorts) + 1}", source=source, reason=reason, setup=setup,
                       session=metadata["session"], segment=metadata["segment"], identity=None,
-                      nominal_hz=manifest_hz, boot_seq=None, records=[], last_m=None, last_ts_ms=None)
+                      nominal_hz=manifest_hz, boot_seq=None, records=[], last_m=None, last_ts_ms=None,
+                      identity_basis=None, identity_evidence=None, pps_schema=None)
         cohorts.append(cohort)
         return cohort
 
@@ -388,29 +465,53 @@ def _nano_cohorts(rows, metadata, manifest, nano, issues):
             nano["reset_markers"].append(dict(position, kind=family, boot_seq=boot_seq, values=reset_fields))
         elif family == "build_id":
             try:
-                identity = _build(wire)
+                identity = _build(wire, include_options=pool_traces)
             except ValueError:
                 if cohort["records"]:
                     cohort = new("invalid_build_identity")
                 cohort["identity"] = None
+                cohort["identity_basis"] = "invalid_build_marker"
                 issues["invalid_build_identities"] += 1
+                continue
+            if wire.conflicting_builds:
+                if cohort["records"]:
+                    cohort = new("build_identity_conflict")
+                cohort["identity"] = None
+                cohort["identity_basis"] = "conflicting_build_markers"
+                cohort["identity_evidence"] = position
+                conflicts = cohort.setdefault("conflicting_builds", [])
+                for marker in (wire, *wire.conflicting_builds):
+                    evidence = _wire_metadata(marker, source)
+                    reported = _build(marker, include_options=True)
+                    conflicts.append(dict(identity=reported, evidence=evidence))
+                    nano["identities"].append(dict(evidence, cohort=cohort["id"], **reported))
+                issues["conflicting_build_markers"] += 1
                 continue
             previous = cohort["identity"]
             if previous != identity and cohort["records"]:
                 cohort = new("build_identity_change")
             cohort["identity"] = identity
+            cohort["identity_basis"] = f"{'raw' if wire.source else metadata['kind']}_build_id"
+            cohort["identity_evidence"] = position
             nano["identities"].append(dict(position, cohort=cohort["id"], **identity))
         elif family in {"cfg", "build"}:
             try:
                 values = _fields(wire)
+                schema = values.get("cps")
+                if pool_traces and schema:
+                    previous_schema = cohort["pps_schema"]
+                    if previous_schema not in (None, schema) and cohort["records"]:
+                        cohort = new("pps_schema_change")
+                    cohort["pps_schema"] = schema
                 hz = _uint(values.get("nhz") or values.get("main_clock_hz"), U32)
             except ValueError:
                 continue
             if hz:
                 if cohort["nominal_hz"] not in (None, hz) and cohort["records"]:
-                    identity = cohort["identity"]
+                    metadata_keys = ("identity", "identity_basis", "identity_evidence", "pps_schema")
+                    prior = {key: cohort[key] for key in metadata_keys}
                     cohort = new("nominal_clock_change")
-                    cohort["identity"] = identity
+                    cohort.update(prior)
                 cohort["nominal_hz"] = hz
         elif family in {"LT", "LTS"}:
             try:
@@ -430,7 +531,8 @@ def _nano_cohorts(rows, metadata, manifest, nano, issues):
             cohort["last_m"] = values["m"]
             if wire.ts_ms is not None:
                 cohort["last_ts_ms"] = wire.ts_ms
-    return [cohort for cohort in cohorts if cohort["records"] or cohort["identity"] is not None]
+    return [cohort for cohort in cohorts if cohort["records"] or cohort["identity"] is not None
+            or (pool_traces and (cohort is not cohorts[0] or cohort["identity_basis"] is not None))]
 
 
 def _statistics(rows, hz):
@@ -444,8 +546,11 @@ def _statistics(rows, hz):
         quantiles = np.quantile(latency, [.01, .05, .25, .5, .75, .95, .99, .999])
         values = {f"p{suffix}_cycles": float(value) for suffix, value in
                   zip(("01", "05", "25", "50", "75", "95", "99", "999"), quantiles)}
+        median_us = float(quantiles[3]) * 1e6 / hz if hz else None
+        if "nominal_hz" in subset and subset.nominal_hz.notna().all():
+            median_us = float(np.median(latency * 1e6 / subset.nominal_hz.to_numpy(dtype=float)))
         result.append(dict(channel=channel, records=len(subset), **values,
-            median_cycles=float(quantiles[3]), median_us=float(quantiles[3]) * 1e6 / hz if hz else None,
+            median_cycles=float(quantiles[3]), median_us=median_us,
             mean_cycles=float(latency.mean()), std_cycles=float(latency.std()),
             min_cycles=int(latency.min()), max_cycles=int(latency.max()), unique_cap16=len(phases),
             occupied_phase_bins=len(set(cap // 256)),
@@ -542,6 +647,7 @@ def _reconcile(cohort, start, end):
             result["mismatched_summaries"] += 1
         result["windows"].append(dict(source_row=row["source_row"], end_m=row["m"],
             status=status, reasons=reasons, matches=matches, observed_trace_records=tail_count,
+            observed_channel_counts={edge: len(buckets[edge]) for edge in PREFIXES},
             drop_counter_change=delta))
         buckets.clear()
         incomplete = partial_start = False
@@ -738,7 +844,7 @@ def _finish_pi(pi):
         pi["clock_steps"].extend(_clock_steps(values, lambda row: row["monotonic"], "host_health"))
 
 
-def _load_group(paths, nano, pi, issues, start, end, notices, sources):
+def _load_group(paths, nano, pi, issues, start, end, notices, sources, *, pool_traces):
     manifest = {}
     manifests = [path for path in paths if _kind(path) == "manifest"]
     if manifests:
@@ -785,20 +891,159 @@ def _load_group(paths, nano, pi, issues, start, end, notices, sources):
             if comparison["ordered_timestamp_and_text_equal"] is False:
                 notices.append(f"LT records differ between {metadata['path']} and {raw_metadata['path']}. "
                                "The STS rows define the retained trace population.")
+            if pool_traces:
+                original = _paired_raw_markers(original, raw, comparison)
     elif "raw" in inputs:
         original, metadata = inputs["raw"]
     else:
         return []
 
-    cohorts = _nano_cohorts(original, metadata, manifest, nano, issues)
+    cohorts = _nano_cohorts(original, metadata, manifest, nano, issues, pool_traces=pool_traces)
     for cohort in cohorts:
         cohort["manifest_end_epoch"] = _epoch(manifest.get("last_record_utc"))
         cohort["mtime_epoch"] = metadata["mtime_epoch"]
+    if pool_traces and cohorts:
+        recording = dict(manifest=manifest, metadata=metadata)
+        for cohort in cohorts:
+            cohort["recording"] = recording
+        if manifests and metadata.get("complete_committed_prefix") is not False:
+            _manifest_evidence(cohorts, manifest, str(manifests[0]), notices, issues)
     return cohorts
 
 
+def _manifest_evidence(cohorts, manifest, source, notices, issues):
+    timing = _object(manifest.get("capture_timing"))
+    cfg = _object(_object(manifest.get("contract")).get("cfg"))
+    build = timing.get("firmware_build")
+    stable = len(cohorts) == 1 and cohorts[0]["reason"] in {"source_start", "nano_setup", "nano_boot_sequence"}
+    last = cohorts[-1]
+    if stable and last["pps_schema"] is None:
+        last["pps_schema"] = cfg.get("cps") or timing.get("pps_schema")
+    if build is None:
+        return
+    try:
+        if not isinstance(build, str) or not build.startswith("build_id,"):
+            raise ValueError("Invalid firmware build in manifest")
+        identity = _build(_Wire(0, "STS,PROGRESS_UPDATE," + build, None, None), include_options=True)
+    except ValueError:
+        issues["invalid_build_identities"] += 1
+        return
+    if last["identity"] is not None and identity != last["identity"]:
+        notices.append(f"Recorded build markers disagree with the manifest at {source}. "
+                       "The trace's own build markers determine its identity.")
+        last["manifest_build_conflict"] = dict(identity=identity, evidence=dict(source=source))
+    if stable and last["identity"] is None and last["identity_basis"] is None:
+        # This is a closing snapshot, so it cannot identify a trace before a
+        # reset or build transition within the source.
+        last.update(identity=identity, identity_basis="recording_manifest",
+                    identity_evidence=dict(source=source, receipt_epoch=last["manifest_end_epoch"]))
+
+
+def _forward_counter(previous, current):
+    if previous is None or current is None:
+        return False
+    return 0 < (current - previous) % U32 < U32 // 2
+
+
+def _journal_continuity(left, right):
+    fields = ("identity", "boot", "generation", "origin")
+    if not all(left.get(key) is not None and left[key] == right.get(key) for key in fields):
+        return False
+    first, last = _nonnegative(left.get("id")), _nonnegative(right.get("id"))
+    if first is None or last is None or first >= last:
+        return False
+    left_seq, right_seq = _object(left.get("previous_seq")), _object(right.get("previous_seq"))
+    if not all(_forward_counter(_nonnegative(left_seq.get(key)), _nonnegative(right_seq.get(key)))
+               for key in ("CPS", "CSW")):
+        return False
+    left_counts, right_counts = _object(left.get("counters")), _object(right.get("counters"))
+    return all(_nonnegative(left_counts.get(key)) is not None and left_counts[key] == right_counts.get(key)
+               for key in ("restarts", "receiver_queue_drops", "swing_missing", "pps_missing"))
+
+
+def _timer_boundary_indices(rows, direction):
+    indices = {}
+    for row in rows if direction == "first" else reversed(rows):
+        if row["valid"] and row["family"] == "LT" and row["counter_consistent"]:
+            indices.setdefault(row["t"], row["s"])
+            if len(indices) == 2:
+                break
+    return indices
+
+
+def _boundary_evidence(left, right):
+    """Verify the receiver-session seam before carrying firmware metadata."""
+    if right["reason"] != "source_start" or right["identity_basis"] is not None:
+        return None
+    before, after = left["recording"], right["recording"]
+    if before["metadata"].get("complete_committed_prefix") is False:
+        return None
+    a, b = before["manifest"], after["manifest"]
+    cursor_a, cursor_b = _object(a.get("nano_cursor")), _object(b.get("nano_cursor"))
+    journal = bool(cursor_a or cursor_b)
+    if journal and not _journal_continuity(cursor_a, cursor_b):
+        return None
+    if not journal and a.get("closed_reason") != "rotation":
+        return None
+    if left["nominal_hz"] and right["nominal_hz"] and left["nominal_hz"] != right["nominal_hz"]:
+        return None
+    if left["pps_schema"] and right["pps_schema"] and left["pps_schema"] != right["pps_schema"]:
+        return None
+    tail = next((row for row in reversed(left["records"]) if row["valid"]), None)
+    head = next((row for row in right["records"] if row["valid"]), None)
+    if tail is None or head is None or tail["ts_ms"] is None or head["ts_ms"] is None:
+        return None
+    seconds = (head["ts_ms"] - tail["ts_ms"]) / 1000
+    nano_seconds = (head["m"] - tail["m"]) % U32 / 1000
+    if seconds < 0 or abs(seconds - nano_seconds) > 2:
+        return None
+    if not journal:
+        if tail["receipt_epoch"] is None or head["receipt_epoch"] is None:
+            return None
+        wall_seconds = head["receipt_epoch"] - tail["receipt_epoch"]
+        if wall_seconds < 0 or abs(seconds - wall_seconds) > 1:
+            return None
+        left_seq = _timer_boundary_indices(left["records"], "last")
+        right_seq = _timer_boundary_indices(right["records"], "first")
+        common = left_seq.keys() & right_seq.keys()
+        if not common or seconds > TRACE_COVERAGE_GAP_SECONDS or any(
+            (right_seq[timer] - left_seq[timer]) % U32 != 1 for timer in common
+        ):
+            return None
+    return "journal_cursor" if journal else "rotation_and_trace_sequence"
+
+
+def _carry_identities(cohorts):
+    segments = defaultdict(dict)
+    for cohort in cohorts:
+        segment = _nonnegative(cohort["segment"])
+        if cohort["session"] is not None and segment is not None:
+            recordings = segments[cohort["session"]].setdefault(segment, defaultdict(list))
+            recordings[cohort["source"]].append(cohort)
+    for session in segments.values():
+        previous = None
+        for segment, recordings in sorted(session.items()):
+            # Two distinct exports claiming the same segment give us no
+            # unique recording boundary from which to propagate identity.
+            if len(recordings) != 1:
+                previous = None
+                continue
+            current = next(iter(recordings.values()))
+            if previous is not None and previous[0] == segment - 1:
+                left, right = previous[1][-1], current[0]
+                proof = _boundary_evidence(left, right) if left["identity"] is not None else None
+                if proof:
+                    evidence = _object(left["identity_evidence"])
+                    right.update(identity=left["identity"], identity_basis="verified_recording_boundary",
+                                 nominal_hz=right["nominal_hz"] or left["nominal_hz"],
+                                 identity_evidence=dict(source=left["source"], cohort=left["id"], proof=proof,
+                                                        originating_evidence=evidence.get("originating_evidence",
+                                                                                         evidence)))
+            previous = segment, current
+
+
 def _trace_rows(cohort, start, end):
-    mode = _object(cohort["identity"]).get("mode", "unknown")
+    mode = cohort.get("mode", _object(cohort["identity"]).get("mode", "unknown"))
     origin = None
     for row in cohort["records"]:
         if row["family"] != "LT" or not row["valid"] or not _in_window(row["receipt_epoch"], start, end):
@@ -830,11 +1075,9 @@ def _latest(candidates):
     return max(by_source.values(), key=_selection_key, default=None)
 
 
-def _select_cohort(cohorts, start, end, nano, coverage, notices):
-    all_rows, candidates = [], []
+def _candidate_cohorts(cohorts, start, end, nano, coverage):
     for cohort in cohorts:
         rows = list(_trace_rows(cohort, start, end))
-        all_rows.extend(rows)
         mode = _object(cohort["identity"]).get("mode", "unknown")
         receipt_rows = [row for row in rows if row["receipt_epoch"] is not None]
         times = [row["ts_ms"] for row in rows if row["ts_ms"] is not None]
@@ -855,12 +1098,19 @@ def _select_cohort(cohorts, start, end, nano, coverage, notices):
                     last_source_row=rows[-1]["source_row"] if rows else None,
                     timestamped_records=len(receipt_rows))
         nano["cohorts"].append(info)
-        if mode == "every_event" and rows:
-            candidates.append((cohort, info, rows))
         if start is not None or end is not None:
             coverage["excluded_unknown_utc"] += sum(
                 row["family"] == "LT" and row["valid"] and row["receipt_epoch"] is None
                 for row in cohort["records"])
+        yield cohort, info, rows
+
+
+def _select_cohort(cohorts, start, end, nano, coverage, notices):
+    all_rows, candidates = [], []
+    for cohort, info, rows in _candidate_cohorts(cohorts, start, end, nano, coverage):
+        all_rows.extend(rows)
+        if info["mode"] == "every_event" and rows:
+            candidates.append((cohort, info, rows))
     # Prefer a comparison with all three channels. A partial all-events cohort
     # can still describe its observed channels when no comparison exists.
     full = [item for item in candidates if len(item[1]["channels"]) == len(CHANNELS)]
@@ -904,17 +1154,243 @@ def _select_cohort(cohorts, start, end, nano, coverage, notices):
     return cohort, pd.DataFrame(rows, columns=TRACE_COLUMNS), pd.DataFrame(all_rows, columns=TRACE_COLUMNS)
 
 
-def load_evidence(sources=(), *, start_utc=None, end_utc=None):
+def _identity_key(identity):
+    return tuple(sorted(identity.items()))
+
+
+def _mode_witness(cohort, reconciliation):
+    schema = cohort["pps_schema"]
+    # Nano firmware emits the extended CPS fields only in every-event mode.
+    if schema == "canonical_pps_v1":
+        return "extended_pps_schema"
+    if schema == "canonical_pps_v2":
+        return "reduced_pps_schema"
+    every_event, spike_only = False, False
+    for row, window in zip(reconciliation["records"], reconciliation["windows"], strict=True):
+        captures = sum(row[f"{prefix}_n"] for prefix in PREFIXES.values())
+        spikes = sum(row[f"{prefix}_sp"] for prefix in PREFIXES.values())
+        if window["status"] == "reconciled" and captures > spikes:
+            every_event = True
+        if window["status"] == "mismatch" and captures > spikes > 0 and all(
+            window["observed_channel_counts"][edge] == row[f"{prefix}_sp"] for edge, prefix in PREFIXES.items()
+        ):
+            spike_only = True
+    if spike_only:
+        return "conflicting_summary_counts" if every_event else "spike_count_matches"
+    return "reconciled_every_event_summary" if every_event else None
+
+
+def _pool_identity(cohort, rows, reconciliation, builds, policy):
+    identity = cohort["identity"]
+    basis = cohort["identity_basis"] or "unknown"
+    mode = _object(identity).get("mode", "unknown")
+    if identity is not None or basis in {"invalid_build_marker", "conflicting_build_markers"}:
+        return mode, identity, basis, cohort["identity_evidence"], None
+    witness = _mode_witness(cohort, reconciliation)
+    if policy == "verified" or witness in {"reduced_pps_schema", "spike_count_matches", "conflicting_summary_counts"}:
+        return mode, None, basis, None, witness
+    every = witness in {"extended_pps_schema", "reconciled_every_event_summary"}
+    # Without local mode evidence, a recorded spike-only/disabled build could
+    # also describe an unidentified cohort. An all-spike sample is insufficient.
+    compatible = {key: build for key, build in builds.items() if not every or build["mode"] == "every_event"}
+    if len(compatible) == 1:
+        observed = next(iter(compatible.values()))
+        ordinary = any(row["counter_consistent"] and row["l"] < SPIKE_CYCLES for row in rows)
+        if observed["mode"] == "every_event" and observed["identity"]["git"] != "unknown" and (every or ordinary):
+            basis = "user_asserted_same_build" if policy == "assert" else "assumed_same_build"
+            return "every_event", observed["identity"], basis, observed["evidence"], witness
+    if every:
+        return "every_event", None, "observed_every_event_mode", None, witness
+    return mode, None, basis, None, witness
+
+
+def _receipt_intervals(rows):
+    """Measure observed stretches between nearby receipts within one cohort."""
+    spans = []
+    mono_seconds = 0
+    first = previous = None
+    for row in rows:
+        epoch, ms = row["receipt_epoch"], row["ts_ms"]
+        if epoch is None:
+            continue
+        if previous is not None:
+            wall_seconds = epoch - previous[0]
+            elapsed = (ms - previous[1]) / 1000 if ms is not None and previous[1] is not None else None
+            if (not 0 <= wall_seconds <= TRACE_COVERAGE_GAP_SECONDS or
+                    (elapsed is not None and (elapsed < 0 or abs(wall_seconds - elapsed) > 1))):
+                spans.append((first, previous[0]))
+                first = None
+            elif elapsed is not None:
+                mono_seconds += elapsed
+        if first is None:
+            first = epoch
+        previous = epoch, ms
+    if previous is not None:
+        spans.append((first, previous[0]))
+    return spans, mono_seconds
+
+
+def _union_intervals(intervals):
+    union = []
+    for first, last in sorted(intervals):
+        if union and first <= union[-1][1]:
+            union[-1] = union[-1][0], max(union[-1][1], last)
+        else:
+            union.append((first, last))
+    return union
+
+
+def _receipt_gaps(intervals, start, end):
+    previous = start
+    for first, last in intervals:
+        if previous is not None and previous < first:
+            yield dict(start_utc=_utc(previous), end_utc_exclusive=_utc(first), duration_seconds=first - previous)
+        previous = last
+    if previous is not None and end is not None and previous < end:
+        yield dict(start_utc=_utc(previous), end_utc_exclusive=_utc(end), duration_seconds=end - previous)
+
+
+def _pool_summaries(segments):
+    result = _reconcile(None, None, None)
+    for cohort, reconciliation in segments:
+        for key in ("records", "windows"):
+            result[key].extend(dict(row, cohort=cohort["id"], source=cohort["source"])
+                               for row in reconciliation[key])
+        for key in ("fully_reconciled_summaries", "mismatched_summaries",
+                    "partial_start_summaries", "partial_windows", "unsummarized_tail_records",
+                    "trace_drop_increase"):
+            if reconciliation[key] is not None:
+                result[key] = (result[key] or 0) + reconciliation[key]
+        for key, select in (("trace_drop_min", min), ("trace_drop_max", max)):
+            if reconciliation[key] is not None:
+                result[key] = (reconciliation[key] if result[key] is None else
+                               select(result[key], reconciliation[key]))
+    if result["records"]:
+        result["status"] = "available"
+    return result
+
+
+def _select_pooled(cohorts, start, end, nano, coverage, notices, policy):
+    _carry_identities(cohorts)
+    items = list(_candidate_cohorts(cohorts, start, end, nano, coverage))
+    observed = {}
+    for marker in nano["identities"]:
+        if marker["receipt_epoch"] is not None and _in_window(marker["receipt_epoch"], start, end):
+            identity = {key: marker[key] for key in ("git", "dirty", "flags", "mode", "options")}
+            evidence = {key: marker[key] for key in ("source", "source_row", "ts_ms", "receipt_epoch")}
+            observed[_identity_key(identity)] = dict(identity=identity, mode=identity["mode"], evidence=evidence)
+    for cohort, info, rows in items:
+        marker = _object(cohort["identity_evidence"]).get("receipt_epoch")
+        if rows or info["summaries"] or (marker is not None and _in_window(marker, start, end)):
+            identity = cohort["identity"]
+            if identity is not None:
+                observed[_identity_key(identity)] = dict(identity=identity, mode=identity["mode"],
+                                                        evidence=cohort["identity_evidence"])
+            conflict = cohort.get("manifest_build_conflict")
+            conflicts = list(cohort.get("conflicting_builds", []))
+            if conflict is not None:
+                conflicts.append(conflict)
+            for conflict in conflicts:
+                identity = conflict["identity"]
+                observed.setdefault(_identity_key(identity), dict(**conflict, mode=identity["mode"]))
+
+    if policy == "assert" and len(observed) > 1:
+        raise ValueError("The same-build assertion conflicts with multiple recorded firmware identities in the requested window")
+
+    all_rows, selected, segments, intervals, summaries = [], [], [], [], []
+    clocks, bases = [], Counter()
+    builds = {key: dict(identity=row["identity"], evidence=row["evidence"], records=0, selected_trace_records=0,
+                        cohorts=[], identity_bases=[]) for key, row in observed.items()}
+    monotonic_seconds, nominal_hz = 0, set()
+    for cohort, info, rows in items:
+        if not rows and not info["summaries"]:
+            continue
+        reconciliation = _reconcile(cohort, start, end)
+        mode, identity, basis, provenance, witness = _pool_identity(cohort, rows, reconciliation, observed, policy)
+        hz = info["nominal_hz"]
+        for row in rows:
+            row.update(mode=mode, nominal_hz=hz, identity_basis=basis, session=info["session"], segment=info["segment"])
+        all_rows.extend(rows)
+        included = len(rows) if mode == "every_event" else 0
+        bases[basis] += len(rows)
+        spans, mono_seconds = _receipt_intervals(rows)
+        span_union = _union_intervals(spans)
+        info.update(mode=mode, identity=identity, identity_basis=basis, identity_evidence=provenance,
+                    mode_evidence=witness, selected_trace_records=included,
+                    observed_receipt_minutes=sum(hi - lo for lo, hi in span_union) / 60 if spans else None,
+                    first_receipt_utc=_utc(span_union[0][0]) if spans else None,
+                    last_receipt_utc=_utc(span_union[-1][1]) if spans else None)
+        if "conflicting_builds" in cohort:
+            info["conflicting_builds"] = cohort["conflicting_builds"]
+        segments.append(info)
+        if identity is not None:
+            build = builds[_identity_key(identity)]
+            build["records"] += len(rows)
+            build["selected_trace_records"] += included
+            build["cohorts"].append(cohort["id"])
+            if basis not in build["identity_bases"]:
+                build["identity_bases"].append(basis)
+        if mode == "every_event":
+            summaries.append((cohort, reconciliation))
+        if included:
+            selected.extend(rows)
+            intervals.extend(spans)
+            nominal_hz.add(hz)
+            monotonic_seconds += mono_seconds
+            clocks.extend(_clock_steps(rows, lambda row: row["ts_ms"] / 1000 if row["ts_ms"] is not None
+                                       else None, "nano_status_receipt"))
+
+    contributing = [segment["id"] for segment in segments if segment["selected_trace_records"]]
+    assumed = bases["assumed_same_build"] + bases["user_asserted_same_build"]
+    channels = dict(Counter(row["channel"] for row in selected))
+    observed_intervals = _union_intervals(intervals)
+    receipt_utc_records = sum(segment["timestamped_records"] for segment in segments
+                              if segment["selected_trace_records"])
+    coverage.update(pooled=True, build_identity_policy=policy, contributing_cohorts=contributing,
+                    candidate_trace_records=len(all_rows), assumed_trace_records=assumed,
+                    excluded_trace_records=len(all_rows) - len(selected), segments=segments,
+                    trace_records=len(selected), channels=channels, builds=list(builds.values()),
+                    identity_basis_counts=dict(bases), distinct_recorded_identities=len(observed),
+                    coverage_gap_threshold_seconds=TRACE_COVERAGE_GAP_SECONDS,
+                    observed_receipt_minutes=sum(hi - lo for lo, hi in observed_intervals) / 60,
+                    receipt_gaps=list(_receipt_gaps(observed_intervals, start, end)) if start is not None else [],
+                    first_receipt_utc=_utc(observed_intervals[0][0]) if observed_intervals else None,
+                    last_receipt_utc=_utc(observed_intervals[-1][1]) if observed_intervals else None,
+                    receipt_utc_records=receipt_utc_records, receipt_clock_steps=clocks)
+    if selected:
+        coverage.update(status="available" if len(channels) == len(CHANNELS) else "partial",
+                        coverage_monotonic_minutes=monotonic_seconds / 60
+                        if any(row["ts_ms"] is not None for row in selected) else None,
+                        nominal_hz=next(iter(nominal_hz)) if len(nominal_hz) == 1 else None,
+                        timestamp_basis="receipt_utc" if receipt_utc_records else "source_order",
+                        selection_basis="pooled_receipt_window")
+    else:
+        notices.append("Every-event traces are unavailable in the selected receipt window.")
+    if assumed:
+        qualifier = "user-asserted" if policy == "assert" else "assumed"
+        notices.append(f"Build identity for {assumed:,} eligible trace records uses a {qualifier} common firmware build.")
+    if len(observed) > 1:
+        notices.append(f"The selected receipt window contains {len(observed)} distinct recorded firmware identities.")
+    return (pd.DataFrame(selected, columns=POOLED_TRACE_COLUMNS),
+            pd.DataFrame(all_rows, columns=POOLED_TRACE_COLUMNS), _pool_summaries(summaries))
+
+
+def load_evidence(sources=(), *, start_utc=None, end_utc=None, pool_traces=False, build_identity="assume"):
     """Load local diagnostic inputs, applying optional half-open receipt-UTC bounds.
 
     The selected all-event cohort is recording-local. Spike-only and unknown
     samples are retained in all_traces and cohort metadata, outside statistics.
+    Pooled selection keeps eligible every-event traces from all original
+    cohorts. Identity can be recorded, verified across a recording boundary,
+    or inferred under the requested build-identity policy.
     """
     start, end = _epoch(start_utc), _epoch(end_utc)
     if (start_utc is not None and start is None) or (end_utc is not None and end is None):
         raise ValueError("Diagnostic UTC bounds require timezone-aware timestamps")
     if start is not None and end is not None and start >= end:
         raise ValueError("Diagnostic end UTC must be later than start UTC")
+    if build_identity not in {"assume", "verified", "assert"}:
+        raise ValueError("Build identity policy must be assume, verified or assert")
 
     sources_metadata, notices, cohorts = [], [], []
     issues = Counter()
@@ -929,8 +1405,16 @@ def load_evidence(sources=(), *, start_utc=None, end_utc=None):
     for path in _source_files(sources, notices):
         groups[path.parent].append(path)
     for paths in groups.values():
-        cohorts.extend(_load_group(paths, nano, pi, issues, start, end, notices, sources_metadata))
-    selected, traces, all_traces = _select_cohort(cohorts, start, end, nano, coverage, notices)
+        cohorts.extend(_load_group(paths, nano, pi, issues, start, end, notices, sources_metadata,
+                                   pool_traces=pool_traces))
+    if pool_traces:
+        traces, all_traces, summaries = _select_pooled(cohorts, start, end, nano, coverage, notices, build_identity)
+        continuity = [dict(row, cohort=cohort) for cohort, group in traces.groupby("cohort", sort=False)
+                      for row in _continuity(group, "every_event")]
+    else:
+        selected, traces, all_traces = _select_cohort(cohorts, start, end, nano, coverage, notices)
+        summaries = _reconcile(selected, start, end)
+        continuity = _continuity(traces, "every_event")
     _finish_pi(pi)
     candidate_counts = Counter(all_traces["source"])
     selected_counts = Counter(traces["source"])
@@ -949,7 +1433,7 @@ def load_evidence(sources=(), *, start_utc=None, end_utc=None):
                        "from the requested UTC window.")
     if issues["invalid_field_records"]:
         notices.append(f"Excluded {issues['invalid_field_records']:,} malformed or out-of-range LT/LTS records.")
-    for key in ("malformed_status_rows", "malformed_raw_rows", "invalid_build_identities",
+    for key in ("malformed_status_rows", "malformed_raw_rows", "invalid_build_identities", "conflicting_build_markers",
                 "malformed_pi_rows", "malformed_host_rows"):
         if issues[key]:
             notices.append(f"Observed {issues[key]:,} {key.replace('_', ' ')}.")
@@ -960,9 +1444,7 @@ def load_evidence(sources=(), *, start_utc=None, end_utc=None):
         int((~traces["counter_consistent"]).sum()) if not traces.empty else None)
     if nano["inconsistent_counter_records"]:
         notices.append("Some selected LT records have inconsistent serialized cap16, CNT and latency16 fields.")
-    summaries = _reconcile(selected, start, end)
     statistics = _statistics(traces, coverage["nominal_hz"])
-    continuity = _continuity(traces, "every_event")
     return dict(traces=traces, all_traces=all_traces, summaries=summaries, statistics=statistics,
                 continuity=continuity, nano=nano, pi=pi, sources=sources_metadata,
                 coverage=coverage, notices=notices)
