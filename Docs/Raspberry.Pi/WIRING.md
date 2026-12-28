@@ -5,7 +5,7 @@ with the [USB connection](#usb-between-nano-every-and-pi). If fitted, wire the
 [OLED and environmental sensors](#environmental-sensors-and-oled) or
 [SEN0405 accelerometer](#optional-case-motion).
 Use the GNSS wiring for your capture hardware if you also want GNSS to set Pi UTC.
-The [OS device setup](#raspberry-pi-os-configuration) covers the optional interfaces.
+The [OS device setup](#raspberry-pi-os-configuration) covers I²C-1 and optional GNSS time.
 
 ## USB between Nano Every and Pi
 
@@ -501,26 +501,29 @@ Check [motion samples](MOTION_LOGGER.md#continuous-recordings) after startup.
 
 ## Raspberry Pi OS configuration
 
-USB capture uses the normal host settings. For I²C peripherals or Pi GNSS time,
-use `/boot/firmware/config.txt` on Bookworm and newer or `/boot/config.txt` on
-older releases. Add the settings for the hardware you are using in an applicable
-`[all]` section and remove conflicting entries. Reboot after boot configuration
-changes, then check the device paths below.
+For I²C-1 and optional Pi GNSS time, use `/boot/firmware/config.txt` on
+Bookworm and newer or `/boot/config.txt` on older releases. Add the settings
+for the hardware you are using in an applicable `[all]` section and remove
+conflicting entries. Reboot after boot configuration changes, then check
+the device paths below.
 [Official overlay reference](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README)
 
 ### I²C for the OLED and environmental sensors
 
+Enable the shared hardware bus for every receiver installation. The installer
+checks the I²C recovery service during activation, even if the bus is empty.
+
 1. Enable I²C in `sudo raspi-config` → Interface Options → I²C, or add
-   `dtparam=i2c_arm=on` to `config.txt`. Add `dtparam=i2c_arm_baudrate=400000`
-   for one fixed 400 kHz bus speed. Use `100000` for the entire bus if
-   commissioning requires the fallback.
+   `dtparam=i2c_arm=on` to `config.txt`. For attached peripherals, add
+   `dtparam=i2c_arm_baudrate=400000` for one fixed 400 kHz bus speed. Use
+   `100000` for the entire bus if commissioning requires the fallback.
 2. For manual setup, load the userspace driver at boot.
 
    ```sh
    echo i2c-dev | sudo tee /etc/modules-load.d/pendulum-i2c.conf
    ```
 
-3. Use the [shared bus wiring](#environmental-sensors-and-oled).
+3. If fitting peripherals, use the [shared bus wiring](#environmental-sensors-and-oled).
    When moving an older OLED to bus 1, remove its `dtoverlay=i2c-gpio,bus=3,...`
    boot entry and set both `sensor_bus` and `oled_bus` to `1` in existing
    application configuration.

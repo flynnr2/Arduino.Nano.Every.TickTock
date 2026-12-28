@@ -36,10 +36,12 @@ git clone https://github.com/flynnr2/Arduino.Nano.Every.TickTock.git \
 ```sh
 cd "$HOME/Arduino.Nano.Every.TickTock"
 git pull --ff-only
+git status --short --branch
 git log -1 --oneline
 ```
 
-- [ ] Check the installer and install prerequisites.
+- [ ] Confirm the checkout is clean and on `main`. Check the installer and
+      install prerequisites.
 
 ```sh
 bash Raspberry.Pi/deploy/install.sh --check
@@ -48,15 +50,18 @@ sudo bash Raspberry.Pi/deploy/install.sh --install-prerequisites
 
 ## 3. Check the hardware and prepare the release
 
-- [ ] Power down before [wiring peripherals](WIRING.md#environmental-sensors-and-oled).
+- [ ] [Enable I²C-1](WIRING.md#raspberry-pi-os-configuration)
+      even on a USB-only receiver. The installer checks the I²C recovery service
+      during activation, and the service needs the shared hardware bus.
+- [ ] Power down before [wiring optional peripherals](WIRING.md#environmental-sensors-and-oled).
       Sensors and OLED use I²C-1. The [motion logger](MOTION_LOGGER.md) can
-      share I²C-1 or use dedicated I²C-0.
-- [ ] After startup, check `ls -l /dev/i2c-1` for shared devices and
-      `ls -l /dev/i2c-0` for dedicated motion. If missing, [enable the bus](WIRING.md#raspberry-pi-os-configuration).
+      share I²C-1 or use dedicated I²C-0. After reboot, check that
+      `ls -l /dev/i2c-1` shows the shared device. Check `ls -l /dev/i2c-0`
+      only if using dedicated motion.
 - [ ] Keep the Pi on network time, or [set up GPS/PPS for Pi time](TIMEKEEPING.md#fresh-host-os-commissioning)
       **before activation**. The setup helper refuses running or enabled
       receiver services. The Nano’s PPS input works independently.
-- [ ] After any reboot, reconnect to the Pi. Run the following in one
+- [ ] After any reboot, reconnect to the Pi and run `sudo -v`. Use the same
       terminal through step 4. Copy the **Prepared release** ID.
 
 ```sh
@@ -81,7 +86,9 @@ sudoedit "/opt/pendulum/releases/$release/config.json"
 - [ ] Set `sensors_enabled`, `oled_enabled` or `motion_enabled` to `false`
       for any devices you left out. For motion, set `motion_bus` to `1`
       on the shared bus or `0` on the dedicated bus.
-- [ ] Save and close the editor. Check the output shows the right `serial_port`.
+- [ ] Save and close the editor. In the output below, check that `serial_port`
+      shows the Nano's USB path, `baudrate` is `115200`, `logging_enabled` is
+      `true` and the three peripheral flags match what is fitted.
 
 ```sh
 sudo "/opt/pendulum/releases/$release/venv/bin/python" -I -m pendulum_pi check-config \
@@ -98,24 +105,33 @@ sudo bash Raspberry.Pi/deploy/install.sh --revision "$revision" \
 
 ## 5. Check the recording
 
-- [ ] Confirm all listed services report `active`. For a new install,
-      check the installed revision starts with the commit ID from step 2.
+- [ ] Confirm that each core service shows `ActiveState=active` and
+      `UnitFileState=enabled`. For a new install, the installed revision and
+      Git checkout should show the same full commit ID. Both release paths
+      should point into the prepared release from step 3.
 
 ```sh
 cat /opt/pendulum/source-revision.txt
-systemctl is-active pendulum-raw pendulum-acquire pendulum-analyze \
+git -C "$HOME/Arduino.Nano.Every.TickTock" rev-parse HEAD
+readlink -f /opt/pendulum/venv /opt/pendulum/raw-venv
+systemctl show -p Id -p ActiveState -p UnitFileState \
+  pendulum-raw pendulum-acquire pendulum-analyze \
   pendulum-web pendulum-storage pendulum-i2c-recovery
 hostname -I
 ```
 
+- [ ] For a new install, check that `pendulum-sensors`, `pendulum-motion`
+      and `pendulum-oled` are active and enabled when fitted, and inactive and
+      disabled when omitted. Use `systemctl show` with the same fields as above.
 - [ ] On the same trusted network, open `http://PI_ADDRESS:8080/` using the
       Pi’s address from `hostname -I`.
 - [ ] Under **Health → Capture & recording status**, look for **Recording**
       and **Recent captures**.
 - [ ] Under **Data & storage → Recorded files**, open the current session
-      and its latest segment. With PPS present and the pendulum swinging,
-      click **Refresh** after several periods. Check that **Timing reference
-      pulses** (`PCPS.CSV`) and **Pendulum periods** (`PCSW.CSV`) grow.
+      and its latest segment. Check that **Raw serial evidence** (`RAW.jsonl`)
+      grows. With PPS present and the pendulum swinging, click **Refresh**
+      after several periods and check that **Timing reference pulses**
+      (`PCPS.CSV`) and **Pendulum periods** (`PCSW.CSV`) grow.
 - [ ] In [Health → Pi services](SERVICES.md#pi-service-health), select **Refresh**.
       Check that the enrichment backlog drains.
 - [ ] Under **Acquisition health**, open **Capture, storage and transport
