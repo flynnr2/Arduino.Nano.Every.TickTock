@@ -180,7 +180,10 @@ hexadecimal literals or strings. For example `0x77` is 119 and `0x3D` is 61.
 | `oled_contrast`           | integer   | 128     | 0–255; display contrast                                 | Restart         |
 
 Full activation sets the enabled state of the sensor, OLED and motion
-services from these flags. Keep `sensor_bus` and `oled_bus` at `1` for the
+services from these flags and enables I²C recovery if any of them is `true`.
+For a receiver with all three flags `false`, I²C-1 is optional. Enable I²C-1
+before using full activation to add a peripheral later.
+Keep `sensor_bus` and `oled_bus` at `1` for the
 documented wiring. Set `motion_bus` to `0` only for [dedicated motion](MOTION_LOGGER.md).
 [Hardware recovery on I²C-0](I2C_RECOVERY.md#dedicated-motion-recovery) is a separate opt-in.
 

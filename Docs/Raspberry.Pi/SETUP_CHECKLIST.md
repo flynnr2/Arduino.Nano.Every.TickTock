@@ -50,14 +50,13 @@ sudo bash Raspberry.Pi/deploy/install.sh --install-prerequisites
 
 ## 3. Check the hardware and prepare the release
 
-- [ ] [Enable I²C-1](WIRING.md#raspberry-pi-os-configuration)
-      even on a USB-only receiver. The installer checks the I²C recovery service
-      during activation, and the service needs the shared hardware bus.
+- [ ] [Enable I²C-1](WIRING.md#raspberry-pi-os-configuration) if fitting
+      environmental sensors, motion or an OLED. A receiver with all three
+      disabled can leave I²C-1 off.
 - [ ] Power down before [wiring optional peripherals](WIRING.md#environmental-sensors-and-oled).
       Sensors and OLED use I²C-1. The [motion logger](MOTION_LOGGER.md) can
-      share I²C-1 or use dedicated I²C-0. After reboot, check that
-      `ls -l /dev/i2c-1` shows the shared device. Check `ls -l /dev/i2c-0`
-      only if using dedicated motion.
+      share I²C-1 or use dedicated I²C-0. If fitting peripherals, verify
+      `/dev/i2c-1` after reboot. For dedicated motion, verify `/dev/i2c-0` as well.
 - [ ] Keep the Pi on network time, or [set up GPS/PPS for Pi time](TIMEKEEPING.md#fresh-host-os-commissioning)
       **before activation**. The setup helper refuses running or enabled
       receiver services. The Nano’s PPS input works independently.
@@ -85,7 +84,8 @@ sudoedit "/opt/pendulum/releases/$release/config.json"
       Keep the quotes around the path and leave `baudrate` at `115200`.
 - [ ] Set `sensors_enabled`, `oled_enabled` or `motion_enabled` to `false`
       for any devices you left out. For motion, set `motion_bus` to `1`
-      on the shared bus or `0` on the dedicated bus.
+      on the shared bus or `0` on the dedicated bus. With all three flags
+      `false`, activation leaves I²C recovery disabled.
 - [ ] Save and close the editor. In the output below, check that `serial_port`
       shows the Nano's USB path, `baudrate` is `115200`, `logging_enabled` is
       `true` and the three peripheral flags match what is fitted.
@@ -116,13 +116,15 @@ git -C "$HOME/Arduino.Nano.Every.TickTock" rev-parse HEAD
 readlink -f /opt/pendulum/venv /opt/pendulum/raw-venv
 systemctl show -p Id -p ActiveState -p UnitFileState \
   pendulum-raw pendulum-acquire pendulum-analyze \
-  pendulum-web pendulum-storage pendulum-i2c-recovery
+  pendulum-web pendulum-storage
 hostname -I
 ```
 
 - [ ] For a new install, check that `pendulum-sensors`, `pendulum-motion`
       and `pendulum-oled` are active and enabled when fitted, and inactive and
       disabled when omitted. Use `systemctl show` with the same fields as above.
+      Check `pendulum-i2c-recovery` too. It should be active and enabled if any
+      of those workers is enabled, and inactive and disabled otherwise.
 - [ ] On the same trusted network, open `http://PI_ADDRESS:8080/` using the
       Pi’s address from `hostname -I`.
 - [ ] Under **Health → Capture & recording status**, look for **Recording**

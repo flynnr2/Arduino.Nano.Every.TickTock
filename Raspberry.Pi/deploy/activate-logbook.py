@@ -586,6 +586,8 @@ def activate(release, revision, *, check_only=False, recovery_check=None,
     disabled = {unit for unit, key in ((SENSORS, 'sensors_enabled'), (web.MOTION, 'motion_enabled'),
                                         (OLED, 'oled_enabled'))
                 if settings.get(key) is False}
+    if {SENSORS, web.MOTION, OLED} <= disabled:
+        disabled.add(bus_guard.UNIT)
     workers = tuple(unit for unit in targets if unit != PUBLISHER)
     running = tuple(unit for unit in workers if unit not in disabled)
     # Only check the controllers used by the selected workers.

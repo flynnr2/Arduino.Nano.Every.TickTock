@@ -295,9 +295,11 @@ The check also runs during rollback. It detects a gap but cannot replace lost da
 Check the [recovery worker](I2C_RECOVERY.md#monitor-both-buses) for each
 affected bus. Resolve any reported problem before retrying.
 
-- **Full update** — check both buses. I²C-1 requires a healthy, idle worker.
-  I²C-0 recovery must be idle if its status exists. A dedicated BSC0
-  reservation requires that status to be present.
+- **Full update** — when peripherals are enabled, check that I²C-1 recovery
+  is healthy and idle. I²C-0 recovery must be idle if its status exists. A
+  dedicated BSC0 reservation requires that status to be present. With all three
+  peripheral workers disabled, the installer leaves recovery off and checks
+  for unfinished restoration before the cutover.
 - **Selective update** — check only the buses used by the enabled workers
   being replaced. An I²C-0 motion-only update checks dedicated recovery
   independently of I²C-1.
