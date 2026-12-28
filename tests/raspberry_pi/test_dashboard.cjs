@@ -6,7 +6,7 @@ class Element{
  constructor(id=''){this.id=id;this.value='';this.textContent='';this.hidden=false;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.clientWidth=900;this.clientHeight=190;}
  append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;}add(item){this.children.push(item);}
  setAttribute(name,value){this.attributes[name]=value;}addEventListener(name,fn){this.listeners[name]=fn;}focus(){this.focused=true;}
- querySelectorAll(selector){return selector==='input'?this.children.flatMap(item=>item.children||[]).filter(item=>item.tagName==='input'):[];}
+ querySelectorAll(selector){return this.children.flatMap(item=>item.tagName===selector ? [item] : item.querySelectorAll?.(selector)||[]);}
  getContext(){return new Proxy({},{get:()=>()=>{},set:()=>true});}
 }
 const nodes=Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element(m[1])]));
@@ -45,7 +45,14 @@ const context=vm.createContext({document,window:{devicePixelRatio:1},location:{h
  requests.push({url,options});let data;
  if(url==='/api/status'){if(statusFailure)throw Error('Synthetic disconnected dashboard');data=state;}
  else if(url==='/api/health/services'){if(inventoryFailure)throw Error('Synthetic service inventory unavailable');data=requests.filter(r=>r.url===url).length===1 ? {...inventory,refreshing:true,sampled_utc:null} : inventory;}
- else if(url==='/api/config')data=options.method==='POST'?{saved:true}:{settings:{target_period_s:2,logging_enabled:true},editable:['target_period_s','logging_enabled'],nano_parameters:{ppsFastShift:{min:1,max:15,label:'Fast PPS shift',description:'Synthetic tunable description.'}},administration_enabled:true};
+ else if(url==='/api/config')data=options.method==='POST'?{saved:true}:{
+  settings:{target_period_s:2,logging_enabled:true,optical_path_mm:null,pivot_to_beam_mm:null,
+   replay_retention_days:7,replay_expiry_enabled:false,sensors_enabled:false,sensor_bus:1,baudrate:115200},
+  editable:['target_period_s','logging_enabled','optical_path_mm','pivot_to_beam_mm','replay_retention_days'],
+  nano_parameters:{ppsFastShift:{min:1,max:15,label:'Fast PPS shift',description:'Synthetic tunable description.'},
+   ppsMetrologyGraceMs:{mutable:false,min:1,max:86400000}},
+  administration_enabled:true,
+ };
  else if(url.startsWith('/api/history?'))data={points:[],sessions:[]};
  else if(url.startsWith('/api/files?'))data={entries:[{name:'PCSW.CSV',path:'synthetic/segment-000001/PCSW.CSV',directory:false,bytes:1234,modified:1,label:'Pendulum periods',description:'Individual period records for analysis.',recording_start_utc:'2026-11-10T12:00:00Z',recording_end_utc:'2026-11-10T13:00:00Z',coverage_scope:'segment',recording_state:'closed'}],next_cursor:null};
  else if(url.startsWith('/api/catalogue?'))data={segments:[],total:0,next_cursor:null};
@@ -217,23 +224,41 @@ module.exports=(async()=>{
  await inventoryPoll();
  assert.equal(requests.filter(r=>r.url==='/api/health/services').length,inventoryReads,'Hidden Health has no recurring service reads');
  assert(!requests.some(r=>r.url==='/api/commands'),'Status refresh and page loads never submit Nano reads from the browser');
+ nodes['tab-configuration'].onclick();await settle();
  nodes['token'].value='local-test-token';
+ const editable=Object.fromEntries(nodes.settings.querySelectorAll('input').map(input=>[input.name,input]));
+ assert(!editable.replay_retention_days);
+ assert(!nodes.hardware.children.some(term=>['sensor bus','baudrate','replay retention days'].includes(term.textContent)));
+ assert.equal(editable.optical_path_mm.value,'');
+ editable.optical_path_mm.value='5.2';
+ await nodes['settings-form'].listeners.submit({preventDefault(){},submitter:{disabled:false}});
+ const saved=requests.find(r=>r.url==='/api/config'&&r.options.method==='POST');
+ assert.deepEqual(JSON.parse(saved.options.body),{optical_path_mm:5.2});
+ assert.equal(vm.runInContext('configuredTarget',context),2);
+ await nodes['settings-form'].listeners.submit({preventDefault(){},submitter:{disabled:false}});
+ assert.equal(requests.filter(r=>r.url==='/api/config'&&r.options.method==='POST').length,1);
+ editable.optical_path_mm.value='';
+ await nodes['settings-form'].listeners.submit({preventDefault(){},submitter:{disabled:false}});
+ assert.deepEqual(JSON.parse(requests.filter(r=>r.url==='/api/config'&&r.options.method==='POST').at(-1).options.body),{optical_path_mm:null});
  await nodes['command-form'].listeners.submit({preventDefault(){},submitter:{disabled:false}});
  const command=requests.find(r=>r.url==='/api/commands');assert.equal(command.options.headers.Authorization,undefined,'Nano reads need no token');assert.equal(JSON.parse(command.options.body).command,'get ppsFastShift');assert.match(nodes['command-result'].textContent,/ok: get ppsFastShift/);
  nodes['action'].value='set';nodes['value'].value='4';
  await nodes['command-form'].listeners.submit({preventDefault(){},submitter:{disabled:false}});
  const write=requests.filter(r=>r.url==='/api/commands').at(-1);assert.equal(write.options.headers.Authorization,'Bearer local-test-token');assert.equal(JSON.parse(write.options.body).command,'set ppsFastShift 4');
- state.nano_tunables={fresh:true,complete:true,values:{ppsFastShift:4},errors:{}};await context.refreshStatus();
+ state.nano_tunables={fresh:true,complete:true,values:{ppsFastShift:4},errors:{},
+  commissioning:{opticalBlockedHigh:{label:'Optical beam polarity',display:'Low when blocked'}}};await context.refreshStatus();
  assert.match(nodes['nano-settings-state'].textContent,/1\/1 current Nano values read/);assert.equal(nodes['nano-settings'].children[0].children[1].textContent,'4');
+ assert.equal(nodes['nano-commissioning-values'].children[1].textContent,'Low when blocked');
  state.service_stale=true;await context.refreshStatus();assert.equal(nodes['nano-settings'].children[0].children[1].textContent,'Waiting','Stale acquisition cannot claim current tunables');state.service_stale=false;
+ assert.equal(nodes['nano-commissioning-values'].children.length,0);
  await context.refreshStatus();statusFailure=true;await context.refreshStatus();assert.equal(nodes['nano-settings'].children[0].children[1].textContent,'Waiting','Disconnected dashboard must hide cached current values');nodes['value'].value='99';context.nanoInputSelection();assert.equal(nodes['value'].value,'99','Stale values cannot seed Nano changes');statusFailure=false;
  state.nano_tunables={fresh:false,complete:false,state:'partial',values:{},errors:{ppsFastShift:'Synthetic read failure'}};await context.refreshStatus();assert.match(nodes['nano-settings-state'].textContent,/0\/1 Nano values read.*could not be read.*Get parameter/);
  state.nano_tunables.automatic_stopped=true;await context.refreshStatus();assert.match(nodes['nano-settings-state'].textContent,/Automatic reading paused.*protect capture.*Get parameter/);
  state.nano_tunables={fresh:false,state:'waiting',values:{}};await context.refreshStatus();assert.match(nodes['nano-settings-state'].textContent,/Waiting for fresh period and PPS captures/);
- vm.runInContext("nanoParameters.ppsMetrologyGraceMs={mutable:false,min:1,max:86400000}",context);
  nodes.action.value='get';nodes.action.onchange();
  const retired='ppsMetrologyGraceMs';
- assert.match(nodes.parameter.children.find(option=>option.value===retired).text,/read-only/);
+ assert(!nodes.parameter.children.some(option=>option.value===retired));
+ assert(!nodes['nano-settings'].children.some(row=>row.children[0].children[0].textContent.includes(retired)));
  nodes.parameter.value=retired;
  nodes.action.value='set';nodes.action.onchange();
  assert(!nodes.parameter.children.some(option=>option.value===retired));

@@ -1,5 +1,6 @@
 """HTTP integration tests, including bounded live-file snapshots."""
 from dataclasses import replace
+import json
 from pathlib import Path
 import sqlite3
 import time
@@ -78,6 +79,20 @@ def test_observatory_settings_and_bounded_history_api(setup):
                   'start=0&end=999999999', 'max_points=99999999', 'max_points=1',
                   'session=../../private', 'unknown=true', 'series=unknown'):
         assert client.get('/api/history?' + query).status_code == 400
+
+
+def test_optical_geometry_can_be_set_and_cleared_without_overwriting_other_fields(setup):
+    client, config, _ = setup
+    assert client.post('/api/config', json={'optical_path_mm': 5.2}, headers=headers()).status_code == 200
+    for bad in (True, '5.2', -1, float('inf'), 10**400):
+        assert client.post('/api/config', json={'pivot_to_beam_mm': bad}, headers=headers()).status_code == 400
+    assert client.post('/api/config', json={'pivot_to_beam_mm': 248.5}, headers=headers()).status_code == 200
+    current = load_settings(config)
+    assert (current.optical_path_mm, current.pivot_to_beam_mm) == (5.2, 248.5)
+    assert client.post('/api/config', json={'optical_path_mm': None, 'pivot_to_beam_mm': None},
+                       headers=headers()).status_code == 200
+    assert load_settings(config).optical_path_mm is None
+    assert 'optical_path_mm' not in json.loads(config.read_text())
 
 
 def test_time_health_cannot_remain_fresh_when_acquisition_stops(setup):
@@ -295,8 +310,9 @@ def test_dashboard_tabs_supported_controls_and_removed_assets(setup):
         assert client.get('/static/'+asset).status_code==404
     source=Path(__file__).resolve().parents[2]/'Nano.Every/src/PendulumCommands.h'
     params=re.findall(r'PARAM_[A-Z_]+\[\] = "([^"]+)"',source.read_text())
-    select=html.split('<select id="parameter">')[1].split('</select>')[0]
-    assert re.findall(r'<option value="([^"]+)"',select)==params
+    select=re.search(r'<select id="parameter"[^>]*>(.*?)</select>', html).group(1)
+    assert re.findall(r'<option value="([^"]*)"', select)==['']
+    assert set(client.get('/api/config').json['nano_parameters'])==set(params)
     assert 'id="token" type="password"' in html
     # Keep the Pi services inventory visible and other panels collapsed.
     class Disclosures(HTMLParser):

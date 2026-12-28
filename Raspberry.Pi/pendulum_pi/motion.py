@@ -1,13 +1,14 @@
 """Optical passage speed and harmonic semi-amplitude estimates.
 
-The fixed geometry is provisional, not an electrical switching calibration.
-No turning point, force history or physical left/right direction is measured.
+Geometry describes the blocked optical travel and its radius from the pivot.
+The estimates use a near-centre harmonic approximation.
 """
 from collections import deque
 import math
 from statistics import median
 
 MODEL = 'optical_motion_3.79mm_1242mm_v1'
+CONFIGURED_MODEL = 'optical_motion_station_geometry_v2'
 PATH_MM = 3.79
 RADIUS_MM = 1242.0
 WINDOW = 300
@@ -27,37 +28,59 @@ def _quantile(ordered, fraction, reference=0):
 
 
 class MotionEstimator:
-    def __init__(self):
+    def __init__(self, optical_path_mm=None, pivot_to_beam_mm=None):
+        self.dimensions = optical_path_mm, pivot_to_beam_mm
         self.samples = deque(maxlen=WINDOW)
         self.sequence = None
         self.extended = None
         self.revision = 0
+
+    def reset(self):
+        self.__init__(*self.dimensions)
+
+    def configure(self, dimensions):
+        if dimensions != self.dimensions:
+            self.dimensions = dimensions
+            self.samples.clear()
+            self.revision += 1
+
+    def geometry(self):
+        if self.dimensions == (None, None):
+            return MODEL, PATH_MM, RADIUS_MM
+        return CONFIGURED_MODEL, *self.dimensions
 
     def observe(self, seq, intervals_us):
         step = ((seq - self.sequence) & 0xffffffff) if self.sequence is not None else None
         if step == 0:
             return
         if step is not None and step != 1:
-            self.__init__()
+            self.reset()
         self.extended = self.extended + 1 if self.extended is not None else seq
         self.sequence = seq
+        model, path_mm, radius_mm = self.geometry()
+        if path_mm is None:
+            return
         parts = [value / 1e6 for value in intervals_us]
         period = math.fsum(parts)
-        # Conservative optical clearance / seconds-pendulum plausibility gates.
+        # Preserve the old seconds-pendulum bounds for the legacy geometry.
+        # Explicit geometry uses the measured period to bound each half cycle.
+        legacy = model == MODEL
+        half_min, half_max = (.75, 1.25) if legacy else (.375 * period, .625 * period)
         # A rejected passage is a gap, not an invitation to carry old estimates.
         if (not all(math.isfinite(v) and v > 0 for v in parts)
-                or not 1.5 <= period <= 2.5
-                or any(not .75 <= sum(parts[i:i+2]) <= 1.25
+                or legacy and not 1.5 <= period <= 2.5
+                or any(not half_min <= sum(parts[i:i+2]) <= half_max
                        or parts[i+1] / sum(parts[i:i+2]) > .20 for i in (0, 2))):
             self.samples.clear()
             self.revision += 1
             return
-        speeds = [PATH_MM / parts[i] for i in (1, 3)]
-        amplitudes = [math.degrees(v * period / (2 * math.pi * RADIUS_MM)) for v in speeds]
+        speeds = [path_mm / parts[i] for i in (1, 3)]
+        amplitudes = [math.degrees(v * period / (2 * math.pi * radius_mm)) if radius_mm is not None else None
+                      for v in speeds]
         # Midpoint half = exit half - (end block - start block)/2.
         # A tick needs the preceding tock passage; never impute that boundary.
         # The saved speed also supplies that block for older five-field rows.
-        previous_block_us = (PATH_MM / self.samples[-1][2] * 1e6
+        previous_block_us = (path_mm / self.samples[-1][2] * 1e6
                              if self.samples else None)
         tick_half_us = (math.fsum(intervals_us[:2]) -
                         (intervals_us[1] - previous_block_us) / 2
@@ -69,11 +92,16 @@ class MotionEstimator:
             self.samples.popleft()
 
     def snapshot(self, available, stale=False):
+        model, path_mm, radius_mm = self.geometry()
         usable = bool(available and not stale and self.samples)
         rows = list(self.samples)[-WINDOW:]
         latest = dict(zip(FIELDS, rows[-1][1:5])) if usable else dict.fromkeys(FIELDS)
-        means = {name: math.fsum(row[i+1] for row in rows) / len(rows) if usable else None
-                 for i, name in enumerate(FIELDS)}
+        means = dict.fromkeys(FIELDS)
+        if usable:
+            for name, values in zip(FIELDS, zip(*(row[1:5] for row in rows))):
+                measured = [value for value in values if value is not None]
+                if measured:
+                    means[name] = math.fsum(measured) / len(measured)
         # Every consecutive 15 periods covers all sequence positions, regardless
         # of the first sequence modulo 15. Include partial ends of the selected
         # rolling window instead of silently using older complete cycles.
@@ -86,7 +114,7 @@ class MotionEstimator:
             side, period_phase = phase % 2, phase // 2
             selected = [row for row in rows if row[0] % CYCLE_PERIODS == period_phase] if usable else []
             speeds = sorted(row[1+side] for row in selected)
-            amplitudes = sorted(row[3+side] for row in selected)
+            amplitudes = sorted(row[3+side] for row in selected if row[3+side] is not None)
             halves = sorted(row[5+side] for row in selected
                             if len(row) >= 7 and row[5+side] is not None)
             reference = references[side]
@@ -119,8 +147,8 @@ class MotionEstimator:
             peak = max(gains)
             if peak > 0:
                 candidate = gains.index(peak)
-        return dict(model=MODEL, revision=self.revision, available=usable, stale=stale,
-                    effective_path_mm=PATH_MM, pivot_to_beam_mm=RADIUS_MM,
+        return dict(model=model, revision=self.revision, available=usable, stale=stale,
+                    effective_path_mm=path_mm, pivot_to_beam_mm=radius_mm,
                     latest=latest, mean=means, count=len(rows), window_periods=WINDOW,
                     learning=len(rows) < WINDOW, cycle=dict(periods=CYCLE_PERIODS, half_phases=30,
                     complete_cycles=complete_cycles, sample_count=len(rows), window_periods=WINDOW,

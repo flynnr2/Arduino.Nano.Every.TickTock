@@ -29,8 +29,12 @@ configuration without the administrator token. `GET /api/config` similarly omits
 the token. Its `editable` array identifies the live fields; `nano_parameters`
 lists the firmware tunable names, limits and descriptions. Nano current values
 are read automatically after a validated connection and shown without a token;
-the metadata defaults are not substituted for device readings. An authenticated
-`POST /api/config` accepts only a nonempty patch of those fields. See the
+the metadata defaults are not substituted for device readings. The dashboard
+also shows commissioning values from the Nano's settings report, including
+optical polarity and GNSS receiver settings. Change them through the
+[Nano commissioning workflow](../Development/Firmware_Updates.md#persistent-settings).
+An authenticated `POST /api/config` accepts only a nonempty patch of live Pi
+settings. See the
 [HTTP reference](HTTP_API.md#configuration).
 
 **Live** fields can be changed through the dashboard. `pendulum-raw` checks
@@ -137,6 +141,8 @@ Replay expiry also requires approval from a verified full off-device backup.
 | `forecast_cycle_length`  | integer        | 0       | 0–120 periods; optional next-period repeating pattern             | Live  |
 | `pps_holdover_seconds`   | integer        | 180     | 5–86400 seconds; maximum age for display PPS calibration holdover | Live  |
 | `target_period_s`        | number or null | null    | 0.1–120 seconds; target used for displayed clock-rate comparison  | Live  |
+| `optical_path_mm`        | number or null | null    | 0.001–100000 mm; effective travel while the beam is blocked       | Live  |
+| `pivot_to_beam_mm`       | number or null | null    | 0.001–100000 mm; distance from the pivot to the optical crossing  | Live  |
 | `history_retention_days` | integer        | 30      | 1–3650 days; derived display-history retention                    | Live  |
 | `history_max_mb`         | integer        | 256     | 8–4096 MiB; derived history budget                                | Live  |
 
@@ -145,17 +151,22 @@ The dashboard, OLED and publisher use the same PPS-calibrated
 [display timebase](OBSERVATORY.md#period-rate-and-display-timebase) for filling,
 holdover and recovery.
 
-`forecast_cycle_length=0` disables the individual-period diagnostic. Set `1` for
-mean-only next-period prediction on a uniform pendulum, or `15` for this
-Synchronome's repeating impulse pattern. Other lengths through 120 allow another
-pendulum's repeating pattern without a clock-type setting. Pattern adaptation
+`forecast_cycle_length=0` disables the individual-period diagnostic in
+`GET /api/status`. Set `1` for mean-only next-period prediction on a uniform
+pendulum. For a repeating impulse pattern, use the measured number of full
+periods in the pattern, up to 120. Pattern adaptation
 uses a fixed 600-second half-life. Each forecast is frozen before the next period
 arrives, then scored before learning from that observation. Changing cycle length
 resets only the forecast. It never changes the primary mean or published rate.
 
-A null target leaves gain/loss comparison unavailable. These settings describe
-display estimates and sampled history; they do not rewrite raw counters, change
-Nano firmware PPS discipline or configure offline analysis. [DATA_FORMAT.md](DATA_FORMAT.md#observatory-display-history)
+A null target leaves gain/loss comparison unavailable. Under **Configuration →
+Optical geometry**, enter effective blocked travel to estimate speed. Measure
+entry-to-exit travel directly, or estimate it from the rod or flag width at the
+beam plus the effective slit width. Enter the pivot-to-beam distance for
+semi-amplitude as well. A station with both fields blank retains the original
+seconds-pendulum model. Changing geometry resets the motion window on the first
+capture with the new setting. Past observations retain their original geometry.
+[DATA_FORMAT.md](DATA_FORMAT.md#observatory-display-history)
 owns history sampling, continuity and statistical semantics.
 
 ## Sensors and OLED

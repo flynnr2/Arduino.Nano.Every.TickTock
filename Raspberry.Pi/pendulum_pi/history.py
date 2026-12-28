@@ -233,6 +233,8 @@ class HistoryWriter:
                  'environment': tuple(environment.get(name, {}).get('fresh', environment.get('simulated', False))
                                       for name in ('sht4x', 'bmp280')),
                  'motion': (motion.get('model'), motion.get('revision'), motion.get('available', False))}
+        if motion.get('model') and motion['model'] != MOTION_MODEL:
+            state['motion'] += (motion.get('effective_path_mm'), motion.get('pivot_to_beam_mm'))
         reasons = list(dict.fromkeys(self._pending))
         dropped = self._health['dropped_points']
         if (dropped != self._dropped_seen and self._overflow_after_mono is not None
@@ -313,8 +315,9 @@ class HistoryWriter:
         point['quality']['window_learning'] = estimate.get('learning', True)
         point['quality']['window_seconds'] = _number(estimate.get('window_seconds'))
         point['quality']['window_priming'] = estimate.get('priming', {})
-        motion = display.get('motion', {})
-        point['motion_geometry'] = dict(model=MOTION_MODEL, effective_path_mm=PATH_MM, pivot_to_beam_mm=RADIUS_MM)
+        point['motion_geometry'] = dict(model=motion.get('model', MOTION_MODEL),
+                                        effective_path_mm=motion.get('effective_path_mm', PATH_MM),
+                                        pivot_to_beam_mm=motion.get('pivot_to_beam_mm', RADIUS_MM))
         point['quality']['motion_learning'] = motion.get('learning', True)
         point['quality']['motion_count'] = motion.get('count', 0)
         for name in MOTION_SERIES:

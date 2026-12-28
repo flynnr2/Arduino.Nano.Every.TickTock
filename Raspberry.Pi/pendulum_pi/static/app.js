@@ -1,8 +1,45 @@
 'use strict';
 const byId = id => document.getElementById(id);
 let filePath = '', nextCursor = null, catalogueCursor = null, busyStatus = false, latestState = null;
-let configuredTarget = null, nanoParameters = {};
-const labels = {logging_enabled:['Record measurements','Stop/start recording without stopping monitoring.'],flush_seconds:['Flush interval (seconds)','Time between log flushes.'],segment_bytes:['Combined set limit (bytes)','Rotate every file together when the set reaches this size.'],file_bytes:['Individual file limit (bytes)','Any file reaching this limit rotates the entire set.'],segment_seconds:['Maximum set age (seconds)','Rotate the entire set after this recording duration.'],storage_budget_mb:['Local storage budget (MiB)','Delete eligible archived data before this budget is exhausted.'],measurement_retention_days:['Local measurement history (days)','Target retention, subject to the storage budget.'],diagnostic_retention_days:['Local diagnostic history (days)','Verified archived diagnostics may expire sooner.'],summary_retention_days:['Local summary history (days)','Keep one-minute summaries for long-term trends.'],replay_retention_days:['Replay archive retention (days)','Keep exact analysis replay inputs for at least this long after a segment closes.'],export_max_mb:['Maximum download (MiB)','Reject larger packages; select a narrower range or summaries.'],compression_enabled:['Compress closed sets','Verify compressed files before removing originals.'],storage_interval_seconds:['Storage maintenance interval (seconds)','How often completed sets are processed.'],min_free_mb:['Minimum free space (MiB)','Stop recording before storage is exhausted.'],forecast_cycle_length:['Forecast cycle length (periods)','0 disables prediction; 1 predicts a uniform period; use a measured repeating cycle (15 for this Synchronome).'],pps_holdover_seconds:['PPS holdover limit (seconds)','Reuse the last qualified calibration, then pause estimates until PPS recovers. Raw PPS recording continues.'],target_period_s:['Target full period (seconds)','Leave blank for no target. Gain/loss requires an explicitly chosen target.'],history_retention_days:['Display history retention (days)','Separate sampled history; does not delete raw recordings.'],history_max_mb:['Display history budget (MiB)','Bounded local cache of sampled display estimates.']};
+let configuredTarget = null, nanoParameters = {}, savedSettings = {};
+let loadingSettings = false;
+const settingsGroups = {
+ 'Period & timing': {
+  target_period_s:['Target full period (seconds)','Leave blank to omit gain/loss.',{min:0.1,max:120}],
+  pps_holdover_seconds:['PPS holdover limit (seconds)','Reuse the last qualified calibration for up to this long if PPS is interrupted.'],
+  forecast_cycle_length:['Forecast cycle length (periods)','API diagnostic. Use 0 to disable, 1 for a uniform period, or the length of a measured repeating pattern.',{min:0,max:120,step:1}],
+ },
+ 'Optical geometry': {
+  optical_path_mm:['Effective blocked travel (mm)','Enter the travel from beam interruption to beam clearance. Estimate it from the rod or flag width plus the effective slit width.',{min:0.001,max:100000}],
+  pivot_to_beam_mm:['Pivot-to-beam distance (mm)','Measure from the pivot to the crossing point. The dashboard uses this distance to estimate the angle.',{min:0.001,max:100000}],
+ },
+ 'Recording': {
+  logging_enabled:['Record measurements','Start or stop recording while monitoring continues.'],
+  flush_seconds:['Flush interval (seconds)','Time between log flushes.'],
+  segment_bytes:['Combined set limit (bytes)','Rotate the whole set at this combined size.'],
+  file_bytes:['Individual file limit (bytes)','Rotate the whole set when any file reaches this size.'],
+  segment_seconds:['Maximum set age (seconds)','Rotate the whole set after this recording duration.'],
+  min_free_mb:['Minimum free space (MiB)','Stop recording before storage is exhausted.'],
+ },
+ 'Retention & downloads': {
+  storage_budget_mb:['Local storage budget (MiB)','Delete eligible archived data before this budget is exhausted.'],
+  measurement_retention_days:['Local measurement retention (days)','Target retention, subject to the storage budget.'],
+  diagnostic_retention_days:['Local diagnostic retention (days)','Verified archived diagnostics may expire sooner.'],
+  summary_retention_days:['Local summary retention (days)','Keep one-minute summaries for long-term trends.'],
+  replay_retention_days:['Replay archive retention (days)','Keep exact replay inputs for at least this long after a segment closes.'],
+  history_retention_days:['Display history retention (days)','Retention for the sampled dashboard history.'],
+  history_max_mb:['Display history budget (MiB)','Storage limit for the sampled dashboard history.'],
+  compression_enabled:['Compress closed sets','Verify compressed files before removing originals.'],
+  storage_interval_seconds:['Storage maintenance interval (seconds)','How often completed sets are processed.'],
+  export_max_mb:['Maximum download (MiB)','Larger packages require a narrower range or summaries.'],
+ },
+};
+const optionalSettings = new Set(['target_period_s','optical_path_mm','pivot_to_beam_mm']);
+const peripheralSettings = {
+ sensors_enabled:['sensor_interval_seconds','sensor_stale_seconds','sensor_bus','bmp280_address','sht4x_address'],
+ motion_enabled:['motion_bus','motion_address'],
+ oled_enabled:['oled_bus','oled_address','oled_contrast'],
+};
 function backupView(backup, now=Date.now()){
  if(backup.state!=='verified')return {notice:'No verified backup status available.',details:{}};
  const timestamp=value=>typeof value==='string' ? Date.parse(value) : NaN;
@@ -349,8 +386,12 @@ byId('history-rate-unit').addEventListener('change',()=>{byId('rate-unit').value
 
 function renderNanoSettings(state=latestState || {}) {
  const snapshot=state.nano_tunables || {},values=snapshot.values || {},errors=snapshot.errors || {};
- const connected=Boolean(!state.service_stale&&!state.stopped&&state.connected&&state.ready),live=connected&&snapshot.fresh;
+ const connected=Boolean(state.source==='serial'&&!state.service_stale&&!state.stopped&&state.connected&&state.ready),live=connected&&snapshot.fresh;
  const keys=Object.keys(nanoParameters),count=keys.filter(key=>Object.hasOwn(values,key)).length;
+ const errorCount=keys.filter(key=>Object.hasOwn(errors,key)).length;
+ const commissioning=connected?Object.values(snapshot.commissioning || {}):[];
+ byId('nano-commissioning-state').hidden=commissioning.length>0;
+ showDefinitions(byId('nano-commissioning-values'),Object.fromEntries(commissioning.map(field=>[field.label,field.display])));
  let message;
  if(state.source&&state.source!=='serial')message='Nano tunables are unavailable for demo or replay data.';
  else if(!connected)message='Waiting for current Nano values from a validated connection.';
@@ -358,7 +399,7 @@ function renderNanoSettings(state=latestState || {}) {
  else if(snapshot.complete)message=`${count}/${keys.length} current Nano values read. Reading needs no token; changes require the administrator token.`;
  else if(snapshot.automatic_stopped)message=`${count}/${keys.length} Nano values read. Automatic reading paused after a failed read to protect capture; use Get parameter for individual reads.`;
  else if(snapshot.state==='waiting')message='Waiting for fresh period and PPS captures before reading Nano values.';
- else message=`${count}/${keys.length} Nano values read${Object.keys(errors).length ? ` · ${Object.keys(errors).length} could not be read; use Get parameter to try again` : ' · reading remaining parameters'}.`;
+ else message=`${count}/${keys.length} Nano values read${errorCount ? ` · ${errorCount} could not be read. Use Get parameter to try again.` : ' · reading remaining parameters.'}`;
  byId('nano-settings-state').textContent=message;
  const rows=byId('nano-settings');rows.replaceChildren();
  for(const [key,meta] of Object.entries(nanoParameters)){
@@ -370,15 +411,15 @@ function renderNanoSettings(state=latestState || {}) {
 }
 function nanoParameterOptions(){
  const select=byId('parameter'),selected=select.value,writing=byId('action').value==='set';
- if(!Object.keys(nanoParameters).length)return;
  select.replaceChildren();
+ select.add(new Option('Choose a parameter',''));
  for(const [key,meta] of Object.entries(nanoParameters)){
   if(writing&&meta.mutable===false)continue;
   select.add(new Option(meta.mutable===false ? key+' (read-only)' : key,key));
  }
  // Never switch a pending write silently to the first editable parameter.
- select.value=writing&&nanoParameters[selected]?.mutable===false ? '' : selected;
- select.required=writing;
+ select.value=nanoParameters[selected]&&!(writing&&nanoParameters[selected].mutable===false) ? selected : '';
+ select.required=['get','set'].includes(byId('action').value);
  if(!select.value)byId('value').value='';
 }
 function nanoInputSelection(){
@@ -387,8 +428,92 @@ function nanoInputSelection(){
  if(meta){input.min=String(meta.min);input.max=String(meta.max);input.step='1';}
  if(byId('action').value==='set'&&!latestState?.service_stale&&!latestState?.stopped&&latestState?.connected&&latestState?.ready&&latestState?.nano_tunables?.fresh&&Object.hasOwn(latestState.nano_tunables.values || {},key))input.value=String(latestState.nano_tunables.values[key]);
 }
-async function loadSettings(){try{const config=await api('/api/config');configuredTarget=config.settings.target_period_s ?? null;nanoParameters=config.nano_parameters || {};nanoParameterOptions();renderNanoSettings();byId('admin-state').textContent=config.administration_enabled ? 'An administrator token is required for changes. It is not saved by this page.' : 'Administration is disabled. Set an API token in the Pi configuration to enable changes.';byId('settings').replaceChildren();const hardware={};for(const [key,value] of Object.entries(config.settings)){if(!config.editable.includes(key)){hardware[pretty(key)]=value;continue;}const label=document.createElement('label'),input=document.createElement('input'),hint=document.createElement('small');label.textContent=labels[key]?.[0] || pretty(key);input.name=key;input.type=typeof value === 'boolean' ? 'checkbox':'number';if(input.type === 'checkbox') input.checked=value;else{input.value=value ?? '';input.step='any';input.required=key!=='target_period_s';if(key==='forecast_cycle_length'){input.min='0';input.max='120';input.step='1';}if(key==='target_period_s'){input.min='0.1';input.max='120';input.placeholder='Not chosen';}}hint.textContent=labels[key]?.[1] || '';label.append(input,hint);if(key==='target_period_s'){const preset=document.createElement('button');preset.type='button';preset.textContent='Use 2-second preset';preset.className='preset';preset.onclick=()=>{input.value='2';byId('settings-result').textContent='2-second target selected. Save live settings to apply it.';};label.append(preset);}byId('settings').append(label);}showDefinitions(byId('hardware'),hardware);}catch(error){byId('settings-result').textContent=error.message;}}
-byId('settings-form').addEventListener('submit',async event=>{event.preventDefault();const changes={};for(const input of byId('settings').querySelectorAll('input'))changes[input.name]=input.type==='checkbox' ? input.checked:input.name==='target_period_s' && input.value.trim()==='' ? null:Number(input.value);const button=event.submitter;button.disabled=true;try{await api('/api/config',mutation(changes));configuredTarget=changes.target_period_s ?? null;byId('settings-result').textContent='Saved. The acquisition service reloads live settings within one second.';}catch(error){byId('settings-result').textContent=error.message;}finally{button.disabled=false;}});
+function settingInput(key, value, [title, description, constraints={}]) {
+ const label=document.createElement('label'),input=document.createElement('input'),hint=document.createElement('small');
+ label.textContent=title;
+ input.name=key;
+ if(typeof value==='boolean'){
+  input.type='checkbox';
+  input.checked=value;
+ }else{
+  input.type='number';
+  input.value=value ?? '';
+  input.step=String(constraints.step ?? 'any');
+  input.required=!optionalSettings.has(key);
+  if(!input.required)input.placeholder='Not set';
+  if(constraints.min!==undefined)input.min=String(constraints.min);
+  if(constraints.max!==undefined)input.max=String(constraints.max);
+ }
+ hint.textContent=description;
+ label.append(input,hint);
+ if(key==='target_period_s'){
+  const preset=document.createElement('button');
+  preset.type='button';
+  preset.textContent='Use 2-second preset';
+  preset.className='preset';
+  preset.onclick=()=>{input.value='2';byId('settings-result').textContent='2-second target selected. Save live settings to apply it.';};
+  label.append(preset);
+ }
+ return label;
+}
+async function loadSettings(){
+ if(loadingSettings)return;
+ loadingSettings=true;
+ try{
+  const config=await api('/api/config'),settings=config.settings,editable=new Set(config.editable);
+  savedSettings={...settings};
+  configuredTarget=settings.target_period_s ?? null;
+  nanoParameters=Object.fromEntries(Object.entries(config.nano_parameters || {}).filter(([key])=>key!=='ppsMetrologyGraceMs'));
+  nanoParameterOptions();
+  renderNanoSettings();
+  byId('admin-state').textContent=config.administration_enabled ? 'Enter the administrator token to save changes.' : 'Set an API token in the Pi configuration to enable changes.';
+  byId('settings').replaceChildren();
+  if(!settings.replay_expiry_enabled||!settings.archive_dir)editable.delete('replay_retention_days');
+  for(const [title,fields] of Object.entries(settingsGroups)){
+   const inputs=Object.entries(fields).filter(([key])=>editable.has(key))
+      .map(([key,spec])=>settingInput(key,settings[key],spec));
+   if(!inputs.length)continue;
+   const group=document.createElement('fieldset'),heading=document.createElement('legend'),grid=document.createElement('div');
+   heading.textContent=title;
+   grid.className='form-grid';
+   grid.append(...inputs);
+   group.append(heading,grid);
+   if(title==='Optical geometry'){
+    const hint=document.createElement('p');
+    hint.className='muted';
+    hint.textContent='Enter blocked travel for velocity and both measurements for angle. Leaving both blank keeps the legacy seconds-pendulum model.';
+    group.append(hint);
+   }
+   byId('settings').append(group);
+  }
+  const hidden=new Set(['baudrate','replay_retention_days']);
+  for(const [switchKey,fields] of Object.entries(peripheralSettings)){
+   if(!settings[switchKey])for(const key of fields)hidden.add(key);
+  }
+  const hardware=Object.fromEntries(Object.entries(settings).filter(([key])=>!editable.has(key)&&!hidden.has(key))
+     .map(([key,value])=>[pretty(key),value]));
+  showDefinitions(byId('hardware'),hardware);
+ }catch(error){byId('settings-result').textContent=error.message;}
+ finally{loadingSettings=false;}
+}
+byId('settings-form').addEventListener('submit',async event=>{
+ event.preventDefault();
+ const changes={};
+ for(const input of byId('settings').querySelectorAll('input')){
+  const value=input.type==='checkbox' ? input.checked : input.value==='' ? null : Number(input.value);
+  if(value!==savedSettings[input.name])changes[input.name]=value;
+ }
+ if(!Object.keys(changes).length){byId('settings-result').textContent='No changes to save.';return;}
+ const button=event.submitter;
+ button.disabled=true;
+ try{
+  await api('/api/config',mutation(changes));
+  Object.assign(savedSettings,changes);
+  configuredTarget=savedSettings.target_period_s ?? null;
+  byId('settings-result').textContent='Saved. Live settings apply as the services reload them.';
+ }catch(error){byId('settings-result').textContent=error.message;}
+ finally{button.disabled=false;}
+});
 function showFilePath(){byId('file-path').replaceChildren();const root=document.createElement('button');root.textContent='All sessions';root.type='button';root.onclick=()=>loadFiles('');byId('file-path').append(root);let prefix='';for(const part of filePath.split('/').filter(Boolean)){prefix=prefix ? `${prefix}/${part}`:part;const target=prefix,button=document.createElement('button');button.textContent=part;button.type='button';button.onclick=()=>loadFiles(target);byId('file-path').append(button);}}
 function recordedCoverage(entry){
  const utc=value=>{const time=Date.parse(value);return Number.isFinite(time) ? new Date(time).toISOString().replace('T',' ').replace(/\.\d{3}Z$/,' UTC') : null;};

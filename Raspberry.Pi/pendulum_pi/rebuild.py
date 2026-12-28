@@ -162,6 +162,7 @@ def legacy_inputs(roots, identity, info):
     nominal = decode(('CFG,'+','.join(f'{k}={v}' for k, v in cfg.items())).encode()).values['nhz']
     settings = {k: info.get('settings', {}).get(k, default) for k, default in
                 (('target_period_s', None), ('pps_holdover_seconds', 180), ('forecast_cycle_length', 0))}
+    geometry = {}
     changes = []
     try:
         with member(roots, identity, 'PI.CSV') as raw:
@@ -187,6 +188,7 @@ def legacy_inputs(roots, identity, info):
             while changes and changes[0][0] <= receipt['ts_ms']:
                 _, config = changes.popleft()
                 settings.update({key: config[key] for key in settings if key in config})
+                geometry = config.get('optical_geometry', {})
             if receipt.get('fragment'):
                 continue
             try:
@@ -213,7 +215,7 @@ def legacy_inputs(roots, identity, info):
                 source='serial', logging=dict(session=info['session'], path=identity,
                     reason=info.get('reason', 'raw_backfill'), active=True, enabled=True),
                 counters={}, environment=env, time_health={'status': 'unavailable', 'fresh': False},
-                settings=dict(settings)), offset
+                settings=dict(settings), optical_geometry=geometry), offset
         if any(row is not None for row in expected.values()):
             raise ValueError(f'Accepted capture CSVs do not match RAW receipts in {identity}')
 

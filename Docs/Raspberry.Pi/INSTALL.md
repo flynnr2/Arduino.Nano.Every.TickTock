@@ -161,6 +161,9 @@ sudo journalctl -u pendulum-raw -u pendulum-acquire -n 50 --no-pager
 
 - [ ] For [live settings](CONFIGURATION.md), use **Configuration** and the
       [administrator token](CONFIGURATION.md#administrator-token-and-network-access).
+- [ ] Set **Target full period** under **Period & timing** if you want gain/loss
+      against a reference period. For optical speed and estimated angle, enter
+      the station's measurements under [Optical geometry](CONFIGURATION.md#display-and-derived-history).
 - [ ] For other settings, edit and validate the installed file. For a new
       Nano port, set `serial_port` to the observed USB path and keep
       `baudrate` at `115200`.

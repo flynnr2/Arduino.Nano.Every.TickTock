@@ -17,7 +17,7 @@ import time
 
 from .commands import IDENT, validate_command
 from .common import atomic_json, boot_id, notify_watchdog, read_json
-from .config import load_settings
+from .config import MEASUREMENT_FIELDS, OPTICAL_GEOMETRY_FIELDS, load_settings
 from .transport import Reader
 
 DATABASE = 'nano-inbox.sqlite3'
@@ -26,7 +26,6 @@ LIVE = 'nano-monitor.sock'
 STATUS = 'nano-receiver.json'
 ACK = 'nano-consumed.json'
 CHECKPOINT = 'nano-session.json'
-MEASUREMENT_FIELDS = ('target_period_s', 'pps_holdover_seconds', 'forecast_cycle_length')
 JOURNAL_MIB = 128
 
 
@@ -72,7 +71,10 @@ def open_journal(settings):
 
 def append(db, batch, boot, settings):
     """Commit a bounded batch, retaining wire bytes and original receipt clocks."""
-    context = json.dumps({key: getattr(settings, key) for key in MEASUREMENT_FIELDS})
+    fields = {key: getattr(settings, key) for key in MEASUREMENT_FIELDS}
+    fields.update((key, value) for key in OPTICAL_GEOMETRY_FIELDS
+                  if (value := getattr(settings, key)) is not None)
+    context = json.dumps(fields)
     with db:
         db.executemany('''INSERT INTO events
             (boot,kind,raw,mono,epoch,generation,fragment,command_id,detail,settings)

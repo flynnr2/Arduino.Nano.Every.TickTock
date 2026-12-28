@@ -16,7 +16,7 @@ from . import __version__
 from .acquisition_diagnostics import AcquisitionDiagnostics, Stage, staged
 from .commands import Commands
 from .common import atomic_json, read_json, utc_now, notify_watchdog, boot_id
-from .config import HOT_FIELDS, load_settings, settings_to_dict
+from .config import HOT_FIELDS, MEASUREMENT_FIELDS, OPTICAL_GEOMETRY_FIELDS, load_settings, settings_to_dict
 from .display import MEAN_MODEL
 from .forecast import MODEL as FORECAST_MODEL, VERSION as FORECAST_VERSION, HALF_LIFE_SECONDS
 from .gps_health import GPSHealthCollector
@@ -254,13 +254,18 @@ class Acquisition:
             time_health = self.time_health.snapshot(now=event.mono)
         else:
             time_health = self.time_health.snapshot()
+        received = event.measurement_settings
+        if not received:
+            received = {key: getattr(self.settings, key) for key in MEASUREMENT_FIELDS + OPTICAL_GEOMETRY_FIELDS}
+        geometry = {key: received.get(key) for key in OPTICAL_GEOMETRY_FIELDS}
         context = {'version': 1, 'tag': tag, 'values': dict(values),
                    'nominal_hz': self.contract.nominal_hz, 'mono': event.mono, 'epoch': event.epoch,
                    'boot_id': event.receipt_boot or self.boot_id, 'source': self.reader.source,
                    'logging': self.recorder.snapshot(), 'counters': dict(self.counters),
                    'environment': environment, 'time_health': time_health,
-                   'settings': event.measurement_settings or {key: getattr(self.settings, key) for key in
-                                ('target_period_s', 'pps_holdover_seconds', 'forecast_cycle_length')}}
+                   'settings': {key: received[key] for key in MEASUREMENT_FIELDS if key in received}}
+        if any(value is not None for value in geometry.values()):
+            context['optical_geometry'] = geometry
         if not self.recorder.analysis_input(context):
             self.counters['analysis_input_lost'] = self.counters.get('analysis_input_lost', 0) + 1
 
@@ -269,8 +274,9 @@ class Acquisition:
         # recording segment's initial model configuration alongside captures.
         if not self.recorder.active:
             return
+        geometry = {key: getattr(self.settings, key) for key in OPTICAL_GEOMETRY_FIELDS}
         identity = (self.recorder.path, self.settings.forecast_cycle_length,
-                    self.settings.pps_holdover_seconds, self.settings.target_period_s)
+                    self.settings.pps_holdover_seconds, self.settings.target_period_s, *geometry.values())
         if identity == self.recorded_display_configuration:
             return
         detail = {'mean_model': MEAN_MODEL, 'forecast_model': FORECAST_MODEL,
@@ -279,7 +285,7 @@ class Acquisition:
                   'forecast_half_life_seconds': HALF_LIFE_SECONDS,
                   'pps_holdover_seconds': self.settings.pps_holdover_seconds,
                   'target_period_s': self.settings.target_period_s,
-                  'capture_frontier': dict(self.previous_seq)}
+                  'optical_geometry': geometry, 'capture_frontier': dict(self.previous_seq)}
         if self.recorder.event('display', 'configuration', '',
                                json.dumps(detail, allow_nan=False, separators=(',', ':'))):
             self.recorded_display_configuration = identity
