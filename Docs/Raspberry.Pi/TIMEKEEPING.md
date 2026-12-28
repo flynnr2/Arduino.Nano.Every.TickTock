@@ -84,10 +84,11 @@ checkout. The helper refuses active Pendulum processes and units and any
 automatically enabled Pendulum units, including timers.
 
 1. Apply the [UART and PPS boot settings](WIRING.md#uart-and-pps-for-pi-gnss-time).
-   Reboot and check the serial console is disabled. Power down, then connect
-   GNSS and PPS using the [wiring for your hardware](#connections-and-responsibilities).
-   Restart the Pi. Check that `/dev/serial0` resolves to `ttyAMA0` or `ttyS0`
-   and `/dev/pps0` uses the GPIO17 `pps-gpio` source.
+   If the GNSS feed is still to be wired, power down and connect it using the
+   [wiring for your hardware](#connections-and-responsibilities). Boot with
+   GNSS and PPS connected. Reconnect, refresh `sudo` with `sudo -v`, and check
+   that the serial console is disabled, `/dev/serial0` resolves to `ttyAMA0` or
+   `ttyS0` and `/dev/pps0` uses the GPIO17 `pps-gpio` source.
 2. Install the OS packages. This can change the active time daemon, so do it
    before capture. Keep network time available and resolve any competing
    clock daemons reported by the helper. This includes active or enabled
@@ -98,12 +99,12 @@ automatically enabled Pendulum units, including timers.
    sudo apt install gpsd gpsd-clients chrony pps-tools
    ```
 
-3. Measure the receiver's NMEA latency against an independent time source.
-   Verify the GNSS date and whole-second association. Set `NMEA_OFFSET` to the
-   measured signed compensation in seconds and keep it with the receiver,
-   baud, OS and package versions in private commissioning evidence. An
-   absolute offset of 0.5 seconds or more requires checking the second
-   association before proceeding.
+   On Raspberry Pi OS Lite, allow time for `gpsd-clients` and its graphical
+   diagnostic dependencies to install.
+
+3. [Measure the receiver's NMEA compensation](#measure-the-nmea-compensation)
+   while the Pi is synchronized to independent network time. Set `NMEA_OFFSET`
+   to the measured signed compensation in seconds.
 4. Check the plan. The supported UART rates are 9600 (default) and 38400.
    Add `--gps-baud 38400` to both commands for a receiver at that rate,
    such as Nano-owned Adafruit profile 5. If the preflight requests
@@ -127,6 +128,41 @@ automatically enabled Pendulum units, including timers.
    GNSS/network loss, recovery and reboot. Record the results with the final
    configuration.
 
+### Measure the NMEA compensation
+
+Wait for `chronyc sources -v` to show a selected network source (`^*`) and
+`chronyc tracking` to show `Leap status` as `Normal`. Allow the clock to settle
+after the first synchronization or a clock step. For the second-association
+check, the chrony error estimate should be comfortably below 100 ms. Add the
+absolute `System time` offset, `Root dispersion` and half the `Root delay`.
+
+On a fresh host with `gpsd.service` inactive, start a temporary receive-only
+reader on the Pi. Set `GPS_BAUD` to the receiver's configured UART rate, either
+`9600` or `38400`.
+
+```sh
+GPS_BAUD=RECEIVER_BAUD
+sudo gpsd -N -n -b -s "$GPS_BAUD" -S 2948 /dev/serial0
+```
+
+In another Pi terminal, use `cgps -s localhost:2948` to check for a valid fix
+and current UTC. Exit `cgps` and collect samples with the Pi still on network
+time. Use `sudo ppstest /dev/pps0` to confirm that consecutive asserts fall
+near consecutive whole UTC seconds.
+
+```sh
+sudo ntpshmmon -o -t 45
+```
+
+Use the median `Offset` from fresh `NTP0` samples for `NMEA_OFFSET`. A late
+NMEA report gives a positive offset. Verify the GNSS date and confirm the
+samples agree with the observed PPS seconds. If the absolute offset reaches
+0.5 seconds or the samples span a whole-second ambiguity, resolve the pairing
+before applying. Keep the measured compensation, receiver, baud, OS and
+package versions in private commissioning evidence. Stop the foreground
+gpsd with Ctrl+C before running the provisioning check.
+[GPSD SHM sample fields](https://gpsd.io/ntpshmmon.html)
+
 <details>
 <summary>Supported OS layout, configuration changes and rollback</summary>
 
@@ -137,9 +173,11 @@ verify pulse freshness and UTC accuracy.
 The supported input is the native Debian/Raspberry Pi OS layout: unmodified
 package chrony main configuration and daemon defaults, native systemd units
 without overrides, no extra chrony `conf.d` snippets, and stock/simple gpsd
-assignments. Unrelated network sources, configuration comments and the optional
-stock `GPSD_SOCKET` value are preserved. A modified main chrony file, custom
-include tree, unsupported GPS devices/options, non-native service ownership,
+assignments. The helper checks the packaged configuration digest. On Debian
+Trixie, `ucf` installs the main chrony configuration from the package template
+in `/usr/share/chrony/chrony.conf`. Unrelated network sources, configuration
+comments and the optional stock `GPSD_SOCKET` value are preserved. A modified
+main chrony file, custom include tree, unsupported GPS devices/options, non-native service ownership,
 UART/PPS owners outside their native units or an unbounded `makestep` policy
 block application. The helper deliberately does not support arbitrary legacy
 configurations.

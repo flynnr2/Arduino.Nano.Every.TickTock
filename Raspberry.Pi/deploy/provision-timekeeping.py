@@ -22,6 +22,7 @@ import time
 
 GPS_DEFAULTS = Path('/etc/default/gpsd')
 CHRONY_CONF = Path('/etc/chrony/chrony.conf')
+CHRONY_TEMPLATE = Path('/usr/share/chrony/chrony.conf')
 BASELINE = Path('/var/lib/pendulum-timekeeping')
 BACKUP_DIRECTORY = Path('/var/backups/pendulum-timekeeping')
 BEGIN = '# BEGIN pendulum timekeeping (provision-timekeeping.py)'
@@ -129,6 +130,9 @@ def conffile_hashes(package: str) -> dict[str, str]:
 
 def stock_hash(path: Path, text: str, package: str) -> bool:
     expected = conffile_hashes(package).get(str(path))
+    if expected is None and path == CHRONY_CONF and package == 'chrony':
+        # Debian Trixie installs the main config with ucf from this template.
+        expected = packaged_file_hash(CHRONY_TEMPLATE, package)
     return expected is not None and hashlib.md5(text.encode()).hexdigest() == expected
 
 
@@ -138,15 +142,21 @@ def unit_properties(unit: str) -> dict[str, str]:
     return dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
 
 
-def packaged_unit(fragment: str, package: str) -> bool:
-    """Verify the native unit bytes, including on merged-/usr distributions."""
-    path = Path(fragment)
+def packaged_file_hash(path: Path, package: str) -> str | None:
+    """Look up package data files, including on merged-/usr distributions."""
+    resolved = path.resolve()
     hashes = Path('/var/lib/dpkg/info') / (package + '.md5sums')
     for line in hashes.read_text().splitlines():
         digest, name = line.split(maxsplit=1)
-        if Path('/' + name).resolve() == path.resolve():
-            return hashlib.md5(path.read_bytes()).hexdigest() == digest
-    return False
+        if Path('/' + name).resolve() == resolved:
+            return digest
+    return None
+
+
+def packaged_unit(fragment: str, package: str) -> bool:
+    path = Path(fragment)
+    digest = packaged_file_hash(path, package)
+    return digest is not None and hashlib.md5(path.read_bytes()).hexdigest() == digest
 
 
 def native_root_start(unit: str, props: dict, *, native_verified: bool) -> bool:
@@ -179,10 +189,12 @@ def application_blockers() -> list[str]:
         fields = line.split()
         if len(fields) >= 4 and fields[2] not in ('inactive', 'failed'):
             blockers.append(f'Pendulum unit is running/transitioning: {fields[0]}')
-    enabled = run('systemctl', 'list-unit-files', '--no-legend', '--plain', 'pendulum-*')
+    # systemctl returns a failure status for an unmatched unit-file glob.
+    enabled = run('systemctl', 'list-unit-files', '--no-legend', '--plain', '--no-pager')
     for line in enabled.splitlines():
         fields = line.split()
-        if len(fields) >= 2 and fields[1] in ('enabled', 'enabled-runtime', 'linked', 'linked-runtime'):
+        if (len(fields) >= 2 and fields[0].startswith('pendulum-')
+                and fields[1] in ('enabled', 'enabled-runtime', 'linked', 'linked-runtime')):
             blockers.append(f'Pendulum unit may start automatically: {fields[0]}')
     for entry in Path('/proc').iterdir():
         if not entry.name.isdecimal():

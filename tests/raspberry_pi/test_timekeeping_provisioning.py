@@ -1,4 +1,5 @@
 """Synthetic commissioning fixtures: never call systemctl or touch a live clock."""
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -274,6 +275,30 @@ def test_process_preflight_rejects_enabled_capture_timer(tmp_path, monkeypatch):
     monkeypatch.setattr(provision, 'Path', lambda value: tmp_path)
     monkeypatch.setattr(provision, 'run', lambda *args, **kwargs: 'pendulum-health.timer enabled enabled' if 'list-unit-files' in args else '')
     assert provision.application_blockers() == ['Pendulum unit may start automatically: pendulum-health.timer']
+
+
+def test_process_preflight_accepts_a_fresh_system_without_pendulum_unit_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(provision, 'Path', lambda value: tmp_path)
+
+    def systemctl(*args, **kwargs):
+        if 'list-unit-files' in args:
+            assert 'pendulum-*' not in args
+            return 'chrony.service enabled enabled\ngpsd.socket enabled enabled'
+        return ''
+
+    monkeypatch.setattr(provision, 'run', systemctl)
+    assert provision.application_blockers() == []
+
+
+def test_stock_chrony_can_match_the_package_template_installed_with_ucf(tmp_path, monkeypatch):
+    digest = hashlib.md5(CHRONY.encode()).hexdigest()
+    (tmp_path / 'chrony.md5sums').write_text(f'{digest}  usr/share/chrony/chrony.conf\n')
+    monkeypatch.setattr(provision, 'Path', lambda value: tmp_path if value == '/var/lib/dpkg/info' else Path(value))
+    monkeypatch.setattr(provision, 'conffile_hashes', lambda package: {})
+
+    assert provision.stock_hash(provision.CHRONY_CONF, CHRONY, 'chrony')
+    assert not provision.stock_hash(provision.CHRONY_CONF, CHRONY + '# changed\n', 'chrony')
+    assert not provision.stock_hash(Path('/etc/default/chrony'), CHRONY, 'chrony')
 
 
 @pytest.mark.parametrize('start,verified,user,allowed', [
