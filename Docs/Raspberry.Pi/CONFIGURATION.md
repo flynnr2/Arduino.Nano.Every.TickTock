@@ -163,9 +163,17 @@ A null target leaves gain/loss comparison unavailable. Under **Configuration →
 Optical geometry**, enter effective blocked travel to estimate speed. Measure
 entry-to-exit travel directly, or estimate it from the rod or flag width at the
 beam plus the effective slit width. Enter the pivot-to-beam distance for
-semi-amplitude as well. A station with both fields blank retains the original
-seconds-pendulum model. Changing geometry resets the motion window on the first
-capture with the new setting. Past observations retain their original geometry.
+semi-amplitude as well, then select **Save optical geometry**. A station with
+both fields blank retains the original seconds-pendulum model. The dashboard
+saves revisions in `analysis-optical-calibration.sqlite3` in the data directory.
+Each takes effect after the Nano journal's committed receipt frontier at the
+save. The analysis-input writer attaches the applicable geometry to each
+accepted capture, including captures processed later from the backlog. The
+motion window starts fresh at the change. The raw Nano service continues
+recording.
+
+Stations with geometry already in `config.json` keep those dimensions as a
+legacy fallback for captures that precede their first calibration revision.
 [DATA_FORMAT.md](DATA_FORMAT.md#observatory-display-history)
 owns history sampling, continuity and statistical semantics.
 

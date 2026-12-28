@@ -83,16 +83,19 @@ def test_observatory_settings_and_bounded_history_api(setup):
 
 def test_optical_geometry_can_be_set_and_cleared_without_overwriting_other_fields(setup):
     client, config, _ = setup
+    original = config.read_bytes()
     assert client.post('/api/config', json={'optical_path_mm': 5.2}, headers=headers()).status_code == 200
     for bad in (True, '5.2', -1, float('inf'), 10**400):
         assert client.post('/api/config', json={'pivot_to_beam_mm': bad}, headers=headers()).status_code == 400
     assert client.post('/api/config', json={'pivot_to_beam_mm': 248.5}, headers=headers()).status_code == 200
-    current = load_settings(config)
-    assert (current.optical_path_mm, current.pivot_to_beam_mm) == (5.2, 248.5)
+    current = client.get('/api/config').json['settings']
+    assert (current['optical_path_mm'], current['pivot_to_beam_mm']) == (5.2, 248.5)
+    assert client.post('/api/config', json={'optical_path_mm': 7, 'target_period_s': 2},
+                       headers=headers()).status_code == 400
     assert client.post('/api/config', json={'optical_path_mm': None, 'pivot_to_beam_mm': None},
                        headers=headers()).status_code == 200
-    assert load_settings(config).optical_path_mm is None
-    assert 'optical_path_mm' not in json.loads(config.read_text())
+    assert client.get('/api/config').json['settings']['optical_path_mm'] is None
+    assert config.read_bytes() == original
 
 
 def test_time_health_cannot_remain_fresh_when_acquisition_stops(setup):

@@ -25,12 +25,13 @@ from flask import Flask, Response, abort, jsonify, request
 
 from .common import atomic_json, read_json
 from .commands import NANO_TUNABLES, validate_command
-from .config import HOT_FIELDS, load_settings, save_settings, update_settings
+from .config import HOT_FIELDS, OPTICAL_GEOMETRY_FIELDS, load_settings, save_settings, update_settings
 from .exports import (DOWNLOAD_CHUNK_BYTES, DownloadPacer, ExportError, catalogue,
                       coverage_metadata, describe_recorded_files, plan_export,
                       select_segments, timestamp, TIME_NOTE)
 from .storage import storage_lock
 from .history import SERIES as HISTORY_SERIES, query_history
+from .optical_calibration import saved_geometry, save_geometry
 from .results import saved_status
 from .service_health import ServiceHealth
 from .logbook import (LogbookError, connection_context, create_event, get_event,
@@ -477,6 +478,10 @@ def create_app(config_path: str | Path) -> Flask:
         current = settings()
         data = asdict(current)
         data.pop("api_token", None)
+        try:
+            data.update(saved_geometry(current))
+        except (OSError, ValueError, sqlite3.Error):
+            abort(503, 'Optical calibration history is unavailable')
         data = {k: str(v) if isinstance(v, Path) else v for k, v in data.items()}
         return jsonify(settings=data, editable=sorted(HOT_SETTINGS),
                        nano_parameters=NANO_TUNABLES,
@@ -488,12 +493,23 @@ def create_app(config_path: str | Path) -> Flask:
         changes = request.get_json()
         if not isinstance(changes, dict) or not changes or set(changes) - HOT_SETTINGS:
             abort(400, "Only the documented live settings can be changed")
+        geometry = set(changes).intersection(OPTICAL_GEOMETRY_FIELDS)
+        if geometry and geometry != changes.keys():
+            abort(400, "Save optical geometry separately from other live settings")
         with mutation():
             try:
-                updated = update_settings(settings(), changes, hot_only=True)
-                save_settings(config_path, updated)
+                current = settings()
+                if geometry:
+                    save_geometry(current, changes)
+                else:
+                    updated = update_settings(current, changes, hot_only=True)
+                    save_settings(config_path, updated)
             except (TypeError, ValueError) as error:
                 abort(400, str(error))
+            except (OSError, sqlite3.Error):
+                abort(503, 'Settings could not be saved')
+        if geometry:
+            return jsonify(saved=True, applies="after the current durable Nano receipt")
         return jsonify(saved=True, applies="within one second")
 
     @app.post("/api/commands")

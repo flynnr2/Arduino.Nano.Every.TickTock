@@ -18,6 +18,7 @@ from .common import atomic_json, boot_id, read_json, notify_watchdog
 from .config import HOT_FIELDS, OPTICAL_GEOMETRY_FIELDS, load_settings, optical_geometry
 from .display import DisplayEstimator, MEAN_MODEL, LEGACY_MEAN_MODEL
 from .forecast import MODEL, VERSION
+from .motion import MODEL as LEGACY_MOTION_MODEL
 from .history import HistoryWriter, _connect
 from .priming import MeanCheckpoint
 from .rating import rated_display
@@ -92,8 +93,11 @@ class Analysis:
                     ('forecaster', self.display.forecaster))}
         motion = self.display.motion
         objects['motion'] = pack({key: value for key, value in vars(motion).items() if key != 'dimensions'})
-        objects['motion_model'] = motion.geometry()[0]
-        if motion.dimensions != (None, None):
+        unavailable = motion.dimensions is None
+        objects['motion_model'] = LEGACY_MOTION_MODEL if unavailable else motion.geometry()[0]
+        if unavailable:
+            objects['motion_geometry_unavailable'] = True
+        elif motion.dimensions != (None, None):
             objects['motion_geometry'] = dict(zip(OPTICAL_GEOMETRY_FIELDS, motion.dimensions))
         objects['display'] = pack({k: v for k, v in self.display.__dict__.items()
                                    if k not in ('clock', 'window', 'forecaster', 'motion')})
@@ -116,9 +120,12 @@ class Analysis:
         # replay cursor. Old checkpoints start motion with fresh captures only.
         if 'motion' in state['models']:
             motion = self.display.motion
-            motion.configure(optical_geometry(state['models'].get('motion_geometry', {})))
+            geometry = state['models'].get('motion_geometry', {})
+            motion.configure(optical_geometry(geometry))
             if state['models'].get('motion_model') != motion.geometry()[0]:
                 raise ValueError('Saved motion model differs; explicit migration required')
+            if state['models'].get('motion_geometry_unavailable'):
+                motion.configure(None)
             values = unpack(state['models']['motion'])
             if set(values) != set(vars(motion)) - {'dimensions'}:
                 raise ValueError('Saved motion fields differ; explicit migration required')
@@ -254,7 +261,9 @@ class Analysis:
                 self.checkpoint.pending = None
             self.last_loss = list(loss)
             self.display.configure(settings.pps_holdover_seconds, settings.forecast_cycle_length)
-            self.display.motion.configure(optical_geometry(value.get('optical_geometry', {})))
+            geometry = (None if value.get('optical_geometry_unavailable') else
+                        optical_geometry(value.get('optical_geometry', {})))
+            self.display.motion.configure(geometry)
             revision = self.display.estimate_revision
             self.display.observe(value['tag'], value['values'], value['nominal_hz'], value['mono'], value['epoch'])
             if revision != self.display.estimate_revision and self.latest:

@@ -21,6 +21,7 @@ from .display import MEAN_MODEL
 from .forecast import MODEL as FORECAST_MODEL, VERSION as FORECAST_VERSION, HALF_LIFE_SECONDS
 from .gps_health import GPSHealthCollector
 from .time_health import UTCHealthCollector
+from .optical_calibration import geometry_at
 from .protocol import Contract, ContractChanged, ProtocolError, decode, decode_pps_utc, sequence_step
 from .journal_reader import JournalReader, latest_segment
 from .recording import Recorder
@@ -264,7 +265,16 @@ class Acquisition:
                    'logging': self.recorder.snapshot(), 'counters': dict(self.counters),
                    'environment': environment, 'time_health': time_health,
                    'settings': {key: received[key] for key in MEASUREMENT_FIELDS if key in received}}
-        if any(value is not None for value in geometry.values()):
+        if event.journal_id or self.reader.source == 'demo':
+            try:
+                revision = geometry_at(self.settings.data_dir, getattr(self.reader, 'identity', ''),
+                                       event.journal_id)
+                if revision is not None:
+                    geometry = dict(zip(OPTICAL_GEOMETRY_FIELDS, revision))
+            except (OSError, ValueError, sqlite3.Error):
+                # Continue recording and analysing timing without assuming a geometry.
+                context['optical_geometry_unavailable'] = True
+        if 'optical_geometry_unavailable' not in context and any(value is not None for value in geometry.values()):
             context['optical_geometry'] = geometry
         if not self.recorder.analysis_input(context):
             self.counters['analysis_input_lost'] = self.counters.get('analysis_input_lost', 0) + 1

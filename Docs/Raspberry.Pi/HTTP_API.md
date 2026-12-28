@@ -195,6 +195,8 @@ configured geometry or `model=optical_motion_3.79mm_1242mm_v1` for legacy geomet
 `available`, `stale`, `revision`, geometry (`effective_path_mm`,
 `pivot_to_beam_mm`), `count`, `window_periods`, `learning`, `latest`, `mean` and
 `cycle`. The geometry and estimates that require an unset dimension are null.
+If calibration history is unavailable, `model=optical_motion_geometry_unavailable`
+identifies captures without motion estimates.
 Both value groups have `tick_velocity_mm_s`, `tock_velocity_mm_s`,
 `tick_amplitude_deg` and `tock_amplitude_deg`. History schema 4 stores the four
 mean values as selectable series, with `quality.motion_learning`,
@@ -371,12 +373,17 @@ Storage and deployment details are in [LOGBOOK.md](LOGBOOK.md).
 {"settings": {"...": "all shared settings except api_token"}, "editable": ["..."], "nano_parameters": {"...": {"type": "integer", "min": 1, "max": 15, "default": 3, "label": "...", "description": "..."}}, "administration_enabled": true}
 ```
 
-Paths are strings (or null for an unset archive). `POST /api/config` accepts a
+Paths are strings (or null for an unset archive). `GET /api/config` includes the
+latest saved calibration in its settings. `POST /api/config` accepts a
 nonempty object containing only live field/value changes, for example:
 
 ```json
 {"target_period_s": 2.0, "forecast_cycle_length": 15}
 ```
+
+Save `optical_path_mm` and `pivot_to_beam_mm` in a separate patch from other
+settings. This updates the calibration history at the current durable Nano
+receipt frontier and leaves the shared station configuration untouched.
 
 The full resulting settings must pass the [configuration constraints](CONFIGURATION.md).
 Success is `200 {"saved":true,"applies":"within one second"}`. The response

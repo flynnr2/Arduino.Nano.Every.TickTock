@@ -8,7 +8,8 @@ class PendulumMotion {
    const path=motion.effective_path_mm, radius=motion.pivot_to_beam_mm;
    const legacy=motion.model==='optical_motion_3.79mm_1242mm_v1';
    const length=value=>value.toLocaleString(undefined,{maximumFractionDigits:3})+' mm';
-   geometry=Number.isFinite(path)?`${legacy?'Legacy provisional geometry · ':''}Blocked travel ${length(path)} · ${Number.isFinite(radius)?`pivot to beam ${length(radius)}`:'set the pivot-to-beam distance for angle estimates'}.`
+   if(motion.model==='optical_motion_geometry_unavailable')geometry='Optical calibration history is unavailable.';
+   else geometry=Number.isFinite(path)?`${legacy?'Legacy provisional geometry · ':''}Blocked travel ${length(path)} · ${Number.isFinite(radius)?`pivot to beam ${length(radius)}`:'set the pivot-to-beam distance for angle estimates'}.`
     :'Set effective blocked travel under Configuration → Optical geometry to estimate speed.';
   }
   this.el('motion-geometry').textContent=geometry;

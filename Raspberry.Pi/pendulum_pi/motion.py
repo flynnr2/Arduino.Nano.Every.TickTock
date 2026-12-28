@@ -9,6 +9,7 @@ from statistics import median
 
 MODEL = 'optical_motion_3.79mm_1242mm_v1'
 CONFIGURED_MODEL = 'optical_motion_station_geometry_v2'
+UNAVAILABLE_MODEL = 'optical_motion_geometry_unavailable'
 PATH_MM = 3.79
 RADIUS_MM = 1242.0
 WINDOW = 300
@@ -30,13 +31,13 @@ def _quantile(ordered, fraction, reference=0):
 class MotionEstimator:
     def __init__(self, optical_path_mm=None, pivot_to_beam_mm=None):
         self.dimensions = optical_path_mm, pivot_to_beam_mm
+        self.reset()
+
+    def reset(self):
         self.samples = deque(maxlen=WINDOW)
         self.sequence = None
         self.extended = None
         self.revision = 0
-
-    def reset(self):
-        self.__init__(*self.dimensions)
 
     def configure(self, dimensions):
         if dimensions != self.dimensions:
@@ -45,6 +46,8 @@ class MotionEstimator:
             self.revision += 1
 
     def geometry(self):
+        if self.dimensions is None:
+            return UNAVAILABLE_MODEL, None, None
         if self.dimensions == (None, None):
             return MODEL, PATH_MM, RADIUS_MM
         return CONFIGURED_MODEL, *self.dimensions

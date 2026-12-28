@@ -468,6 +468,7 @@ async function loadSettings(){
   renderNanoSettings();
   byId('admin-state').textContent=config.administration_enabled ? 'Enter the administrator token to save changes.' : 'Set an API token in the Pi configuration to enable changes.';
   byId('settings').replaceChildren();
+  byId('geometry-settings').replaceChildren();
   if(!settings.replay_expiry_enabled||!settings.archive_dir)editable.delete('replay_retention_days');
   for(const [title,fields] of Object.entries(settingsGroups)){
    const inputs=Object.entries(fields).filter(([key])=>editable.has(key))
@@ -484,7 +485,7 @@ async function loadSettings(){
     hint.textContent='Enter blocked travel for velocity and both measurements for angle. Leaving both blank keeps the legacy seconds-pendulum model.';
     group.append(hint);
    }
-   byId('settings').append(group);
+   byId(title==='Optical geometry'?'geometry-settings':'settings').append(group);
   }
   const hidden=new Set(['baudrate','replay_retention_days']);
   for(const [switchKey,fields] of Object.entries(peripheralSettings)){
@@ -496,24 +497,28 @@ async function loadSettings(){
  }catch(error){byId('settings-result').textContent=error.message;}
  finally{loadingSettings=false;}
 }
-byId('settings-form').addEventListener('submit',async event=>{
+async function submitSettings(event, fields, result, message){
  event.preventDefault();
  const changes={};
- for(const input of byId('settings').querySelectorAll('input')){
+ for(const input of byId(fields).querySelectorAll('input')){
   const value=input.type==='checkbox' ? input.checked : input.value==='' ? null : Number(input.value);
   if(value!==savedSettings[input.name])changes[input.name]=value;
  }
- if(!Object.keys(changes).length){byId('settings-result').textContent='No changes to save.';return;}
+ if(!Object.keys(changes).length){byId(result).textContent='No changes to save.';return;}
  const button=event.submitter;
  button.disabled=true;
  try{
   await api('/api/config',mutation(changes));
   Object.assign(savedSettings,changes);
   configuredTarget=savedSettings.target_period_s ?? null;
-  byId('settings-result').textContent='Saved. Live settings apply as the services reload them.';
- }catch(error){byId('settings-result').textContent=error.message;}
+  byId(result).textContent=message;
+ }catch(error){byId(result).textContent=error.message;}
  finally{button.disabled=false;}
-});
+}
+byId('geometry-form').addEventListener('submit',event=>submitSettings(
+ event,'geometry-settings','geometry-result','Saved. New captures will use this geometry.'));
+byId('settings-form').addEventListener('submit',event=>submitSettings(
+ event,'settings','settings-result','Saved. Live settings apply as the services reload them.'));
 function showFilePath(){byId('file-path').replaceChildren();const root=document.createElement('button');root.textContent='All sessions';root.type='button';root.onclick=()=>loadFiles('');byId('file-path').append(root);let prefix='';for(const part of filePath.split('/').filter(Boolean)){prefix=prefix ? `${prefix}/${part}`:part;const target=prefix,button=document.createElement('button');button.textContent=part;button.type='button';button.onclick=()=>loadFiles(target);byId('file-path').append(button);}}
 function recordedCoverage(entry){
  const utc=value=>{const time=Date.parse(value);return Number.isFinite(time) ? new Date(time).toISOString().replace('T',' ').replace(/\.\d{3}Z$/,' UTC') : null;};

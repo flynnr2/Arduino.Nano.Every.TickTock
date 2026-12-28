@@ -1,4 +1,5 @@
 """Run the real serial owner and restart its separate consumer on a synthetic UART."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import csv
 from dataclasses import replace
@@ -11,15 +12,18 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 import pytest
 
+from pendulum_pi import optical_calibration
 from pendulum_pi.common import atomic_json, read_json
 from pendulum_pi.config import Settings, save_settings
 from pendulum_pi.protocol import SCHEMAS
 from pendulum_pi.raw_capture import ACK, DATABASE, STATUS, append, open_journal, prune
 from pendulum_pi.journal_reader import JournalReader
+from pendulum_pi.optical_calibration import geometry_at, save_geometry
 from pendulum_pi.sensor_history import SensorHistory
 from pendulum_pi.service import Acquisition
 from pendulum_pi.transport import Input
@@ -211,6 +215,84 @@ def test_replay_after_reboot_uses_original_boot_settings_and_sensor_time(tmp_pat
         assert value.get('optical_geometry', {}) == geometry
         assert value['environment']['temperature_C'] == 19.
         assert value['mono'] == 100.
+
+
+def test_calibration_changes_follow_durable_receipt_order_through_backlog(tmp_path):
+    settings = Settings(data_dir=tmp_path / 'data', runtime_dir=tmp_path / 'run', min_free_mb=0)
+    old = {'optical_path_mm': 3.2, 'pivot_to_beam_mm': 240.0}
+    configured = replace(settings, **old)
+    headers = [b'CFG,pv=3,nhz=16000000,cst=CSW,css=canonical_swing_v2,cpt=CPS,cps=canonical_pps_v1,fw=test\n']
+    headers.extend((','.join(['SCH', tag, schema, *fields])+'\n').encode()
+                   for tag, (schema, fields) in SCHEMAS.items())
+    with closing(open_journal(settings)) as db:
+        journal, = db.execute('SELECT identity FROM journal').fetchone()
+        append(db, [Input('line', raw, mono=90., epoch=1800000010., generation=1) for raw in headers],
+               'same-boot', configured)
+        for seq, patch in enumerate((None, {'optical_path_mm': 5.2, 'pivot_to_beam_mm': 248.5},
+                                     {'optical_path_mm': 6.4}, dict.fromkeys(old)), 1):
+            if patch is not None:
+                save_geometry(configured, patch)
+            rows = [Input('line', raw, mono=90.+seq, epoch=1800000010.-seq, generation=1)
+                    for raw in input_lines(seq).splitlines(True)]
+            append(db, rows, 'same-boot', configured)
+        receipts = db.execute('SELECT id, raw, mono, epoch, generation, settings FROM events ORDER BY id').fetchall()
+        assert all(json.loads(context)['optical_path_mm'] == old['optical_path_mm'] for *_, context in receipts)
+
+    reader = JournalReader(settings)
+    reader.identity = journal
+    app = Acquisition(settings, reader=reader)
+    app.start_recording()
+    for receipt, raw, mono, epoch, generation, context in receipts:
+        app.consume(Input('line', raw, mono=mono, epoch=epoch, generation=generation,
+                          journal_id=receipt, receipt_boot='same-boot', measurement_settings=json.loads(context)))
+    app.recorder.close()
+    records = [json.loads(line) for line in (app.recorder.path / 'ANALYSIS.jsonl').read_text().splitlines()]
+    assert [row.get('optical_geometry') for row in records if row['tag'] == 'CSW'] == [
+        old, {'optical_path_mm': 5.2, 'pivot_to_beam_mm': 248.5},
+        {'optical_path_mm': 6.4, 'pivot_to_beam_mm': 248.5}, None,
+    ]
+
+
+def test_calibration_change_after_ack_uses_the_persistent_receipt_frontier(tmp_path):
+    settings = Settings(data_dir=tmp_path / 'data', runtime_dir=tmp_path / 'run')
+    with closing(open_journal(settings)) as db:
+        identity, = db.execute('SELECT identity FROM journal').fetchone()
+        append(db, [Input('line', b'one')], 'previous-boot', settings)
+        with db:
+            db.execute('DELETE FROM events')
+        save_geometry(settings, {'optical_path_mm': 5.2})
+        assert geometry_at(settings.data_dir, identity, 1) is None
+        append(db, [Input('line', b'two')], 'current-boot', settings)
+        assert geometry_at(settings.data_dir, identity, 2) == (5.2, None)
+
+
+def test_calibration_save_fences_enrichment_without_blocking_the_raw_writer(tmp_path, monkeypatch):
+    settings = Settings(data_dir=tmp_path / 'data', runtime_dir=tmp_path / 'run')
+    selected, commit = threading.Event(), threading.Event()
+    original = optical_calibration._journal_frontier
+
+    def pause_save(data_dir):
+        frontier = original(data_dir)
+        selected.set()
+        assert commit.wait(2)
+        return frontier
+
+    with closing(open_journal(settings)) as db, ThreadPoolExecutor(max_workers=2) as pool:
+        identity, = db.execute('SELECT identity FROM journal').fetchone()
+        append(db, [Input('line', b'one')], 'boot', settings)
+        monkeypatch.setattr(optical_calibration, '_journal_frontier', pause_save)
+        save = pool.submit(save_geometry, settings, {'optical_path_mm': 5.2})
+        try:
+            assert selected.wait(2)
+            append(db, [Input('line', b'two')], 'boot', settings)
+            lookup = pool.submit(geometry_at, settings.data_dir, identity, 2)
+            with pytest.raises(TimeoutError):
+                lookup.result(timeout=.05)
+        finally:
+            commit.set()
+        save.result(timeout=2)
+        assert lookup.result(timeout=2) == (5.2, None)
+        assert geometry_at(settings.data_dir, identity, 1) is None
 
 
 def test_failed_enrichment_retains_uncommitted_input(tmp_path, monkeypatch):

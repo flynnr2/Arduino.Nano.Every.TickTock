@@ -153,5 +153,5 @@ h1{font-size:25px;letter-spacing:-.03em}h1 span{font-size:14px;font-weight:400;c
     color:var(--muted);
   }
 }
-#settings fieldset{margin:20px 0 0;min-width:0;border:0;border-top:1px solid var(--line);padding:10px 0 0}
-#settings legend{font-size:15px;font-weight:600;padding:0 8px 0 0}
+#settings fieldset,#geometry-settings fieldset{margin:20px 0 0;min-width:0;border:0;border-top:1px solid var(--line);padding:10px 0 0}
+#settings legend,#geometry-settings legend{font-size:15px;font-weight:600;padding:0 8px 0 0}
