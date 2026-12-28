@@ -64,6 +64,7 @@ def test_compact_native_week_without_pooled_or_old_products(tmp_path):
     assert (out / "assets/daily-history.png").is_file()
     html = (out / "report.html").read_text()
     assert html.index('id="latest-day"') < html.index('id="assessment"')
+    assert 'id="scope-picker" hidden' in html
     assert "Individual periods and swings" in html and "Data quality and source evidence" in html
     assert (out / "assets/charts/all/diagnostic_basis.json").is_file()
     observations = json.loads((out / "assets/observations.js").read_text().split("=", 1)[1].removesuffix(";\n"))

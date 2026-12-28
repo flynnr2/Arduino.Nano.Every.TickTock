@@ -2,6 +2,7 @@
 .ob-context,.ob-hint { color: #526465; font-size: .92rem; line-height: 1.55; }
 .ob-controls { display:flex; flex-wrap:wrap; align-items:end; gap:.7rem 1rem; margin:1rem 0; }
 .ob-controls label { display:grid; gap:.3rem; font-size:.87rem; font-weight:600; }
+.ob-controls[hidden],.ob-controls [hidden] { display:none; }
 .ob-controls select,.ob-controls input { min-height:2.6rem; max-width:100%; padding:.45rem .65rem; border:1px solid #a8babb; border-radius:6px; color:#203b3c; background:#fff; font:inherit; }
 .ob-explorer button { padding:.55rem .85rem; min-height:2.6rem; border:1px solid #8caaaa; border-radius:6px; color:#164c4e; background:#f6fbfa; font:inherit; cursor:pointer; }
 .ob-explorer button:hover { background:#e5f1ee; }

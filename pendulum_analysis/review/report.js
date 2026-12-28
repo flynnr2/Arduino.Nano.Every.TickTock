@@ -46,6 +46,7 @@
         if (!Object.hasOwn(review.labels, key)) selector.add(new Option(value, key));
       }
     }
+    doc('scope-picker').hidden = selector.options.length < 2;
     select(scope);
   }
   function bindChartSwitchers() {
@@ -89,6 +90,7 @@
       doc(key).open = false;
       doc(key).querySelector('div').innerHTML = scope[key];
     }
+    bindChartSwitchers();
     if (!review.observations.parts.length && range) {
       doc('assessment-content').replaceChildren();
       doc('general-content').textContent = 'No recorded periods in this time range.';
@@ -99,7 +101,6 @@
       doc('general-content').textContent = 'No period records available.';
     }
     window.initVariationDiagnostics?.();
-    bindChartSwitchers();
     const url = new URL(location.href);
     if (id === 'all') url.searchParams.delete('dataset'); else url.searchParams.set('dataset',id);
     if (presets && activeRange !== 'custom' && activeRange !== 'recordings') {
