@@ -46,9 +46,10 @@ def check_motion():
 
 def ready_status(status, *, allow_unavailable=False):
     state = status.get('state')
-    return ((state == 'idle' and status.get('error') is None or
-             allow_unavailable and state == 'unavailable')
-            and status.get('blocked') is False and status.get('pending_restore', False) is False
+    idle = state == 'idle' and status.get('error') is None
+    unavailable = allow_unavailable and state == 'unavailable'
+    return ((idle or unavailable) and status.get('blocked') is False
+            and status.get('pending_restore', False) is False
             and type(status.get('attempts')) is int and status['attempts'] == 0)
 
 
@@ -98,11 +99,17 @@ def check_before_activation():
     # A receiver-only installation can have a disabled helper, or an older
     # helper that reports unavailable hardware. Never interrupt restoration.
     service = service_state()
-    if (service.get('LoadState') not in ('loaded', 'not-found') or
-            service.get('ActiveState') not in ('inactive', 'failed')):
+    stopped = (service.get('LoadState') in ('loaded', 'not-found') and
+               service.get('ActiveState') in ('inactive', 'failed'))
+    if not stopped:
         check(service, allow_unavailable=True)
     for path in (STATUS, STATUS.parent / 'motion/status.json'):
-        if os.path.lexists(path) and not ready_status(document(path), allow_unavailable=True):
+        if not os.path.lexists(path):
+            continue
+        status = document(path)
+        restoring = (status.get('pending_restore', False) is not False or
+                     status.get('state') in ('recovering', 'restore_failed'))
+        if restoring or (not stopped and not ready_status(status, allow_unavailable=True)):
             raise ValueError('I²C recovery has unfinished work before activation')
 
 

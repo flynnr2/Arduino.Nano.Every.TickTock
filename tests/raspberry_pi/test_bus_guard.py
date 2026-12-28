@@ -128,7 +128,7 @@ def test_full_preflight_accepts_quiescent_receiver_only_install(station, monkeyp
     no_peripherals(station, monkeypatch)
     station.service.update(ActiveState=state, SubState='dead')
     station.guard.INSTALLED.touch()
-    station.guard.STATUS.unlink()
+    station.guard.STATUS.write_text(json.dumps(dict(station.status, state='exhausted', attempts=2, blocked=True)))
 
     station.guard.check_before_activation()
     with pytest.raises(ValueError, match='must be running'):
