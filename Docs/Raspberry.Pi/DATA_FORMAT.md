@@ -690,9 +690,12 @@ Initial and changed display-model settings are recorded as `display,configuratio
 JSON diagnostics in `PI.CSV`, with model identities, revisions and the latest
 accepted capture sequences. Each new segment records its current configuration.
 New `ANALYSIS.jsonl` captures store configured dimensions in a separate
-`optical_geometry` object, preserving the original timing settings and allowing
-replay to use the dimensions in effect at receipt. A capture without this object
-uses the legacy optical model.
+`optical_geometry` object. Enrichment resolves the calibration from the raw
+journal identity and receipt ID against the saved optical calibration history.
+The recorded object lets replay use the same dimensions from archived segments.
+A capture without geometry uses the legacy optical model. When the calibration
+history is unavailable, `optical_geometry_unavailable` marks captures for which
+motion estimates are omitted while period and PPS analysis continue.
 The fixed-configuration replay tool does not automatically apply these events.
 
 History, UTC collector status and GPS receiver status are included in periodic `PI.CSV` health

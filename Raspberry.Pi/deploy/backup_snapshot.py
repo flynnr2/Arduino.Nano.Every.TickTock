@@ -311,7 +311,7 @@ def stream_snapshot(data,archive,roots,output,tmp,baseline,open_recording_direct
                 # bookkeeping bytes while our shared lock still protects app files.
                 special.append({'path':str(path),'reason':'Transient application installation lock; shared inode lock protects the snapshot'})
                 return
-            if path.name.endswith(('.sqlite3-wal','.sqlite3-shm')) or path.name=='.storage.lock':
+            if path.name.endswith(('.sqlite3-wal','.sqlite3-shm','.sqlite3-journal')) or path.name=='.storage.lock':
                 special.append({'path':str(path),'reason':'SQLite online snapshot or transient lock replaces this file'});return
             s=frozen_state[path][1] if path in frozen_state else path.lstat()
             if path in manifests and not stat.S_ISREG(s.st_mode):

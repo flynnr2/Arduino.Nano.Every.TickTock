@@ -72,6 +72,12 @@ For a full release the dispatcher hands over to the installer, which takes
 the lock and verifies its inputs again. The installer’s `--check` validates
 local inputs only.
 
+For dashboard and analysis changes, confirm that the live plan shows
+`capture_mode: preserve`. The raw recorder can stay pinned to its installed
+release even when the plan uses the full installer to update other services.
+Optical calibration uses a separate analysis-side database. The raw service
+continues writing receipts while enrichment switches releases and catches up.
+
 ## Backup rules
 
 The [component registry](../../scripts/components.py) combines requirements
@@ -181,10 +187,11 @@ restores the targeted commands and receipts. If restoration fails, inspect the
 reported rollback directory and service state before retrying.
 
 Application rollback cannot undo database migrations or replace missed samples.
-Once station optical geometry has been saved and used, releases that predate
-this setting cannot read the new configuration and motion checkpoint. Use the
-pre-upgrade configuration and compatible analysis state when reverting to such
-a release.
+Keep the optical calibration database with station backups. An older enrichment
+release that reads calibration only from raw receipt settings cannot apply
+revisions from this database to new receipts. Enriched records already carry
+their geometry. Use a compatible analysis checkpoint when rolling back to a
+release that predates configurable optical motion estimates.
 Use [backup recovery](BACKUP.md) for saved state. Check each service’s installed
 revision and fresh evidence after either outcome. Deployment history records
 the attempted revision even when rollback succeeded.
