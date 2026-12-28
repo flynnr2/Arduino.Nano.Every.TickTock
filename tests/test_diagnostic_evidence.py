@@ -55,6 +55,20 @@ def _jsonl(rows):
     return "".join(json.dumps(row) + "\n" for row in rows).encode()
 
 
+def _recording(root, name, rows, manifest=None, *, sts_rows=None):
+    directory = root / name
+    directory.mkdir()
+    (directory / "RAW.jsonl").write_bytes(_jsonl(_raw_rows(rows)))
+    _sts(directory / "STS.CSV", rows if sts_rows is None else sts_rows)
+    if manifest is not None:
+        (directory / "manifest.json").write_text(json.dumps(manifest))
+    return directory
+
+
+def _pooled(root, *, policy="assume", start=1_700_000_001, end=1_700_000_020):
+    return load_evidence(root, pool_traces=True, build_identity=policy, start_utc=start, end_utc=end)
+
+
 def test_committed_sts_and_raw_are_one_window_with_counter_wrap(tmp_path):
     rows = [(100, _status("Begin setup() ...")), (102, _build()),
             (103, _status("cfg,nhz=16000000")),
@@ -224,3 +238,150 @@ def test_pi_cumulative_counters_and_host_probes_preserve_epochs(tmp_path):
     assert evidence["pi"]["host_event_counts"] == {"health": 2, "condition_probe": 1}
     assert evidence["pi"]["host_records"][2]["throttled"]["value"] == 0
     assert {step["basis"] for step in evidence["pi"]["clock_steps"]} == {"pi_snapshot", "host_health"}
+
+
+def test_pooled_receipt_window_and_gap_coverage_keep_original_cohorts(tmp_path):
+    _recording(tmp_path, "a", [(0, _build()), (999, _lt(999, 1, "T")),
+               (1000, _lt(1000, 2, "K")), (2000, _lt(2000, 1, "P")),
+               (3000, _lt(3000, 3, "T"))], {"session": "earlier", "segment": 1})
+    _recording(tmp_path, "b", [(10000, _build(git="another-build")), (10000, _lt(10000, 1, "T")),
+               (11000, _lt(11000, 1, "P")), (12000, _lt(12000, 2, "K")),
+               (20000, _lt(20000, 2, "P"))], {"session": "later", "segment": 1})
+    evidence = _pooled(tmp_path, policy="verified")
+
+    coverage = evidence["coverage"]
+    assert coverage["pooled"]
+    assert coverage["status"] == "available"
+    assert coverage["trace_records"] == 6
+    assert coverage["channels"] == {"IR tick": 2, "IR tock": 2, "PPS trace": 2}
+    assert coverage["distinct_recorded_identities"] == 2
+    assert coverage["assumed_trace_records"] == 0
+    assert coverage["observed_receipt_minutes"] == pytest.approx(4 / 60)
+    assert [gap["duration_seconds"] for gap in coverage["receipt_gaps"]] == [7, 8]
+    assert evidence["traces"]["cohort"].unique().tolist() == coverage["contributing_cohorts"]
+    assert evidence["traces"]["session"].tolist() == ["earlier"] * 3 + ["later"] * 3
+    assert [row["inferred_missing"] for row in evidence["continuity"]] == [0, 0, 0, 0]
+    assert [row["records"] for row in evidence["statistics"]] == [2, 2, 2]
+    json.dumps({key: value for key, value in evidence.items()
+                if key not in ("traces", "all_traces")}, allow_nan=False)
+    with pytest.raises(ValueError, match="same-build assertion conflicts"):
+        _pooled(tmp_path, policy="assert")
+
+
+@pytest.mark.parametrize("seam,expected", [
+    ("rotation", "rotation_and_trace_sequence"),
+    ("journal_resume", "journal_cursor"),
+    ("journal_generation_change", None),
+    ("ambiguous_shutdown", None),
+])
+def test_verified_carry_across_recording_seams(tmp_path, seam, expected):
+    manifest = {"session": "same", "contract": {"cfg": {"nhz": "16000000"}}}
+    left = dict(manifest, segment=1, closed_reason="rotation" if seam == "rotation" else "shutdown")
+    right = dict(manifest, segment=2)
+    if seam.startswith("journal"):
+        cursor = dict(identity="journal", boot="boot", origin=1, generation=2,
+                      counters={key: 0 for key in ("restarts", "receiver_queue_drops", "swing_missing", "pps_missing")})
+        left["nano_cursor"] = dict(cursor, id=500, previous_seq={"CPS": 40, "CSW": 20})
+        right["nano_cursor"] = dict(cursor, id=1000, previous_seq={"CPS": 50, "CSW": 25})
+        if seam == "journal_generation_change":
+            right["nano_cursor"]["generation"] += 1
+    _recording(tmp_path, "a", [(0, _build()), (1000, _lt(1000, 10, "T")),
+               (1500, _lt(1500, 25, "P"))], left)
+    _recording(tmp_path, "b", [(2000, _lt(2000, 11, "K")),
+               (2500, _lt(2500, 26, "P"))], right)
+
+    evidence = _pooled(tmp_path, start=1_700_000_002, policy="verified")
+    segment, = evidence["coverage"]["segments"]
+    if expected:
+        assert segment["selected_trace_records"] == 2
+        assert segment["identity_basis"] == "verified_recording_boundary"
+        assert segment["identity_evidence"]["proof"] == expected
+        assert evidence["traces"]["nominal_hz"].tolist() == [16_000_000, 16_000_000]
+    else:
+        assert not segment["selected_trace_records"]
+        assert segment["identity"] is None
+
+
+def test_manifest_and_matched_raw_build_evidence_preserve_known_exclusions(tmp_path):
+    build = _build().split(",", 2)[2]
+    rows = [(3000, _lt(3000, 1, "P")), (4000, _lt(4000, 2, "P"))]
+    _recording(tmp_path, "a", rows,
+               {"session": "manifest", "capture_timing": {"firmware_build": build, "nominal_hz": 16000000}})
+    _recording(tmp_path, "b", [(2000, _build()), *rows], sts_rows=rows)
+    _recording(tmp_path, "c", [(2000, _build("0008", "spike")),
+               (3000, _lt(3000, 1, "P", latency=210))])
+    _recording(tmp_path, "d", [(2000, _build("0000", "disabled")), *rows])
+    _recording(tmp_path, "e", rows)
+
+    evidence = _pooled(tmp_path)
+    assert evidence["coverage"]["trace_records"] == 4
+    assert evidence["coverage"]["distinct_recorded_identities"] == 3
+    assert evidence["coverage"]["assumed_trace_records"] == 0
+    assert evidence["coverage"]["excluded_trace_records"] == 5
+    assert evidence["traces"]["identity_basis"].tolist() == ["recording_manifest"] * 2 + ["raw_build_id"] * 2
+    assert Counter(evidence["all_traces"]["mode"]) == {
+        "every_event": 4, "spike_only": 1, "disabled": 2, "unknown": 2,
+    }
+
+
+@pytest.mark.parametrize("policy,expected_basis", [
+    ("assume", "assumed_same_build"), ("assert", "user_asserted_same_build"), ("verified", "unknown"),
+])
+def test_single_build_can_be_assumed_for_ordinary_traces_with_unobserved_identity(tmp_path, policy, expected_basis):
+    _recording(tmp_path, "a", [(1000, _build()), (2000, _lt(2000, 1, "T"))])
+    _recording(tmp_path, "b", [(3000, _lt(3000, 10, "K"))])
+    _recording(tmp_path, "c", [(4000, _lt(4000, 20, "P", latency=220))])
+
+    evidence = _pooled(tmp_path, policy=policy)
+    assert evidence["all_traces"]["identity_basis"].tolist() == ["sts_build_id", expected_basis, "unknown"]
+    assert evidence["coverage"]["assumed_trace_records"] == (policy != "verified")
+
+
+def test_unidentified_build_needs_positive_every_event_mode_evidence(tmp_path):
+    _recording(tmp_path, "a", [
+        (1000, _lt(1000, 1, "T")), (5000, _lts(5000, tick=(63,))),
+        (6000, _lt(6000, 2, "K")), (7000, _lt(7000, 1, "P", latency=225)),
+        (10000, _lts(10000, tock=(63,), pps=(225,))),
+    ])
+    _recording(tmp_path, "b", [
+        (1000, _lt(1000, 1, "P", latency=225)), (5000, _lts(5000, pps=(63, 225))),
+        (6000, _lt(6000, 3, "P", latency=225)), (10000, _lts(10000, pps=(63, 225))),
+    ])
+    _recording(tmp_path, "c", [(3000, _lt(3000, 10, "K"))])
+
+    evidence = _pooled(tmp_path)
+    assert evidence["traces"]["identity_basis"].tolist() == ["observed_every_event_mode"] * 3
+    assert evidence["coverage"]["builds"] == []
+    assert evidence["coverage"]["segments"][1]["mode_evidence"] == "spike_count_matches"
+    assert evidence["coverage"]["segments"][2]["selected_trace_records"] == 0
+    assert evidence["summaries"]["fully_reconciled_summaries"] == 1
+    assert {row["cohort"] for row in evidence["summaries"]["windows"]} == set(evidence["traces"]["cohort"])
+
+
+def test_closing_manifest_identity_does_not_backfill_across_a_detected_reset(tmp_path):
+    build = _build().split(",", 2)[2]
+    _recording(tmp_path, "segment", [(0, _build("0008", "spike")), (1000, _lt(5000, 25, "P", latency=220)),
+               (2000, _status("Begin setup() ...")), (3000, _lt(1000, 1, "P"))],
+               {"capture_timing": {"firmware_build": build}})
+
+    evidence = _pooled(tmp_path, policy="verified")
+    assert evidence["traces"].empty
+    assert evidence["all_traces"]["mode"].tolist() == ["spike_only", "unknown"]
+
+
+def test_different_raw_and_sts_builds_at_matching_capture_anchor_are_retained_as_conflict(tmp_path):
+    captures = [(2000, _lt(2000, 1, "T")), (3000, _lt(3000, 2, "K"))]
+    _recording(tmp_path, "paired", [(1000, _build("0008", "raw-spike-build")), *captures],
+               sts_rows=[(1000, _build()), *captures])
+
+    evidence = _pooled(tmp_path)
+    assert evidence["traces"].empty
+    segment, = evidence["coverage"]["segments"]
+    assert segment["identity_basis"] == "conflicting_build_markers"
+    assert evidence["coverage"]["distinct_recorded_identities"] == 2
+    conflicts = segment["conflicting_builds"]
+    assert {row["identity"]["mode"] for row in conflicts} == {"every_event", "spike_only"}
+    assert conflicts[0]["evidence"]["source"].endswith("/STS.CSV")
+    assert conflicts[1]["evidence"]["source"].endswith("/RAW.jsonl")
+    with pytest.raises(ValueError, match="same-build assertion conflicts"):
+        _pooled(tmp_path, policy="assert")

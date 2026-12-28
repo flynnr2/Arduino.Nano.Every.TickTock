@@ -109,10 +109,13 @@ def _capture_timing(doc, rows):
     doc.table(capture_statistics_rows(rows))
 
 
-def _local_phase(doc, assets, phase, view):
+def _local_phase(doc, assets, phase, view, *, show_plot=False):
     from .diagnostic_plots import phase_coverage_rows
-    with doc.details('Local capture-counter phase coverage', anchor=f'{view}-local-phase'):
+    if show_plot:
         _append_plots(doc, phase, assets)
+    with doc.details('Local capture-counter phase coverage', anchor=f'{view}-local-phase'):
+        if not show_plot:
+            _append_plots(doc, phase, assets)
         doc.table(phase_coverage_rows(phase['metadata']['channels']))
         _exports(doc, phase)
 
@@ -194,8 +197,10 @@ def _historical(directory, assets, summary, context, context_run, link_directory
 def _trace_continuity(doc, evidence, view):
     with doc.details('Trace continuity and firmware drop counters', anchor=f'{view}-trace-continuity'):
         doc.paragraph('Tick and tock share one IR sequence. Firmware summaries describe the entire selected trace '
-                      'cohort, including PPS. Sequence gaps and firmware drop counters are separate observations.')
+                      'population, including PPS. Sequence gaps and firmware drop counters are separate observations.')
+        groups = {row['id']: number for number, row in enumerate(evidence['coverage'].get('segments', []), 1)}
         doc.table([{
+            **({'Trace group': groups[row['cohort']]} if groups else {}),
             'Trace stream': 'PPS ISR' if row['stream'] == 'PPS trace' else row['stream'],
             'Captures': row['records'], 'First sequence': row['first_index'], 'Last sequence': row['last_index'],
             'Forward gaps': row['forward_gap_events'], 'Inferred missing': row['inferred_missing'],
@@ -225,7 +230,6 @@ def _trace_continuity(doc, evidence, view):
 
 def _capture_views(output, assets, evidence, capture_inputs=None):
     from .diagnostic_plots import make_capture_phase_plots, make_comparison_plots, make_ir_oscillator_plots
-    from .diagnostic_contention import make_contention_plots
     ir, comparison = _doc(output), _doc(output)
     ir.heading('IR ISR & oscillator', anchor='ir-oscillator')
     ir.heading('Capture timing', 3)
@@ -233,8 +237,13 @@ def _capture_views(output, assets, evidence, capture_inputs=None):
                  'Oscillator frequency and stability are measured in the PPS tab.')
     comparison.heading('IR ISR & PPS ISR', anchor='ir-pps')
     comparison.heading('Capture timing', 3)
-    comparison.paragraph('The comparison uses IR and PPS captures from the same firmware-trace window.')
     coverage = evidence['coverage']
+    pooled = coverage.get('pooled', False)
+    if pooled:
+        comparison.paragraph('The comparison pools IR and PPS captures from the selected GMT window. '
+                             'Arrival pairs are formed within each continuous segment.')
+    else:
+        comparison.paragraph('The comparison uses IR and PPS captures from the same firmware-trace window.')
     traces = evidence['traces']
     product_metadata = {}
     if traces.empty or not traces.channel.isin(['IR tick', 'IR tock']).any():
@@ -245,8 +254,12 @@ def _capture_views(output, assets, evidence, capture_inputs=None):
     stats = evidence['statistics']
     ir_stats = [row for row in stats if row['channel'] in ('IR tick', 'IR tock')]
     minutes = coverage.get('coverage_monotonic_minutes')
-    window = (f'The shared trace window spans {minutes:,.3f} receiver-monotonic minutes.'
-              if minutes is not None else 'Receiver-monotonic duration is unavailable.')
+    if pooled:
+        window = (f'Trace receipts run from {coverage["first_receipt_utc"]} through '
+                  f'{coverage["last_receipt_utc"]} GMT. See Overview and evidence windows for the recording breakdown.')
+    else:
+        window = (f'The shared trace window spans {minutes:,.3f} receiver-monotonic minutes.'
+                  if minutes is not None else 'Receiver-monotonic duration is unavailable.')
     for doc, rows in ((ir, ir_stats), (comparison, stats)):
         doc.paragraph(f'This view contains {sum(row["records"] for row in rows):,} captures. {window}')
         _capture_timing(doc, rows)
@@ -264,41 +277,118 @@ def _capture_views(output, assets, evidence, capture_inputs=None):
         return ir, comparison, product_metadata
     paired_all = make_comparison_plots(traces, assets)
     _append_plots(comparison, paired_all, assets)
-    comparison.heading('Separation between IR and PPS arrivals', 3)
-    if coverage.get('nominal_hz'):
-        paired = make_contention_plots(traces, assets, summaries=evidence['summaries'],
-                                      nominal_hz=coverage['nominal_hz'], capture_inputs=capture_inputs)
-        if paired['phase_plot']:
-            comparison.paragraph('For bracketed IR captures away from TCB0 wrap, the timeline shows drift '
-                                 'relative to the preceding PPS. The bars show how often latency reached '
-                                 '90 cycles in each phase bin. Compare the capture counts before interpreting '
-                                 'differences in flag rates.')
-            _append_plots(comparison, paired['phase_plot'], assets)
-        else:
-            comparison.paragraph('The IR phase view requires bracketed IR captures away from TCB0 wrap.')
-        if paired['history_plot']['figures']:
-            comparison.heading('IR and PPS across the trace window', 4)
-            _append_plots(comparison, paired['history_plot'], assets)
-        if paired['close_note']:
-            comparison.paragraph(paired['close_note'])
-        comparison.heading('Latency flags across all bracketed matches', 4)
-        comparison.paragraph('The away-from-wrap cutoff starts above the observed 89-cycle latency '
-                             'shoulder. The near-wrap cutoff is provisional and allows for the '
-                             'normal counter reread and overflow service paths. Each analysis '
-                             'cutoff uses the target capture’s own wrap flag. These flags measure '
-                             'service delay. The firmware spike count uses its original threshold.')
-        comparison.table(paired['analysis_rows'])
-        with comparison.details('Signed separation and close-arrival exposure', anchor='signed-capture-separation'):
-            _append_plots(comparison, paired, assets)
-            comparison.table(paired['summary_rows'])
-        _exports(comparison, paired)
-        product_metadata['contention'] = paired['metadata']
-    else:
-        comparison.paragraph('Cross-path separation in microseconds is unavailable because the trace clock rate was not recorded.')
+    contention = _arrival_separation(comparison, assets, evidence, capture_inputs)
+    if contention is not None:
+        product_metadata['contention'] = contention
     _plot_populations(comparison, paired_all, 'comparison')
     _trace_continuity(comparison, evidence, 'comparison')
     product_metadata['comparison'] = paired_all['metadata']
     return ir, comparison, product_metadata
+
+
+def _arrival_separation(doc, assets, evidence, capture_inputs=None):
+    from .diagnostic_contention import make_contention_plots
+
+    coverage = evidence['coverage']
+    pooled = coverage.get('pooled', False)
+    traces = evidence['traces']
+    doc.heading('Separation between IR and PPS arrivals', 3)
+    nominal_hz = coverage.get('nominal_hz')
+    if nominal_hz or (pooled and 'nominal_hz' in traces and traces.nominal_hz.notna().any()):
+        paired = make_contention_plots(traces, assets, summaries=evidence['summaries'],
+                                      nominal_hz=nominal_hz, capture_inputs=capture_inputs,
+                                      continuous_segments=pooled)
+        if pooled:
+            matched = paired['metadata']['matched_records']
+            runs = paired['metadata']['matched_clock_runs']
+            doc.paragraph(f"{matched:,} target captures had bracketed matches across "
+                                 f"{runs:,} continuous runs.")
+        if paired['phase_plot']:
+            doc.paragraph('For bracketed IR captures away from TCB0 wrap, the timeline shows drift '
+                                 'relative to the preceding PPS. The bars show how often latency reached '
+                                 '90 cycles in each phase bin. Compare the capture counts before interpreting '
+                                 'differences in flag rates.')
+            _append_plots(doc, paired['phase_plot'], assets)
+        else:
+            doc.paragraph('The IR phase view requires bracketed IR captures away from TCB0 wrap.')
+        if paired['history_plot']['figures']:
+            doc.heading('IR and PPS across the trace window', 4)
+            _append_plots(doc, paired['history_plot'], assets)
+        if paired['close_note']:
+            doc.paragraph(paired['close_note'])
+        doc.heading('Latency flags across all bracketed matches', 4)
+        doc.paragraph('The away-from-wrap cutoff starts above the observed 89-cycle latency '
+                             'shoulder. The near-wrap cutoff is provisional and allows for the '
+                             'normal counter reread and overflow service paths. Each analysis '
+                             'cutoff uses the target capture’s own wrap flag. These flags measure '
+                             'service delay. The firmware spike count uses its original threshold.')
+        doc.table(paired['analysis_rows'])
+        with doc.details('Signed separation and close-arrival exposure', anchor='signed-capture-separation'):
+            _append_plots(doc, paired, assets)
+            doc.table(paired['summary_rows'])
+        _exports(doc, paired)
+        return paired['metadata']
+    doc.paragraph('Cross-path separation in microseconds is unavailable because the trace clock rate was not recorded.')
+    return None
+
+
+def _daily_capture_views(output, assets, evidence, pps_captures):
+    from .diagnostic_evidence import _statistics
+    from .diagnostic_plots import (make_capture_phase_plots, make_comparison_plots,
+                                   make_ir_oscillator_plots, make_pps_oscillator_plots)
+
+    wraps, arrivals, ir = (_doc(output) for _ in range(3))
+    wraps.heading('TCB0 wraps', anchor='tcb0-wraps')
+    arrivals.heading('IR/PPS arrivals', anchor='ir-pps')
+    ir.heading('IR ISR', anchor='ir-oscillator')
+
+    traces = evidence['traces']
+    ir_channels = ('IR tick', 'IR tock')
+    columns = ['x', 'l', 'c', 'channel']
+    ir_traces = traces.loc[traces.channel.isin(ir_channels), columns]
+    trace_pps = traces.channel.eq('PPS trace')
+
+    if pps_captures.empty:
+        pps_captures = traces.loc[trace_pps, columns]
+        stats = evidence['statistics']
+        if not pps_captures.empty:
+            wraps.paragraph('PPS coverage in these plots uses the selected every-event traces. '
+                            'Validated sealed PPS wrap coordinates are unavailable.')
+    else:
+        stats = [row for row in evidence['statistics'] if row['channel'] in ir_channels]
+        stats.extend(_statistics(pps_captures, None))
+        wraps.paragraph('PPS coverage in these plots uses validated sealed PPS coordinates.')
+    if not ir_traces.empty:
+        wraps.paragraph('IR coverage uses every-event tick and tock traces captured by TCB1.')
+    if not pps_captures.empty or not ir_traces.empty:
+        _capture_timing(wraps, stats)
+        if pps_captures.empty:
+            plots = make_ir_oscillator_plots(ir_traces, assets)
+        elif ir_traces.empty:
+            plots = make_pps_oscillator_plots(pps_captures, assets)
+        else:
+            combined = pd.concat([ir_traces, pps_captures[columns]], ignore_index=True)
+            plots = make_comparison_plots(combined, assets)
+        _append_plots(wraps, plots, assets)
+        _plot_populations(wraps, plots, 'tcb0-wraps')
+    else:
+        wraps.paragraph('TCB0 wrap coordinates are unavailable in this window.')
+
+    if ir_traces.empty:
+        ir.paragraph('Every-event IR captures are unavailable in this window.')
+        arrivals.paragraph('Arrival pairing requires every-event IR traces.')
+    else:
+        ir.paragraph('Tick and tock both latch the local TCB1 counter.')
+        phase = make_capture_phase_plots(ir_traces, assets, channels='ir')
+        _local_phase(ir, assets, phase, 'ir', show_plot=True)
+        _trace_continuity(ir, evidence, 'ir')
+        if not trace_pps.any():
+            arrivals.paragraph('Arrival pairing requires PPS traces in the same continuous segments as IR.')
+        else:
+            arrivals.paragraph('Arrival pairs use IR and PPS traces from the selected GMT window. '
+                               'Matches are formed within each continuous segment.')
+            _arrival_separation(arrivals, assets, evidence)
+    return wraps, arrivals, ir
 
 
 def _support(output, assets, summary, evidence, context):

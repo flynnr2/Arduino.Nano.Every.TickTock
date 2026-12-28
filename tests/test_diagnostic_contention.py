@@ -16,7 +16,7 @@ U32 = 2 ** 32
 U16 = 2 ** 16
 
 
-def _frame(samples, cohort="capture-a"):
+def _frame(samples, cohort="capture-a", nominal_hz=16_000_000):
     """Encode trigger times and order the witnesses by reconstructed sample time."""
     rows = []
     sequence = Counter()
@@ -27,7 +27,7 @@ def _frame(samples, cohort="capture-a"):
         capture = (trigger + timer * 5) % U16
         rows.append(dict(channel=channel, cohort=cohort, source="synthetic",
                          source_row=len(rows) + 1, x=(trigger - (4 if timer == 1 else 0)) % U32,
-                         l=latency, c=capture, s=index, m=(trigger + latency) // 16000 % U32,
+                         l=latency, c=capture, s=index, m=((trigger + latency) * 1000 // nominal_hz) % U32,
                          ts_ms=1234, t=timer, e={PPS: "P", TICK: "T", TOCK: "K"}[channel]))
     return pd.DataFrame(rows)
 
@@ -283,3 +283,105 @@ def test_exact_zero_separation_and_equal_distance_have_explicit_coverage():
     assert exact.coverage.eq("matched").all()
     assert exact.delta_other_minus_target_cycles.eq(0).all()
     assert exact.loc[exact.channel.eq(TICK), "preceding_pps_elapsed_us"].item() == 0
+
+
+def _continuous_samples(hz, latency=175, pps_gap=0):
+    start = 30_000
+    second = start + hz + pps_gap
+    return [
+        (TICK, start - 5000, 40), (PPS, start, 40), (TOCK, start + 400, latency),
+        (TICK, start + hz // 2, 40), (PPS, second, 40), (TOCK, second + 400, latency),
+        (TICK, second + hz // 2, 40), (PPS, second + hz, 40),
+    ]
+
+
+def test_daily_pairs_pool_segment_exposure_at_the_recorded_counter_rates(tmp_path):
+    first_hz, second_hz = 16_000_000, 8_000_000
+    first = _frame(_continuous_samples(first_hz)).assign(
+        nominal_hz=first_hz, source="recording-a", session="a", segment="1",
+        identity_basis="recorded", receipt_epoch=lambda frame: 1_790_000_000 + frame.m / 1000,
+    )
+    second = _frame(_continuous_samples(second_hz, latency=63), "capture-b", second_hz).assign(
+        nominal_hz=second_hz, source="recording-b", session="b", segment="2",
+        identity_basis="recorded", receipt_epoch=lambda frame: 1_790_007_200 + frame.m / 1000,
+    )
+    unknown = first.assign(cohort="capture-c", source="recording-c", nominal_hz=None)
+    result = make_contention_plots(pd.concat([first, second, unknown], ignore_index=True), tmp_path,
+                                   continuous_segments=True, embedded=False)
+    summary = result["summary"]
+    assert summary["clock_runs"] == summary["matched_clock_runs"] == 2
+    assert summary["nominal_hz"] is None
+    assert summary["nominal_hz_values"] == [second_hz, first_hz]
+    assert summary["coverage_counts"]["unknown_nominal_hz"] == len(unknown)
+    # The capture-rate cutoff and bin exposure use the combined numerator and denominator.
+    tock = next(row for row in summary["channels"] if row["channel"] == TOCK)
+    assert tock["close_away"] == 4
+    assert tock["close_away_spikes"] == 2
+    assert tock["minimum_absolute_separation_us"] == 25
+    metadata = result["metadata"]
+    bins = pd.read_csv(tmp_path / metadata["phase_bins_csv"]).set_index(["channel", "bin_start_ms"])
+    assert bins.loc[(TOCK, 0), "captures"] == 4
+    assert bins.loc[(TOCK, 0), "flags_per_1000"] == 500
+    assert metadata["history"]["close_rows"] == 4
+    assert metadata["history"]["time_basis"] == "Host receipt UTC"
+    assert metadata["phase_rows"] == metadata["phase_timeline_rows"]
+    pairs = pd.read_csv(tmp_path / metadata["pairs_csv"]).set_index("record")
+    matched = pairs.loc[pairs.coverage.eq("matched")]
+    for field in ["cohort", "source", "clock_run"]:
+        assert matched[field].tolist() == pairs.loc[matched.other_record, field].tolist()
+    assert set(matched.loc[matched.channel.eq(TOCK), "preceding_pps_elapsed_us"]) == {25, 50}
+    json.dumps(summary, allow_nan=False)
+
+
+@pytest.mark.parametrize("boundary", [
+    "recording_boundary", "cohort_start", "counter_or_uptime_discontinuity",
+    "pps_sequence_gap", "ir_sequence_gap", "pps_cadence_gap",
+])
+def test_daily_pairs_stop_at_recording_and_hardware_discontinuities(boundary):
+    hz = 16_000_000
+    frame = _frame(_continuous_samples(hz, pps_gap=hz if boundary == "pps_cadence_gap" else 0))
+    later = frame.source_row.ge(5)
+    expected_reason = boundary
+    if boundary == "recording_boundary":
+        frame.loc[later, "source"] = "other-recording"
+    elif boundary == "cohort_start":
+        frame.loc[later, "cohort"] = "capture-b"
+    elif boundary == "counter_or_uptime_discontinuity":
+        frame.loc[later, "m"] -= frame.loc[later, "m"].iloc[0]
+    elif boundary == "pps_sequence_gap":
+        frame.loc[later & frame.channel.eq(PPS), "s"] += 1
+        expected_reason = "timer_sequence_gap"
+    elif boundary == "ir_sequence_gap":
+        frame.loc[frame.source_row.ge(4) & frame.channel.ne(PPS), "s"] += 1
+        expected_reason = "timer_sequence_gap"
+
+    summary, pairs = analyze_contention(frame, continuous_segments=True)
+    assert summary["clock_runs"] == 2
+    assert summary["clock_run_boundary_counts"][expected_reason] == (2 if boundary == "cohort_start" else 1)
+    first, second = pairs.loc[pairs.channel.eq(TOCK)].itertuples()
+    assert first.coverage == "unbracketed_recording_or_run_edge"
+    assert pd.isna(first.other_record)
+    assert second.coverage == "matched"
+    assert second.clock_run == pairs.set_index("record").loc[second.other_record, "clock_run"]
+
+
+def test_daily_receipt_gap_keeps_hardware_continuity_and_summary_issues_stay_in_cohort():
+    frame = _frame(_continuous_samples(16_000_000))
+    frame.loc[frame.source_row.ge(5), "ts_ms"] += 30_000
+    frame["receipt_epoch"] = 1_790_000_000 + frame.ts_ms / 1000
+    summary, pairs = analyze_contention(frame, continuous_segments=True)
+    assert summary["clock_runs"] == 1
+    assert pairs.loc[pairs.channel.eq(TOCK), "coverage"].eq("matched").all()
+
+    pooled = pd.concat([frame, frame.assign(cohort="capture-b")], ignore_index=True)
+    record = {"cohort": "capture-a", "source": "synthetic", "source_row": 8}
+    summaries = {
+        "records": [record, {**record, "cohort": "capture-b"}],
+        "windows": [{**record, "status": "partial", "reasons": ["reported_trace_drops"]}],
+    }
+    summary, pairs = analyze_contention(pooled, summaries=summaries, continuous_segments=True)
+    assert summary["clock_runs"] == 2
+    assert summary["blocked_summary_windows"] == 1
+    tocks = pairs.loc[pairs.channel.eq(TOCK)]
+    assert tocks.loc[tocks.cohort.eq("capture-a"), "coverage"].eq("affected_trace_summary_window").all()
+    assert tocks.loc[tocks.cohort.eq("capture-b"), "coverage"].eq("matched").all()

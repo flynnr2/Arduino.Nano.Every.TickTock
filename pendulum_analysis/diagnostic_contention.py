@@ -19,6 +19,7 @@ from .diagnostic_plots import (
     EDGE_COUNTER_PERIOD, WRAP_LEFT, WRAP_RIGHT, _axes, _channel_name, _column_ylabels,
     _csv_links, _empty, _html_table, _save_figure,
 )
+from .pps.core import PpsConfig
 
 CLOSE_US = 100
 CLOSE_BIN_EDGES_US = (-100, -50, -20, -10, -5, 0, 5, 10, 20, 50, 100)
@@ -26,14 +27,16 @@ IR_PPS_BIN_STARTS_MS = np.arange(0, 1001, 50)
 ANALYSIS_THRESHOLD_AWAY_CYCLES = 90
 ANALYSIS_THRESHOLD_NEAR_WRAP_CYCLES = 150
 HALF_EDGE_PERIOD = EDGE_COUNTER_PERIOD // 2
+PPS_CADENCE_TOLERANCE = PpsConfig().normal_interval_tolerance
 CHANNEL_INFO = {name: (timer, delay) for name, timer, delay in CHANNELS}
 WINDOW_ISSUES = {
     "reported_trace_drops", "nonzero_initial_drop_counter", "drop_counter_reset_or_reorder",
     "unexpected_summary_interval", "invalid_or_out_of_window_rows",
 }
 PAIR_FIELDS = (
-    "record", "cohort", "source_row", "channel", "sequence", "edge_timestamp32", "latency_cycles",
-    "clock_run", "trigger_cycles", "sample_cycles", "edge_phase_cycles", "trigger_phase_cycles",
+    "record", "cohort", "source", "session", "segment", "identity_basis", "source_row", "channel",
+    "sequence", "edge_timestamp32", "latency_cycles", "nominal_hz", "clock_run", "clock_run_boundary",
+    "trigger_cycles", "sample_cycles", "edge_phase_cycles", "trigger_phase_cycles",
     "sample_phase_cycles", "sample_window_crosses_tcb0_wrap", "target_tcb0_wrap_flag",
     "coverage", "other_before_source_row", "other_after_source_row", "other_record",
     "other_source_row", "other_channel", "other_sequence", "other_trigger_cycles",
@@ -41,7 +44,7 @@ PAIR_FIELDS = (
     "delta_other_minus_target_cycles", "delta_other_minus_target_us", "tcb0_wrap_flag",
     "close_exposure", "observed_presample_windows_intersect", "spike_ge160",
     "analysis_threshold_cycles", "analysis_spike",
-    "receipt_epoch", "preceding_pps_elapsed_cycles", "preceding_pps_elapsed_us",
+    "ts_ms", "receipt_epoch", "preceding_pps_elapsed_cycles", "preceding_pps_elapsed_us",
 )
 
 
@@ -58,16 +61,27 @@ def _phase(cycles):
     return (cycles + half) % CAPTURE_COUNTER_PERIOD - half
 
 
-def _trace_runs(traces, hz):
+def _capture_frequency(value):
+    if isinstance(value, (bool, np.bool_)):
+        return None
+    try:
+        hz = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return hz if isfinite(hz) and hz > 0 else None
+
+
+def _trace_runs(traces, nominal_hz, continuous_segments):
     """Unwrap reconstructed sample order, then backdate to hardware trigger time."""
     rows = []
     grouped = {}
     for index, source in enumerate(traces.to_dict("records"), start=1):
         cohort = source.get("cohort", "selected")
         source_row = _integer_field(source.get("source_row", index), 2 ** 63)
-        row = dict(record=index, cohort=cohort, source_row=source_row,
-                   channel=source.get("channel"), source=source.get("source"),
-                   receipt_epoch=source.get("receipt_epoch"))
+        row = dict(record=index, cohort=cohort, source_row=source_row, channel=source.get("channel"),
+                   ts_ms=_integer_field(source.get("ts_ms"), 2 ** 63), receipt_epoch=source.get("receipt_epoch"),
+                   **{name: source.get(name) for name in ("source", "session", "segment", "identity_basis")})
+        row["nominal_hz"] = _capture_frequency(source.get("nominal_hz", nominal_hz))
         rows.append(row)
         grouped.setdefault(cohort, []).append((source, row))
 
@@ -75,8 +89,10 @@ def _trace_runs(traces, hz):
     for cohort, group in grouped.items():
         previous = None
         by_timer = {}
+        next_start = "cohort_start"
         for source, row in group:
             channel = row["channel"]
+            hz = row["nominal_hz"]
             edge = _integer_field(source.get("x"), EDGE_COUNTER_PERIOD)
             l = _integer_field(source.get("l"), CAPTURE_COUNTER_PERIOD)
             sequence = _integer_field(source.get("s"), EDGE_COUNTER_PERIOD)
@@ -84,40 +100,56 @@ def _trace_runs(traces, hz):
             counter_ok = source.get("counter_consistent", True)
             mode = source.get("mode", "every_event")
             row.update(edge_timestamp32=edge, latency_cycles=l, sequence=sequence)
-            if (pd.isna(cohort) or channel not in CHANNEL_INFO or None in (edge, l, sequence, m)
+            if (hz is None or pd.isna(cohort) or channel not in CHANNEL_INFO or None in (edge, l, sequence, m)
                     or not isinstance(mode, str) or mode != "every_event"
                     or not isinstance(counter_ok, (bool, np.bool_)) or not counter_ok):
-                row["coverage"] = "invalid_trace"
+                row["coverage"] = "unknown_nominal_hz" if hz is None else "invalid_trace"
                 previous = None
                 by_timer.clear()
+                next_start = "after_invalid_trace"
                 continue
 
             timer, filter_cycles = CHANNEL_INFO[channel]
             raw_sample = (edge + filter_cycles + l) % EDGE_COUNTER_PERIOD
-            new_run = previous is None
+            boundary = next_start if previous is None else None
             if previous is not None:
-                sample_step = (raw_sample - previous[0]) % EDGE_COUNTER_PERIOD
-                emit_step_ms = (m - previous[1]) % EDGE_COUNTER_PERIOD
-                elapsed_ambiguous = emit_step_ms * hz >= HALF_EDGE_PERIOD * 1000
+                last_sample_raw, last_m, last_sample, last_hz, last_source = previous
+                sample_step = (raw_sample - last_sample_raw) % EDGE_COUNTER_PERIOD
+                emit_step_ms = (m - last_m) % EDGE_COUNTER_PERIOD
+                next_trigger = last_sample + sample_step - l
                 # m is Nano emission uptime and only bounds ambiguity; it never pairs edges.
-                new_run = sample_step >= HALF_EDGE_PERIOD or elapsed_ambiguous
-                if timer in by_timer:
+                if row["source"] != last_source:
+                    boundary = "recording_boundary"
+                elif hz != last_hz:
+                    boundary = "nominal_hz_change"
+                elif sample_step >= HALF_EDGE_PERIOD or emit_step_ms * hz >= HALF_EDGE_PERIOD * 1000:
+                    boundary = "counter_or_uptime_discontinuity"
+                if timer in by_timer and boundary in (None, "counter_or_uptime_discontinuity"):
                     last_sequence, last_trigger = by_timer[timer]
                     sequence_step = (sequence - last_sequence) % EDGE_COUNTER_PERIOD
                     if sequence_step == 0:
                         row["coverage"] = "duplicate_trace_sequence"
                         previous = None
                         by_timer.clear()
+                        next_start = "after_duplicate_trace_sequence"
                         continue
-                    new_run = (new_run or sequence_step >= HALF_EDGE_PERIOD
-                               or previous[2] + sample_step - l <= last_trigger)
+                    if boundary is None:
+                        trigger_step = next_trigger - last_trigger
+                        if sequence_step >= HALF_EDGE_PERIOD or trigger_step <= 0:
+                            boundary = "timer_sequence_or_trigger_reset"
+                        elif continuous_segments and sequence_step != 1:
+                            boundary = "timer_sequence_gap"
+                        elif (continuous_segments and timer == "TCB2"
+                              and abs(trigger_step - hz) > hz * PPS_CADENCE_TOLERANCE):
+                            boundary = "pps_cadence_gap"
 
-            if new_run:
+            if boundary is not None:
                 runs.append([])
                 sample = raw_sample
                 by_timer.clear()
+                row["clock_run_boundary"] = boundary
             else:
-                sample = previous[2] + sample_step
+                sample = last_sample + sample_step
             trigger = sample - l
             edge_phase, trigger_phase, sample_phase = (
                 _phase(trigger - filter_cycles), _phase(trigger), _phase(sample),
@@ -134,7 +166,7 @@ def _trace_runs(traces, hz):
                        target_tcb0_wrap_flag=bool(wrap_flag), spike_ge160=l >= SPIKE_CYCLES,
                        analysis_threshold_cycles=analysis_threshold, analysis_spike=l >= analysis_threshold)
             runs[-1].append(row)
-            previous = raw_sample, m, sample
+            previous = raw_sample, m, sample, hz, row["source"]
             by_timer[timer] = sequence, trigger
     return rows, runs
 
@@ -144,26 +176,30 @@ def _blocked_summary_intervals(summaries):
     if not summaries:
         return {}
     issues = {
-        window["source_row"] for window in summaries.get("windows", [])
+        (window.get("cohort"), window.get("source"), window["source_row"])
+        for window in summaries.get("windows", [])
         if window.get("status") == "mismatch" or WINDOW_ISSUES.intersection(window.get("reasons", []))
     }
     grouped = {}
     previous = {}
     for record in sorted(summaries.get("records", []), key=lambda row: row["source_row"]):
-        source, end = record.get("source"), record["source_row"]
-        start = previous.get(source, 0)
-        if end in issues:
-            grouped.setdefault(source, []).append((start, end))
-        previous[source] = end
+        source, cohort, end = record.get("source"), record.get("cohort"), record["source_row"]
+        key = cohort, source
+        start = previous.get(key, 0)
+        if (cohort, source, end) in issues or (cohort, None, end) in issues:
+            grouped.setdefault(key, []).append((start, end))
+        previous[key] = end
     return grouped
 
 
 def _covered_by_issue(target, before, after, intervals):
-    selected = [target, before, after]
-    active = intervals.get(target["source"], [])
+    active = intervals.get((target["cohort"], target["source"]))
+    if active is None:
+        active = intervals.get((None, target["source"]), [])
     if not active:
         return False
-    if any(row["source"] != target["source"] or row["source_row"] is None for row in selected):
+    selected = [target, before, after]
+    if any(row["source_row"] is None for row in selected):
         return True
     low = min(row["source_row"] for row in selected)
     high = max(row["source_row"] for row in selected)
@@ -173,7 +209,8 @@ def _covered_by_issue(target, before, after, intervals):
             or (i + 1 < len(active) and active[i + 1][0] <= high))
 
 
-def _match_run(run, hz, intervals):
+def _match_run(run, intervals):
+    hz = run[0]["nominal_hz"]
     streams = {timer: [row for row in run if row["timer"] == timer] for timer in ("TCB1", "TCB2")}
     for timer, targets in streams.items():
         other = streams["TCB2" if timer == "TCB1" else "TCB1"]
@@ -230,19 +267,24 @@ def _match_run(run, hz, intervals):
                               preceding_pps_elapsed_us=elapsed * 1_000_000 / hz)
 
 
-def analyze_contention(traces: pd.DataFrame, *, nominal_hz: float = 16_000_000, summaries=None):
+def analyze_contention(
+    traces: pd.DataFrame, *, nominal_hz: float | None = 16_000_000, summaries=None,
+    continuous_segments: bool = False,
+):
     """Return a JSON-safe population summary and one auditable row per input trace.
 
     Capture records must be in original trace emission order within each cohort.
     Opposite-timer sequence indices certify bracketing continuity independently.
+    Daily segments additionally end at either timer's sequence gaps and abnormal PPS cadence.
+    Per-record nominal rates take precedence over the fallback used for older traces.
     """
-    hz = float(nominal_hz)
-    if not isfinite(hz) or hz <= 0:
+    hz = _capture_frequency(nominal_hz)
+    if nominal_hz is not None and hz is None:
         raise ValueError("The nominal capture frequency must be positive and finite.")
-    rows, runs = _trace_runs(traces, hz)
+    rows, runs = _trace_runs(traces, hz, continuous_segments)
     intervals = _blocked_summary_intervals(summaries)
     for run in runs:
-        _match_run(run, hz, intervals)
+        _match_run(run, intervals)
     channels = []
     for channel, timer, _ in CHANNELS:
         observed = [row for row in rows if row["channel"] == channel]
@@ -273,8 +315,15 @@ def analyze_contention(traces: pd.DataFrame, *, nominal_hz: float = 16_000_000, 
                 row["observed_presample_windows_intersect"] for row in close_away
             ),
         ))
+    rates = sorted({run[0]["nominal_hz"] for run in runs})
+    single_rate = rates[0] if len(rates) == 1 else None
+    if not rates and "nominal_hz" not in traces:
+        single_rate = hz
     summary = dict(
-        records=len(rows), clock_runs=len(runs), close_window_us=CLOSE_US, nominal_hz=hz,
+        records=len(rows), clock_runs=len(runs), close_window_us=CLOSE_US, nominal_hz=single_rate,
+        nominal_hz_values=rates, continuous_segments=continuous_segments,
+        matched_clock_runs=sum(any(row["coverage"] == "matched" for row in run) for run in runs),
+        clock_run_boundary_counts=dict(Counter(run[0]["clock_run_boundary"] for run in runs)),
         spike_threshold_cycles=SPIKE_CYCLES, blocked_summary_windows=sum(map(len, intervals.values())),
         analysis_threshold_away_cycles=ANALYSIS_THRESHOLD_AWAY_CYCLES,
         analysis_threshold_near_wrap_cycles=ANALYSIS_THRESHOLD_NEAR_WRAP_CYCLES,
@@ -287,11 +336,11 @@ def analyze_contention(traces: pd.DataFrame, *, nominal_hz: float = 16_000_000, 
         "sample_phase_cycles", "other_before_source_row", "other_after_source_row", "other_record",
         "other_source_row", "other_sequence", "other_trigger_cycles", "other_sample_cycles",
         "other_latency_cycles", "delta_other_minus_target_cycles", "analysis_threshold_cycles",
-        "preceding_pps_elapsed_cycles",
+        "preceding_pps_elapsed_cycles", "ts_ms",
     ):
         export[column] = export[column].astype("Int64")
     export["analysis_spike"] = export["analysis_spike"].astype("boolean")
-    for column in ("receipt_epoch", "preceding_pps_elapsed_us"):
+    for column in ("receipt_epoch", "preceding_pps_elapsed_us", "nominal_hz"):
         values = pd.to_numeric(export[column], errors="coerce")
         export[column] = values.where(np.isfinite(values)).astype("Float64")
     return summary, export
@@ -419,22 +468,29 @@ def _plot_separation(pairs, summary, root, embedded):
         "counter sample inside the ISR. These plots describe observed proximity and leave ISR duration "
         "and causality unresolved."
     )
+    if summary["continuous_segments"]:
+        caption += (
+            " Each match stays within a continuous segment. Separations in microseconds use each "
+            "segment's nominal counter rate. The pooled counts sum the exposure from all segments."
+        )
     return _save_figure(fig, root, "capture_edge_separation", caption, embedded)
 
 
 def make_contention_plots(
     traces: pd.DataFrame, root: Path, *, embedded: bool = True,
-    nominal_hz: float = 16_000_000, summaries=None, capture_inputs=None,
+    nominal_hz: float | None = 16_000_000, summaries=None, capture_inputs=None,
+    continuous_segments: bool = False,
 ) -> dict:
     """Render full-range and close-up latency versus separation with exposure exports."""
-    summary, pairs = analyze_contention(traces, nominal_hz=nominal_hz, summaries=summaries)
+    summary, pairs = analyze_contention(traces, nominal_hz=nominal_hz, summaries=summaries,
+                                        continuous_segments=continuous_segments)
     eligible, phase_bins = _ir_pps_phase_bins(pairs)
     root = Path(root)
     (root / "plots").mkdir(parents=True, exist_ok=True)
     from .diagnostic_ir_pps_history import capture_history
 
-    history = capture_history(pairs, root, inputs=capture_inputs or {},
-                              nominal_hz=nominal_hz, embedded=embedded)
+    history = capture_history(pairs, root, inputs=capture_inputs or {}, nominal_hz=summary["nominal_hz"],
+                              embedded=embedded, use_receipt_utc=continuous_segments)
     eligible = eligible.assign(timeline_epoch=history.pop("timeline_epoch").reindex(eligible.index))
     timeline_basis = history.pop("timeline_basis")
     with plt.rc_context(PLOT_STYLE):
@@ -518,6 +574,14 @@ def make_contention_plots(
             "has_close_arrivals": has_close,
             "phase_bins_csv": phase_bins_file,
             "separation": "opposite_timer_trigger_minus_target_trigger",
+            "continuous_segments": continuous_segments,
+            "clock_runs": summary["clock_runs"],
+            "matched_clock_runs": summary["matched_clock_runs"],
+            "matched_records": summary["coverage_counts"].get("matched", 0),
+            "phase_rows": len(eligible),
+            "phase_timeline_rows": int(eligible.timeline_epoch.notna().sum()),
+            "clock_run_boundary_counts": summary["clock_run_boundary_counts"],
+            "nominal_hz_values": summary["nominal_hz_values"],
             "wrap_flag_phase_window_cycles": [WRAP_LEFT, WRAP_RIGHT],
             "analysis_threshold_away_cycles": ANALYSIS_THRESHOLD_AWAY_CYCLES,
             "analysis_threshold_near_wrap_cycles": ANALYSIS_THRESHOLD_NEAR_WRAP_CYCLES,

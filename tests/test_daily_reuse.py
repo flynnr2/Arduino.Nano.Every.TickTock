@@ -448,14 +448,15 @@ def test_explicit_merged_review_revision_preserves_all_native_origins_and_bytes(
 
 
 def test_presentation_refresh_checks_legacy_seal_after_chart_change(runs, monkeypatch):
-    chart = 'pendulum_analysis/diagnostic_plots.py'
+    report_only = dict.fromkeys(daily.REPORT_ONLY, 'old')
     implementation = daily.implementation
     with monkeypatch.context() as legacy:
-        legacy.setattr(daily, 'implementation', lambda source, archive: implementation(source, archive) | {chart: 'old'})
+        legacy.setattr(daily, 'implementation', lambda source, archive: implementation(source, archive) | report_only)
         run, source, _, presentation, _ = presentation_refresh(runs, legacy)
     # Keep the clean presentation binding checks from the synthetic checkout.
     monkeypatch.setattr(daily, '_presentation_checkout', lambda binding: (source, {}))
-    (source / chart).write_text('synthetic axis-label change')
+    for name in report_only:
+        (source / name).write_text('synthetic acquisition report change')
     before = native_snapshot(run)
     assert daily.validate_run(run, presentation_source=presentation)['reports']
     assert native_snapshot(run) == before
@@ -546,7 +547,9 @@ def test_report_cli_loads_explicit_presentation_binding(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(daily_publication, 'install_daily_reports', lambda run, **kwargs: calls.append((run, kwargs)))
     daily.main([str(tmp_path / 'run'), 'report', '--presentation-source', str(path)])
-    assert calls == [(tmp_path / 'run', {'presentation_source': binding})]
+    assert calls == [(tmp_path / 'run', {'presentation_source': binding, 'build_identity': 'assume'})]
+    daily.main([str(tmp_path / 'run'), 'report', '--assert-same-build'])
+    assert calls[-1] == (tmp_path / 'run', {'presentation_source': None, 'build_identity': 'assert'})
     with pytest.raises(SystemExit):
         daily.main([str(tmp_path / 'run'), 'seal', '--presentation-source', str(path)])
 

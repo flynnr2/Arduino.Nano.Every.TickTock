@@ -9,15 +9,23 @@ import numpy as np
 import pandas as pd
 
 from .. import diagnostic_presentation as presentation
-from .inputs import read_json, verified
 from ..diagnostic_evidence import _source_files, load_evidence
 from ..diagnostic_presentation import CSS, JS, TITLE
-from ..diagnostic_plots import (PLOT_STYLE, make_capture_phase_plots,
-                                make_pps_oscillator_plots)
+from ..diagnostic_plots import PLOT_STYLE, make_capture_phase_plots
 from ..pooled_pps import _collect, pooled_allan
+from .inputs import read_json, verified
 
 
-def _evidence(run, result):
+DAILY_CSS = """
+.coverage{margin:22px 0;border:1px solid var(--line);border-radius:8px;padding:16px 20px;background:#fbfcfd}
+.coverage h2{margin:0 0 12px;font-size:20px}.coverage h3{margin:14px 0 6px;font-size:15px}
+.coverage p{margin:8px 0}.coverage details{margin:10px 0 0;background:white}
+.coverage td,.coverage th{padding:6px 10px}.coverage table{background:white}
+@media(max-width:760px){.coverage{padding:12px}.coverage td,.coverage th{padding:6px}}
+"""
+
+
+def _evidence(run, result, *, build_identity="assume"):
     start = pd.Timestamp(result["start_utc"])
     end = pd.Timestamp(result["end_utc_exclusive"])
     run = run.resolve()
@@ -84,7 +92,8 @@ def _evidence(run, result):
             sources.extend(files)
         else:
             sources.extend(p for p in files if p.name.endswith("health.jsonl"))
-    evidence = load_evidence(sources, start_utc=start.isoformat(), end_utc=end.isoformat())
+    evidence = load_evidence(sources, start_utc=start.isoformat(), end_utc=end.isoformat(),
+                             pool_traces=True, build_identity=build_identity)
     observed = {row["path"]: row.get("sha256") for row in evidence["sources"]}
     for path in sources:
         if path in fingerprints and observed.get(str(path)) != fingerprints[path]:
@@ -145,14 +154,16 @@ def _frequency_statistics(doc, assets, frames, panels):
     doc.link("diagnostics/pps_allan_contributions.csv", "Within-run contributions (CSV)")
 
 
-def _pps(out, assets, frames, result):
+def _pps(out, assets, frames, result, traces):
     import matplotlib.pyplot as plt
     doc = presentation._doc(out)
+    doc.heading("PPS ISR & oscillator", anchor="pps")
     if not frames:
         doc.paragraph("No PPS captures have ending receipts in this window.")
-        return doc
-    data = pd.concat(frames, ignore_index=True)
-    frequency = data.loc[data.frequency_valid]
+    data = pd.concat([frame.assign(nominal_hz=panel["nominal_hz"])
+                      for frame, panel in zip(frames, result["panels"], strict=True)],
+                     ignore_index=True) if frames else pd.DataFrame()
+    frequency = data.loc[data.frequency_valid] if len(data) else data
     if len(frequency):
         with plt.rc_context(PLOT_STYLE):
             fig, axis = plt.subplots(figsize=(12, 3.8), layout="constrained")
@@ -165,39 +176,40 @@ def _pps(out, assets, frames, result):
             plt.close(fig)
         doc.figure("diagnostics/plots/pps_frequency.png", "One point per eligible PPS interval.",
                    relative_to_plots=False)
-    else:
+    elif len(data):
         doc.paragraph("Oscillator offset is unavailable for this window.")
+
+    if frames:
+        _frequency_statistics(doc, assets, frames, result["panels"])
+
     columns = {"edge_tcb0": "x", "latency16": "l", "cap16": "c"}
+    captures = pd.DataFrame(columns=[*columns.values(), "channel"])
     if columns.keys() <= set(data) and "latency_valid" in data:
-        captures = data.loc[data.latency_valid.eq(True), list(columns)].rename(columns=columns).assign(channel="PPS trace")
-        if len(captures):
-            paired = make_pps_oscillator_plots(captures, assets)
-            presentation._append_plots(doc, paired, assets)
-            phase = make_capture_phase_plots(captures, assets, channels="pps")
-            presentation._local_phase(doc, assets, phase, "pps")
-            presentation._plot_populations(doc, paired, "pps")
+        captures = (data.loc[data.latency_valid.eq(True), [*columns, "nominal_hz"]].dropna(subset=list(columns))
+                    .rename(columns=columns).assign(channel="PPS trace"))
+    phase_input = traces.loc[traces.channel.eq("PPS trace")] if captures.empty else captures
+    if not phase_input.empty:
+        phase = make_capture_phase_plots(phase_input, assets, channels="pps")
+        presentation._local_phase(doc, assets, phase, "pps")
     else:
-        doc.paragraph("Validated PPS wrap and local-counter coordinates are unavailable.")
-    _frequency_statistics(doc, assets, frames, result["panels"])
-    with doc.details("PPS populations and capture health"):
-        doc.table([{"Panel": r["panel"], "Captures": r["captures"], "Eligible intervals": r["eligible"],
-                    "GPS locked / observed": f'{r["gps_locked"]} / {r["gps_status_observed"]}',
-                    "Maximum latency (cycles)": r["max_latency_cycles"]} for r in result["panels"]])
-    return doc
+        doc.paragraph("PPS local capture-counter coordinates are unavailable.")
+    if result["panels"]:
+        with doc.details("PPS populations and capture health"):
+            doc.table([{"Panel": r["panel"], "Captures": r["captures"], "Eligible intervals": r["eligible"],
+                        "GPS locked / observed": f'{r["gps_locked"]} / {r["gps_status_observed"]}'
+                        } for r in result["panels"]])
+    return doc, captures
 
 
-def diagnostic_document(pps_html, ir, comparison, overview, nano, pi, sources, window_html=''):
-    panels = [('pps','PPS ISR & oscillator','<h2 id="pps">PPS ISR &amp; oscillator</h2>'+pps_html),
-              ('ir-oscillator','IR ISR & oscillator','\n'.join(ir.html)),
-              ('ir-pps','IR ISR & PPS ISR','\n'.join(comparison.html))]
+def diagnostic_document(panels, overview, nano, pi, sources, window_html):
     buttons = ''.join(
         f'<button role="tab" id="tab-{name}" aria-controls="panel-{name}" data-panel="{name}" '
         f'aria-selected="{str(i == 0).lower()}" tabindex="{0 if i == 0 else -1}">{escape(label)}</button>'
         for i, (name, label, _) in enumerate(panels))
     body = "".join(
         f'<section class="panel" id="panel-{name}" role="tabpanel" aria-labelledby="tab-{name}"'
-        + ("" if i == 0 else " hidden") + ">" + html + "</section>"
-        for i, (name, _, html) in enumerate(panels))
+        + ("" if i == 0 else " hidden") + ">" + "".join(doc.html) + "</section>"
+        for i, (name, _, doc) in enumerate(panels))
     sections = [('nano-health', 'Nano firmware and receiver health', nano),
                 ('pi-health', 'Raspberry Pi health', pi),
                 ('diagnostic-sources', 'Sources and reproducibility', sources)]
@@ -206,42 +218,101 @@ def diagnostic_document(pps_html, ir, comparison, overview, nano, pi, sources, w
         for anchor, label, doc in sections) + '</div>'
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{TITLE}</title><style>{CSS}</style></head><body><main><h1>{TITLE}</h1>{window_html}
-<p class="subtitle">Nano capture, PPS timebase and Raspberry Pi recording health.</p>
-<details id="diagnostic-overview"><summary>Overview and evidence windows</summary>{"".join(overview.html)}</details>
+<title>{TITLE}</title><style>{CSS}{DAILY_CSS}</style></head><body><main><h1>{TITLE}</h1>{window_html}
+<section class="coverage" id="diagnostic-overview" aria-labelledby="coverage-heading">
+<h2 id="coverage-heading">Coverage and firmware builds</h2>{"".join(overview.html)}</section>
 <p class="meta">Supporting: <a href="#nano-health">Nano health</a> · <a href="#pi-health">Pi health</a> ·
 <a href="#diagnostic-sources">Sources</a></p>
 <nav class="tabs" role="tablist" aria-label="Timing diagnostics">{buttons}</nav>
 {body}{supporting}</main><script>{JS}</script></body></html>"""
 
 
-def render_window(run, out, result, frames):
+def _trace_coverage(doc, coverage, result):
+    channels = coverage.get("channels", {})
+    doc.table([{"PPS captures selected by ending receipt time": f'{result["captures"]:,}',
+                "Eligible PPS frequency intervals": f'{sum(row["eligible"] for row in result["panels"]):,}',
+                "PPS traces": f'{channels.get("PPS trace", 0):,}',
+                "IR tick traces": f'{channels.get("IR tick", 0):,}',
+                "IR tock traces": f'{channels.get("IR tock", 0):,}'}])
+    minutes = coverage.get("observed_receipt_minutes")
+    count = len(coverage.get("contributing_cohorts", []))
+    if minutes is not None and count:
+        window_minutes = (pd.Timestamp(result["end_utc_exclusive"]) - pd.Timestamp(result["start_utc"])).total_seconds() / 60
+        doc.paragraph(f"Traces cover {minutes:,.1f} of {window_minutes:,.0f} minutes across {count:,} recording groups.")
+    assumed = coverage.get("assumed_trace_records", 0)
+    excluded = coverage.get("excluded_trace_records", 0)
+    if assumed or excluded:
+        doc.paragraph(f"{assumed:,} included traces rely on the same-build assumption. "
+                      f"{excluded:,} candidate traces were excluded.")
+
+    doc.html.append('<div id="trace-builds">')
+    doc.heading("Recorded Nano builds", 3)
+    builds = coverage.get("builds", [])
+    if builds:
+        doc.table([{
+            "Revision": row["identity"]["git"],
+            "Flags": row["identity"]["flags"],
+            "Trace mode": row["identity"]["mode"].replace("_", " "),
+            "Included / recorded traces": f'{row["selected_trace_records"]:,} / {row["records"]:,}',
+        } for row in builds])
+    else:
+        doc.paragraph("Recorded Nano build identities are unavailable for this window.")
+    doc.html.append('</div>')
+
+    segments = coverage.get("segments", [])
+    if segments:
+        with doc.details("Trace coverage by recording and build"):
+            doc.table([{
+                "Trace group": number,
+                "Recording": row.get("session"),
+                "Segment": row.get("segment"),
+                "First receipt (GMT)": row.get("first_receipt_utc"),
+                "Last receipt (GMT)": row.get("last_receipt_utc"),
+                "Observed minutes": row.get("observed_receipt_minutes"),
+                "Included / recorded": f'{row["selected_trace_records"]:,} / {row["records"]:,}',
+                "Build": (row.get("identity") or {}).get("git"),
+                "Build flags": (row.get("identity") or {}).get("flags"),
+                "Build evidence": row["identity_basis"].replace("_", " "),
+                "Trace mode": row["mode"].replace("_", " "),
+            } for number, row in enumerate(segments, 1)])
+    gaps = coverage.get("receipt_gaps", [])
+    if gaps:
+        with doc.details("Gaps in trace coverage"):
+            doc.table([{"From (GMT)": gap["start_utc"], "To (GMT)": gap["end_utc_exclusive"],
+                        "Seconds": gap["duration_seconds"]} for gap in gaps])
+
+
+def render_window(run, out, result, frames, *, build_identity="assume"):
     assets = out / presentation.ASSETS
     (assets / "plots").mkdir(parents=True, exist_ok=True)
-    evidence = _evidence(run, result)
-    pps = _pps(out, assets, frames, result)
-    ir, comparison, _ = presentation._capture_views(out, assets, evidence)
+    evidence = _evidence(run, result, build_identity=build_identity)
+    pps, pps_captures = _pps(out, assets, frames, result, evidence["traces"])
+    wraps, arrivals, ir = presentation._daily_capture_views(out, assets, evidence, pps_captures)
     summary = dict(requested_start_utc=result["start_utc"],
                    requested_end_utc_exclusive=result["end_utc_exclusive"],
                    shared_panels={"pps": {"spot_latency_records": result["captures"]}})
     _, nano, pi, _ = presentation._support(out, assets, summary, evidence, {})
     overview = presentation._doc(out)
-    overview.paragraph("PPS measurements use all sealed intervals ending in the requested receipt window. "
-                       "IR and comparison charts use the latest qualifying recording-local every-event cohort in that window.")
     coverage = evidence["coverage"]
-    overview.table([{"Selected trace captures": coverage["trace_records"],
-                     "First receipt (UTC)": coverage["first_receipt_utc"],
-                     "Last receipt (UTC)": coverage["last_receipt_utc"]}])
-    for message in evidence["notices"]:
-        overview.paragraph(message)
+    _trace_coverage(overview, coverage, result)
+    if evidence["notices"]:
+        with overview.details("Evidence notes"):
+            for message in evidence["notices"]:
+                overview.paragraph(message)
     sources = presentation._doc(out)
     sources.table(evidence["sources"])
     sources.link("acquisition-daily.json", "Window statistics and sealed PPS fingerprints")
     sources.link("diagnostics/evidence.json", "Selected trace and receiver evidence")
-    support = overview, nano, pi, sources
-    bounds = (f'<p>{result["start_utc"]} to {result["end_utc_exclusive"]} (exclusive), GMT. '
-              f'{result["captures"]:,} PPS captures selected by ending receipt time.</p>')
-    html = diagnostic_document("".join(pps.html), ir, comparison, *support, window_html=bounds)
+    panels = [("tcb0-wraps", "TCB0 wraps", wraps), ("ir-pps", "IR/PPS arrivals", arrivals),
+              ("pps", "PPS ISR & oscillator", pps), ("ir-oscillator", "IR ISR", ir)]
+    start = pd.Timestamp(result["start_utc"])
+    end = pd.Timestamp(result["end_utc_exclusive"])
+    if start == start.normalize() and end - start == pd.Timedelta(days=1):
+        window = f"{start.day} {start:%B %Y} GMT"
+    else:
+        window = f"{result['start_utc']} to {result['end_utc_exclusive']} (end excluded), GMT"
+    bounds = f'<p class="subtitle">{escape(window)}</p>'
+    html = diagnostic_document(panels, overview, nano, pi, sources, bounds)
     # Shared diagnostic renderers embed a copy of each PNG for portable reports.
     # The daily station serves these assets as ordinary relative files.
     plots = {hashlib.sha256(p.read_bytes()).digest(): p.relative_to(out).as_posix()

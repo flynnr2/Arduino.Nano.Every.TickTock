@@ -40,7 +40,8 @@ def _alignment(pairs, pps, scale):
 
 
 def _plot_time(epoch):
-    return mdates.date2num(pd.to_datetime(epoch, unit="s", utc=True).to_numpy(dtype="datetime64[ns]"))
+    utc = pd.to_datetime(epoch, unit="s", errors="coerce", utc=True)
+    return mdates.date2num(utc.to_numpy(dtype="datetime64[ns]"))
 
 
 def _timestamps(pairs, scale, alignment):
@@ -207,31 +208,38 @@ def _unwrapped(scale, alignment, inputs, root, embedded):
     return _save_figure(fig, root, "ir_pps_unwrapped_phase", caption, embedded), len(points), basis
 
 
-def capture_history(pairs, root, *, inputs, nominal_hz, embedded):
+def capture_history(pairs, root, *, inputs, nominal_hz, embedded, use_receipt_utc=False):
     """Keep host receipt, hardware-relative time and derived event UTC distinct."""
     root = Path(root)
     rows = pairs.loc[pairs.channel.isin([channel for channel, _, _ in SIDES]) & pairs.trigger_cycles.notna()].copy()
     scale, alignment = None, []
-    if inputs.get("pcps"):
+    # A verified native input belongs to one recording. A sequence and counter
+    # value can repeat in an independent recording even if both match exactly.
+    if inputs.get("pcps") and nominal_hz is not None and len(pairs[["cohort", "source"]].drop_duplicates()) == 1:
         pps = normalize_capture_frame(pd.read_csv(inputs["pcps"][0], keep_default_na=False, na_values=[""]))
         required = {"seq", "edge_tcb0", "drop_pps", "gps_status"}
         if not pps.empty and required.issubset(pps.columns):
             scale = build_timescale(pps, TimescaleConfig(nominal_hz=nominal_hz), fit_frequency=False)
             alignment = list(_alignment(pairs, pps, scale))
     capture_epoch = _timestamps(rows, scale, alignment)
-    epoch = capture_epoch if capture_epoch.notna().any() else rows.receipt_epoch
-    basis = CAPTURE_UTC if capture_epoch.notna().any() else RECEIPT_UTC
+    has_capture_utc = not use_receipt_utc and capture_epoch.notna().any()
+    epoch = capture_epoch if has_capture_utc else rows.receipt_epoch
+    basis = CAPTURE_UTC if has_capture_utc else RECEIPT_UTC
     if epoch.notna().any():
         rows["plot_time"] = _plot_time(epoch)
+    elif use_receipt_utc:
+        rows["plot_time"] = np.nan
     else:
         basis = ELAPSED
         if not rows.empty:
             selected = rows.clock_run.value_counts().index[0]
             rows = rows.loc[rows.clock_run.eq(selected)].copy()
-        rows["plot_time"] = (rows.trigger_cycles.astype(float) - rows.trigger_cycles.min()) / nominal_hz / 3600
+        elapsed_cycles = rows.trigger_cycles.astype(float) - rows.trigger_cycles.min()
+        rows["plot_time"] = elapsed_cycles / rows.nominal_hz / 3600
     dated = rows.loc[rows.plot_time.notna()]
     figures, names = [], []
     metadata = dict(time_basis=basis, capture_utc_rows=int(capture_epoch.notna().sum()),
+                    receipt_utc_rows=int(rows.receipt_epoch.notna().sum()),
                     density_rows=0, close_rows=0, unwrapped_exits=0)
     with plt.rc_context(PLOT_STYLE):
         if not dated.empty:

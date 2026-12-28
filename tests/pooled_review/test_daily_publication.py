@@ -72,14 +72,20 @@ def compact_run(tmp_path, monkeypatch):
             '<a href="assets/daily-history.json">Seven days</a>')
         return dict(start_utc=start, end_utc=end, recorded_rows=1, periods=0)
 
-    def acquisition(source, out):
+    def acquisition(source, out, *, build_identity):
         result = dict(start_utc="2026-07-02T00:00:00+00:00", end_utc_exclusive="2026-07-03T00:00:00+00:00",
-                      complete=True, captures=1, panels=[dict(captures=1, eligible=0)])
+                      complete=True, captures=1, panels=[dict(captures=1, eligible=0)],
+                      trace_build_identity_policy=build_identity)
         write(out / "acquisition-daily.json", result)
         write(out / "diagnostics/evidence.json", dict(coverage=dict(
-            request_start_utc=result["start_utc"], request_end_utc=result["end_utc_exclusive"])))
+            request_start_utc=result["start_utc"], request_end_utc=result["end_utc_exclusive"],
+            pooled=True, build_identity_policy=build_identity, trace_records=0, channels={}, segments=[])))
         (out / "report.html").write_text(
-            '<div id="tab-pps"></div><div id="tab-ir-oscillator"></div><div id="tab-ir-pps"></div>'
+            '<div id="diagnostic-overview"></div><div id="trace-builds"></div>'
+            '<button role="tab" id="tab-tcb0-wraps" aria-selected="true"></button>'
+            '<button role="tab" id="tab-ir-pps" aria-selected="false"></button>'
+            '<button role="tab" id="tab-pps" aria-selected="false"></button>'
+            '<button role="tab" id="tab-ir-oscillator" aria-selected="false"></button>'
             '<div id="nano-health"></div><div id="pi-health"></div>'
             '<a href="acquisition-daily.json">Latest day</a>')
         return result
@@ -132,12 +138,17 @@ def test_detailed_plot_receipts_cannot_extend_past_end(compact_run):
         publication.verify_daily_reports(run, out, audit, swing, build["acquisition"])
 
 
-def test_acquisition_requires_all_timing_tabs(compact_run):
+@pytest.mark.parametrize(("original", "replacement"), [
+    ('id="tab-tcb0-wraps"', 'id="missing"'),
+    ('aria-selected="true"', 'aria-selected="false"'),
+    ('id="trace-builds"', 'id="missing"'),
+])
+def test_acquisition_requires_standard_timing_layout(compact_run, original, replacement):
     run = compact_run
     publication.install_daily_reports(run)
     out = run / "analysis_report"
     page = out / "acquisition/report.html"
-    page.write_text(page.read_text().replace('id="tab-ir-pps"', 'id="missing"'))
+    page.write_text(page.read_text().replace(original, replacement))
     build = publication.read_json(out / "build.json")
     audit = publication.read_json(run / "selection-audit.json")
     with pytest.raises(ValueError, match="standard diagnostic layout"):

@@ -97,7 +97,7 @@ def _panel(run, panel, record, start, end, *, extra_columns=()):
                 receipt_sha256=request["inputs"][receipt]["sha256"])
 
 
-def build_acquisition_daily(run, out, *, start_epoch=None, end_epoch=None):
+def build_acquisition_daily(run, out, *, start_epoch=None, end_epoch=None, build_identity="assume"):
     """Write report.html and acquisition-daily.json. Bounds are half-open receipt UTC."""
     run, out = Path(run), Path(out)
     audit = read_json(run / "selection-audit.json")
@@ -125,8 +125,9 @@ def build_acquisition_daily(run, out, *, start_epoch=None, end_epoch=None):
                   audited_start_utc=_utc(audit_start), audited_end_utc_exclusive=_utc(limit),
                   selection_sha256=sha256(run / "selection-audit.json"),
                   reuse_sha256=sha256(run / "analysis-reuse.json"),
-                  captures=sum(r["captures"] for r in rows), panels=rows)
+                  captures=sum(r["captures"] for r in rows), panels=rows,
+                  trace_build_identity_policy=build_identity)
     out.mkdir(parents=True, exist_ok=True)
+    render_window(run, out, result, frames, build_identity=build_identity)
     (out / "acquisition-daily.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    render_window(run, out, result, frames)
     return result

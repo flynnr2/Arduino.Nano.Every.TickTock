@@ -24,8 +24,15 @@ from .report_reuse import _request
 from .suite.common import Settings
 
 ORCHESTRATION = {'daily.py', 'report_reuse.py'}
-# These plots are produced after native PPS and swing products are sealed.
-REPORT_ONLY = {'pendulum_analysis/diagnostic_plots.py'}
+# Acquisition diagnostics are built from the sealed native PPS and swing products.
+REPORT_ONLY = {
+    'pendulum_analysis/diagnostic_contention.py',
+    'pendulum_analysis/diagnostic_evidence.py',
+    'pendulum_analysis/diagnostic_ir_pps_history.py',
+    'pendulum_analysis/diagnostic_ir_pps_phase.py',
+    'pendulum_analysis/diagnostic_plots.py',
+    'pendulum_analysis/diagnostic_presentation.py',
+}
 SOURCE_SUFFIXES = {'.py', '.yaml', '.js', '.css', '.html', '.svg'}
 
 
@@ -494,20 +501,27 @@ def main(argv=None):
                         help='Explicit JSON binding for a merged presentation-only refresh; report action only')
     parser.add_argument('--detailed', action='store_true',
                         help='Build the full-history Swing Analysis on explicit request; report action only')
+    parser.add_argument('--assert-same-build', action='store_true',
+                        help='Fail if recorded Nano build identities disagree in the daily acquisition window')
     args = parser.parse_args(argv)
     if args.presentation_source is not None and args.action != 'report':
         parser.error('--presentation-source is supported only for the report action')
     if args.detailed and args.action != 'report':
         parser.error('--detailed is supported only for the report action')
+    if args.assert_same_build and (args.action != 'report' or args.detailed):
+        parser.error('--assert-same-build applies to the daily acquisition report')
     if args.action in {'pps', 'swing'}:
         run_package(args.run, args.action, bootstrap_previous=args.bootstrap_previous)
     elif args.action == 'seal':
         seal_run(args.run)
     elif args.action == 'report':
         from .review.daily_publication import install_daily_reports
-        renderer = install_report if args.detailed else install_daily_reports
         binding = _json(args.presentation_source) if args.presentation_source is not None else None
-        renderer(args.run, presentation_source=binding)
+        if args.detailed:
+            install_report(args.run, presentation_source=binding)
+        else:
+            install_daily_reports(args.run, presentation_source=binding,
+                                  build_identity='assert' if args.assert_same_build else 'assume')
     else:
         validate_run(args.run)
 
