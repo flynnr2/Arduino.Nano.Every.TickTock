@@ -279,10 +279,13 @@ chronyc tracking
 ```
 
 Stop the continuous tools with Ctrl+C. Check that PPS assert sequence advances
-once per second, GPS reports valid UTC, and chrony actually selects the intended
-source with sensible offset/uncertainty. PPS presence alone does not establish
-valid UTC. Compare against independent network time to detect an incorrect date
-or whole-second association before relying on GPS offline.
+once per second and GPS reports valid UTC. Allow several source polls after
+starting chrony. When PPS is selected, `chronyc sources -v` marks `GPS` as `#*`
+and `chronyc tracking` names `GPS`. Check that the `NMEA` row receives samples
+as well. Its reach register can be nonzero while it shows `#?` because it
+supplies UTC second labels under `noselect`. Check the offset and uncertainty,
+and compare against independent network time to detect an incorrect date or
+whole-second association before relying on GPS offline.
 
 The dashboard's Pi UTC health panel reads `chronyc -n -c tracking` and `sources`
 in a background worker every ten seconds, with a one-second timeout per command.

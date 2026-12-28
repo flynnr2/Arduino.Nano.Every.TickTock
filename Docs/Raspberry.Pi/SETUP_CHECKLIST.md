@@ -133,7 +133,8 @@ hostname -I
       after several periods and check that **Timing reference pulses**
       (`PCPS.CSV`) and **Pendulum periods** (`PCSW.CSV`) grow.
 - [ ] In [Health → Pi services](SERVICES.md#pi-service-health), select **Refresh**.
-      Check that the enrichment backlog drains.
+      Check that enrichment's last successful operation advances and its backlog
+      stays small across refreshes. A few pending receipts between commits are normal.
 - [ ] Under **Acquisition health**, open **Capture, storage and transport
       details** and check for new drops.
 - [ ] For fitted devices, check fresh temperature, humidity and pressure,
