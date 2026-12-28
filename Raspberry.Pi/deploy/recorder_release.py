@@ -121,7 +121,8 @@ def actions(state, release, candidate, *, root, units, config, show=systemd_prop
             raise ValueError(f'Unverified installed unit or pending changes for {unit}')
         old_settings = json.loads((previous / 'config.json').read_text())
         unchanged = all(old_settings.get(key) == settings.get(key) for key in SETTINGS[service])
-        preserve = unchanged and equivalent(service, previous, release, old, candidate)
+        preserve = settings.get(service + '_enabled', True) and unchanged and equivalent(
+            service, previous, release, old, candidate)
         result[service] = 'preserve' if preserve else 'restart'
     return result
 

@@ -143,8 +143,11 @@ The [continuity checks](SERVICES.md#how-to-check-a-proposed-release) compare
 preserved process identities and measurement progress through activation and
 rollback. Allow the motion minute covering the change to close.
 
-A full update checks both buses. Selective updates check the buses used by
-active targets. I²C-1 requires a healthy recovery worker, current watchdog
+A full update checks recovery before changing peripheral services and after
+starting the helper. On a receiver with all peripheral services disabled,
+activation leaves the helper disabled. The preflight still checks for
+unfinished driver restoration. Selective updates check the buses used by
+active targets. I²C-1 recovery requires a healthy worker, current watchdog
 heartbeat and idle status for that invocation. For I²C-0 motion, an existing
 recovery report must be idle and clear of errors, attempts or pending restores.
 A [dedicated reservation](I2C_RECOVERY.md#dedicated-motion-recovery) requires

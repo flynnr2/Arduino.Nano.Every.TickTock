@@ -510,8 +510,8 @@ the device paths below.
 
 ### I²C for the OLED and environmental sensors
 
-Enable the shared hardware bus for every receiver installation. The installer
-checks the I²C recovery service during activation, even if the bus is empty.
+Enable the shared hardware bus when using environmental sensors, motion or an
+OLED. Leave it off on a receiver with all three peripheral services disabled.
 
 1. Enable I²C in `sudo raspi-config` → Interface Options → I²C, or add
    `dtparam=i2c_arm=on` to `config.txt`. For attached peripherals, add

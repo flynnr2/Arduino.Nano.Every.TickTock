@@ -113,3 +113,54 @@ def test_dedicated_recovery_only_blocks_its_own_guard(station):
         guard.check_motion()
     path.write_text(json.dumps(station.status))
     guard.check_motion()
+
+
+def no_peripherals(station, monkeypatch):
+    guard = station.guard
+    dormant = dict(LoadState='loaded', ActiveState='inactive', UnitFileState='disabled')
+    monkeypatch.setattr(guard, 'service_state', lambda unit=guard.UNIT:
+                        station.service if unit == guard.UNIT else dormant)
+    return dormant
+
+
+@pytest.mark.parametrize('state', ['inactive', 'failed'])
+def test_full_preflight_accepts_quiescent_receiver_only_install(station, monkeypatch, state):
+    no_peripherals(station, monkeypatch)
+    station.service.update(ActiveState=state, SubState='dead')
+    station.guard.INSTALLED.touch()
+    station.guard.STATUS.unlink()
+
+    station.guard.check_before_activation()
+    with pytest.raises(ValueError, match='must be running'):
+        station.guard.check()
+
+
+def test_full_preflight_can_retire_a_legacy_helper_without_i2c_hardware(station, monkeypatch):
+    no_peripherals(station, monkeypatch)
+    station.status.update(state='unavailable', error='Expected BSC1 platform device is unavailable')
+    station.guard.STATUS.write_text(json.dumps(station.status))
+
+    station.guard.check_before_activation()
+    with pytest.raises(ValueError, match='must be idle'):
+        station.guard.check()
+
+
+@pytest.mark.parametrize('bus', ['shared', 'dedicated'])
+def test_full_preflight_rejects_pending_restoration_even_with_no_clients(station, monkeypatch, bus):
+    no_peripherals(station, monkeypatch)
+    station.service.update(ActiveState='inactive', SubState='dead')
+    path = station.guard.STATUS if bus == 'shared' else station.guard.STATUS.parent / 'motion/status.json'
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(dict(station.status, pending_restore=True)))
+
+    with pytest.raises(ValueError, match='unfinished work'):
+        station.guard.check_before_activation()
+
+
+@pytest.mark.parametrize('properties', [{'ActiveState': 'active'}, {'UnitFileState': 'enabled'}])
+def test_full_preflight_requires_recovery_if_clients_are_running_or_enabled(station, monkeypatch, properties):
+    no_peripherals(station, monkeypatch).update(properties)
+    station.service.update(ActiveState='inactive', SubState='dead')
+
+    with pytest.raises(ValueError, match='must be running'):
+        station.guard.check_before_activation()

@@ -13,7 +13,8 @@ sys.dont_write_bytecode = True
 from component_deployment import (describe_actions, route_policy, fingerprint, installed_state,
                                   plan_deployment, release_path, _registry)
 from backup_rules import check_recovery, recovery_status
-from raw_release import RAW_UNIT, capture_change, capture_gap, raw_inputs_changed
+from bus_guard import UNIT as I2C_RECOVERY_UNIT
+from raw_release import RAW_UNIT, capture_change, capture_gap, raw_inputs_changed, systemd_property
 from release_manifest import verify
 import recorder_release
 import recording_guard
@@ -125,6 +126,16 @@ def live_plan(release, revision):
     else:
         plan = plan_deployment(state['producer'], candidate, state['active'])
     plan = source_contract(plan, state, release, candidate)
+    receiver_only = False
+    if 'releases' in state:
+        settings = read_manifest(release / 'config.json')
+        receiver_only = all(settings.get(key) is False for key in ('motion_enabled', 'sensors_enabled', 'oled_enabled'))
+        if plan['route'] == 'none':
+            recovery_enabled = systemd_property(I2C_RECOVERY_UNIT, 'UnitFileState') in ('enabled', 'enabled-runtime')
+            recovery_active = systemd_property(I2C_RECOVERY_UNIT, 'ActiveState') not in ('inactive', 'failed')
+            if (receiver_only and (recovery_enabled or recovery_active) or
+                    not receiver_only and not recovery_enabled):
+                require_full(plan, 'I²C recovery enablement must match the configured peripheral workers')
     raw_paths = (ROOT / 'raw-venv', UNITS / RAW_UNIT)
     if RAW_UNIT in candidate['deployment'] or any(path.exists() or path.is_symlink() for path in raw_paths):
         def verify_raw(release):
@@ -140,6 +151,9 @@ def live_plan(release, revision):
             if mode == 'preserve':
                 plan['restart_services'].remove(service)
                 plan['protected_services'].append(service)
+        if receiver_only:
+            plan['disabled_services'] = ['i2c-recovery']
+            plan['restart_services'].remove('i2c-recovery')
         finalize_plan(plan)
     # Receipt availability is live status, not an inventory/plan fingerprint:
     # taking the requested backup must not invalidate an otherwise identical plan.

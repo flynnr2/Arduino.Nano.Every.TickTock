@@ -41,6 +41,7 @@ It waits for storage maintenance to finish and verifies its exit before service 
 --skip-recovery-backup requires --activate and an explicit operator waiver;
   skips only the backup gate and records the waiver with the rollback baseline.
 The motion logger starts by default unless disabled in the station configuration.
+I2C recovery is enabled only when a sensor, motion or OLED service is enabled.
 Historical workers stay off.
 --install-prerequisites explicitly installs OS build tools, then exits.
 --history-max-mb MIB explicitly selects a history budget, bounded to 8–4096 MiB.
@@ -451,7 +452,7 @@ print(*('enabled' if flag else 'disabled' for flag in
         (settings.motion_enabled, settings.sensors_enabled, settings.oled_enabled)))
 PY
 }
-validate_candidate_settings >/dev/null
+worker_states=$(validate_candidate_settings)
 # A receipt certifies its recorded boundary, not all writes made since that time.
 check_recovery_backup() {
     if ((skip_recovery_backup)); then
@@ -546,7 +547,7 @@ printf '%s\n' "${active_units[@]}" > "$rollback/active-units.txt"
 printf '%s\n' "${enabled_units[@]}" > "$rollback/enabled-units.txt"
 printf '%s\n' "${runtime_enabled_units[@]}" > "$rollback/runtime-enabled-units.txt"
 printf '%s\n' "$old_venv_kind" "$old_venv" > "$rollback/previous-environment.txt"
-python3 -B "$SCRIPT_DIR/bus_guard.py"
+python3 -B "$SCRIPT_DIR/bus_guard.py" --before-activation
 "$release/venv/bin/python" -I "$SCRIPT_DIR/drain-storage.py" /var/lib/pendulum/config.json
 validate_candidate_settings >/dev/null
 if ((!skip_recovery_backup)); then check_recovery_backup; fi
@@ -573,7 +574,7 @@ protected_recorders=(${preserved[@]+"${preserved[@]}"})
 if [[ $raw_mode == preserve ]]; then protected_recorders+=(raw); fi
 python3 -B "$SCRIPT_DIR/recording_guard.py" begin "$rollback/recorders.json" --preserved \
     ${protected_recorders[@]+"${protected_recorders[@]}"}
-python3 -B "$SCRIPT_DIR/bus_guard.py"
+python3 -B "$SCRIPT_DIR/bus_guard.py" --before-activation
 cutover=1
 thingspeak_stop_for_upgrade
 loaded_units=()
@@ -599,8 +600,15 @@ done
 # Capture the final configuration after its web writer has stopped. Refuse a
 # candidate prepared against different settings; rollback preserves the latest.
 [[ ! -f /var/lib/pendulum/config.json ]] || cp -p /var/lib/pendulum/config.json "$rollback/config.json"
-worker_states=$(validate_candidate_settings)
+if [[ $(validate_candidate_settings) != "$worker_states" ]]; then
+    echo 'Prepared peripheral settings changed during activation. Re-plan.' >&2
+    exit 1
+fi
 read -r motion_state sensors_state oled_state <<< "$worker_states"
+recovery_state=enabled
+if [[ $motion_state == disabled && $sensors_state == disabled && $oled_state == disabled ]]; then
+    recovery_state=disabled
+fi
 # No dependency installation or historical replay occurs inside this gap.
 if [[ $old_venv_kind == directory ]]; then mv -- "$ROOT/venv" "$old_venv"; baseline_moved=1; fi
 ln -s "$release/venv" "$ROOT/venv.next"
@@ -629,10 +637,12 @@ if [[ $raw_mode != preserve ]]; then
 fi
 start_services=()
 for service in "${SERVICES[@]}"; do
-    if [[ ($service == pendulum-motion && $motion_state == disabled) ||
+    if [[ ($service == pendulum-i2c-recovery && $recovery_state == disabled) ||
+          ($service == pendulum-motion && $motion_state == disabled) ||
           ($service == pendulum-sensors && $sensors_state == disabled) ||
           ($service == pendulum-oled && $oled_state == disabled) ]]; then
         systemctl disable "$service.service"
+        if [[ $service == pendulum-i2c-recovery ]]; then systemctl disable --runtime "$service.service"; fi
     else
         start_services+=("$service")
     fi
@@ -656,7 +666,14 @@ for name in ${preserved[@]+"${preserved[@]}"}; do
     echo "Preserved running $name recorder."
 done
 python3 -B "$SCRIPT_DIR/recording_guard.py" end "$rollback/recorders.json"
-python3 -B "$SCRIPT_DIR/bus_guard.py"
+if [[ $recovery_state == enabled ]]; then
+    python3 -B "$SCRIPT_DIR/bus_guard.py"
+else
+    recovery_status=$(systemctl show pendulum-i2c-recovery.service --property=ActiveState --value)
+    [[ $recovery_status == inactive || $recovery_status == failed ]] || {
+        echo 'I2C recovery started with all peripheral workers disabled.' >&2; exit 1;
+    }
+fi
 cutover=0
 thingspeak_resume_after_upgrade
 record_deployment activated

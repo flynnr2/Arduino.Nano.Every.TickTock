@@ -380,6 +380,8 @@ def describe_actions(plan):
         plan['actions']['storage'] = 'drain_restart'
     if 'thingspeak' in targets and plan['route'] != 'full':
         plan['actions']['thingspeak'] = 'next_scheduled_run'
+    for name in plan.get('disabled_services', ()):
+        plan['actions'][name] = 'disable'
 
 
 def release_path(root, name):

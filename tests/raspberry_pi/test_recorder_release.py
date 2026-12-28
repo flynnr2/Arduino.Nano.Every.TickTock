@@ -124,6 +124,14 @@ def test_inactive_disabled_and_first_install(station):
     assert recorders.actions(None, release, candidate, **kwargs) == {'sensors': 'start', 'motion': 'disabled'}
 
 
+def test_running_recorder_cannot_be_preserved_with_its_flag_disabled(station):
+    state, release, candidate, kwargs = station
+    for location in (state['producer_release'], release):
+        (location / 'config.json').write_text('{"sensors_enabled": false, "motion_enabled": false}')
+
+    assert recorders.actions(state, release, candidate, **kwargs) == {'sensors': 'restart', 'motion': 'restart'}
+
+
 def test_refuse_unexpected_unit_or_invalid_packaged_input(station):
     state, release, candidate, kwargs = station
     candidate['source']['pi/pendulum_pi/motion_logger.py'] = entry('wrong')

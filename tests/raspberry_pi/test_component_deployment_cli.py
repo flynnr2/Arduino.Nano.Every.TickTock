@@ -294,6 +294,29 @@ def test_live_full_plan_reports_preserved_raw_release(monkeypatch, tmp_path):
     assert 'raw' not in report['restart_services']
 
 
+@pytest.mark.parametrize('unit_changed', [False, True])
+def test_live_full_plan_reports_recovery_disabled_on_receiver_only_station(monkeypatch, tmp_path, unit_changed):
+    producer, candidate = manifest(), manifest('b')
+    if unit_changed:
+        candidate['deployment']['pendulum-i2c-recovery.service'] = {'sha256': 'b' * 64, 'size': 10}
+    (tmp_path / 'config.json').write_text('{"motion_enabled": false, "sensors_enabled": false, "oled_enabled": false}')
+    state = {'producer': producer, 'active': {}, 'releases': {}, 'producer_release': tmp_path / 'baseline'}
+    monkeypatch.setattr(cli, 'installed_state', lambda **kwargs: state)
+    monkeypatch.setattr(cli, 'verify', lambda *args: candidate)
+    monkeypatch.setattr(cli, 'recovery_status', lambda *args, **kwargs: {'status': 'ready'})
+    monkeypatch.setattr(cli, 'systemd_property', lambda unit, key:
+                        {'UnitFileState': 'enabled-runtime', 'ActiveState': 'active'}[key])
+    monkeypatch.setattr(cli.recorder_release, 'actions', lambda *args, **kwargs:
+                        {'sensors': 'disabled', 'motion': 'disabled'})
+
+    report = cli.live_plan(tmp_path, REVISION)
+
+    assert report['route'] == 'full'
+    assert report['actions']['i2c-recovery'] == 'disable'
+    assert 'i2c-recovery' in report['target_services']
+    assert 'i2c-recovery' not in report['restart_services']
+
+
 def test_web_source_contract_uses_active_web_not_producer(monkeypatch, tmp_path):
     producer, web, candidate = manifest(), manifest('c'), manifest('b')
     calls = []

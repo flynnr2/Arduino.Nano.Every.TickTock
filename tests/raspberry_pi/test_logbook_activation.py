@@ -1106,8 +1106,22 @@ def test_bus_cutover_checks_again_after_preflight(worker_installation, monkeypat
     assert not lifecycle(commands)
 
 
-def test_non_bus_update_does_not_require_bus_helper(worker_installation, monkeypatch):
-    module, _, _, candidate, _, _, _, commands = worker_installation
+@pytest.mark.parametrize('receiver_only', [False, True])
+def test_non_bus_update_does_not_require_bus_helper(worker_installation, monkeypatch, receiver_only):
+    module, _, _, candidate, _, config, _, commands = worker_installation
+    if receiver_only:
+        settings = dict(json.loads(config.read_text()), sensors_enabled=False, motion_enabled=False, oled_enabled=False)
+        config.write_text(json.dumps(settings))
+        (candidate / 'config.json').write_bytes(config.read_bytes())
+        (candidate / 'config-input.sha256').write_text(module.digest(config))
+        systemctl = module.systemctl
+
+        def check_unit(*args):
+            if args == ('is-active', '--quiet', module.bus_guard.UNIT):
+                pytest.fail('The recovery unit is disabled on this receiver')
+            return systemctl(*args)
+
+        monkeypatch.setattr(module, 'systemctl', check_unit)
     monkeypatch.setattr(module.bus_guard, 'check', lambda: pytest.fail('unrelated bus probe'))
     module.activate(candidate, 'b' * 40, route='web', recovery_check=lambda: component_recovery('none', ()))
     assert lifecycle(commands) == [('restart', module.WEB)]
