@@ -234,8 +234,20 @@ def test_backup_preserves_original_uid_and_gid(host, monkeypatch):
     (17, b'pps-gpio\0', True), (18, b'pps-gpio\0', False),
     (17, b'pps-ktimer\0', False),
 ])
-def test_device_preflight_checks_gpio_source_not_just_pps_device_name(tmp_path, monkeypatch, gpio, compatible, expected):
-    node = tmp_path / 'sys/class/pps/pps0/device/of_node'
+@pytest.mark.parametrize('virtual_device', [False, True])
+def test_device_preflight_checks_gpio_source_not_just_pps_device_name(
+        tmp_path, monkeypatch, gpio, compatible, expected, virtual_device):
+    device = tmp_path / 'sys/class/pps/pps0'
+    if virtual_device:
+        device.mkdir(parents=True)
+        (device / 'name').write_text('pps@11.-1\n')
+        platform_device = tmp_path / 'sys/devices/platform/pps@11'
+        driver = tmp_path / 'sys/bus/platform/drivers/pps-gpio'
+        driver.mkdir(parents=True)
+        (driver / 'pps@11').symlink_to(platform_device)
+        node = platform_device / 'of_node'
+    else:
+        node = device / 'device/of_node'
     node.mkdir(parents=True)
     (node / 'compatible').write_bytes(compatible)
     (node / 'gpios').write_bytes((9).to_bytes(4, 'big') + gpio.to_bytes(4, 'big') + bytes(4))
@@ -250,6 +262,19 @@ def test_device_preflight_checks_gpio_source_not_just_pps_device_name(tmp_path, 
     facts, blockers = provision.device_checks()
     assert any('source: device-tree pps-gpio GPIO17' in fact for fact in facts) == expected
     assert any('not device-tree pps-gpio' in blocker for blocker in blockers) != expected
+
+
+def test_virtual_pps_source_requires_a_matching_bound_platform_device(tmp_path, monkeypatch):
+    device = tmp_path / 'sys/class/pps/pps0'
+    device.mkdir(parents=True)
+    (device / 'name').write_text('other@11.-1\n')
+    driver = tmp_path / 'sys/bus/platform/drivers/pps-gpio'
+    driver.mkdir(parents=True)
+    (driver / 'pps@11').symlink_to(tmp_path / 'sys/devices/platform/pps@11')
+    monkeypatch.setattr(provision, 'Path', lambda value: tmp_path / value.lstrip('/'))
+
+    with pytest.raises(provision.Refusal, match='does not match a device bound'):
+        provision.pps_device_tree_node()
 
 
 def test_process_preflight_rejects_running_capture_even_outside_systemd(tmp_path, monkeypatch):

@@ -167,8 +167,10 @@ gpsd with Ctrl+C before running the provisioning check.
 <summary>Supported OS layout, configuration changes and rollback</summary>
 
 The helper makes no changes to boot configuration or Pendulum application
-units. Its check verifies the configured PPS device source. Physical checks
-verify pulse freshness and UTC accuracy.
+units. Its check verifies the configured PPS device source against the GPIO17
+device-tree node. On kernels that expose PPS as a virtual device, it uses the
+PPS source name to identify the matching platform device bound to `pps-gpio`.
+Physical checks verify pulse freshness and UTC accuracy.
 
 The supported input is the native Debian/Raspberry Pi OS layout: unmodified
 package chrony main configuration and daemon defaults, native systemd units

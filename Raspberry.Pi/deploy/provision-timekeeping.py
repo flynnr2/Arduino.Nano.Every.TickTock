@@ -211,6 +211,22 @@ def application_blockers() -> list[str]:
     return blockers
 
 
+def pps_device_tree_node() -> Path:
+    device = Path('/sys/class/pps/pps0')
+    node = device / 'device/of_node'
+    if node.exists():
+        return node
+    # Newer kernels register this as a virtual PPS device. The pps-gpio
+    # source name is the platform device's name and ID, including .-1 for no ID.
+    name = (device / 'name').read_text().strip()
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_@,.-]*\.(?:-1|[0-9]+)', name):
+        raise Refusal('/dev/pps0 has no identifiable pps-gpio platform device')
+    bound_device = Path('/sys/bus/platform/drivers/pps-gpio') / name.removesuffix('.-1')
+    if not bound_device.is_symlink():
+        raise Refusal('/dev/pps0 does not match a device bound to the pps-gpio driver')
+    return bound_device / 'of_node'
+
+
 def device_checks() -> tuple[list[str], list[str]]:
     facts, blockers = [], []
     uart = Path('/dev/serial0')
@@ -229,7 +245,7 @@ def device_checks() -> tuple[list[str], list[str]]:
     if uart.resolve().name not in ('ttyAMA0', 'ttyS0'):
         blockers.append('/dev/serial0 must resolve to the expected on-board ttyAMA0 or ttyS0')
     try:
-        node = Path('/sys/class/pps/pps0/device/of_node')
+        node = pps_device_tree_node()
         gpio = (node / 'gpios').read_bytes()
         compatible = (node / 'compatible').read_bytes().split(b'\0')
         if b'pps-gpio' not in compatible or len(gpio) < 12 or int.from_bytes(gpio[4:8], 'big') != 17:
@@ -240,7 +256,7 @@ def device_checks() -> tuple[list[str], list[str]]:
         for name in ('serial0', uart.resolve().name):
             if re.search(r'(?:^|\s)console=' + re.escape(name) + r'(?:,|\s|$)', cmdline):
                 blockers.append(f'GPS UART is owned by the kernel console ({name})')
-    except OSError as exc:
+    except (OSError, Refusal) as exc:
         blockers.append(f'Cannot verify PPS source/kernel console: {exc}')
     targets = {str(device.resolve()): expected for device, expected in (
         (uart, 'gpsd.service'), (pps, 'chrony.service'))}
