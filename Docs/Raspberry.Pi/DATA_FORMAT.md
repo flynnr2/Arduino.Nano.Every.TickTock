@@ -568,7 +568,7 @@ Motion history stores means of per-crossing estimates in
 `tick_velocity_mm_s`, `tock_velocity_mm_s`, `tick_amplitude_deg` and
 `tock_amplitude_deg`. `quality.motion_count` and `quality.motion_learning` track
 fresh samples independently of period priming. `motion_geometry` records the
-model, provisional effective path and measured sensor radius. Older points have
+model, effective blocked travel and pivot-to-beam distance. Older points have
 null motion values and a true motion-learning flag. A motion eligibility change
 breaks its own continuity without breaking valid period traces. See
 [motion interpretation](OBSERVATORY.md#velocity-and-estimated-amplitude)
@@ -689,6 +689,10 @@ conditions failed or the residual scatter was numerically unresolved.
 Initial and changed display-model settings are recorded as `display,configuration`
 JSON diagnostics in `PI.CSV`, with model identities, revisions and the latest
 accepted capture sequences. Each new segment records its current configuration.
+New `ANALYSIS.jsonl` captures store configured dimensions in a separate
+`optical_geometry` object, preserving the original timing settings and allowing
+replay to use the dimensions in effect at receipt. A capture without this object
+uses the legacy optical model.
 The fixed-configuration replay tool does not automatically apply these events.
 
 History, UTC collector status and GPS receiver status are included in periodic `PI.CSV` health

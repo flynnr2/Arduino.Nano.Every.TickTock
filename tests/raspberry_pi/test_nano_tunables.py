@@ -46,6 +46,71 @@ def snapshot(commands, reader):
     return commands.tunables_snapshot(generation=reader.generation, connected=reader.connected, ready=True)
 
 
+SETTINGS_REPORT = (b'STS,PROGRESS_UPDATE,settings,1,42,1,4,2,0,600,500,-123456,789,0,'
+                   b'3,8,50,150,175,600,30,300,900,5,60000,2200,2200,2000,60000,120000\n')
+
+
+def observe_status(commands, reader, raw=SETTINGS_REPORT):
+    commands.observe(decode(raw), Input('line', raw, mono=time.monotonic(), generation=reader.generation))
+
+
+def test_commissioning_report_waits_for_validation_without_queuing_commands(coordinator):
+    commands, reader = coordinator
+    observe_status(commands, reader)
+    assert commands.tunables_snapshot(generation=1, connected=True, ready=False)['commissioning'] == {}
+    state = snapshot(commands, reader)
+    commissioning = state['commissioning']
+    assert {key: item['value'] for key, item in commissioning.items()} == {
+        'opticalBlockedHigh': 1, 'receiverProfile': 4, 'receiverTimingMode': 2,
+        'externalPpsQualified': 0, 'surveyMinSeconds': 600, 'positionAccuracyCm': 500,
+        'fixedXcm': -123456, 'fixedYcm': 789, 'fixedZcm': 0,
+    }
+    assert commissioning['receiverProfile']['display'] == 'ZED-F9T'
+    assert commissioning['fixedXcm'] == {'label': 'Fixed ECEF X', 'value': -123456, 'display': '-123456 cm'}
+    assert state['values'] == {} and not state['fresh']
+    assert commands.pending is None and reader.commands.empty()
+    commands.poll(True, automatic_readback=True)
+    assert commands.pending['command'] == 'get ppsFastShift'
+    reply(commands, reader, 6)
+    assert snapshot(commands, reader)['commissioning'] == commissioning
+
+
+@pytest.mark.parametrize('invalid', [
+    SETTINGS_REPORT.replace(b'settings,1,', b'settings,2,'),
+    SETTINGS_REPORT.replace(b',42,', b',4294967296,'),
+    SETTINGS_REPORT.replace(b',-123456,', b',-700000001,'),
+    SETTINGS_REPORT.replace(b',-123456,', b',-1.0,'),
+    SETTINGS_REPORT.replace(b',1,4,2,0,', b',1,6,2,0,'),
+    SETTINGS_REPORT.replace(b',120000', b''),
+    SETTINGS_REPORT.replace(b',120000', b',0'),
+])
+def test_invalid_commissioning_report_does_not_publish_current_values(coordinator, invalid):
+    commands, reader = coordinator
+    observe_status(commands, reader)
+    assert snapshot(commands, reader)['commissioning']
+    observe_status(commands, reader, invalid)
+    assert snapshot(commands, reader)['commissioning'] == {}
+
+
+def test_commissioning_report_clears_at_connection_and_nano_reset_boundaries(coordinator):
+    commands, reader = coordinator
+    observe_status(commands, reader)
+    for marker in (b'STS,PROGRESS_UPDATE,rstfr,boot_seq=1\n',
+                   b'STS,PROGRESS_UPDATE,Begin setup() ...\n'):
+        observe_status(commands, reader, marker)
+        assert snapshot(commands, reader)['commissioning'] == {}
+        observe_status(commands, reader)
+    reader.closed()
+    assert snapshot(commands, reader)['commissioning'] == {}
+    reader.opened()
+    assert snapshot(commands, reader)['commissioning'] == {}
+    commands.interrupted('new connection')
+    observe_status(commands, reader)
+    assert snapshot(commands, reader)['commissioning']
+    commands.interrupted('invalid metadata')
+    assert snapshot(commands, reader)['commissioning'] == {}
+
+
 def test_retired_tunable_is_readable_but_not_mutable():
     from pendulum_pi.commands import validate_command
 
@@ -356,9 +421,11 @@ def test_readback_clears_on_disconnect_and_hides_reconnect_backlog(coordinator):
 def test_no_automatic_commands_for_non_serial_sources(coordinator, source):
     commands, reader = coordinator
     reader.source = source
+    observe_status(commands, reader)
     commands.poll(True, automatic_readback=True)
     assert reader.commands.empty()
     assert snapshot(commands, reader)['state'] == 'unavailable'
+    assert snapshot(commands, reader)['commissioning'] == {}
 
 
 @pytest.mark.parametrize('timed_out_kind', ['automatic', 'manual'])
@@ -371,8 +438,11 @@ def test_acquisition_publishes_readback_without_changing_capture_contract(tmp_pa
         cfg = b'CFG,pv=3,nhz=16000000,cst=CSW,css=canonical_swing_v2,cpt=CPS,cps=canonical_pps_v1,fw=synthetic-test\n'
         metadata = [cfg] + [(','.join(['SCH', tag, ident, *names]) + '\n').encode()
                             for tag, (ident, names) in SCHEMAS.items()]
+        app.process(Input('line', SETTINGS_REPORT, mono=clock[0], generation=1))
+        assert not app.snapshot()['nano_tunables']['commissioning']
         for raw in metadata:
             app.process(Input('line', raw, mono=time.monotonic(), generation=1))
+        assert app.snapshot()['nano_tunables']['commissioning']['fixedXcm']['value'] == -123456
         app.process(Input('line', b'CSW,1,0,15600000,16000000,31600000,32000000,0,0,0\n',
                           mono=clock[0], generation=1))
         app.process(Input('line', b'CPS,1,16000000,2,0,9216,64,16000064,0\n',

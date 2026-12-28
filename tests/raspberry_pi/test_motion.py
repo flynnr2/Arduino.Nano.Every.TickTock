@@ -36,6 +36,25 @@ def test_speed_magnitude_harmonic_amplitude_and_mean_of_individual_inverses():
     assert motion.snapshot(False)['latest']['tick_velocity_mm_s'] is None
 
 
+def test_station_geometry_supports_one_second_period_and_velocity_without_radius():
+    intervals = [480000, 20000, 475000, 25000]
+    motion = MotionEstimator()
+    motion.observe(100, intervals)
+    assert not motion.snapshot(True)['available']
+    motion.configure((5.2, None))
+    motion.observe(101, intervals)
+    speed_only = motion.snapshot(True)
+    assert speed_only['mean']['tick_velocity_mm_s'] == pytest.approx(260)
+    assert speed_only['mean']['tick_amplitude_deg'] is None
+    motion.configure((5.2, 248.5))
+    assert not motion.snapshot(True)['available']
+    motion.observe(102, intervals)
+    calibrated = motion.snapshot(True)
+    assert motion.extended == 102
+    assert calibrated['count'] == 1
+    assert calibrated['mean']['tick_amplitude_deg'] == pytest.approx(math.degrees(260 / (2 * math.pi * 248.5)))
+
+
 def test_cycle_medians_use_latest_window_and_compare_like_directions():
     motion = MotionEstimator()
     for seq in range(4, 65):

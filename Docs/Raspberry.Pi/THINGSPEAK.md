@@ -28,9 +28,9 @@ Fields 6 and 7 use `(tick mean + tock mean) / 2` from `display.motion.mean` in
 the same saved analysis result, sampled at publication time. These are the
 latest 300-period means, not the latest individual passage or an hourly average.
 Velocity is optical passage speed in mm/s; amplitude is the estimated harmonic
-semi-amplitude in degrees (centre to peak). Both use the dashboard's provisional
-3.79 mm effective optical path and 1242 mm pivot-to-beam distance. They are
-derived from the same optical captures and are not independent measurements.
+semi-amplitude in degrees (centre to peak). Both use the dashboard's
+[optical geometry](CONFIGURATION.md#display-and-derived-history) and the same
+optical captures.
 Six uploaded decimals preserve numerical detail without claiming that accuracy.
 
 Motion must be available, fresh and outside learning with all 300 periods.

@@ -231,6 +231,7 @@ class DisplayEstimator:
     def __init__(self, pps_holdover_seconds=180, forecast_cycle_length=0):
         self.pps_holdover_seconds = pps_holdover_seconds
         self.forecaster = PeriodForecaster(forecast_cycle_length)
+        self.motion = MotionEstimator()
         self.reset()
 
     def reset(self):
@@ -243,7 +244,7 @@ class DisplayEstimator:
     def _reset_estimates(self, reason='capture discontinuity'):
         self.estimate_revision = getattr(self, 'estimate_revision', 0) + 1
         self.window = RollingPeriodMean()
-        self.motion = MotionEstimator()
+        self.motion.reset()
         self.forecaster.reset(reason)
         self.last_period_at = self.last_capture_at = None
         self.calibration_paused = False
@@ -291,7 +292,7 @@ class DisplayEstimator:
         if not calibrated:
             if not self.calibration_paused:
                 self.window.pause()
-                self.motion = MotionEstimator()
+                self.motion.reset()
                 self.forecaster.reset('PPS calibration unavailable')
                 self.calibration_paused = True
             return

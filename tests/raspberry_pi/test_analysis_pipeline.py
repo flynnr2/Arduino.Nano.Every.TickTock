@@ -330,6 +330,37 @@ def test_configuration_change_replays_at_its_saved_capture_frontier(rig):
         worker.close()
 
 
+def test_motion_geometry_replay_and_restart_keep_captured_dimensions(rig):
+    captures(rig, 0, 20)
+    rig.settings = replace(rig.settings, optical_path_mm=5.2, pivot_to_beam_mm=248.5)
+    captures(rig, 20, 26)
+    rig.recorder.sync()
+    # A future station setting cannot change the historical calculation.
+    current = replace(rig.settings, optical_path_mm=7.0)
+    worker = Analysis(current)
+    try:
+        catch_up(worker)
+        motion = worker.result['display']['motion']
+        assert motion['effective_path_mm'] == 5.2
+        assert motion['count'] == 3
+        assert motion['mean']['tick_velocity_mm_s'] == pytest.approx(208)
+        assert worker.result['display']['window']['count'] > motion['count']
+        points = query_history(current.data_dir, 1_800_000_000., 1_800_000_030.)['points']
+        before = next(point for point in reversed(points) if point['window_period_s'] is not None
+                      and point['motion_geometry']['effective_path_mm'] == 3.79)
+        assert points[-1]['motion_geometry']['effective_path_mm'] == 5.2
+        assert before['continuity']['motion'] != points[-1]['continuity']['motion']
+        assert before['continuity']['timing'] == points[-1]['continuity']['timing']
+    finally:
+        worker.close()
+    worker = Analysis(current)
+    try:
+        assert worker.display.motion.snapshot(True)['mean'] == motion['mean']
+        assert worker.display.motion.geometry() == (motion['model'], 5.2, 248.5)
+    finally:
+        worker.close()
+
+
 def test_committed_partial_tail_never_advances_progress(rig):
     captures(rig, 0, 2)
     rig.recorder.sync()

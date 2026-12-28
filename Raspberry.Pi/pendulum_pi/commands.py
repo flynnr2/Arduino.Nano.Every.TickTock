@@ -39,6 +39,42 @@ NANO_TUNABLES = {
 }
 NANO_TUNABLES['ppsMetrologyGraceMs']['mutable'] = False
 
+# This is the order of the commissioning fields in settings status version 1.
+# They are observed passively and do not take part in the PPS command batch.
+COMMISSIONING_FIELDS = (
+    ('opticalBlockedHigh', 0, 1, 'Optical beam polarity', ('Low when blocked', 'High when blocked')),
+    ('receiverProfile', 0, 5, 'GNSS receiver profile',
+     ('None', 'NEO-M8T', 'NEO-F10T', 'MAX-M10S', 'ZED-F9T', 'Adafruit')),
+    ('receiverTimingMode', 0, 2, 'GNSS receiver timing mode', ('Navigation', 'Survey-in', 'Fixed ECEF')),
+    ('externalPpsQualified', 0, 1, 'External PPS operator assurance', ('Unassured', 'Operator-assured')),
+    ('surveyMinSeconds', 1, 86400, 'Minimum survey duration', 's'),
+    ('positionAccuracyCm', 1, 1000000, 'Position accuracy limit', 'cm'),
+    ('fixedXcm', -700000000, 700000000, 'Fixed ECEF X', 'cm'),
+    ('fixedYcm', -700000000, 700000000, 'Fixed ECEF Y', 'cm'),
+    ('fixedZcm', -700000000, 700000000, 'Fixed ECEF Z', 'cm'),
+)
+SETTINGS_V1_RANGES = ((0, 0xffffffff),
+                      *((low, high) for _, low, high, _, _ in COMMISSIONING_FIELDS),
+                      *((meta['min'], meta['max']) for meta in NANO_TUNABLES.values()))
+
+
+def commissioning_from_settings(fields):
+    if len(fields) != 4 + len(SETTINGS_V1_RANGES) or fields[3] != '1':
+        return {}
+    values = []
+    for token, (low, high) in zip(fields[4:], SETTINGS_V1_RANGES):
+        if not re.fullmatch(r'-?[0-9]{1,10}' if low < 0 else r'[0-9]{1,10}', token):
+            return {}
+        value = int(token)
+        if not low <= value <= high:
+            return {}
+        values.append(value)
+    return {
+        key: {'label': label, 'value': value,
+              'display': choices[value] if isinstance(choices, tuple) else f'{value} {choices}'}
+        for (key, _, _, label, choices), value in zip(COMMISSIONING_FIELDS, values[1:])
+    }
+
 
 def validate_command(command):
     if not isinstance(command, str) or len(command) > 63 or not COMMAND.fullmatch(command):
@@ -71,6 +107,7 @@ class Commands:
         self.failed_fence = None
         self.automatic_stopped = False
         self.last_automatic_sent = None
+        self.commissioning_report = None
         for name in ('commands', 'results'):
             (runtime / name).mkdir(parents=True, exist_ok=True)
 
@@ -257,7 +294,13 @@ class Commands:
         else:
             state = 'reading' if pending or len(self.readback_attempted | set(values)) < len(NANO_TUNABLES) else 'partial'
         updated = self.tunables_updated if current else None
+        commissioning = {}
+        if self.reader.source == 'serial' and connected and ready and self.commissioning_report:
+            report_generation, fields = self.commissioning_report
+            if report_generation == generation:
+                commissioning = fields
         return {'generation': generation, 'state': state, 'values': values, 'errors': errors,
+                'commissioning': commissioning,
                 'pending': pending, 'complete': complete, 'fresh': bool(current and values),
                 'automatic_stopped': bool(current and self.automatic_stopped),
                 'fence': failed_fence['state'] if failed_fence else self.readback_fence if current else None,
@@ -284,12 +327,21 @@ class Commands:
             self.pending = None
 
     def observe(self, record, event):
-        if not self.pending or record.tag != 'STS' or len(record.fields) < 2:
+        if record.tag != 'STS' or len(record.fields) < 2:
+            return
+        fields = record.fields
+        if self.reader.source == 'serial' and fields[1] == 'PROGRESS_UPDATE' and len(fields) >= 3:
+            if fields[2] in {'rstfr', 'Begin setup() ...'}:
+                self.commissioning_report = None
+            elif fields[2] == 'settings':
+                # Startup metadata can precede the journal reader's transport heartbeat.
+                # Cache its generation now and expose it only once that connection is ready.
+                self.commissioning_report = (event.generation, commissioning_from_settings(fields))
+        if not self.pending:
             return
         if ('sent_at' not in self.pending or event.mono < self.pending['sent_at']
                 or event.generation != self.pending['generation']):
             return
-        fields = record.fields
         if self.pending.get('fence'):
             # Unkeyed error statuses may belong to the timed-out get. Only this
             # exact ordered ACK establishes a safe boundary for later commands.
@@ -318,6 +370,7 @@ class Commands:
 
     def interrupted(self, reason):
         self.blocked = False
+        self.commissioning_report = None
         if self.pending:
             if self.pending.get('fence'):
                 self.block_fence(self.pending, 'error', reason + '; response fence not confirmed. Commands paused until a new validated Nano connection.')

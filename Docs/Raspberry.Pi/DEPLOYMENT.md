@@ -181,6 +181,10 @@ restores the targeted commands and receipts. If restoration fails, inspect the
 reported rollback directory and service state before retrying.
 
 Application rollback cannot undo database migrations or replace missed samples.
+Once station optical geometry has been saved and used, releases that predate
+this setting cannot read the new configuration and motion checkpoint. Use the
+pre-upgrade configuration and compatible analysis state when reverting to such
+a release.
 Use [backup recovery](BACKUP.md) for saved state. Check each service’s installed
 revision and fresh evidence after either outcome. Deployment history records
 the attempted revision even when rollback succeeded.

@@ -399,7 +399,7 @@ def create_app(config_path: str | Path) -> Flask:
                                       satellites_visible=None, satellites_used=None, hdop=None,
                                       error='Acquisition status is stale')
         if (not fresh or data.get('stopped') or not data.get('connected') or not data.get('ready')) and isinstance(data.get('nano_tunables'), dict):
-            data['nano_tunables'] = dict(data['nano_tunables'], fresh=False, state='unavailable')
+            data['nano_tunables'] = dict(data['nano_tunables'], fresh=False, state='unavailable', commissioning={})
         logging = data.get("logging", {})
         recording_expected = logging.get("enabled", current.logging_enabled)
         data["healthy"] = bool(fresh and not data.get("stopped")

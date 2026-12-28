@@ -178,7 +178,8 @@ def test_reclaim_only_durable_acknowledged_prefix(tmp_path):
         assert db.execute('SELECT raw FROM events').fetchall() == [(b'b',)]
 
 
-def test_replay_after_reboot_uses_original_boot_settings_and_sensor_time(tmp_path):
+@pytest.mark.parametrize('geometry', [{}, {'optical_path_mm': 5.2, 'pivot_to_beam_mm': 248.5}])
+def test_replay_after_reboot_uses_original_boot_settings_and_sensor_time(tmp_path, geometry):
     settings = Settings(data_dir=tmp_path / 'data', runtime_dir=tmp_path / 'run', min_free_mb=0)
     history = SensorHistory(settings)
     history.boot = 'old-boot'
@@ -199,7 +200,7 @@ def test_replay_after_reboot_uses_original_boot_settings_and_sensor_time(tmp_pat
     context = dict(pps_holdover_seconds=30, target_period_s=2.05, forecast_cycle_length=0)
     for index, raw in enumerate(lines, 1):
         app.consume(Input('line', raw, mono=100., epoch=1800000000., generation=1,
-                          journal_id=index, receipt_boot='old-boot', measurement_settings=context))
+                          journal_id=index, receipt_boot='old-boot', measurement_settings={**context, **geometry}))
     app.recorder.close()
     journal = (app.recorder.path / 'ANALYSIS.jsonl').read_text().splitlines()
     assert len(journal) == 2
@@ -207,6 +208,7 @@ def test_replay_after_reboot_uses_original_boot_settings_and_sensor_time(tmp_pat
         value = json.loads(line)
         assert value['boot_id'] == 'old-boot'
         assert value['settings'] == context
+        assert value.get('optical_geometry', {}) == geometry
         assert value['environment']['temperature_C'] == 19.
         assert value['mono'] == 100.
 

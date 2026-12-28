@@ -8,12 +8,14 @@ from pathlib import Path
 
 from .common import atomic_json
 
+OPTICAL_GEOMETRY_FIELDS = ('optical_path_mm', 'pivot_to_beam_mm')
+MEASUREMENT_FIELDS = ('target_period_s', 'pps_holdover_seconds', 'forecast_cycle_length')
 HOT_FIELDS = frozenset({"logging_enabled", "flush_seconds", "segment_bytes", "min_free_mb",
                         "forecast_cycle_length", "file_bytes", "segment_seconds",
                         "storage_budget_mb", "measurement_retention_days", "diagnostic_retention_days",
                         "summary_retention_days", "replay_retention_days", "storage_interval_seconds", "export_max_mb",
                         "compression_enabled", "target_period_s", "history_retention_days",
-                        "history_max_mb", "pps_holdover_seconds"})
+                        "history_max_mb", "pps_holdover_seconds", *OPTICAL_GEOMETRY_FIELDS})
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,8 @@ class Settings:
     forecast_cycle_length: int = 0
     pps_holdover_seconds: int = 180
     target_period_s: float | None = None
+    optical_path_mm: float | None = None
+    pivot_to_beam_mm: float | None = None
     history_retention_days: int = 30
     history_max_mb: int = 256
     sensor_interval_seconds: float = 1.0
@@ -69,6 +73,17 @@ def settings_to_dict(settings: Settings, redact: bool = False) -> dict:
     if redact:
         result.pop("api_token", None)
     return result
+
+
+def optical_geometry(data):
+    """Read a geometry snapshot, with empty values denoting legacy geometry."""
+    if not isinstance(data, dict) or data.keys() - set(OPTICAL_GEOMETRY_FIELDS):
+        raise ValueError('invalid optical geometry')
+    dimensions = tuple(data.get(key) for key in OPTICAL_GEOMETRY_FIELDS)
+    for key, value in zip(OPTICAL_GEOMETRY_FIELDS, dimensions):
+        if value is not None and (type(value) not in (int, float) or not 0.001 <= value <= 100000):
+            raise ValueError(f'{key} must be null or a number between 0.001 and 100000 mm')
+    return dimensions
 
 
 def validate(settings: Settings) -> Settings:
@@ -104,6 +119,7 @@ def validate(settings: Settings) -> Settings:
         target = settings.target_period_s
         if type(target) not in (int, float) or not math.isfinite(target) or not 0.1 <= target <= 120:
             raise ValueError("target_period_s must be null or a number between 0.1 and 120 seconds")
+    optical_geometry({key: getattr(settings, key) for key in OPTICAL_GEOMETRY_FIELDS})
     for key in ("serial_port", "web_host", "api_token"):
         value = getattr(settings, key)
         if not isinstance(value, str) or len(value) > 512 or any(ord(c) < 32 for c in value):
@@ -158,4 +174,8 @@ def load_settings(path: Path) -> Settings:
 
 
 def save_settings(path: Path, settings: Settings) -> None:
-    atomic_json(Path(path), settings_to_dict(validate(settings)), durable=True)
+    data = settings_to_dict(validate(settings))
+    for key in OPTICAL_GEOMETRY_FIELDS:
+        if data[key] is None:
+            del data[key]
+    atomic_json(Path(path), data, durable=True)

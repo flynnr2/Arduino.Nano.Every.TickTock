@@ -190,10 +190,12 @@ Calibration expiry or stale period evidence masks current mean values and the
 next forecast. After calibration resumes, previous measurements may remain in a
 provisional refilling mean, with 300 fresh complete periods required before it is ready.
 
-`display.motion` identifies `model=optical_motion_3.79mm_1242mm_v1`, with
+`display.motion` identifies `model=optical_motion_station_geometry_v2` for
+configured geometry or `model=optical_motion_3.79mm_1242mm_v1` for legacy geometry, with
 `available`, `stale`, `revision`, geometry (`effective_path_mm`,
 `pivot_to_beam_mm`), `count`, `window_periods`, `learning`, `latest`, `mean` and
-`cycle`. Both value groups have `tick_velocity_mm_s`, `tock_velocity_mm_s`,
+`cycle`. The geometry and estimates that require an unset dimension are null.
+Both value groups have `tick_velocity_mm_s`, `tock_velocity_mm_s`,
 `tick_amplitude_deg` and `tock_amplitude_deg`. History schema 4 stores the four
 mean values as selectable series, with `quality.motion_learning`,
 `quality.motion_count`, geometry provenance and separate motion continuity.
@@ -419,6 +421,11 @@ before any later command is sent. If that response fence fails, commands pause
 for the connection (`state: blocked`); capture continues, and queued requests get
 an explicit not-sent error. A new validated serial connection clears the pause.
 Monitoring never supplies a default as a current value.
+
+`nano_tunables.commissioning` maps commissioning parameter names to objects
+with `label`, numeric `value` and formatted `display`. The values come from
+the latest supported Nano settings report on the validated serial connection.
+The map is empty when the report or connection is unavailable.
 
 `PARAM` starts with an ASCII letter followed by letters, digits or underscores.
 A set value uses decimal digits and must not exceed 4294967295. The Pi validates

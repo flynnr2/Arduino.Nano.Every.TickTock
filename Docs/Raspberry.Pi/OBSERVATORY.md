@@ -117,14 +117,16 @@ its stricter fresh, locked PPS requirement and skips holdover observations.
 The motion panel uses Nano optical measurements. The [case accelerometer](MOTION_LOGGER.md)
 records separately. The panel reports tick and tock passage speeds in mm/s and angular
 semi-amplitudes in degrees, plus arithmetic means of the latest 300 valid fresh
-periods. Each crossing is converted before averaging: speed is `3.79 / B`, with B
-in seconds, and semi-amplitude is `speed * P / (2*pi*1242)` radians, with the full
-period P in seconds. Semi-amplitude means centre to peak; peak-to-peak is twice
-that angle. Velocity is displayed as a speed magnitude, not a signed left/right
-component or the bob's linear speed.
+periods. Speed is effective blocked travel divided by the time the beam is
+blocked. Semi-amplitude in radians is `speed * P / (2*pi*R)`, where P is
+the full period in seconds and R is the pivot-to-beam distance. The dashboard
+shows centre-to-peak angle and the speed magnitude at the beam.
 
-The 3.79 mm effective optical path (2.52 mm feature plus nominal 1.27 mm slit)
-is provisional. The 1,242 mm pivot-to-beam distance is the owner measurement.
+Use [Configuration → Optical geometry](CONFIGURATION.md#display-and-derived-history)
+to enter station measurements. With effective blocked travel alone, the panel
+shows speed. Angle also requires the pivot-to-beam distance. With both fields
+blank the legacy model keeps its provisional 3.79 mm travel, measured 1,242 mm
+radius and 1.5–2.5 second period range.
 The harmonic inference assumes the sensing region is near bottom dead centre;
 optical thresholds, displacement from the centre and impulse acceleration limit
 absolute accuracy. No mass or point-mass pendulum length is required. These
@@ -132,18 +134,18 @@ estimates do not correct the period or environmental model.
 
 Two aligned history charts retain the separate tick/tock 300-period means. They
 share the existing ranges, zoom, cursor, session selection and startup-estimate
-control. The mean takes about ten minutes to fill. A normal analysis
+control. The mean takes 300 periods to fill. A normal analysis
 restart restores motion samples. New acquisition sessions, discontinuities and
-calibration interruptions start fresh motion samples. First installation adds
-motion to existing analysis checkpoints without replaying old captures; earlier
-history lacks these values. A deliberate history rebuild can calculate them
-from retained input, using these same provisional assumptions.
+calibration interruptions start fresh motion samples. Geometry changes also
+start a fresh motion window. A deliberate history rebuild uses the geometry
+recorded with each capture and uses the legacy model for inputs without geometry.
 
 ## Individual-period forecast diagnostics
 
-Optional causal forecast
-state remains available through `/api/status`, saved analysis results and replay
-tools. The `forecast_cycle_length` setting and timing estimator are unchanged.
+Find the optional next-period forecast in **Health → Acquisition health →
+Latest period, PPS and display readings**, under `display.forecast`. The same
+state is available through `GET /api/status`, saved analysis results and replay
+tools. Change the forecast cycle length in **Configuration → Period & timing**.
 
 ## Breakbeam diagnostics
 
