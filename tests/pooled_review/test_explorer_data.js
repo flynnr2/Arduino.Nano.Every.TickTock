@@ -7,8 +7,8 @@ if (!process.argv[2]) {
 const root=path.resolve(process.argv[2]);
 const elements=new Map();
 class Element {
-  constructor(id=''){this.id=id;this.value='';this.dataset={};this._html='';this.disabled=false;}
-  set innerHTML(v){this._html=v;for(const m of v.matchAll(/id="([^"]+)"/g))elements.set(m[1],new Element(m[1]));}
+  constructor(id=''){this.id=id;this.value='';this.dataset={};this._html='';this.disabled=false;this.hidden=false;}
+  set innerHTML(v){this._html=v;for(const m of v.matchAll(/<[^<>]+\bid="([^"]+)"[^<>]*>/g)){const e=new Element(m[1]);e.hidden=/\s+hidden(?:\s|>)/.test(m[0]);elements.set(m[1],e);}}
   get innerHTML(){return this._html;}
   get textContent(){return this._text??this._html.replace(/<[^>]*>/g,' ');}
   set textContent(v){this._text=v;}
@@ -42,6 +42,7 @@ const flush=()=>new Promise(r=>setTimeout(r,0));
  const originalPhaseHistory=D.phase_history;
  if(originalPhaseHistory){
    assert.strictEqual(elements.get('ob-mode').value,'phase','Full-data phase history opens by default');
+   assert(elements.get('ob-metric-control').hidden&&elements.get('ob-side-control').hidden,'Raw measurement and direction controls are hidden in phase history');
    const decode=p=>p.points.map(r=>Object.fromEntries(originalPhaseHistory.columns.map((key,i)=>[key,r[i]])));
    const usable=originalPhaseHistory.parts.find(p=>p.points.length),counts=originalPhaseHistory.parts.reduce((n,p)=>n+decode(p).reduce((a,q)=>a+q.count,0),0);
    assert(elements.get('ob-plot-status').textContent.includes(counts.toLocaleString('en-GB')+' eligible full periods'),'Full-data denominator independent of sampled overview');
@@ -49,12 +50,15 @@ const flush=()=>new Promise(r=>setTimeout(r,0));
    const fullScale=elements.get('ob-plot').commands.filter(c=>c[0]==='fillText').slice(0,5).map(c=>c[1]);
    context.window.showObservations(usable.id,{phase:'1'});
    assert.strictEqual(elements.get('ob-phase').value,'1','Direct phase parameter isolates phase');
+   assert(elements.get('ob-phase-layout-control').hidden,'A single phase has no layout choice');
+   assert.strictEqual(elements.get('ob-clear-phase').hidden,false,'An active phase filter can be reset');
    assert.notDeepStrictEqual(elements.get('ob-plot').commands.filter(c=>c[0]==='fillText').slice(0,5).map(c=>c[1]),fullScale,'Selected phase gets its own vertical scale');
    const values=()=>{const canvas=elements.get('ob-plot');return canvas.commands.filter(c=>c[0]==='arc').map(c=>{canvas.onmousemove({currentTarget:canvas,clientX:c[1],clientY:c[2]});return elements.get('ob-tooltip').textContent;});};
    assert(values().length>0&&values().every(v=>v.includes('phase 1 ·')),'Only selected phase is drawn');
    const selectedCount=values().length;
    elements.get('ob-clear-phase').onclick();
    assert.strictEqual(elements.get('ob-phase').value,'','Clear filter restores all phases');
+   assert(elements.get('ob-clear-phase').hidden,'An inactive phase filter needs no reset button');
    assert(elements.get('ob-plot').commands.filter(c=>c[0]==='arc').length>selectedCount,'Restoring all phases restores other traces');
    assert(elements.get('ob-plot-status').textContent.includes('all 15 phases'),'Clear phase feedback');
    context.window.showObservations('all',{phase:'1'});
@@ -65,8 +69,25 @@ const flush=()=>new Promise(r=>setTimeout(r,0));
      assert.strictEqual(elements.get('ob-mode').value,'individual','Event opens original individual-row mode');
    }
    const noPhase=originalPhaseHistory.parts.find(p=>!p.points.length);
-   if(noPhase){context.window.showObservations(noPhase.id,{phase:'1'});assert.strictEqual(elements.get('ob-phase').value,'','Unanchored scope clears an inherited phase');assert(elements.get('ob-phase').disabled,'Unavailable mechanical phase control disabled');assert.strictEqual(elements.get('ob-mode').value,'overview','Unaligned session retains raw default');assert(elements.get('ob-phase-context').textContent.includes('No eligible'),'Unaligned coverage explanation');}
-
+   if(noPhase){context.window.showObservations(noPhase.id,{phase:'1',mode:'phase'});assert.strictEqual(elements.get('ob-phase').value,'','Unanchored scope clears an inherited phase');assert(elements.get('ob-phase-control').hidden,'Unavailable mechanical phase control hidden');assert.strictEqual(elements.get('ob-mode').value,'overview','Unavailable phase history falls back to the raw default');assert(elements.get('ob-phase-context').textContent.includes('No eligible'),'Unaligned coverage explanation');}
+   const savedParts=D.parts, start=1927843200, week=604800;
+   const makeBin=(bin_utc,phase)=>({bin_utc,phase,count:1,min_us:phase,median_us:phase,max_us:phase,min_utc:bin_utc,median_utc:bin_utc,max_utc:bin_utc});
+   const bins=[makeBin(start,0),makeBin(start,1),makeBin(start+week,0)];
+   D.parts=[{...savedParts.find(p=>p.id===usable.id),start_utc:start,end_utc:start+week+200,overview:[],chunks:[]}];
+   D.phase_history={bin_seconds:300,weekly:{bin_seconds:week,origin:start},parts:[{id:usable.id,points:bins,weekly_points:bins}]};
+   context.window.showObservations(usable.id);
+   assert.strictEqual(elements.get('ob-phase-layout-control').hidden,false,'Populated phases offer overlay and facets');
+   assert.strictEqual(elements.get('ob-phase-resolution-control').hidden,false,'Two populated weeks offer both resolutions');
+   assert(elements.get('ob-phase-scale-control').hidden,'Too few periods to estimate the central scale');
+   elements.get('ob-phase-resolution').onchange({target:{value:'weekly'}});
+   assert(elements.get('ob-plot-status').textContent.includes('weekly bins'),'Weekly choice redraws with weekly bins');
+   elements.get('ob-phase-layout').onchange({target:{value:'facets'}});
+   assert(!elements.get('ob-phase-facets').hidden,'Facets choice draws the side-by-side view');
+   elements.get('ob-phase').onchange({target:{value:'1'}});
+   assert(elements.get('ob-phase-layout-control').hidden&&elements.get('ob-phase-facets').hidden,'One measured phase uses the single plot');
+   assert(elements.get('ob-phase-resolution-control').hidden,'A phase measured in one week has one supported resolution');
+   assert(elements.get('ob-plot-status').textContent.includes('five-minute bins'),'Selecting an isolated phase falls back to five-minute bins');
+   D.parts=savedParts;
  }
  // Keep the original raw-mode regression checks independent of phase summaries.
  delete D.phase_history;context.window.showObservations('all');
@@ -100,6 +121,7 @@ const flush=()=>new Promise(r=>setTimeout(r,0));
    assert.strictEqual(elements.get('pps').open,false);assert.strictEqual(elements.get('quality').open,false);
    assert(!elements.get('assessment-content').textContent.includes('0/0'),'Invalid assessment denominator');
    assert(elements.get('ob-part').value===part.id,'Scoped selector');
+   assert(elements.get('ob-part-control').hidden,'A single recording needs no source recording selector');
    assert(elements.get('general-content').innerHTML.includes('Full span · '+R.labels[part.id]),'Full span label follows scope');
    const originalChunks=part.chunks;
    part.chunks=Array.from({length:25},(_,i)=>({...originalChunks[0],id:'wide-'+i,start_utc:part.start_utc,end_utc:part.end_utc}));
@@ -161,10 +183,13 @@ const flush=()=>new Promise(r=>setTimeout(r,0));
  const checkAlignment=async (sample,ident)=>{
    const fixture={...first,rows:sample.length,valid_rows:sample.length,start_utc:base,end_utc:base+2*(sample.length-1),overview:sample,chunks:[{id:ident,start_utc:base,end_utc:base+2*(sample.length-1),first_source_row:1,last_source_row:sample.length,data:{rows:sample}}]};
    D.parts=[fixture];context.window.showObservations(first.id);
-   assert.strictEqual(elements.get('ob-side-mode').value,'aligned','Accepted mechanical anchor defaults aligned');
+   assert(elements.get('ob-side-control').hidden,'Direction labels have no effect on a whole period');
    for(const suffix of sideSuffixes)for(const side of ['tick','tock']){
      elements.get('ob-metric').onchange({target:{value:side+'_'+suffix}});
      const available=[0,1].filter(i=>{const recorded=sample[i].tick_phase30%2===(side==='tick'?0:1)?'tick':'tock';return sample[i][recorded+'_'+suffix]!==null&&Number.isFinite(Number(sample[i][recorded+'_'+suffix]));});
+     if(!available.length){assert(elements.get('ob-side-control').hidden,'A metric without aligned values has no direction choice');continue;}
+     assert.strictEqual(elements.get('ob-side-control').hidden,false,'Aligned swing values enable the direction selector');
+     assert.strictEqual(elements.get('ob-side-mode').value,'aligned','Accepted mechanical anchor defaults aligned');
      const values=pointValues();assert.strictEqual(values.length,available.length,'Only anchored available halves appear in aligned plot');
      for(const [pointIndex,i] of available.entries()){
        const recorded=sample[i].tick_phase30%2===(side==='tick'?0:1)?'tick':'tock';
@@ -180,8 +205,10 @@ const flush=()=>new Promise(r=>setTimeout(r,0));
    assert(pointValues()[1].includes(Number(sample[1].tick_half_error_us).toLocaleString('en-GB',{maximumFractionDigits:3})),'Recorded tick retains original acquisition side');
    await go(2);assert(elements.get('ob-record').textContent.includes('Recorded tick · aligned tock'),'Focused half table shows recorded and aligned side');
    D.parts=[{...fixture,overview:[sample[2]],rows:1,valid_rows:1}];context.window.showObservations(first.id);
+   elements.get('ob-metric').onchange({target:{value:'tick_half_error_us'}});
+   assert(elements.get('ob-side-control').hidden,'An unanchored scope only has recorded direction labels');
    assert.strictEqual(elements.get('ob-side-mode').value,'recorded','Short unanchored scope defaults recorded');
-   assert(elements.get('ob-side-context').textContent.includes('No accepted mechanical anchor'),'Unanchored labels are explicit');
+   assert(elements.get('ob-side-context').textContent.includes('No aligned swing values'),'Unanchored labels are explicit');
  };
  await checkAlignment(alignmentRows,'synthetic-alignment');
  assert.strictEqual(anchoredSamples.size,2,'Real captured rows cover even and odd anchors');
@@ -193,6 +220,7 @@ const flush=()=>new Promise(r=>setTimeout(r,0));
  D.assessments=[{scope:'session',id:first.session,full_held_out_rows:1,held_out_rows:1}];
  D.events=[{id:'post',part_id:first.id,utc:base,seq:1,type:'full_excursion',after_reference:true,in_reference:false},{id:'boundary',part_id:first.id,utc:base,seq:2,type:'full_excursion',after_reference:false,in_reference:false},{id:'reference',part_id:first.id,utc:base,seq:3,type:'full_excursion',after_reference:false,in_reference:true}];
  context.window.showObservations(first.id);
+ assert(elements.get('ob-event-type-control').hidden,'A single event type needs no filter');
  assert(elements.get('assessment-content').innerHTML.includes('<strong>1 of '),'After-reference metadata governs held-out flags');
  assert(elements.get('assessment-content').textContent.includes('1 additional full/half flags lie inside'),'Only actual in-reference flags counted as reference');
  D.events=originalEvents;

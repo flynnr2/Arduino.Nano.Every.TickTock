@@ -113,7 +113,7 @@ def test_render_uses_only_selected_native_products_and_exports_every_split(tmp_p
     assert splits.cycles.sum() == exported.cycle.nunique()
     assert all(f'<td>{n}</td><td>' in html for n in splits.split_bin)
     assert 'Recording a · segment 1' in html and 'Recording b' not in html
-    assert 'Continuous segment<select data-chart-select>' in html
+    assert 'Continuous segment<select data-chart-select>' not in html
     assert '<summary>Recording a · segment 1' not in html
     assert 'a:e0' not in html and 'b:e0' not in html
     assert 'href="#swing-history"' in html

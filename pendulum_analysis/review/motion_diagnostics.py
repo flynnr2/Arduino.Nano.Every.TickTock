@@ -361,7 +361,11 @@ def motion_diagnostics(parts, products, out, scope, halves=None):
             panel += _split_boxes(_section(tables["motion_pair_distributions"], identity, run), coverage, out, base, stem)
             panel += _coverage_table(coverage)
             panels.append((stem, panel))
+        if len(panels) == 1:
+            segments = f'<p>{escape(options[0][1])}</p>' + panels[0][1]
+        else:
+            segments = chart_switcher([("Continuous segment", options)], panels)
         html += ('<details id="paired-motion-segments"><summary>Paired motion by continuous segment</summary>'
-                 + chart_switcher([("Continuous segment", options)], panels) + '</details>')
+                 + segments + '</details>')
     html += '<details><summary>Optical evidence exports and row counts</summary><ul>' + ''.join(links) + '</ul></details></details>'
     return phase_html + html
