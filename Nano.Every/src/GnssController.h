@@ -8,7 +8,7 @@
 // Hardware-independent UBX driver. No allocation, sleeps, flash writes or UART
 // ownership inside the protocol engine; the foreground adapter supplies bytes.
 struct GnssSettings {
-  uint8_t profile; // 0 none, 1 M8T, 2 F10T, 3 M10S, 4 F9T, 5 Adafruit
+  uint8_t profile; // 0 none, 1 M8T, 2 F10T, 3 M10S, 4 F9T, 5 Adafruit, 6 M8Q
   uint8_t timingMode; // 0 navigation, 1 survey-in, 2 fixed ECEF
   uint32_t surveySeconds, accuracyCm;
   int32_t xCm, yCm, zCm;
@@ -55,6 +55,14 @@ class GnssController {
     return GNSS_TARGET;
 #endif
   }
+  bool usesM8Config() const {
+    return targetProfile() == GNSS_TARGET_NEO_M8T || targetProfile() == GNSS_TARGET_MAX_M8Q;
+  }
+  bool surveyActive() const {
+    return gnssSupportsSurveyAndFixed(targetProfile()) && settings_.timingMode == 1;
+  }
+  bool identifyM8Q();
+  bool protocol15_=false;
   GnssSettings settings_{};
   State state_=State::Disabled;
   // Keep the static receiver entirely zero-initialized; otherwise AVR stores

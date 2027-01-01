@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
+import re
 
 import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+BOARD_DOCS = ROOT / "Docs/Nano.Every"
 BOARD = """uno2018.name=Arduino Uno WiFi Rev2
 nona4809.name=Arduino Nano Every
 nona4809.build.mcu=atmega4809
@@ -62,6 +64,7 @@ def test_nano_build_menu_has_default_and_all_choices(ide, stock):
         for target, number, label in (
             ("adafruit", 5, "Adafruit"), ("pps-only", 0, "PPS only"), ("neo-m8t", 1, "NEO-M8T"),
             ("neo-f10t", 2, "NEO-F10T"), ("max-m10s", 3, "MAX-M10S"), ("zed-f9t", 4, "ZED-F9T"),
+            ("max-m8q", 6, "MAX-M8Q"),
         )
         for suffix, value in (("", label), (".build.gnss_target", number))
     ]
@@ -74,6 +77,25 @@ def test_nano_build_menu_has_default_and_all_choices(ide, stock):
     assert options.count("-DENABLE_BUFFER_DIAGNOSTICS=1") == 2
     assert f"compiler.c.elf.extra_flags={ide.LINK_FLAGS}\n" in options
     assert f"tools.avrdude.cmd.path={Path(stock['tools.avrdude.path']).as_posix()}/bin/avrdude\n" in options
+
+
+def test_stock_board_override_matches_generated_menu(ide):
+    stock_menu = "nona4809.menu.pendulum_gnss."
+    generated_menu = "nanoevery.menu.gnss."
+    override = (BOARD_DOCS / "boards.local.txt").read_text(encoding="utf-8").splitlines()
+    assert "menu.pendulum_gnss=GNSS receiver" in override
+    expected = [
+        line.removeprefix(generated_menu) for line in ide.render_boards(BOARD).splitlines()
+        if line.startswith(generated_menu)
+    ]
+    assert [line.removeprefix(stock_menu) for line in override if line.startswith(stock_menu)] == expected
+
+
+def test_stock_board_override_matches_setup_guide_code_block():
+    override = (BOARD_DOCS / "boards.local.txt").read_text(encoding="utf-8")
+    guide = (BOARD_DOCS / "Nano_Every_Setup.md").read_text(encoding="utf-8")
+    blocks = re.findall(r"^```text\n(.*?)^```$", guide, re.MULTILINE | re.DOTALL)
+    assert override in blocks
 
 
 def test_dry_run_and_owned_replacement(ide, stock, tmp_path):

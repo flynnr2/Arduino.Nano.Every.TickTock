@@ -7,6 +7,12 @@
 #define GNSS_TARGET_MAX_M10S 3
 #define GNSS_TARGET_ZED_F9T 4
 #define GNSS_TARGET_ADAFRUIT 5
+#define GNSS_TARGET_MAX_M8Q 6
+
+constexpr bool gnssSupportsSurveyAndFixed(unsigned profile) {
+  return profile == GNSS_TARGET_NEO_M8T || profile == GNSS_TARGET_NEO_F10T ||
+         profile == GNSS_TARGET_ZED_F9T;
+}
 
 #ifndef ENABLE_GNSS_DIAGNOSTICS
 #define ENABLE_GNSS_DIAGNOSTICS 1
@@ -30,7 +36,7 @@
 #endif
 #endif
 
-#if GNSS_TARGET < GNSS_TARGET_ALL || GNSS_TARGET > GNSS_TARGET_ADAFRUIT
+#if GNSS_TARGET < GNSS_TARGET_ALL || GNSS_TARGET > GNSS_TARGET_MAX_M8Q
 #error "GNSS_TARGET must select pps-only or a supported receiver"
 #endif
 #if !ENABLE_GNSS_CONTROL && GNSS_TARGET != GNSS_TARGET_PPS_ONLY
@@ -65,6 +71,8 @@
 #define GNSS_TARGET_NAME "zed-f9t"
 #elif GNSS_TARGET == GNSS_TARGET_ADAFRUIT
 #define GNSS_TARGET_NAME "adafruit"
+#elif GNSS_TARGET == GNSS_TARGET_MAX_M8Q
+#define GNSS_TARGET_NAME "max-m8q"
 #else
 #define GNSS_TARGET_NAME "all"
 #endif

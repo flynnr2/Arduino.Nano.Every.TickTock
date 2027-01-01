@@ -22,9 +22,10 @@ boot**. The A.11 Carrier already supplies this clock. Use a Micro-USB data cable
 ## Add the GNSS receiver menu
 
 Quit the IDE. In your [Arduino15 folder](https://support.arduino.cc/hc/en-us/articles/360018448279-Open-the-Arduino15-folder),
-open `packages/arduino/hardware/megaavr/1.8.8`. Save the text below as
-**`boards.local.txt`** next to `boards.txt`. If a local file already exists,
-save a copy before replacing it. Arduino loads this file as a
+open `packages/arduino/hardware/megaavr/1.8.8`. Copy [boards.local.txt](boards.local.txt)
+from the project into that folder beside `boards.txt`, or save the text below
+as **`boards.local.txt`**. Back up any existing local file first. To add MAX-M8Q
+to an existing six-choice menu, append just the last two lines. Arduino loads this file as a
 [local board override](https://docs.arduino.cc/arduino-cli/platform-specification/#boardslocaltxt).
 
 ```text
@@ -45,6 +46,8 @@ nona4809.menu.pendulum_gnss.max-m10s=MAX-M10S
 nona4809.menu.pendulum_gnss.max-m10s.build.gnss_target=3
 nona4809.menu.pendulum_gnss.zed-f9t=ZED-F9T
 nona4809.menu.pendulum_gnss.zed-f9t.build.gnss_target=4
+nona4809.menu.pendulum_gnss.max-m8q=MAX-M8Q
+nona4809.menu.pendulum_gnss.max-m8q.build.gnss_target=6
 ```
 
 <a id="internal-clock-and-other-custom-builds"></a>
@@ -62,7 +65,7 @@ stability needed for pendulum measurements. See the benchmarks in the
    project. In **Tools → Board**, select **Arduino Nano Every**. Under
    **Tools → Registers emulation**, select **None (ATMEGA4809)**.
 2. In **Tools → GNSS receiver**, select the [entry for your wiring](#choose-a-build).
-   If the menu is missing, [reload the board data](#if-the-ide-cannot-build-or-upload).
+   If the menu or a new entry is missing, [reload the board data](#if-the-ide-cannot-build-or-upload).
    Click **Verify** and check that the build fits within the Nano Every’s
    49,152-byte program-storage limit.
 3. For an existing instrument, [save the working build and settings](#restore-a-previous-ide-build) first.
@@ -83,6 +86,11 @@ a Nano-controlled receiver, also set its matching saved `receiverProfile`.
 | NEO-F10T           | `neo-f10t`            | 2                       |
 | MAX-M10S           | `max-m10s`            | 3                       |
 | ZED-F9T            | `zed-f9t`             | 4                       |
+| MAX-M8Q            | `max-m8q`             | 6                       |
+
+For **MAX-M8Q**, confirm the module marking and use navigation mode
+(`set receiverTimingMode 0`, then `set receiverProfile 6`). Some M8 receivers
+report only their firmware family. The Nano starts discovery at 9600 baud.
 
 Profile 0 leaves a managed receiver unconfigured. See
 [receiver setup and source behavior](../Development/Firmware_Updates.md#receiver-and-source-behavior)
@@ -122,7 +130,7 @@ for other modes and source qualification.
 
 - **GNSS menu missing or an undefined UART diagnostic symbol.** Check the
   exact filename `boards.local.txt`, core version **1.8.8**, and board
-  selection. If the menu is missing, select **Tools → Reload Board Data**.
+  selection. If a menu or entry is missing, select **Tools → Reload Board Data**.
   If that command is unavailable, quit and reopen the IDE. After reloading,
   recheck **Tools → Registers emulation** and select **None (ATMEGA4809)** if
   it changed. Then choose the GNSS receiver for your wiring. In verbose Verify

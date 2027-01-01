@@ -78,7 +78,9 @@ def select(paths: list[str]) -> dict:
             plan = full_plan("Validation, dependencies or shared configuration changed")
             plan["reasons"] = [*reasons, dict(path=name, reason=plan["reason"])]
             return plan
-        if path.suffix.lower() in {".md", ".rst"} or (path.suffix.lower() == ".txt" and not name.startswith("tests/")):
+        aliases = validation_owners(name)
+        if not aliases and (path.suffix.lower() in {".md", ".rst"}
+                            or (path.suffix.lower() == ".txt" and not name.startswith("tests/"))):
             reasons.append(dict(path=name, reason="Documentation audits only"))
             continue  # Repository-wide documentation checks always run.
         # Check new test scripts before prefix aliases: a directory's existing
@@ -90,7 +92,6 @@ def select(paths: list[str]) -> dict:
             plan = full_plan(f"Unregistered browser check: {name}")
             plan["reasons"] = [*reasons, dict(path=name, reason=plan["reason"])]
             return plan
-        aliases = validation_owners(name)
         if aliases:
             components.update(aliases)
             reasons.append(dict(path=name, components=expand_components(aliases),

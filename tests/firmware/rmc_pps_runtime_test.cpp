@@ -166,19 +166,19 @@ static std::string takeUbx() {
   return packet;
 }
 static void configureUbx() {
-  const char* model[]={"","NEO-M8T","NEO-F10T","MAX-M10S","ZED-F9T"};
+  const char* model[]={"","NEO-M8T","NEO-F10T","MAX-M10S","ZED-F9T","","MOD=MAX-M8Q-0"};
   assert(takeUbx()==ubx(10,4));
   std::string version(70,0);
   version.replace(40,std::char_traits<char>::length(model[GNSS_TARGET]),model[GNSS_TARGET]);
   inject(ubx(10,4,version));
-  constexpr bool legacy=GNSS_TARGET==GNSS_TARGET_NEO_M8T;
+  constexpr bool legacy = GNSS_TARGET == GNSS_TARGET_NEO_M8T || GNSS_TARGET == GNSS_TARGET_MAX_M8Q;
   // The first NAV-PVT poll confirms that all configuration readbacks completed.
   for (unsigned step=0;;++step) {
     auto setting=takeUbx();
     if (setting==ubx(1,7)) break;
     assert(step<64); // Bound a broken commissioning loop.
-    if (legacy && step==2) {
-      assert(setting==ubx(6,0,std::string(1,1)));
+    if (legacy && setting == ubx(6,0,std::string(1,1))) {
+      assert(step == (GNSS_TARGET == GNSS_TARGET_NEO_M8T ? 2U : 1U));
       std::string port(20,0);
       port[0]=1;
       put32(port,8,9600);
@@ -195,8 +195,8 @@ static void configureUbx() {
       assert(uint8_t(id)==0x8a && uint8_t(poll[3])==0x8b);
       reply[0]=1;
       reply[1]=0;
-    } else if (step>=4) {
-      assert(id==1 && reply.size()==3);
+    } else if (id==1) {
+      assert(reply.size()==3);
       reply=std::string({reply[0],reply[1],0,reply[2],0,0,0,0});
     }
     inject(ubx(6,poll[3],reply));

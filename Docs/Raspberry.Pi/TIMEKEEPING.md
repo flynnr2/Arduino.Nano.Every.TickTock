@@ -251,7 +251,7 @@ The installed target versions and physical behavior still need acceptance.
 Use the [receive-only wiring](WIRING.md#nano-owned-gnss-receive-only-monitor).
 gpsd must poll continuously without sending GNSS configuration (`-n -b`).
 Restrict it to the GPS UART and set the actual rate from Nano `reference status`.
-Typical rates are 9600 for M8T/M10S and 38400 for F10T/F9T and Adafruit profile 5.
+Typical rates are 9600 for M8T/M8Q/M10S and 38400 for F10T/F9T and Adafruit profile 5.
 For a fresh Adafruit host, select `--gps-baud 38400` in the provisioning helper.
 
 The Nano requests RMC at 1 Hz. With GNSS diagnostics enabled it adds GSA at

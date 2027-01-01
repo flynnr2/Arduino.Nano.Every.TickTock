@@ -29,6 +29,7 @@ IDENTITY_WIRE_CASES = [
     pytest.param({"GNSS_TARGET": 3}, "0068", 0, id="max-m10s"),
     pytest.param({"GNSS_TARGET": 4}, "0068", 0, id="zed-f9t"),
     pytest.param({"GNSS_TARGET": 5}, "0068", 0, id="adafruit-target"),
+    pytest.param({"GNSS_TARGET": 6}, "0068", 0, id="max-m8q"),
     pytest.param({"ENABLE_TCB_LATENCY_DIAG": 0}, "0060", 0, id="clean-capture-only"),
     pytest.param({"ENABLE_TCB_LATENCY_TRACE_ALL": 1}, "0078", 0, id="clean-every-event"),
     pytest.param({"ENABLE_TCB_LATENCY_DIAG": 0, "ENABLE_RMC_STATS": 1}, "0060", 0, id="gnss-stats"),
@@ -189,7 +190,7 @@ def test_identity_wire_and_replay(tmp_path, defines, flags, dirty):
     wire = subprocess.run([str(binary)], check=True, capture_output=True, text=True).stdout
     git, state = ("unknown", "unknown") if dirty is None else ("0123456789ab", str(dirty))
     target = defines.get("GNSS_TARGET", 5 if defines.get("ENABLE_GNSS_CONTROL", 1) else 0)
-    target_names = ("pps-only", "neo-m8t", "neo-f10t", "max-m10s", "zed-f9t", "adafruit")
+    target_names = ("pps-only", "neo-m8t", "neo-f10t", "max-m10s", "zed-f9t", "adafruit", "max-m8q")
     utc = int(bool(target))
     canary = defines.get("ENABLE_STACK_CANARY_STS", 1)
     stats = ",rmc_stats=1" if defines.get("ENABLE_RMC_STATS") else ""

@@ -127,7 +127,7 @@ def test_compile_profiles_and_macro_quoting(repo, profile, latency, trace_all, g
 
 @pytest.mark.parametrize("target,target_id", [
     ("pps-only", 0), ("neo-m8t", 1), ("neo-f10t", 2), ("max-m10s", 3),
-    ("zed-f9t", 4), ("adafruit", 5),
+    ("zed-f9t", 4), ("adafruit", 5), ("max-m8q", 6),
 ])
 def test_default_production_settings_by_target(repo, monkeypatch, capsys, target, target_id):
     monkeypatch.setattr(nano, "ROOT", repo)

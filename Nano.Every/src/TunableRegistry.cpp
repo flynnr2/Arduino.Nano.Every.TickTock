@@ -44,7 +44,7 @@ constexpr char settingsGuide[] = "see firmware settings guide";
     &Tunables::FIELD, MAX, MIN, TunableDescriptor::SetRule::RULE }
 const TunableDescriptor REGISTRY[] = {
   TUNABLE("opticalBlockedHigh", settingsGuide, opticalBlockedHigh, 0, 1, Ordinary),
-  TUNABLE("receiverProfile", settingsGuide, receiverProfile, 0, GNSS_TARGET_ADAFRUIT, Receiver),
+  TUNABLE("receiverProfile", settingsGuide, receiverProfile, 0, GNSS_TARGET_MAX_M8Q, Receiver),
   TUNABLE("receiverTimingMode", settingsGuide, receiverTimingMode, 0, 2, Ordinary),
   TUNABLE("externalPpsQualified", settingsGuide, externalPpsQualified, 0, 1, Ordinary),
   TUNABLE("surveyMinSeconds", settingsGuide, surveyMinSeconds, 0, 86400, Ordinary),

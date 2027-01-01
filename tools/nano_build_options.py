@@ -33,6 +33,7 @@ GNSS_TARGETS = {
     "neo-f10t": (2, "NEO-F10T"),
     "max-m10s": (3, "MAX-M10S"),
     "zed-f9t": (4, "ZED-F9T"),
+    "max-m8q": (6, "MAX-M8Q"),
 }
 
 

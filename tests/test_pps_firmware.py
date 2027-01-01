@@ -16,9 +16,9 @@ SRC = ROOT / "Nano.Every" / "src"
     (*case, False) for case in (
         (0, False, 0, 1), (5, False, 0, 1), (5, True, 0, 1), (5, True, 1, 1),
         (1, True, 1, 1), (2, True, 1, 1), (3, True, 1, 1), (4, True, 1, 1),
-        (5, True, 1, 0),
+        (5, True, 1, 0), (6, True, 1, 1), (6, True, 1, 0),
     )
-] + [(target, True, 0, 1, True) for target in range(1, 6)])
+] + [(target, True, 0, 1, True) for target in range(1, 7)])
 def test_production_pps_processing(tmp_path, target, rmc_policy, latency_diag, buffer_diag, rmc_stats):
     compiler = shutil.which("c++")
     if not compiler:
@@ -75,7 +75,7 @@ int digitalRead(uint8_t);
     subprocess.run([str(binary)], check=True)
 
 
-@pytest.mark.parametrize("target", range(6))
+@pytest.mark.parametrize("target", range(7))
 def test_nano_settings_and_eeprom_recovery(tmp_path, target):
     compiler = shutil.which("c++")
     if not compiler:

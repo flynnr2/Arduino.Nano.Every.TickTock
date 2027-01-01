@@ -5,7 +5,7 @@ import pytest
 
 
 @pytest.mark.parametrize("diags", (0, 1))
-@pytest.mark.parametrize("target", [-1, 1, 2, 3, 4])
+@pytest.mark.parametrize("target", [-1, 1, 2, 3, 4, 6])
 def test_gnss_controller(tmp_path, target, diags):
     root = pathlib.Path(__file__).resolve().parents[1]
     executable = tmp_path / "gnss_controller_test"

@@ -1,0 +1,19 @@
+nona4809.build.f_cpu=16000000L
+nona4809.compiler.cpp.extra_flags=-mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once -DENABLE_BUFFER_DIAGNOSTICS=0 -DGNSS_TARGET={build.gnss_target}
+nona4809.compiler.c.extra_flags=-mcall-prologues -fno-inline-small-functions -fno-inline-functions-called-once -DENABLE_BUFFER_DIAGNOSTICS=0
+nona4809.compiler.c.elf.extra_flags=-Wl,--relax
+menu.pendulum_gnss=GNSS receiver
+nona4809.menu.pendulum_gnss.adafruit=Adafruit
+nona4809.menu.pendulum_gnss.adafruit.build.gnss_target=5
+nona4809.menu.pendulum_gnss.pps-only=PPS only
+nona4809.menu.pendulum_gnss.pps-only.build.gnss_target=0
+nona4809.menu.pendulum_gnss.neo-m8t=NEO-M8T
+nona4809.menu.pendulum_gnss.neo-m8t.build.gnss_target=1
+nona4809.menu.pendulum_gnss.neo-f10t=NEO-F10T
+nona4809.menu.pendulum_gnss.neo-f10t.build.gnss_target=2
+nona4809.menu.pendulum_gnss.max-m10s=MAX-M10S
+nona4809.menu.pendulum_gnss.max-m10s.build.gnss_target=3
+nona4809.menu.pendulum_gnss.zed-f9t=ZED-F9T
+nona4809.menu.pendulum_gnss.zed-f9t.build.gnss_target=4
+nona4809.menu.pendulum_gnss.max-m8q=MAX-M8Q
+nona4809.menu.pendulum_gnss.max-m8q.build.gnss_target=6

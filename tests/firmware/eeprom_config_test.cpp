@@ -244,6 +244,14 @@ int main() {
  assert(validateConfig(mapped));
  TunableConfig adafruit=mapped; adafruit.receiverProfile=5; adafruit.receiverTimingMode=0;
  assert(validateConfig(adafruit)); adafruit.receiverTimingMode=1; assert(!validateConfig(adafruit));
+ TunableConfig maxM8q=mapped;
+ maxM8q.receiverProfile=GNSS_TARGET_MAX_M8Q;
+ maxM8q.receiverTimingMode=0;
+ assert(validateConfig(maxM8q));
+ for (uint8_t mode : {1, 2}) {
+   maxM8q.receiverTimingMode=mode;
+   assert(!validateConfig(maxM8q));
+ }
  applyConfig(mapped);
  assert(Tunables::fixedXcm==-12345678 && Tunables::fixedYcm==23456789 && Tunables::fixedZcm==-34567890);
  const auto roundtrip=getCurrentConfig();
@@ -320,7 +328,7 @@ int main() {
    {"ppsFastShift","0"},{"ppsSlowShift","2"},{"ppsUnlockCount","100"},
    {"ppsStaleMs","30001"},{"ppsHoldoverMs","0"},{"ppsCfgReemitDelayMs","0"},
    {"ppsBlendLoPpm","150"},{"ppsUnlockRppm","1"},{"ppsLockMadTicks","901"},
-   {"receiverProfile","6"},{"ppsFastShift","-1"},{"ppsFastShift","+3"},{"ppsFastShift"," 3"},
+   {"receiverProfile","7"},{"ppsFastShift","-1"},{"ppsFastShift","+3"},{"ppsFastShift"," 3"},
    {"ppsFastShift","999999999999999999999999999999"}}) {
    const auto before=getCurrentConfig();
    set(pair.first,pair.second);
@@ -333,7 +341,7 @@ int main() {
  // incompatible receiver selection must not write EEPROM or change runtime.
  assert(Tunables::receiverProfile==0);
  const auto profileSeq=getEepromLoadDiag().sequence;
- for (unsigned profile=1;profile<=5;++profile) {
+ for (unsigned profile=1;profile<=GNSS_TARGET_MAX_M8Q;++profile) {
    if (profile==GNSS_TARGET) continue;
    const char value[] = {char('0'+profile),0};
    set("receiverProfile",value);
@@ -343,6 +351,16 @@ int main() {
  const char nativeProfile[] = {char('0'+GNSS_TARGET),0};
  set("receiverProfile",nativeProfile);
  assert(status==StatusCode::Ok && loadConfig(loaded) && loaded.receiverProfile==GNSS_TARGET);
+ if (GNSS_TARGET==GNSS_TARGET_MAX_M8Q) {
+   set("fixedXcm","400000000");
+   assert(status==StatusCode::Ok);
+   const auto navigationSeq=getEepromLoadDiag().sequence;
+   for (const char* bad : {"1", "2"}) {
+     set("receiverTimingMode",bad);
+     assert(status==StatusCode::InvalidValue && Tunables::receiverTimingMode==0);
+     assert(loadConfig(loaded) && loaded.receiverTimingMode==0 && loaded.seq==navigationSeq);
+   }
+ }
  set("receiverProfile","0");
  assert(status==StatusCode::Ok && loadConfig(loaded) && loaded.receiverProfile==0);
  // Signed coordinates accept the full documented range and reject malformed

@@ -54,18 +54,19 @@ def observe_status(commands, reader, raw=SETTINGS_REPORT):
     commands.observe(decode(raw), Input('line', raw, mono=time.monotonic(), generation=reader.generation))
 
 
-def test_commissioning_report_waits_for_validation_without_queuing_commands(coordinator):
+@pytest.mark.parametrize('profile,mode,name', [(4, 2, 'ZED-F9T'), (6, 0, 'MAX-M8Q')])
+def test_commissioning_report_waits_for_validation_without_queuing_commands(coordinator, profile, mode, name):
     commands, reader = coordinator
-    observe_status(commands, reader)
+    observe_status(commands, reader, SETTINGS_REPORT.replace(b',1,4,2,0,', f',1,{profile},{mode},0,'.encode()))
     assert commands.tunables_snapshot(generation=1, connected=True, ready=False)['commissioning'] == {}
     state = snapshot(commands, reader)
     commissioning = state['commissioning']
     assert {key: item['value'] for key, item in commissioning.items()} == {
-        'opticalBlockedHigh': 1, 'receiverProfile': 4, 'receiverTimingMode': 2,
+        'opticalBlockedHigh': 1, 'receiverProfile': profile, 'receiverTimingMode': mode,
         'externalPpsQualified': 0, 'surveyMinSeconds': 600, 'positionAccuracyCm': 500,
         'fixedXcm': -123456, 'fixedYcm': 789, 'fixedZcm': 0,
     }
-    assert commissioning['receiverProfile']['display'] == 'ZED-F9T'
+    assert commissioning['receiverProfile']['display'] == name
     assert commissioning['fixedXcm'] == {'label': 'Fixed ECEF X', 'value': -123456, 'display': '-123456 cm'}
     assert state['values'] == {} and not state['fresh']
     assert commands.pending is None and reader.commands.empty()
@@ -80,7 +81,7 @@ def test_commissioning_report_waits_for_validation_without_queuing_commands(coor
     SETTINGS_REPORT.replace(b',42,', b',4294967296,'),
     SETTINGS_REPORT.replace(b',-123456,', b',-700000001,'),
     SETTINGS_REPORT.replace(b',-123456,', b',-1.0,'),
-    SETTINGS_REPORT.replace(b',1,4,2,0,', b',1,6,2,0,'),
+    SETTINGS_REPORT.replace(b',1,4,2,0,', b',1,7,2,0,'),
     SETTINGS_REPORT.replace(b',120000', b''),
     SETTINGS_REPORT.replace(b',120000', b',0'),
 ])

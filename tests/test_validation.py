@@ -554,6 +554,8 @@ def test_narrow_groups_keep_named_oracles_without_unrelated_directories(path, re
     ("tools/derive_pps_utc.py", ["tests/test_derive_pps_utc.py", "tests/test_nano_capture.py"], False),
     ("tools/swing_forecast_replay.py", ["tests/raspberry_pi/test_forecast.py"], False),
     ("tools/install_nano_ide.py", ["tests/test_install_nano_ide.py"], False),
+    ("Docs/Nano.Every/boards.local.txt", ["tests/test_install_nano_ide.py"], False),
+    ("Docs/Nano.Every/Nano_Every_Setup.md", ["tests/test_install_nano_ide.py"], False),
     ("tools/nano_buffer_diagnostics.py", ["tests/test_buffer_diagnostics.py"], False),
 ])
 def test_support_scripts_select_their_own_checks(path, targets, nano):

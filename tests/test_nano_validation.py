@@ -18,7 +18,7 @@ def test_profiles_share_core_and_host_checks_and_keep_separate_linked_outputs(tm
     uart = [kw for c, kw in calls if "-m" in c]
     assert len(uart) == 1 and uart[0]["env"]["PENDULUM_REQUIRE_AVR_CORE"] == "true"
     assert uart[0]["env"]["PENDULUM_AVR_CORE"] == "/synthetic/pinned-core"
-    receivers = ("adafruit", "neo-m8t", "neo-f10t", "max-m10s", "zed-f9t")
+    receivers = ("adafruit", "neo-m8t", "neo-f10t", "max-m10s", "zed-f9t", "max-m8q")
     expected = {(target, profile) for target in (*receivers, "pps-only")
                 for profile in ("production", "every-event")}
     expected |= {(target, "gnss-stats") for target in receivers}

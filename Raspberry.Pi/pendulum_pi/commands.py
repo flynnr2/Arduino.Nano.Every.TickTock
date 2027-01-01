@@ -43,8 +43,8 @@ NANO_TUNABLES['ppsMetrologyGraceMs']['mutable'] = False
 # They are observed passively and do not take part in the PPS command batch.
 COMMISSIONING_FIELDS = (
     ('opticalBlockedHigh', 0, 1, 'Optical beam polarity', ('Low when blocked', 'High when blocked')),
-    ('receiverProfile', 0, 5, 'GNSS receiver profile',
-     ('None', 'NEO-M8T', 'NEO-F10T', 'MAX-M10S', 'ZED-F9T', 'Adafruit')),
+    ('receiverProfile', 0, 6, 'GNSS receiver profile',
+     ('None', 'NEO-M8T', 'NEO-F10T', 'MAX-M10S', 'ZED-F9T', 'Adafruit', 'MAX-M8Q')),
     ('receiverTimingMode', 0, 2, 'GNSS receiver timing mode', ('Navigation', 'Survey-in', 'Fixed ECEF')),
     ('externalPpsQualified', 0, 1, 'External PPS operator assurance', ('Unassured', 'Operator-assured')),
     ('surveyMinSeconds', 1, 86400, 'Minimum survey duration', 's'),

@@ -40,7 +40,7 @@ python scripts/validation.py --full
   from committed paths only. Tests run in the current checkout. Unknown source
   paths and shared tooling changes select the full suite.
 - `--full` runs maintained Python and browser tests, the documentation audits,
-  and nine Nano builds. The Nano driver runs the reconstruction sweep and
+  and the Nano build matrix. The Nano driver runs the reconstruction sweep and
   pinned-core UART harness and checks the linked capture code in each build.
 - Add `--only python`, `--only dashboard`, `--only docs` or `--only nano`
   for one type of check. Standalone Python validation runs the UART test if
@@ -126,8 +126,8 @@ a build manifest. Buffer diagnostics use a checked build-only UART overlay in
 the sibling `<build-path>-core` directory. Use `--no-buffer-diagnostics` for
 the stock core and `--dry-run` to inspect the exact compiler options.
 
-Board validation builds `production` and `every-event` for all six targets
-and `gnss-stats` for the five GNSS receiver targets. It also builds
+Board validation builds `production` and `every-event` for all seven targets
+and `gnss-stats` for the six GNSS receiver targets. It also builds
 `spike-only` and `capture-only` for the default Adafruit target. The
 [profile inventory](Config_Defines_Guide.md#diagnostic-inventory-by-build-profile)
 lists the diagnostics and schemas. Use `--gnss-target pps-only` when the Nano

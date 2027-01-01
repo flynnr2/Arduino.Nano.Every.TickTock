@@ -235,6 +235,8 @@ VALIDATION_PATHS = {
     "tools/nano_build_options.py": ("firmware", "nano-validation"),
     "tools/install_nano_ide.py": ("nano-ide-installer",),
     "tests/test_install_nano_ide.py": ("nano-ide-installer",),
+    "Docs/Nano.Every/boards.local.txt": ("nano-ide-installer",),
+    "Docs/Nano.Every/Nano_Every_Setup.md": ("nano-ide-installer",),
     "tools/nano_buffer_diagnostics.py": ("nano-buffer-decoder",),
     "tests/test_buffer_diagnostics.py": ("nano-buffer-decoder",),
     **{name: ("offline-report",) for name in REVIEW_BROWSER_TESTS},

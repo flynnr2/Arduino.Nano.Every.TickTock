@@ -137,11 +137,12 @@ static void decodePayload(const uint8_t* payload, TunableConfig& cfg, bool legac
 } // namespace
 
 bool validateConfig(const TunableConfig& cfg) {
-  if (cfg.opticalBlockedHigh > 1 || cfg.receiverProfile > 5 || cfg.receiverTimingMode > 2 || cfg.externalPpsQualified > 1) return false;
+  if (cfg.opticalBlockedHigh > 1 || cfg.receiverProfile > GNSS_TARGET_MAX_M8Q ||
+      cfg.receiverTimingMode > 2 || cfg.externalPpsQualified > 1) return false;
   if (!cfg.surveyMinSeconds || cfg.surveyMinSeconds > 86400 || !cfg.positionAccuracyCm || cfg.positionAccuracyCm > 1000000) return false;
   if (cfg.fixedXcm < -700000000L || cfg.fixedXcm > 700000000L || cfg.fixedYcm < -700000000L || cfg.fixedYcm > 700000000L || cfg.fixedZcm < -700000000L || cfg.fixedZcm > 700000000L) return false;
   // Navigation-only and unconfigured profiles cannot claim surveyed timing.
-  if ((cfg.receiverProfile == 0 || cfg.receiverProfile == 3 || cfg.receiverProfile == 5) && cfg.receiverTimingMode) return false;
+  if (cfg.receiverTimingMode && !gnssSupportsSurveyAndFixed(cfg.receiverProfile)) return false;
   if (cfg.receiverTimingMode == 2 && !cfg.fixedXcm && !cfg.fixedYcm && !cfg.fixedZcm) return false;
 
   if (cfg.ppsFastShift < PPS_SHIFT_MIN || cfg.ppsFastShift > PPS_SHIFT_MAX) return false;

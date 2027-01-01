@@ -31,7 +31,7 @@ acceptance remained deferred in that review.
    bounded foreground work; do not bridge receiver traffic into capture output
    or block capture while waiting for UART bytes.
 5. [ ] **Provide explicit receiver profiles.** Support NEO-M8T, NEO-F10T,
-   MAX-M10S, ZED-F9T and the PPS-capable Adafruit Ultimate GPS V3 with
+   MAX-M8Q, MAX-M10S, ZED-F9T and the PPS-capable Adafruit Ultimate GPS V3 with
    protocol-appropriate identification and configuration. The Adafruit-compatible
    PMTK firmware-family check cannot establish breakout identity. Reject timing
    modes unsupported by the selected profile.
@@ -124,7 +124,7 @@ receivers do not establish electrical compatibility or absolute PPS accuracy.
 | CLI settings and reference status                        | Parsing, signed coordinates, invalid/extra arguments, incompatible settings, ACK/error and mutation-policy tests; distinguish saved settings from receiver readiness                                             | B2–B4 and C: exercise real commands, persistence failures and separate source/eligibility/PPS state reporting                                                        |
 | Optical polarity and canonical period assembly           | Both polarities, equivalent timestamps, canonical edge order and clearing queued/partial periods after successful changes                                                                                        | D1–D3: electrical sensor/driver matrix, known pulse pattern and polarity changes during capture                                                                      |
 | Serial ownership and bounded foreground work             | USB data/command routing; runtime rejection of GNSS sharing Serial1 with data/commands; bounded RX/TX and no raw receiver USB bridge                                                                             | A4, B and H1: verify actual UART wiring, USB operation and continuing capture/CLI under sustained traffic or receiver failure                                        |
-| Five explicit GNSS profiles and modes                    | M8T, F10T, M10S, F9T and Adafruit/PMTK protocol paths; reject unsupported timing modes, wrong identities and invalid fixed coordinates                                                                           | E matrix: exact module/breakout identity, firmware, baud, navigation/timing modes and receiver power cycles for every profile in use                                 |
+| Six explicit GNSS profiles and modes                     | M8T, M8Q, F10T, M10S, F9T and Adafruit/PMTK paths. Reject unsupported modes, conflicting identities and invalid fixed coordinates                                                                                | E matrix: exact module/breakout identity, firmware, baud, navigation/timing modes and receiver power cycles for every profile in use                                 |
 | Bounded receiver startup and RAM-only configuration      | Identification, ACK/NAK/timeout, malformed/checksum frames, readback mismatch, absent/wrong receiver and restart tests; no nonvolatile-save request                                                              | E1–E6: observe real startup/recovery and configuration reapplication after power loss; confirm intended output and no receiver flash saves                           |
 | Shared PPS health and separate source eligibility        | Existing common interval/continuity algorithm retained; fresh UBX status or advancing valid PMTK UTC epochs; survey completion, duplicate/stale epochs and configuration-not-ready cases                         | F1–F3/F7: valid pulses with bad/stale receiver status, loss/reacquisition, survey behavior and holdover/staleness transitions                                        |
 | PPS freshness and holdover timing                        | Stale capture/ISR detection, wrap-safe timeouts, reset/reacquisition and holdover expiry; delayed foreground service anchors loss at the freshness boundary rather than starting a new holdover period late      | F7 and H1/H2: stop pulses and delay service under load; verify measured transition/expiry times and clean reacquisition with saved thresholds                        |
@@ -159,21 +159,21 @@ capture exclusions. Keep exploratory results and original recordings under
 The names below use the existing CLI and EEPROM registry. Numeric values are
 required; names such as `M8T` are explanations, not command values.
 
-| Setting                | Values or units                                              | Firmware default |
-| ---------------------- | ------------------------------------------------------------ | ---------------- |
-| `opticalBlockedHigh`   | `0` low when blocked, `1` high when blocked                  | `1`              |
-| `receiverProfile`      | `0` none, `1` M8T, `2` F10T, `3` M10S, `4` F9T, `5` Adafruit | `0`              |
-| `receiverTimingMode`   | `0` navigation, `1` survey-in, `2` fixed ECEF                | `0`              |
-| `externalPpsQualified` | `0` unassured, `1` operator-assured external reference       | `0`              |
-| `surveyMinSeconds`     | `1..86400` seconds                                           | `600`            |
-| `positionAccuracyCm`   | `1..1000000` centimetres                                     | `500`            |
-| `fixedXcm`             | Signed ECEF X, `-700000000..700000000` centimetres           | `0`              |
-| `fixedYcm`             | Signed ECEF Y, `-700000000..700000000` centimetres           | `0`              |
-| `fixedZcm`             | Signed ECEF Z, `-700000000..700000000` centimetres           | `0`              |
+| Setting                | Values or units                                                       | Firmware default |
+| ---------------------- | --------------------------------------------------------------------- | ---------------- |
+| `opticalBlockedHigh`   | `0` low when blocked, `1` high when blocked                           | `1`              |
+| `receiverProfile`      | `0` none, `1` M8T, `2` F10T, `3` M10S, `4` F9T, `5` Adafruit, `6` M8Q | `0`              |
+| `receiverTimingMode`   | `0` navigation, `1` survey-in, `2` fixed ECEF                         | `0`              |
+| `externalPpsQualified` | `0` unassured, `1` operator-assured external reference                | `0`              |
+| `surveyMinSeconds`     | `1..86400` seconds                                                    | `600`            |
+| `positionAccuracyCm`   | `1..1000000` centimetres                                              | `500`            |
+| `fixedXcm`             | Signed ECEF X, `-700000000..700000000` centimetres                    | `0`              |
+| `fixedYcm`             | Signed ECEF Y, `-700000000..700000000` centimetres                    | `0`              |
+| `fixedZcm`             | Signed ECEF Z, `-700000000..700000000` centimetres                    | `0`              |
 
 `receiverProfile=0` disables receiver configuration and cannot qualify GNSS.
-MAX-M10S and Adafruit profile 5 support navigation mode only here; survey-in
-and fixed ECEF require a supported timing profile. Select a supported profile
+MAX-M8Q, MAX-M10S and Adafruit support navigation mode only. Survey-in and
+fixed ECEF require a supported timing profile. Select a supported profile
 before selecting a timing mode. Set the coordinates before switching to fixed ECEF; an all-zero position
 is rejected. To leave a timing profile, return to navigation mode before
 selecting an incompatible profile. Review the entire intermediate configuration
@@ -297,6 +297,19 @@ allow command handling, optical capture and PPS processing to continue through
 receiver failures and sustained UART traffic. No raw GNSS serial forwarding is
 part of this interface. Receiver configuration is reapplied in RAM after power
 cycles; saved Nano settings do not authorize receiver flash saves.
+
+Profile 6 (`max-m8q`) starts at 9600 baud. It configures the time pulse with
+`CFG-TP5`, preserves the UART1 baud, enables UBX and NMEA, and verifies the
+one-second navigation interval and sentence rates. It skips `CFG-TMODE2`.
+The Nano checks advancing NAV-PVT, TIM-TP and RMC reports as for other
+u-blox receivers.
+
+Confirm the module marking before selecting this profile. If `MON-VER`
+names a module, the Nano requires MAX-M8Q. When the model is absent, the
+Nano checks M8 hardware and the ROM and protocol versions for ROM 2.01
+(protocol 15) or SPG 3.01 (protocol 18). Other M8 modules can share those
+signatures. See the [MAX-M8 firmware change notice](https://content.u-blox.com/sites/default/files/MAX-M8C-M8Q-M8W-ROMSPG301_PCN_%28UBX-16013125%29.pdf)
+and [M8 receiver manual, sections 2.1 and 32.10.32](https://content.arduino.cc/assets/Arduino-MKR-GPS-Shield_u-blox8-M8_ReceiverDescrProtSpec_UBX-13003221_Public.pdf).
 
 Profile 5 is for the PPS-capable Adafruit Ultimate GPS V3/compatible PMTK
 receiver in navigation mode only. Startup probes 38400, 9600, 115200, 57600,
@@ -436,7 +449,7 @@ and replays CFG/SCH. Read current settings with `get` or `help tunables`.
 
 The historical shared-stream follow-up used 47,894 of 49,152 flash bytes and 2,865 of 6,144
 static SRAM bytes with `-mcall-prologues -fno-inline-small-functions` in both C
-and C++ compiler flags. All five receiver profiles remain available. Flash
+and C++ compiler flags. That build included five receiver profiles. Flash
 headroom increased from the first implementation's 252 bytes to 1,258 bytes;
 this comparison includes the added Pi stream configuration. See the measured
 build profiles below.
@@ -800,6 +813,7 @@ it does not automatically select a profile for the operator.
 | 3       | MAX-M10S                                    | 9600           | Navigation only                   | Pending           |
 | 4       | ZED-F9T                                     | 38400          | Navigation, survey-in, fixed ECEF | Pending           |
 | 5       | PPS-capable Adafruit Ultimate GPS V3 / PMTK | 38400          | Navigation only                   | Pending           |
+| 6       | MAX-M8Q                                     | 9600           | Navigation only                   | Pending           |
 
 u-blox discovery can try alternate rates; use the actual `baud` in reference
 status for the Pi. Profile 5 discovers the current receiver baud and migrates to
@@ -819,14 +833,15 @@ not prior physical certification of the named modules.
   Obtain fresh qualifying receiver status and check eligibility separately.
 - [ ] **E3 — u-blox settings.** Verify the profile-appropriate TP5/TMODE2 or
   VALSET/VALGET sequence and resulting 1 Hz, rising-marker, UTC-grid pulse
-  configuration, with the requested 100 ms pulse duration. Check M8T UART1
-  port settings are preserved while UBX+NMEA output is enabled; modern profiles
+  configuration, with the requested 100 ms pulse duration. Check UART1 on M8T
+  and M8Q for preserved port settings with UBX+NMEA enabled. Verify that only
+  M8T receives TMODE2. Modern profiles
   must also read back UART1 UBX+NMEA and one-second navigation epochs. Compare
   observed PPS polarity/rate at the board with configuration readback.
 - [ ] **E4 — Timing modes.** On supported timing receivers, test navigation,
   survey-in before completion, completed survey at the configured minimum time/
   accuracy, and fixed ECEF with a valid known location. Incomplete/poor survey
-  must not admit GNSS. Reject zero fixed position and unsupported M10S/Adafruit
+  must not admit GNSS. Reject zero fixed position and unsupported M8Q/M10S/Adafruit
   timing modes without altering the prior saved/live configuration. Restore the
   intended operating mode after testing.
 - [ ] **E5 — Adafruit path.** Verify actual breakout identity and fitted PPS

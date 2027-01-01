@@ -19,8 +19,40 @@ bool newer(uint32_t next, uint32_t previous) {
 }
 }
 const char* GnssController::model() const {
-  switch(targetProfile()) { case 1:return "NEO-M8T"; case 2:return "NEO-F10T";
-    case 3:return "MAX-M10S"; case 4:return "ZED-F9T"; default:return "unconfigured"; }
+  switch (targetProfile()) {
+    case GNSS_TARGET_NEO_M8T: return "NEO-M8T";
+    case GNSS_TARGET_NEO_F10T: return "NEO-F10T";
+    case GNSS_TARGET_MAX_M10S: return "MAX-M10S";
+    case GNSS_TARGET_ZED_F9T: return "ZED-F9T";
+    case GNSS_TARGET_MAX_M8Q: return "MAX-M8Q";
+    default: return "unconfigured";
+  }
+}
+bool GnssController::identifyM8Q() {
+  // UBX-13003221 §2.1: ROM modules can omit MOD from MON-VER. Only
+  // accept the documented M8 ROM families when the model is absent.
+  if ((rxLen_ - 40) % 30 != 0) return false;
+  bool named = false;
+  bool protocol18 = false;
+  protocol15_ = false;
+  for (uint16_t offset = 40; offset < rxLen_; offset += 30) {
+    const char* field = reinterpret_cast<const char*>(rx_ + offset);
+    if (!memcmp(field, "MOD", 3) && (field[3] == '=' || field[3] == ' ')) {
+      if (memcmp(field + 4, "MAX-M8Q", 7) || (field[11] && field[11] != '-')) return false;
+      named = true;
+    } else if (!memcmp(field, "MAX-M8Q", 8)) {
+      named = true;
+    } else if (!memcmp(field, "PROTVER 15.00", 14)) {
+      protocol15_ = true;
+    } else if (!memcmp(field, "PROTVER=18.00", 14)) {
+      protocol18 = true;
+    }
+  }
+  if (protocol15_ && protocol18) return false;
+  if (named) return true;
+  if (memcmp(rx_ + 30, "00080000", 8)) return false;
+  return (protocol15_ && !memcmp(rx_, "2.01 (75331)", 12)) ||
+         (protocol18 && !memcmp(rx_, "ROM CORE 3.01 (107888)", 22));
 }
 uint32_t GnssController::baud() const {
   // First try the selected receiver's default; then bounded recovery for a
@@ -37,7 +69,9 @@ void GnssController::begin(const GnssSettings& settings,uint32_t now) {
   pvtAdvanced_=tpAdvanced_=portPrepared_=false;
   badFrames_=0; error_=Error::None; state_=State::Identify;
   if (!settings.profile) { state_=State::Disabled; error_=Error::NoProfile; return; }
-  if (settings.profile>4 || settings.profile!=targetProfile() || settings.timingMode>2 || (settings.profile==3 && settings.timingMode) ||
+  if (settings.profile > GNSS_TARGET_MAX_M8Q || settings.profile == GNSS_TARGET_ADAFRUIT ||
+      settings.profile != targetProfile() || settings.timingMode > 2 ||
+      (settings.timingMode && !gnssSupportsSurveyAndFixed(settings.profile)) ||
       !settings.surveySeconds || !settings.accuracyCm || settings.accuracyCm>1000000UL ||
       (settings.timingMode==2 && !settings.xCm && !settings.yCm && !settings.zCm)) {
     state_=State::Failed; error_=Error::InvalidSettings; return;
@@ -128,16 +162,19 @@ bool GnssController::valset(uint8_t* p,uint8_t& len) const {
 }
 bool GnssController::config(uint8_t& id,uint8_t* p,uint8_t& len) const {
   memset(p,0,40);
-  if(targetProfile()==1) {
-    if(step_==0) { id=0x31;len=32;p[1]=1;
+  if(usesM8Config()) {
+    if(step_==0) {
+      id=0x31;
+      len=32;
+      p[1] = targetProfile() == GNSS_TARGET_MAX_M8Q && protocol15_ ? 0 : 1;
       put32(p+8,1000000);put32(p+12,1000000);put32(p+16,100000);put32(p+20,100000);
       put32(p+28,0x77); // active, GPS lock, locked-other, length, align, positive, UTC
-    } else if(step_==1) { id=0x3d;len=28;p[0]=settings_.timingMode;
+    } else if(step_==1 && targetProfile()==GNSS_TARGET_NEO_M8T) { id=0x3d;len=28;p[0]=settings_.timingMode;
       put32(p+4,uint32_t(settings_.xCm));put32(p+8,uint32_t(settings_.yCm));put32(p+12,uint32_t(settings_.zCm));
       put32(p+16,settings_.accuracyCm*10);put32(p+20,settings_.surveySeconds);put32(p+24,settings_.accuracyCm*10);
     } else if(step_==2) { id=0;len=20;memcpy(p,port_,20); }
     else if(step_==3) { id=8;len=6;p[0]=0xe8;p[1]=3;p[2]=1; } // 1000 ms, one measurement per solution, UTC
-    else if(step_<=9) { id=1;len=3;p[0]=0xf0;
+    else if(step_>=4 && step_<=9) { id=1;len=3;p[0]=0xf0;
       const uint8_t ids[]={4,0,2,3,1,5}; // RMC, GGA, GSA, GSV, GLL, VTG
       const uint8_t rates[]={1,0,ENABLE_GNSS_DIAGNOSTICS,5 * ENABLE_GNSS_DIAGNOSTICS,0,0};
       p[1]=ids[step_-4];p[2]=rates[step_-4];
@@ -155,7 +192,7 @@ void GnssController::request(uint32_t now) {
     if(!config(id,p,len)) { state_=State::Ready;nextMonitor_=now;return; }
     frame(6,id,p,len);
   } else if(state_==State::Readback) {
-    if(targetProfile()==1) {
+    if(usesM8Config()) {
       if(step_==2) { p[0]=1;frame(6,0,p,1); }
       else if(step_>=4) { config(id,p,len);frame(6,1,p,2); }
       else frame(6,step_==0?0x31:step_==1?0x3d:8,nullptr,0);
@@ -168,7 +205,12 @@ void GnssController::request(uint32_t now) {
   deadline_=now+1200;
 }
 void GnssController::advance(uint32_t now) {
-  ++step_;retries_=0;state_=(targetProfile()==1 && step_==2)?State::Readback:State::Set;request(now);
+  ++step_;
+  // The MAX-M8Q has no CFG-TMODE2. Both M8 profiles poll UART1 before writing it.
+  if (targetProfile() == GNSS_TARGET_MAX_M8Q && step_ == 1) ++step_;
+  retries_=0;
+  state_=(usesM8Config() && step_==2)?State::Readback:State::Set;
+  request(now);
 }
 void GnssController::service(uint32_t now) {
   if(rxState_ && uint32_t(now-lastByte_)>250) { rxState_=0; ++badFrames_; }
@@ -177,7 +219,7 @@ void GnssController::service(uint32_t now) {
       if(monitor_==0)frame(1,7,nullptr,0); // poll NAV-PVT
       else if(monitor_==1)frame(0x0d,1,nullptr,0); // poll TIM-TP
       else frame(targetProfile()==1 || targetProfile()==2?0x0d:1,targetProfile()==1 || targetProfile()==2?4:0x3b,nullptr,0);
-      const uint8_t pollCount = settings_.timingMode == 1 ? 3 : 2;
+      const uint8_t pollCount = surveyActive() ? 3 : 2;
       if (++monitor_ == pollCount) monitor_ = 0;
       nextMonitor_=now+300;
     }
@@ -212,27 +254,32 @@ void GnssController::ingest(uint8_t byte,uint32_t now) {
 }
 void GnssController::received(uint32_t now) {
   if(state_==State::Identify && cls_==0x0a && id_==4 && rxLen_>=40) {
-    if(!contains(rx_,rxLen_,model())) { state_=State::Failed;error_=Error::Identity;return; }
+    const bool identified = targetProfile() == GNSS_TARGET_MAX_M8Q
+        ? identifyM8Q() : contains(rx_,rxLen_,model());
+    if(!identified) { state_=State::Failed;error_=Error::Identity;return; }
     state_=State::Set;retries_=0;request(now);return;
   }
   if((state_==State::Set || state_==State::Readback) && cls_==5 && rxLen_==2 && rx_[0]==6) {
     uint8_t id,p[40],len;config(id,p,len);
-    if(rx_[1]!=(state_==State::Readback && targetProfile()!=1?0x8b:id))return;
+    if(rx_[1]!=(state_==State::Readback && !usesM8Config()?0x8b:id))return;
     if(id_==0) { state_=State::Failed;error_=Error::Nak;return; }
     if(state_==State::Set && id_==1) { state_=State::Readback;retries_=0;request(now); }
     return;
   }
   if(state_==State::Readback && cls_==6) {
     uint8_t id,p[40],len;config(id,p,len);bool matches=false;
-    if(targetProfile()==1 && step_==2 && id_==0 && !portPrepared_) {
+    if(usesM8Config() && step_==2 && id_==0 && !portPrepared_) {
       if(rxLen_!=20 || rx_[0]!=1 || u32(rx_+8)!=baud()) {state_=State::Failed;error_=Error::Readback;return;}
       memcpy(port_,rx_,20);port_[14]|=3;portPrepared_=true;
       state_=State::Set;retries_=0;request(now);return;
     }
-    if(targetProfile()==1 && id_==id) {
+    if(usesM8Config() && id_==id) {
+      // CFG-TP5 rfGroupDelay is read-only and can vary with the module.
+      if (targetProfile() == GNSS_TARGET_MAX_M8Q && step_ == 0 && rxLen_ == len)
+        memcpy(p + 6, rx_ + 6, 2);
       if(step_>=4)matches=rxLen_==8 && rx_[0]==p[0] && rx_[1]==p[1] && rx_[3]==p[2];
       else matches=rxLen_==len && !memcmp(rx_,p,len);
-    } else if(targetProfile()!=1 && id_==0x8b) {
+    } else if(!usesM8Config() && id_==0x8b) {
       // VALGET returns the same key and value as VALSET, with a version 1
       // header, RAM layer 0 and position 0. Check the entire expected reply.
       p[0]=1; p[1]=0;
@@ -258,7 +305,7 @@ void GnssController::received(uint32_t now) {
       if(tpSeen_)tpAdvanced_=true;
       tpMs_=now;tpTow_=tow;tpSeen_=true;tpValid_=valid;
     }
-  } else if(settings_.timingMode==1) {
+  } else if(surveyActive()) {
     if((targetProfile()==1 || targetProfile()==2) && cls_==0x0d && id_==4 && rxLen_==28) {
       // TIM-SVIN meanV is variance in mm², whereas the setting is cm.
       // Saturate the squared bound to avoid overflow on small MCUs.
@@ -282,7 +329,7 @@ bool GnssController::qualified(uint32_t now) const {
   // NAV-PVT uses GPS time of week; UTC-grid TIM-TP uses UTC time of
   // week. Their absolute values differ by the current leap-second offset.
   // Require each independently to advance and remain fresh instead.
-  return settings_.timingMode!=1 || (svinSeen_ && svinValid_ && uint32_t(now-svinMs_)<=2500);
+  return !surveyActive() || (svinSeen_ && svinValid_ && uint32_t(now-svinMs_)<=2500);
 }
 
 uint16_t GnssController::failureMask(uint32_t now) const {
@@ -291,7 +338,7 @@ uint16_t GnssController::failureMask(uint32_t now) const {
   const uint8_t pulse=navigation(tpSeen_,tpValid_,tpAdvanced_,uint32_t(now-tpMs_));
   // Version 1 allocates the same four checks to TIM-TP, five bits higher.
   uint16_t fail=navigation(pvtSeen_,pvtValid_,pvtAdvanced_,uint32_t(now-pvtMs_)) | (uint16_t(pulse)<<5);
-  if(settings_.timingMode==1) {
+  if(surveyActive()) {
     if(!svinSeen_)fail|=SurveyUnseen;
     else {
       if(!svinValid_)fail|=SurveyInvalid;
