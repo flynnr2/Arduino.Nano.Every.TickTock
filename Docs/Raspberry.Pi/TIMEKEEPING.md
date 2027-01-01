@@ -260,7 +260,7 @@ modes and complete SKY when diagnostics are enabled, including through receiver
 configuration replies.
 [Firmware receiver stream](../Development/Firmware_Updates.md#shared-receiver-stream-for-the-pi)
 
-After changing receiver profile, baud or sentence schedule, measure NMEA latency
+After changing receiver target, baud or sentence schedule, measure NMEA latency
 again and check the configured chrony offset. Verify UTC date and PPS second
 association against an independent clock. Use the
 [receive-only checklist](HARDWARE_TESTS.md#receive-only-gnss-monitor-acceptance)

@@ -9,7 +9,7 @@ acceptance remained deferred in that review.
 ## Completion checklist
 
 1. [ ] **Audit and extend EEPROM persistence.** Retain existing PPS settings and
-   validation; add the optical, receiver and source-assurance fields using an
+   validation; store the optical, receiver timing and source-assurance fields using an
    explicit version 7 payload. Verify CRC, sequence ordering, commit markers,
    readback, unchanged-save wear avoidance, rollback, version 6 migration,
    redundancy repair and durable explicit reset. Ordinary saves must protect
@@ -30,11 +30,11 @@ acceptance remained deferred in that review.
    commands with GNSS control enabled. Service receiver input and output in
    bounded foreground work; do not bridge receiver traffic into capture output
    or block capture while waiting for UART bytes.
-5. [ ] **Provide explicit receiver profiles.** Support NEO-M8T, NEO-F10T,
+5. [ ] **Provide compiled receiver profiles.** Support NEO-M8T, NEO-F10T,
    MAX-M8Q, MAX-M10S, ZED-F9T and the PPS-capable Adafruit Ultimate GPS V3 with
    protocol-appropriate identification and configuration. The Adafruit-compatible
    PMTK firmware-family check cannot establish breakout identity. Reject timing
-   modes unsupported by the selected profile.
+   mode commands unsupported by the compiled target.
    A profile selects a protocol implementation; it is not proof that a receiver
    or breakout has passed electrical acceptance.
 6. [ ] **Configure startup without blocking.** Identify the receiver, send
@@ -119,12 +119,12 @@ receivers do not establish electrical compatibility or absolute PPS accuracy.
 
 | Branch change                                            | Software checks to retain for the current candidate                                                                                                                                                              | Physical validation still required                                                                                                                                   |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| EEPROM schema 7 and all persistent fields                | EEPROM codec/registry tests for 16 retained PPS fields plus nine new fields; defaults, ranges, cross-field constraints and explicit byte layout                                                                  | C1–C5: save/read/reboot every field; verify durable defaults and repair on the spare                                                                                 |
+| EEPROM schema 7 and all persistent fields                | EEPROM codec/registry tests for defaults, ranges, cross-field constraints, explicit byte layout and compatibility with older receiver selections                                                                 | C1–C5: save and read back writable fields across reboot; verify durable defaults and repair on the spare                                                             |
 | EEPROM safety, recovery and migration                    | CRC, commit ordering/readback, sequence wrap, unchanged-save wear avoidance, failed-write rollback, v6 migration, mixed slots and unsupported-newer protection                                                   | I1–I4: seeded images, corruption, interrupted migration/save/reset and power recovery using spare-device fixtures                                                    |
 | CLI settings and reference status                        | Parsing, signed coordinates, invalid/extra arguments, incompatible settings, ACK/error and mutation-policy tests; distinguish saved settings from receiver readiness                                             | B2–B4 and C: exercise real commands, persistence failures and separate source/eligibility/PPS state reporting                                                        |
 | Optical polarity and canonical period assembly           | Both polarities, equivalent timestamps, canonical edge order and clearing queued/partial periods after successful changes                                                                                        | D1–D3: electrical sensor/driver matrix, known pulse pattern and polarity changes during capture                                                                      |
 | Serial ownership and bounded foreground work             | USB data/command routing; runtime rejection of GNSS sharing Serial1 with data/commands; bounded RX/TX and no raw receiver USB bridge                                                                             | A4, B and H1: verify actual UART wiring, USB operation and continuing capture/CLI under sustained traffic or receiver failure                                        |
-| Six explicit GNSS profiles and modes                     | M8T, M8Q, F10T, M10S, F9T and Adafruit/PMTK paths. Reject unsupported modes, conflicting identities and invalid fixed coordinates                                                                                | E matrix: exact module/breakout identity, firmware, baud, navigation/timing modes and receiver power cycles for every profile in use                                 |
+| Six compiled GNSS profiles and modes                     | M8T, M8Q, F10T, M10S, F9T and Adafruit/PMTK paths. Ignore legacy receiver selections, preserve supported modes, and reject incompatible commands and identities                                                  | E matrix: exact module/breakout identity, firmware, baud, navigation/timing modes and receiver power cycles for every profile in use                                 |
 | Bounded receiver startup and RAM-only configuration      | Identification, ACK/NAK/timeout, malformed/checksum frames, readback mismatch, absent/wrong receiver and restart tests; no nonvolatile-save request                                                              | E1–E6: observe real startup/recovery and configuration reapplication after power loss; confirm intended output and no receiver flash saves                           |
 | Shared PPS health and separate source eligibility        | Existing common interval/continuity algorithm retained; fresh UBX status or advancing valid PMTK UTC epochs; survey completion, duplicate/stale epochs and configuration-not-ready cases                         | F1–F3/F7: valid pulses with bad/stale receiver status, loss/reacquisition, survey behavior and holdover/staleness transitions                                        |
 | PPS freshness and holdover timing                        | Stale capture/ISR detection, wrap-safe timeouts, reset/reacquisition and holdover expiry; delayed foreground service anchors loss at the freshness boundary rather than starting a new holdover period late      | F7 and H1/H2: stop pulses and delay service under load; verify measured transition/expiry times and clean reacquisition with saved thresholds                        |
@@ -143,9 +143,10 @@ The 16 retained PPS fields are `ppsFastShift`, `ppsSlowShift`, `ppsBlendLoPpm`,
 `ppsBlendHiPpm`, `ppsLockRppm`, `ppsLockMadTicks`, `ppsUnlockRppm`,
 `ppsUnlockMadTicks`, `ppsLockCount`, `ppsUnlockCount`, `ppsHoldoverMs`,
 `ppsStaleMs`, `ppsIsrStaleMs`, `ppsCfgReemitDelayMs`, `ppsAcquireMinMs` and
-`ppsMetrologyGraceMs`. The nine additions are listed in the persistent-settings
+`ppsMetrologyGraceMs`. The writable additions are listed in the persistent-settings
 table below. Verify save/load and command behavior for writable fields. Check
-readback and mutation rejection for the inactive `ppsMetrologyGraceMs` field.
+readback and mutation rejection for `receiverProfile` and the inactive
+`ppsMetrologyGraceMs` field.
 
 Use [development verification](Development_and_Validation.md) for commands and
 the ordered A–J checklist below for physical execution. The H3a procedure
@@ -156,13 +157,12 @@ capture exclusions. Keep exploratory results and original recordings under
 
 ## Persistent settings
 
-The names below use the existing CLI and EEPROM registry. Numeric values are
-required; names such as `M8T` are explanations, not command values.
+The writable settings below use the existing CLI and EEPROM registry.
+Commands take numeric values.
 
 | Setting                | Values or units                                                       | Firmware default |
 | ---------------------- | --------------------------------------------------------------------- | ---------------- |
 | `opticalBlockedHigh`   | `0` low when blocked, `1` high when blocked                           | `1`              |
-| `receiverProfile`      | `0` none, `1` M8T, `2` F10T, `3` M10S, `4` F9T, `5` Adafruit, `6` M8Q | `0`              |
 | `receiverTimingMode`   | `0` navigation, `1` survey-in, `2` fixed ECEF                         | `0`              |
 | `externalPpsQualified` | `0` unassured, `1` operator-assured external reference                | `0`              |
 | `surveyMinSeconds`     | `1..86400` seconds                                                    | `600`            |
@@ -171,13 +171,17 @@ required; names such as `M8T` are explanations, not command values.
 | `fixedYcm`             | Signed ECEF Y, `-700000000..700000000` centimetres                    | `0`              |
 | `fixedZcm`             | Signed ECEF Z, `-700000000..700000000` centimetres                    | `0`              |
 
-`receiverProfile=0` disables receiver configuration and cannot qualify GNSS.
-MAX-M8Q, MAX-M10S and Adafruit support navigation mode only. Survey-in and
-fixed ECEF require a supported timing profile. Select a supported profile
-before selecting a timing mode. Set the coordinates before switching to fixed ECEF; an all-zero position
-is rejected. To leave a timing profile, return to navigation mode before
-selecting an incompatible profile. Review the entire intermediate configuration
-when changing related settings one command at a time.
+The read-only `receiverProfile` value reports the compiled target ID. IDs are
+`0` for PPS only, `1` for NEO-M8T, `2` for NEO-F10T, `3` for MAX-M10S,
+`4` for ZED-F9T, `5` for Adafruit and `6` for MAX-M8Q. The firmware ignores
+previously saved receiver profile selections and rejects `set receiverProfile`.
+
+NEO-M8T, NEO-F10T and ZED-F9T support survey-in and fixed ECEF as well as
+navigation. MAX-M8Q, MAX-M10S and Adafruit support navigation only. At startup,
+the firmware keeps a compatible saved timing mode and uses navigation when the
+saved mode is unsupported by the compiled target. Set valid coordinates before
+switching to fixed ECEF. An all-zero position is rejected. Review the entire
+intermediate configuration when changing related settings one command at a time.
 
 `externalPpsQualified=1` is the operator's assurance about the external source;
 it does not measure its UTC alignment, absolute accuracy or electrical quality.
@@ -285,9 +289,9 @@ source admission, so it is safe while a formatter or EEPROM transaction is live.
 
 ## Receiver and source behavior
 
-GNSS targets reserve Nano D0/RX and D1/TX (`Serial1`) for the receiver. Save the
-profile that matches the compiled target. Use `--gnss-target pps-only` where the
-Pi owns the receiver UART or the Nano has only a known pulse source. See
+GNSS targets reserve Nano D0/RX and D1/TX (`Serial1`) for the receiver.
+The compiled target selects the profile at startup. Use `--gnss-target pps-only`
+where the Pi owns the receiver UART or the Nano has only a known pulse source. See
 [serial build controls](Config_Defines_Guide.md#serialio-behavior) and the
 [Nano wiring and receiver choice](../Nano.Every/Nano_Every_Quick_Start.md#check-the-hardware).
 
@@ -429,8 +433,9 @@ STS,PROGRESS_UPDATE,ref,enabled=0,mode=legacy_pps
 Those builds report discipline in `CPS.gps_status` and PPS diagnostics.
 
 `reference restart` retries receiver identification/configuration using the
-current saved settings and acknowledges with `STS,OK,reference,restart`. It
-requires `CLI_ALLOW_MUTATIONS=1` and does not save new settings. Use it after
+compiled target and current settings. It acknowledges with
+`STS,OK,reference,restart`, requires `CLI_ALLOW_MUTATIONS=1` and does not save
+new settings. Use it after
 correcting a receiver connection or setup failure; check subsequent reference
 status rather than treating the acknowledgement as receiver readiness.
 
@@ -721,8 +726,9 @@ reference status
   appear as a raw bridge in the USB recording. A USB open/close or command
   session must not unexpectedly reset/reconfigure the Nano or mix serial owners.
 - [ ] **B4 — Exercise command rejection.** Try unknown names, missing/extra
-  arguments, malformed numbers, out-of-range values, and incompatible profile/
-  timing selections. Capture the error STS and verify previous live values
+  arguments, malformed numbers, out-of-range values, a write to
+  `receiverProfile`, and a timing mode unsupported by the target. Capture the
+  error STS and verify previous live values
   with `get`, then reboot and verify saved values. A rejected command must not
   report success or apply a partial configuration.
 
@@ -739,15 +745,15 @@ command. Keep before/after settings lists and the `eep` diagnostics, including
 slot codes, sequence, loaded schema, migration and protection flags.
 
 - [ ] **C1 — Blank-device boot.** On a known blank spare device, confirm the
-  compiled defaults: optical blocked HIGH, profile 0, navigation mode, external
-  assurance 0, survey 600 s, accuracy 500 cm and zero fixed coordinates. Blank
+  compiled profile ID, optical blocked HIGH, navigation mode, external assurance
+  0, survey 600 s, accuracy 500 cm and zero fixed coordinates. Blank
   slots need not already be valid redundant saved records. Save a setting,
   reboot, then repair/check redundancy as appropriate.
-- [ ] **C2 — Save writable settings.** Exercise all nine new fields and active
+- [ ] **C2 — Save writable settings.** Exercise the writable fields above and active
   PPS settings with distinct valid test values, including a negative ECEF
   coordinate. Confirm `get ppsMetrologyGraceMs` reads the compatibility field
-  and `set` rejects it. Set a supported profile before a timing mode and valid
-  coordinates before fixed mode. Return to navigation before an incompatible profile. Verify
+  and `set` rejects it. Use a timing-capable build and set valid coordinates
+  before entering fixed mode. Verify
   each ACK, immediate `get`, reset-button restart and full power-cycle readback.
   No unrelated PPS or optical setting may change.
 - [ ] **C3 — Repeated/lost-reply save.** With both current slots valid and
@@ -763,8 +769,9 @@ slot codes, sequence, loaded schema, migration and protection flags.
 - [ ] **C5 — Durable explicit reset.** Save recognizable non-default values,
   run `reset defaults`, capture its ACK and reboot twice, including full power
   removal. Defaults must win over older higher-sequence records. Optical
-  partial state and PPS acquisition restart; profile 0 disables GNSS admission
-  and external assurance returns to 0. Inspect redundancy separately: successful
+  partial state and PPS acquisition restart, receiver timing mode returns to
+  navigation, and external assurance returns to 0. Check that the profile ID
+  still matches the compiled target. Inspect redundancy separately: successful
   reset guarantees durable defaults even if its second redundant write fails.
   Leave the board in the documented test configuration afterwards.
 
@@ -802,12 +809,12 @@ Use `set opticalBlockedHigh 1` or `set opticalBlockedHigh 0` as appropriate:
 ### E. Receiver profiles, startup and RAM-only configuration
 
 Repeat this stage for every physical module/firmware version intended for use.
-The profile is explicitly saved in the Nano; identification checks that choice,
-it does not automatically select a profile for the operator.
+Build the target for each module. Receiver identification checks compatibility
+with that target.
 
 | Profile | Receiver                                    | Initial baud   | Timing modes to test              | Result / evidence |
 | ------- | ------------------------------------------- | -------------- | --------------------------------- | ----------------- |
-| 0       | None                                        | Not applicable | Configuration disabled            | Pending           |
+| 0       | PPS only                                    | Not applicable | PPS capture                       | Pending           |
 | 1       | NEO-M8T                                     | 9600           | Navigation, survey-in, fixed ECEF | Pending           |
 | 2       | NEO-F10T                                    | 38400          | Navigation, survey-in, fixed ECEF | Pending           |
 | 3       | MAX-M10S                                    | 9600           | Navigation only                   | Pending           |
@@ -820,12 +827,13 @@ status for the Pi. Profile 5 discovers the current receiver baud and migrates to
 38400. These rows describe firmware paths,
 not prior physical certification of the named modules.
 
-- [ ] **E1 — Disabled or mismatched profile.** Confirm profile 0 cannot admit
-  GNSS on a GNSS-target build, even with pulses present. Save a profile that
-  differs from the compiled target and confirm it remains ineligible while
-  USB capture and CLI continue. Restore the matching profile. For the wrong
-  physical receiver, confirm failed identification or timeout where the driver
-  can distinguish it. To use a different model, build its target.
+- [ ] **E1 — Compiled target and saved settings.** On a spare Nano, boot a
+  GNSS build from blank EEPROM and from a legacy schema 7 image that specifies
+  a different receiver profile. Confirm startup configures the compiled
+  receiver. Check that compatible timing modes survive and unsupported modes
+  fall back to navigation. On a PPS-only build, verify profile ID 0 and pulse
+  capture. For the wrong physical receiver on a GNSS build, confirm failed
+  identification or timeout where the driver can distinguish it.
 - [ ] **E2 — Identification/configuration.** Capture receiver identity or PMTK
   family reply, selected baud, setup transactions, ACKs and readbacks. Expect
   `cfg=4,err=0` only on successful setup (`cfg=5` means failed). Do not accept a
@@ -1153,7 +1161,8 @@ arduino-cli upload --fqbn arduino:megaavr:nona4809:mode=off --port YOUR_PORT --i
 ```
 
 Retain the verification output. Reconnect at 115200 baud, request
-`emit startup` and verify the expected identity, receiver settings and
+`emit startup` and verify the expected identity, compiled receiver target and
+`get receiverTimingMode`. Check
 `reference status`. Follow the [live capture checks](../Nano.Every/Nano_Every_Setup.md#check-capture-in-serial-monitor)
 and close the monitor. On a Pi station, reconnect USB, confirm the configured
 by-id path and run `sudo systemctl start pendulum-raw pendulum-acquire`.

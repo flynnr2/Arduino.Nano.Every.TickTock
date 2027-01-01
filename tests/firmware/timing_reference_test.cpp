@@ -39,7 +39,10 @@ bool uartDiagnosticsSnapshot(uint8_t instance,UartDiagnosticsSnapshot& out) {
 }
 uint32_t tcb0NowCoherentMainLoop() { return captureTick + (now - captureMs) * 16000U; }
 namespace Tunables {
-uint8_t opticalBlockedHigh=1,receiverProfile=0,receiverTimingMode=0,externalPpsQualified=0;
+uint8_t opticalBlockedHigh=1,receiverTimingMode=0,externalPpsQualified=0;
+#if GNSS_TARGET == GNSS_TARGET_ALL
+uint8_t receiverProfile=0;
+#endif
 uint32_t surveyMinSeconds=60,positionAccuracyCm=100;
 int32_t fixedXcm=1,fixedYcm=2,fixedZcm=3;
 }
@@ -102,7 +105,7 @@ int main() {
  assert(rxCount==0 && txCount==0 && starts==0 && incoming.size()==20);
  incoming.clear();
 #if !GNSS_HAS_RECEIVER
- Tunables::receiverProfile=5;
+ static_assert(Tunables::receiverProfile==0, "PPS-only build");
  referenceBegin();referenceService();
  assert(starts==0 && rxCount==0 && txCount==0 && events.empty());
  assert(referencePpsAllowed() && !referenceConsumeReset());
@@ -283,7 +286,7 @@ int main() {
  // Every receiver/reference setting triggers a restart; unrelated settings do not.
  TunableConfig old{}, changed{};
  #define CHECK_RESTART(field) do { changed=old; ++changed.field; int before=starts; referenceSettingsChanged(old,changed);assert(starts==before+1); } while(0)
- CHECK_RESTART(receiverProfile);CHECK_RESTART(receiverTimingMode);CHECK_RESTART(externalPpsQualified);
+ CHECK_RESTART(receiverTimingMode);CHECK_RESTART(externalPpsQualified);
  CHECK_RESTART(surveyMinSeconds);CHECK_RESTART(positionAccuracyCm);CHECK_RESTART(fixedXcm);CHECK_RESTART(fixedYcm);CHECK_RESTART(fixedZcm);
  changed=old;changed.seq++;int before=starts;referenceSettingsChanged(old,changed);assert(starts==before);
 

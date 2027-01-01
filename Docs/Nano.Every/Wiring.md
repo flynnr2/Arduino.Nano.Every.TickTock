@@ -9,7 +9,7 @@ The breadboard below gives the Pi control of the GPS UART. Build the Nano with
 PPS and disciplines frequency, while the Pi reads GPS data and runs gpsd and
 chrony. For Nano-controlled GNSS, follow the Pi's
 [receive-only GPS monitor wiring](../Raspberry.Pi/WIRING.md#nano-owned-gnss-receive-only-monitor)
-and use a matching Nano receiver target and saved profile.
+and build the matching Nano receiver target.
 
 ## Conceptual Signal Flow
 

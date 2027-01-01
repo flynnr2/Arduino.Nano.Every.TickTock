@@ -131,7 +131,9 @@ and `gnss-stats` for the six GNSS receiver targets. It also builds
 `spike-only` and `capture-only` for the default Adafruit target. The
 [profile inventory](Config_Defines_Guide.md#diagnostic-inventory-by-build-profile)
 lists the diagnostics and schemas. Use `--gnss-target pps-only` when the Nano
-receives PPS without a GNSS UART connection. For a managed GNSS receiver,
+receives PPS without a GNSS UART connection. The compiled target selects the
+receiver profile. Use `get receiverProfile` after upload to verify its numeric
+ID against `gnss_target_id` in the manifest. For a managed GNSS receiver,
 validate UTC association on the hardware before using its RMC labels as a UTC
 reference.
 

@@ -72,9 +72,10 @@ information as plain text.
 The firmware lists command usage for `help` and recognized command targets,
 including `help reference`. The `help tunables` command lists registered names,
 current values and available validation text. An unknown help target prints
-`No such command: <target>` and usage. The retired `ppsMetrologyGraceMs`
-value is read-only. Help uses the same bounded writer as capture output and
-services receiver input while waiting for transmit space.
+`No such command: <target>` and usage. The compiled `receiverProfile` and
+retired `ppsMetrologyGraceMs` values are read-only. Help uses the same bounded
+writer as capture output and services receiver input while waiting for transmit
+space.
 
 - Rejected when more than one argument is present:
   - STS: `STS,INVALID_PARAM,help takes at most one argument`
@@ -88,6 +89,9 @@ services receiver input while waiting for transmit space.
 - Unknown parameter:
   - STS: `STS,INVALID_PARAM,unknown parameter`
 
+`get receiverProfile` returns the numeric ID of the compiled GNSS target.
+PPS-only builds return `STS,OK,get,receiverProfile,0`.
+
 ### `set <param> <value>`
 
 With `CLI_ALLOW_MUTATIONS=1`:
@@ -98,6 +102,9 @@ With `CLI_ALLOW_MUTATIONS=1`:
   - STS: `STS,INVALID_PARAM,set requires exactly <param> <value>`
 - Unknown parameter:
   - STS: `STS,INVALID_PARAM,unknown parameter`
+
+`set receiverProfile <value>` is rejected. Build and upload the target for the
+intended receiver to change the ID.
 
 With `CLI_ALLOW_MUTATIONS=0`:
 
@@ -268,7 +275,7 @@ are rejected.
 The `help tunables` command lists PPS limits. See the
 [PPS tunable reference](PPS_Discipliner_Guide.md#runtime-tunable-reference).
 The [firmware settings guide](Firmware_Updates.md#persistent-settings) defines
-optical polarity, receiver profiles/timing modes, external-reference assurance,
+optical polarity, receiver timing modes, external-reference assurance,
 survey limits and signed fixed ECEF coordinates. These settings use the same
 verified EEPROM persistence and rollback contract. Changing saved receiver
 settings does not itself acknowledge successful receiver configuration.
@@ -294,8 +301,8 @@ are rejected. The command respects `CLI_ALLOW_MUTATIONS`. It does not erase the
 EEPROM, restore defaults, or migrate unknown schemas. `emit startup` refreshes
 slot diagnostics from EEPROM, so the repair can be checked without rebooting.
 
-`reset defaults` explicitly restores and saves all firmware defaults, including
-optical polarity and receiver/reference settings, resets PPS runtime state,
+`reset defaults` explicitly restores and saves the default writable settings,
+including optical polarity and receiver timing mode, resets PPS runtime state,
 clears partial optical capture state, and replays CFG metadata and the
 active schema declarations. It may replace unsupported EEPROM schemas;
 ordinary `set` and `repair eeprom` protect them. See the

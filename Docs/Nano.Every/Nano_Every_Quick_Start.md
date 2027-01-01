@@ -24,7 +24,7 @@ Choose the target by how the receiver is wired.
 - **Pi controls the receiver UART, or the Nano receives PPS alone.** Use
   `pps-only`. On the carrier, route the intended PPS source to A3.
 - **Nano controls another supported receiver.** Find its
-  [target and saved profile](Nano_Every_Setup.md#choose-a-build).
+  [build target](Nano_Every_Setup.md#choose-a-build).
 
 ## Build the firmware
 
@@ -43,7 +43,8 @@ python3 tools/build_nano.py --gnss-target adafruit --no-buffer-diagnostics --bui
 
 Replace `adafruit` with your chosen target. In `build/nano-every`, check that
 `nano-build-manifest.json` has `status: succeeded` and the intended
-`gnss_target`. Keep the manifest with `Nano.Every.ino.hex`.
+`gnss_target`. Keep the manifest with `Nano.Every.ino.hex`. This target selects
+the receiver profile used at startup.
 
 ## Upload the firmware
 
@@ -67,7 +68,7 @@ directory. The IDE's Upload button compiles its own image.
    **Newline**. Send `emit startup` and match the Git stamp, dirty flag,
    receiver target, and capabilities in `build_id` to the manifest.
 2. In the same terminal, follow steps 2–4 of the
-   [receiver setup and live capture checks](Nano_Every_Setup.md#check-capture-in-serial-monitor).
+   [live capture checks](Nano_Every_Setup.md#check-capture-in-serial-monitor).
    Then close it and follow the
    [USB recorder quick start](../../tools/README.md#quick-start). With PPS
    present and the pendulum moving, check for rows in `PCPS.CSV` (PPS) and

@@ -205,6 +205,9 @@ runtime values in a fixed order. Coordinates are signed centimetres.
 opticalBlockedHigh,receiverProfile,receiverTimingMode,externalPpsQualified,surveyMinSeconds,positionAccuracyCm,fixedXcm,fixedYcm,fixedZcm,ppsFastShift,ppsSlowShift,ppsBlendLoPpm,ppsBlendHiPpm,ppsLockRppm,ppsLockMadTicks,ppsLockCount,ppsUnlockRppm,ppsUnlockMadTicks,ppsUnlockCount,ppsHoldoverMs,ppsStaleMs,ppsIsrStaleMs,ppsCfgReemitDelayMs,ppsAcquireMinMs,ppsMetrologyGraceMs
 ```
 
+On current firmware, `receiverProfile` reports the compiled GNSS target's
+numeric ID, or `0` for PPS only. `receiverTimingMode` reports the effective
+mode after any fallback to navigation for unsupported saved values.
 The final value is retained for compatibility and has no control effect.
 The journal sequence can wrap, can advance during redundancy repair, and is
 zero when running from unsaved defaults. Use the values and the boot context

@@ -251,7 +251,6 @@ static void setup(uint32_t start=10000U) {
   publishRaw=uartAvailable=publishReferenceEvents=true;
   resetRuntimeStateAfterTunablesChange();
   startup_output_ready=true;
-  Tunables::receiverProfile=GNSS_TARGET;
   Tunables::receiverTimingMode=0;
   referenceBegin();
   now+=31;
@@ -317,17 +316,7 @@ static void establishCandidate() {
 }
 
 int main() {
-  // Default profile and an incompatible saved model both leave the receiver
-  // silent while the managed GNSS selection stays ineligible.
-  selectorPin=HIGH;
-  for (const uint8_t profile:{0U,GNSS_HAS_PMTK?1U:5U}) {
-    Tunables::receiverProfile=profile;
-    referenceBegin();
-    now+=30U;
-    run();
-    assert(outgoing.empty() && !referencePpsAllowed());
-  }
-
+  static_assert(Tunables::receiverProfile==GNSS_TARGET, "receiver selected at build time");
   warm();
   auto fractionRows=[]() {
     std::vector<std::string> rows;

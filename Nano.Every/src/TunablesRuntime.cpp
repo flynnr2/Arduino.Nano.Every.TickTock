@@ -3,7 +3,6 @@
 
 namespace Tunables {
   uint8_t opticalBlockedHigh = 1;
-  uint8_t receiverProfile = 0;
   uint8_t receiverTimingMode = 0;
   uint8_t externalPpsQualified = 0;
   uint32_t surveyMinSeconds = 600;
@@ -112,7 +111,6 @@ namespace Tunables {
 
   void restoreDefaults() {
     opticalBlockedHigh = 1;
-    receiverProfile = 0;
     receiverTimingMode = 0;
     externalPpsQualified = 0;
     surveyMinSeconds = 600;

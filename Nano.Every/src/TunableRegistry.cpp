@@ -44,7 +44,9 @@ constexpr char settingsGuide[] = "see firmware settings guide";
     &Tunables::FIELD, MAX, MIN, TunableDescriptor::SetRule::RULE }
 const TunableDescriptor REGISTRY[] = {
   TUNABLE("opticalBlockedHigh", settingsGuide, opticalBlockedHigh, 0, 1, Ordinary),
-  TUNABLE("receiverProfile", settingsGuide, receiverProfile, 0, GNSS_TARGET_MAX_M8Q, Receiver),
+  // Preserve the settings wire position and EEPROM slot without a mutable target.
+  { "receiverProfile", "read-only (compiled target)", offsetof(TunableConfig, receiverProfile),
+    sizeof(TunableConfig::receiverProfile), nullptr, GNSS_TARGET_MAX_M8Q, 0, TunableDescriptor::SetRule::Receiver },
   TUNABLE("receiverTimingMode", settingsGuide, receiverTimingMode, 0, 2, Ordinary),
   TUNABLE("externalPpsQualified", settingsGuide, externalPpsQualified, 0, 1, Ordinary),
   TUNABLE("surveyMinSeconds", settingsGuide, surveyMinSeconds, 0, 86400, Ordinary),
@@ -75,6 +77,7 @@ const TunableDescriptor REGISTRY[] = {
 } // namespace
 
 int32_t TunableDescriptor::currentValue() const {
+  if (rule == SetRule::Receiver) return Tunables::receiverProfile;
   // All permitted unsigned values fit int32_t. Coordinates are signed.
   if (rule == SetRule::Coordinate) return *static_cast<const int32_t*>(runtimeValue);
   if (valueSize == 1) return *static_cast<const uint8_t*>(runtimeValue);
@@ -85,6 +88,10 @@ int32_t TunableDescriptor::currentValue() const {
 bool TunableDescriptor::parseAndSet(const char* value, bool& tuningChanged) const {
   if (rule == SetRule::Coordinate) {
     return setFixedCoordinate(value, *static_cast<int32_t*>(runtimeValue));
+  }
+  if (rule == SetRule::Receiver) {
+    sendStatus(StatusCode::InvalidValue, validationText);
+    return false;
   }
   if (rule == SetRule::Retired) {
     sendStatus(StatusCode::InvalidValue, "inactive: metrology export retired");
@@ -103,12 +110,6 @@ bool TunableDescriptor::parseAndSet(const char* value, bool& tuningChanged) cons
     sendStatus(StatusCode::InvalidValue, detail);
     return false;
   }
-#if GNSS_TARGET != GNSS_TARGET_ALL
-  if (rule == SetRule::Receiver && parsed && parsed != GNSS_TARGET) {
-    sendStatus(StatusCode::InvalidValue, "receiver profile unavailable in this build");
-    return false;
-  }
-#endif
   if (valueSize == 1) *static_cast<uint8_t*>(runtimeValue) = uint8_t(parsed);
   else if (valueSize == 2) *static_cast<uint16_t*>(runtimeValue) = uint16_t(parsed);
   else *static_cast<uint32_t*>(runtimeValue) = uint32_t(parsed);

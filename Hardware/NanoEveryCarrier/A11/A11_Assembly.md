@@ -130,7 +130,7 @@ unplugged, then connect each load with power off as described below.
 - **J1 optical with J5 GNSS.** Set JP12 to 1–2 and leave JP13 open. Select
   receiver power on JP2. Use 1–2 only for a receiver that accepts 3.3 V, or
   2–3 for one compatible with the USB-derived 5 V branch. Set JP8 to 1–2 for
-  receiver UART. Use the matching firmware target and saved receiver profile.
+  receiver UART. Build the firmware target for that receiver.
   Verify D3 HIGH and receiver PPS at Nano A3 (TP7).
 - **J1 optical with external PPS on J4.** Leave J5 unconnected. Wire sleeve
   to source ground and ring to the positive PPS signal. Leave the tip

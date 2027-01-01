@@ -199,7 +199,7 @@ def test_identity_wire_and_replay(tmp_path, defines, flags, dirty):
                 f"gnss_target={target_names[target]},"
                 f"gnss_diag={utc * defines.get('ENABLE_GNSS_DIAGNOSTICS', 1)},"
                 f"buf={defines.get('ENABLE_BUFFER_DIAGNOSTICS', 1)}{stats}\n")
-    settings = ("STS,PROGRESS_UPDATE,settings,1,4294967295,1,0,0,0,600,500,-700000000,700000000,0,"
+    settings = (f"STS,PROGRESS_UPDATE,settings,1,4294967295,1,{target},0,0,600,500,-700000000,700000000,0,"
                 "3,8,50,150,175,600,30,300,900,5,65535,2200,2200,2000,60000,120000\n")
     assert wire == (identity + settings) * 4  # boot, protocol replay, startup, late attach
     assert len(identity) < 128 + len(",buf=1") + len(stats)

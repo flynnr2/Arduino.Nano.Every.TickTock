@@ -113,6 +113,32 @@ void testPreviousSettingsImage() {
  assert(saveConfig(cfg) && !memcmp(EEPROM.bytes, record, sizeof record));
 }
 
+void testReceiverReflash(const TunableConfig& defaults) {
+ // Simulate a reflash from each saved receiver (including disabled), without
+ // writing to EEPROM at startup or dropping unrelated settings.
+ for (uint8_t profile=0;profile<=GNSS_TARGET_MAX_M8Q;++profile) {
+   for (uint8_t mode=0;mode<=(gnssSupportsSurveyAndFixed(profile)?2:0);++mode) {
+     EEPROM.reset();
+     auto saved=defaults;
+     saved.receiverProfile=profile;
+     saved.receiverTimingMode=mode;
+     saved.fixedXcm=400000000;
+     saved.ppsFastShift=4;
+     assert(saveConfig(saved));
+     const auto writes=EEPROM.updates;
+     TunableConfig loaded;
+     assert(loadConfig(loaded));
+     applyConfig(loaded);
+     const auto active=getCurrentConfig();
+     assert(active.receiverProfile==GNSS_TARGET);
+     assert(active.receiverTimingMode==(gnssSupportsSurveyAndFixed(GNSS_TARGET)?mode:0));
+     assert(active.fixedXcm==saved.fixedXcm && active.ppsFastShift==4);
+     assert(validateConfig(active) && EEPROM.updates==writes);
+   }
+ }
+ Tunables::restoreDefaults();
+}
+
 void testCheckpointRedundancy() {
  EEPROM.reset();
  assert(loadPpsCheckpointHz() == 0 && validPpsCheckpoints() == 0);
@@ -216,7 +242,8 @@ int main() {
  static_assert(opticalEdgeRising(false,0) && !opticalEdgeRising(false,1), "blocked LOW");
  EEPROM.reset(); Tunables::restoreDefaults();
  TunableConfig cfg=getCurrentConfig(), loaded;
- assert(validateConfig(cfg));
+ assert(validateConfig(cfg) && cfg.receiverProfile==GNSS_TARGET);
+ testReceiverReflash(cfg);
  testPreviousSettingsImage();
  testCheckpointRedundancy();
  testPpsCheckpoints(cfg);
@@ -256,7 +283,9 @@ int main() {
  assert(Tunables::fixedXcm==-12345678 && Tunables::fixedYcm==23456789 && Tunables::fixedZcm==-34567890);
  const auto roundtrip=getCurrentConfig();
  #define CHECK_FIELD(f) assert(roundtrip.f==mapped.f)
- CHECK_FIELD(opticalBlockedHigh); CHECK_FIELD(receiverProfile); CHECK_FIELD(receiverTimingMode);
+ CHECK_FIELD(opticalBlockedHigh);
+ assert(roundtrip.receiverProfile==GNSS_TARGET);
+ assert(roundtrip.receiverTimingMode==(gnssSupportsSurveyAndFixed(GNSS_TARGET)?2:0));
  CHECK_FIELD(externalPpsQualified); CHECK_FIELD(surveyMinSeconds); CHECK_FIELD(positionAccuracyCm);
  CHECK_FIELD(fixedXcm); CHECK_FIELD(fixedYcm); CHECK_FIELD(fixedZcm);
  CHECK_FIELD(ppsFastShift); CHECK_FIELD(ppsSlowShift); CHECK_FIELD(ppsBlendLoPpm); CHECK_FIELD(ppsBlendHiPpm);
@@ -337,21 +366,18 @@ int main() {
    assert(after.ppsFastShift==before.ppsFastShift && after.ppsSlowShift==before.ppsSlowShift);
    assert(validateConfig(after));
  }
- // Existing records remain readable across receiver-specific builds, but a new
- // incompatible receiver selection must not write EEPROM or change runtime.
- assert(Tunables::receiverProfile==0);
+ // The profile is readable, but no serial command can override the build.
+ char name[]="receiverProfile";
+ handleGetCommand(name);
+ assert(status==StatusCode::Ok && message=="get,receiverProfile,"+std::to_string(GNSS_TARGET));
  const auto profileSeq=getEepromLoadDiag().sequence;
- for (unsigned profile=1;profile<=GNSS_TARGET_MAX_M8Q;++profile) {
-   if (profile==GNSS_TARGET) continue;
+ for (unsigned profile=0;profile<=GNSS_TARGET_MAX_M8Q;++profile) {
    const char value[] = {char('0'+profile),0};
    set("receiverProfile",value);
-   assert(status==StatusCode::InvalidValue && Tunables::receiverProfile==0);
+   assert(status==StatusCode::InvalidValue && Tunables::receiverProfile==GNSS_TARGET);
    assert(getEepromLoadDiag().sequence==profileSeq);
  }
- const char nativeProfile[] = {char('0'+GNSS_TARGET),0};
- set("receiverProfile",nativeProfile);
- assert(status==StatusCode::Ok && loadConfig(loaded) && loaded.receiverProfile==GNSS_TARGET);
- if (GNSS_TARGET==GNSS_TARGET_MAX_M8Q) {
+ if (!gnssSupportsSurveyAndFixed(GNSS_TARGET)) {
    set("fixedXcm","400000000");
    assert(status==StatusCode::Ok);
    const auto navigationSeq=getEepromLoadDiag().sequence;
@@ -361,8 +387,6 @@ int main() {
      assert(loadConfig(loaded) && loaded.receiverTimingMode==0 && loaded.seq==navigationSeq);
    }
  }
- set("receiverProfile","0");
- assert(status==StatusCode::Ok && loadConfig(loaded) && loaded.receiverProfile==0);
  // Signed coordinates accept the full documented range and reject malformed
  // and overflowing inputs without changing either RAM or the journal.
  for (const char* name : {"fixedXcm", "fixedYcm", "fixedZcm"}) {
@@ -498,6 +522,7 @@ int main() {
  expectedReset.push_back("cfg");
  expectedReset.push_back("sch");
  assert(resetCalls==expectedReset);
+ assert(loaded.receiverProfile==GNSS_TARGET && getCurrentConfig().receiverProfile==GNSS_TARGET);
  assert(tunableReports==oldTunables+1);
  assert(ppsConfigReports==oldPps);
  assert(sampleConfigReports==oldCfg+1 && schemaReports==oldSchemas+1);

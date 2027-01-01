@@ -637,7 +637,7 @@ bool referencePpsAllowed() { return failureMask==0; }
 uint16_t referenceFailureMask() { return failureMask; }
 bool referenceConsumeReset() { const bool pending=resetPending;resetPending=false;return pending; }
 void referenceSettingsChanged(const TunableConfig& a,const TunableConfig& b) {
-  if(a.receiverProfile!=b.receiverProfile || a.receiverTimingMode!=b.receiverTimingMode ||
+  if(a.receiverTimingMode!=b.receiverTimingMode ||
      a.externalPpsQualified!=b.externalPpsQualified || a.surveyMinSeconds!=b.surveyMinSeconds ||
      a.positionAccuracyCm!=b.positionAccuracyCm || a.fixedXcm!=b.fixedXcm ||
      a.fixedYcm!=b.fixedYcm || a.fixedZcm!=b.fixedZcm) referenceBegin();

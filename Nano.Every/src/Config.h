@@ -301,7 +301,11 @@ static_assert(RMC_RECOVERY_TOLERANCE_MS >= 0 && RMC_RECOVERY_TOLERANCE_MS < 500,
 
 namespace Tunables {
   extern uint8_t opticalBlockedHigh;
-  extern uint8_t receiverProfile;
+#if GNSS_TARGET == GNSS_TARGET_ALL
+  extern uint8_t receiverProfile; // Host tests exercise multiple drivers.
+#else
+  constexpr uint8_t receiverProfile = GNSS_TARGET;
+#endif
   extern uint8_t receiverTimingMode;
   extern uint8_t externalPpsQualified;
   extern uint32_t surveyMinSeconds;

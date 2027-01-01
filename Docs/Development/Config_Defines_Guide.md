@@ -215,10 +215,11 @@ not a compile-time rejection.
 Set this to `0` in custom legacy builds. `GNSS_TARGET=0` is then required.
 For a standard pulse-only build, use `--gnss-target pps-only`. It validates
 physical PPS without the receiver UART, D3 qualification or UTC labels.
-On GNSS targets, save the matching receiver profile to enable configuration.
-The default saved profile is `0` (none). Receiver setup uses bounded foreground
-work and RAM-only changes. Raw PPS capture continues when receiver admission
-fails or a label is unavailable. See [firmware settings and acceptance](Firmware_Updates.md).
+`GNSS_TARGET` selects the receiver profile. The read-only `receiverProfile`
+value reports that target's numeric ID, including `0` for PPS only.
+Receiver setup uses bounded foreground work and RAM-only changes. Raw PPS
+capture continues when receiver admission fails or a label is unavailable.
+See [firmware settings and acceptance](Firmware_Updates.md).
 
 ### `CLI_ALLOW_MUTATIONS` (default: `1`)
 Controls mutating CLI commands:

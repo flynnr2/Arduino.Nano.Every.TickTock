@@ -75,24 +75,28 @@ stability needed for pendulum measurements. See the benchmarks in the
 ## Choose a build
 
 Choose **PPS only** when the Pi controls the receiver UART or the Nano
-receives PPS alone. On the carrier, route the intended PPS source to A3. For
-a Nano-controlled receiver, also set its matching saved `receiverProfile`.
+receives PPS alone. On the carrier, route the intended PPS source to A3.
+For a Nano-controlled receiver, choose its matching target. The compiled
+target selects the receiver profile and setup runs automatically at startup.
 
-| GNSS receiver menu | Startup `gnss_target` | Saved `receiverProfile` |
-| ------------------ | --------------------- | ----------------------- |
-| Adafruit           | `adafruit`            | 5                       |
-| PPS only           | `pps-only`            | Ignored                 |
-| NEO-M8T            | `neo-m8t`             | 1                       |
-| NEO-F10T           | `neo-f10t`            | 2                       |
-| MAX-M10S           | `max-m10s`            | 3                       |
-| ZED-F9T            | `zed-f9t`             | 4                       |
-| MAX-M8Q            | `max-m8q`             | 6                       |
+| GNSS receiver menu | Startup `gnss_target` | `get receiverProfile` value |
+| ------------------ | --------------------- | --------------------------- |
+| Adafruit           | `adafruit`            | `5`                         |
+| PPS only           | `pps-only`            | `0`                         |
+| NEO-M8T            | `neo-m8t`             | `1`                         |
+| NEO-F10T           | `neo-f10t`            | `2`                         |
+| MAX-M10S           | `max-m10s`            | `3`                         |
+| ZED-F9T            | `zed-f9t`             | `4`                         |
+| MAX-M8Q            | `max-m8q`             | `6`                         |
 
-For **MAX-M8Q**, confirm the module marking and use navigation mode
-(`set receiverTimingMode 0`, then `set receiverProfile 6`). Some M8 receivers
-report only their firmware family. The Nano starts discovery at 9600 baud.
+`get receiverProfile` reports the compiled ID. Firmware ignores receiver
+profile selections saved by older builds and rejects `set receiverProfile`.
+At startup the firmware uses a compatible saved timing mode and falls back to
+navigation when the target does not support the saved mode.
 
-Profile 0 leaves a managed receiver unconfigured. See
+For **MAX-M8Q**, confirm the module marking. Some M8 receivers report only
+their firmware family. The Nano starts discovery at 9600 baud and uses
+navigation mode. See
 [receiver setup and source behavior](../Development/Firmware_Updates.md#receiver-and-source-behavior)
 for other modes and source qualification.
 
@@ -100,27 +104,20 @@ for other modes and source qualification.
 
 1. Open **Serial Monitor** at **115200 baud** with **Newline**. Send
    `emit startup` to the Nano. In `build_id`, check `gnss_target` against the
-   table above. An IDE build reports `git=unknown`. Keep the source ZIP or
-   revision and `boards.local.txt` with your build record.
+   table above. Confirm the matching ID with `get receiverProfile`. An IDE
+   build reports `git=unknown`. Keep the source ZIP or revision and
+   `boards.local.txt` with your build record.
 2. Send `get opticalBlockedHigh`. If needed, send `set opticalBlockedHigh 1`
    for a sensor that goes high when blocked, or `set opticalBlockedHigh 0`
    for one that goes low. The documented OPB912 wiring uses `1`. Wait for
    `STS,OK,set,...` after each change, which is saved immediately.
-3. For **PPS only**, go to step 4. For a new Nano-controlled GNSS installation
-   in navigation mode, read `get receiverTimingMode`, `get receiverProfile`,
-   and `get externalPpsQualified`. Change differing values in the order shown.
-   The example uses Adafruit. Substitute the profile from the table for another
-   receiver. Send `reference restart` after changing settings.
-
-   ```text
-   set receiverTimingMode 0
-   set receiverProfile 5
-   set externalPpsQualified 0
-   reference restart
-   ```
-
-   Once the receiver is ready, send `reference status`. In GNSS mode, look for
-   `src=gnss`, `cfg=4`, `err=0`, and `eligible=1`.
+3. For **PPS only**, go to step 4. For a Nano-controlled GNSS installation,
+   send `get receiverTimingMode` to check the active mode. For a new
+   installation intended to use navigation, use `set receiverTimingMode 0` if
+   needed. Leave `externalPpsQualified` at `0` until you have checked the
+   connected external reference. Once the receiver is ready, send
+   `reference status`. With GNSS selected, look for `src=gnss`, `cfg=4`,
+   `err=0`, and `eligible=1`.
 4. With valid PPS present and the pendulum moving, look for one `CPS` line
    per reference pulse and one `CSW` line per complete pendulum period. Let
    PPS acquire lock, then look for `2` in the third value after `CPS`, as in
@@ -151,6 +148,7 @@ Save a copy before changing the core version.
 
 Before replacing a working IDE build, keep its source, core version, local
 settings file, and receiver menu selection. Save its `emit startup` response
-and read the current receiver and optical settings with the `get` commands
-above. To restore it, reopen that source and repeat Verify and Upload with the
-saved build settings. Read back the Nano’s saved settings after upload.
+and inspect `get receiverProfile`, `get receiverTimingMode`,
+`get externalPpsQualified`, and `get opticalBlockedHigh`. To restore the
+previous build, reopen that source and repeat Verify and Upload with the
+saved build settings. Read back the receiver and optical settings after upload.

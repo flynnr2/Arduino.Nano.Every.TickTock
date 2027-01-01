@@ -385,17 +385,22 @@ uint32_t configSequence() { return currentSeq; }
 TunableConfig getCurrentConfig() {
   TunableConfig cfg = {};
   for (const TunableDescriptor* it = tunableRegistryBegin(); it != tunableRegistryEnd(); ++it) {
+    if (!it->runtimeValue) continue;
     memcpy((uint8_t*)&cfg + it->configOffset, it->runtimeValue, it->valueSize);
   }
+  cfg.receiverProfile = Tunables::receiverProfile;
   cfg.seq = currentSeq;
   return cfg;
 }
 
 void applyConfig(const TunableConfig &cfg) {
   for (const TunableDescriptor* it = tunableRegistryBegin(); it != tunableRegistryEnd(); ++it) {
+    if (!it->runtimeValue) continue;
     memcpy(it->runtimeValue, (const uint8_t*)&cfg + it->configOffset, it->valueSize);
   }
 
+  // A prior build may have saved survey or fixed mode for a timing receiver.
+  if (!gnssSupportsSurveyAndFixed(Tunables::receiverProfile)) Tunables::receiverTimingMode = 0;
   Tunables::normalizePpsTunables();
 }
 
