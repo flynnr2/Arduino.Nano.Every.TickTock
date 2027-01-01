@@ -219,6 +219,33 @@ while a separate worker catches up on disk. Each heartbeat reports both queues'
 in-flight time, depth, lost records and errors. RAM contents can disappear on
 restart, and a storage stall during recorder startup can still delay initialization.
 
+## Environmental sensor stall evidence
+
+The host recorder checks the sensor worker's `sensors.json` timestamp every five
+seconds. If an invocation has been running for at least ten seconds and its
+timestamp is missing, invalid or ten seconds old, the recorder takes up to two
+`sensor_stall_snapshot` samples before or during systemd's watchdog handling.
+It identifies the process in the sensor service's cgroup and checks its start
+time again after sampling. A fresh timestamp rearms the check. The optional
+sensor service can be inactive without generating snapshots.
+
+The samples record the task state, kernel stack, syscall, wait channel and
+relevant I²C, SQLite and snapshot-file descriptors. They go to the existing
+RAM and disk health streams and the off-device receiver. A kernel may leave the
+stack empty or deny a read. Use the syscall and its file descriptor alongside
+the wait channel when that happens. On the Pi, inspect the latest samples with
+`sudo tail -n 1000 /var/log/pendulum-health/health.jsonl | grep sensor_stall_snapshot`.
+
+The watchdog can restart the worker after an uninterruptible kernel wait ends.
+Until then, keep the independent recorders running. If the evidence identifies
+I²C, use the [bus recovery and hardware checks](I2C_RECOVERY.md). If the evidence
+identifies a storage wait, compare card and filesystem errors, write completion
+and other recorders' commit progress at the same monotonic time. If a process
+is still blocked and its stack is empty, a privileged operator can request
+[the kernel's SysRq `w` diagnostic](https://docs.kernel.org/admin-guide/sysrq.html)
+to log all blocked tasks. A persistent stall that prevents recording can
+require a planned reboot.
+
 ## Off-device receiver
 
 Use an always-on Mac or Linux computer with the existing SSH key access. A Mac
