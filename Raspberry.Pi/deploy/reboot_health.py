@@ -34,6 +34,10 @@ STALE_SECONDS = 10
 STARTUP_GRACE_SECONDS = 30
 RECOVERY_SECONDS = 60
 ACQUISITION_CGROUP = Path('/sys/fs/cgroup/system.slice/pendulum-acquire.service/cgroup.procs')
+SENSORS = 'pendulum-sensors.service'
+SENSOR_CGROUP = Path('/sys/fs/cgroup/system.slice') / SENSORS / 'cgroup.procs'
+SENSOR_CHECK_SECONDS = 5
+SENSOR_STALL_SECONDS = 10
 STATUS_FIELDS = ('Name', 'State', 'PPid', 'Threads', 'VmRSS', 'VmSwap',
                  'voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches')
 
@@ -190,6 +194,92 @@ def runtime_document(path, fields):
         return selected
     except (OSError, ValueError, UnicodeError, RecursionError) as exc:
         return {'error': type(exc).__name__}
+
+
+def sensor_process_start(base):
+    membership = read(base / 'cgroup', 4096) or ''
+    if not any(line.rpartition(':')[2] == '/system.slice/' + SENSORS
+               for line in membership.splitlines()):
+        return None
+    fields = (read(base / 'stat', 2048) or '').rpartition(')')[2].split()
+    return int(fields[19]) if len(fields) > 19 and fields[19].isdigit() else None
+
+
+def sensor_descriptors(base):
+    """Only retain descriptors relevant to the two candidate blocking paths."""
+    result = {}
+    try:
+        with os.scandir(base / 'fd') as entries:
+            for index, entry in enumerate(entries):
+                if index >= 64:
+                    return dict(targets=result, truncated=True)
+                try:
+                    target = os.readlink(entry.path).removesuffix(' (deleted)')
+                except FileNotFoundError:
+                    continue
+                name = Path(target).name
+                if (re.fullmatch(r'/dev/i2c-[0-9]+', target) or
+                        name in ('sensor-history.sqlite3', 'sensor-history.sqlite3-wal',
+                                 'sensor-history.sqlite3-shm', 'sensor-history.sqlite3-journal') or
+                        name.startswith('.sensors.json.')):
+                    result[entry.name] = name
+    except OSError as exc:
+        return dict(targets=result, error=str(exc))
+    return dict(targets=result)
+
+
+class SensorStallCapture:
+    """Capture at most two snapshots of a stalled sensor invocation."""
+    def __init__(self, runtime, proc=Path('/proc'), cgroup=SENSOR_CGROUP):
+        self.path = runtime / 'sensors.json'
+        self.proc, self.cgroup = proc, cgroup
+        self.ticks_per_second = os.sysconf('SC_CLK_TCK')
+        self.invocation = ()
+        self.samples = 0
+
+    def sample(self):
+        saved = runtime_document(self.path, ('updated_monotonic',))
+        now = time.monotonic()
+        updated = saved.get('updated_monotonic')
+        age = now - updated if number(updated) and 0 < updated <= now else None
+        if age is not None and age < SENSOR_STALL_SECONDS:
+            self.samples = 0
+            return {}
+
+        members = (read(self.cgroup, 512) or '').split()
+        if not members:
+            return {}  # The sensor service is optional.
+        try:
+            uptime = float((read(self.proc / 'uptime', 128) or '').split()[0])
+        except (ValueError, IndexError):
+            return {}
+        candidates = sorted({int(pid) for pid in members if pid.isdigit() and 0 < int(pid)})
+        invocation = []
+        for pid in candidates[:4]:
+            started = sensor_process_start(self.proc / str(pid))
+            if started is not None and uptime - started / self.ticks_per_second >= SENSOR_STALL_SECONDS:
+                invocation.append((pid, started))
+        invocation = tuple(invocation)
+        if invocation != self.invocation:
+            self.invocation, self.samples = invocation, 0
+        if not invocation or self.samples >= 2:
+            return {}
+
+        processes = []
+        for pid, started in invocation:
+            base = self.proc / str(pid)
+            detail = process(pid, self.proc, stack=True)
+            detail['descriptors'] = sensor_descriptors(base)
+            if detail['stack'].get('value') == '':
+                detail['stack'] = {'error': 'empty_kernel_stack'}
+            if sensor_process_start(base) == started:
+                processes.append(dict(detail, start_ticks=started))
+        if not processes:
+            return {}
+        self.samples += 1
+        return dict(service=SENSORS, sampled_monotonic=now, sensor_snapshot_age_seconds=age,
+                    sensor_snapshot_error=saved.get('error'), sample_number=self.samples,
+                    kernel=os.uname().release, architecture=os.uname().machine, processes=processes)
 
 
 # Only the direct probe updates this bounded cursor; incident snapshots retain history.
@@ -1444,8 +1534,9 @@ def run(directory, once=False, runtime=Path('/run/pendulum'), live_directory=Non
     control, optional = Probe(service_probe), Probe(optional_probe, timeout=4)
     condition = Probe(condition_probe, timeout=4)
     acquisition = Probe(lambda: acquisition_probe(runtime))
+    sensors = Probe(SensorStallCapture(runtime).sample, timeout=2)
     incidents = Incidents(directory, writer)
-    heartbeat_due = control_due = optional_due = acquisition_due = condition_due = 0
+    heartbeat_due = control_due = optional_due = acquisition_due = condition_due = sensors_due = 0
     while not stop.is_set():
         now = time.monotonic()
         try:
@@ -1464,6 +1555,9 @@ def run(directory, once=False, runtime=Path('/run/pendulum'), live_directory=Non
                     elif probe is acquisition:
                         value = incidents.acquisition_result(value, time.monotonic())
                     emit(identity(kind, result=value))
+            sensor_snapshot = sensors.poll(now)
+            if sensor_snapshot:
+                emit(identity('sensor_stall_snapshot', result=sensor_snapshot))
             if now >= control_due and control.start(now):
                 control_due = now + 10
             if now >= optional_due and optional.start(now):
@@ -1472,6 +1566,8 @@ def run(directory, once=False, runtime=Path('/run/pendulum'), live_directory=Non
                 acquisition_due = now + 10
             if now >= condition_due and condition.start(now):
                 condition_due = now + 60
+            if now >= sensors_due and sensors.start(now):
+                sensors_due = now + SENSOR_CHECK_SECONDS
             incidents.poll(now)
             archived = archive.poll(now)
             if archived is not None and archived.get('error'):

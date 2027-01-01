@@ -117,6 +117,103 @@ def test_snapshot_bounds_processes_and_never_reads_credentials(proc, monkeypatch
     assert 'NEVER_READ_SECRET' not in json.dumps(value)
 
 
+@pytest.fixture
+def sensor_stall(proc, tmp_path, monkeypatch):
+    pid = 7857
+    worker = proc / str(pid)
+    descriptors = worker / 'fd'
+    descriptors.mkdir(parents=True)
+    runtime = tmp_path / 'runtime'
+    runtime.mkdir()
+    cgroup = tmp_path / 'cgroup.procs'
+    cgroup.write_text(f'{pid}\n')
+    (worker / 'cgroup').write_text(f'0::/system.slice/{health.SENSORS}\n')
+    (worker / 'status').write_text('Name:\tpython\nState:\tD (disk sleep)\n')
+    (worker / 'stack').write_text('bcm2835_i2c_xfer\ni2cdev_ioctl\n')
+    (worker / 'wchan').write_text('wait_for_completion_timeout\n')
+    (worker / 'syscall').write_text('54 0x4 0x707 0x0\n')
+    (descriptors / '4').symlink_to('/dev/i2c-1')
+    (descriptors / '5').symlink_to('/some/private/dir/sensor-history.sqlite3-wal (deleted)')
+    (descriptors / '6').symlink_to('/some/private/dir/NEVER_READ_SECRET')
+    capture = health.SensorStallCapture(runtime, proc=proc, cgroup=cgroup)
+    start_ticks = 100 * capture.ticks_per_second
+    stat_prefix = f'{pid} (sensor (worker)) D' + ' 0' * 18
+    (worker / 'stat').write_text(f'{stat_prefix} {start_ticks}\n')
+    monkeypatch.setattr(health.time, 'monotonic', lambda: 123.5)
+    return capture, worker, stat_prefix, start_ticks
+
+
+def test_fresh_sensor_snapshot_skips_proc_probe(sensor_stall, monkeypatch):
+    capture, _, _, _ = sensor_stall
+    capture.path.write_text('{"updated_monotonic": 120}')
+
+    def unexpected_proc_read(*args, **kwargs):
+        pytest.fail('fresh sensor snapshot triggered a proc read')
+
+    monkeypatch.setattr(health, 'read', unexpected_proc_read)
+    assert capture.sample() == {}
+
+
+def test_stale_sensor_snapshot_captures_only_relevant_process_evidence(sensor_stall):
+    capture, worker, _, start_ticks = sensor_stall
+    capture.path.write_text('{"updated_monotonic": 110}')
+    snapshot = capture.sample()
+    assert snapshot['service'] == health.SENSORS
+    assert snapshot['sensor_snapshot_age_seconds'] == 13.5
+    assert snapshot['sample_number'] == 1
+    target, = snapshot['processes']
+    assert target['pid'] == int(worker.name) and target['start_ticks'] == start_ticks
+    assert target['status']['State'] == 'D (disk sleep)'
+    assert 'bcm2835_i2c_xfer' in target['stack']['value']
+    assert target['wchan']['value'] == 'wait_for_completion_timeout'
+    assert target['syscall']['value'] == '54 0x4 0x707 0x0'
+    assert target['descriptors']['targets'] == {'4': 'i2c-1', '5': 'sensor-history.sqlite3-wal'}
+    assert '/some/private/dir' not in json.dumps(snapshot)
+    assert 'NEVER_READ_SECRET' not in json.dumps(snapshot)
+
+
+def test_stale_sensor_snapshot_budget_rearms_after_recovery_or_pid_reuse(sensor_stall):
+    capture, worker, stat_prefix, start_ticks = sensor_stall
+    capture.path.write_text('{"updated_monotonic": 110}')
+    assert [capture.sample()['sample_number'] for _ in range(2)] == [1, 2]
+    assert capture.sample() == {}
+
+    capture.path.write_text('{"updated_monotonic": 120}')
+    assert capture.sample() == {}
+    capture.path.write_text('{"updated_monotonic": 110}')
+    assert [capture.sample()['sample_number'] for _ in range(2)] == [1, 2]
+    assert capture.sample() == {}
+
+    (worker / 'stat').write_text(f'{stat_prefix} {start_ticks + 1}\n')
+    snapshot = capture.sample()
+    assert snapshot['sample_number'] == 1
+    assert snapshot['processes'][0]['start_ticks'] == start_ticks + 1
+
+
+def test_missing_sensor_stack_keeps_syscall_but_rejects_changed_cgroup(sensor_stall):
+    capture, worker, _, _ = sensor_stall
+    capture.path.write_text('{"updated_monotonic": 110}')
+    (worker / 'stack').write_text('')
+    target, = capture.sample()['processes']
+    assert target['stack'] == {'error': 'empty_kernel_stack'}
+    assert target['syscall']['value'] == '54 0x4 0x707 0x0'
+
+    (worker / 'cgroup').write_text('0::/system.slice/other.service\n')
+    assert capture.sample() == {}
+
+
+def test_missing_sensor_snapshot_waits_for_startup_grace(sensor_stall, monkeypatch):
+    capture, worker, stat_prefix, _ = sensor_stall
+    start_ticks = 120 * capture.ticks_per_second
+    (worker / 'stat').write_text(f'{stat_prefix} {start_ticks}\n')
+    assert capture.sample() == {}
+    (capture.proc / 'uptime').write_text('131.0 42.0')
+    monkeypatch.setattr(health.time, 'monotonic', lambda: 131.0)
+    snapshot = capture.sample()
+    assert snapshot['sensor_snapshot_error'] == 'FileNotFoundError'
+    assert snapshot['processes'][0]['start_ticks'] == start_ticks
+
+
 class ImmediateProbe:
     def __init__(self):
         self.pending = None
