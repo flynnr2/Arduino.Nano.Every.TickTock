@@ -22,6 +22,8 @@ struct TunableDescriptor {
 };
 
 const TunableDescriptor* tunableRegistryBegin();
+// Only the prefix ending at tunableSettingsEnd() belongs to EEPROM and settings v1.
+const TunableDescriptor* tunableSettingsEnd();
 const TunableDescriptor* tunableRegistryEnd();
 size_t tunableRegistryCount();
 const TunableDescriptor* findTunableDescriptor(const char* cliName);

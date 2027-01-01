@@ -740,8 +740,9 @@ continuity result; `pps` is the discipliner state (`0` no PPS, `1` acquiring,
 ### C. Normal EEPROM persistence, reset and recovery
 
 Use the [persistent settings table](#persistent-settings) for names, units and
-ranges. Each successful `set` saves immediately; there is no separate save
-command. Keep before/after settings lists and the `eep` diagnostics, including
+ranges. Each successful `set` for those fields saves immediately. The separate
+[`verbosity` control](Command_Interface_Contract.md#runtime-diagnostic-verbosity)
+only changes RAM. Keep before/after settings lists and the `eep` diagnostics, including
 slot codes, sequence, loaded schema, migration and protection flags.
 
 - [ ] **C1 — Blank-device boot.** On a known blank spare device, confirm the

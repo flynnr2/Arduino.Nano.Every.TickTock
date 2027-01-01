@@ -123,6 +123,19 @@ for other modes and source qualification.
    PPS acquire lock, then look for `2` in the third value after `CPS`, as in
    `CPS,<sequence>,<timestamp>,2,...`. This check also works with **PPS only**.
 
+## Adjust diagnostic verbosity
+
+In Serial Monitor, send `get verbosity` to read the current level. Use
+`set verbosity 0` for **Quiet**, `set verbosity 1` for **Normal**, or
+`set verbosity 2` for **Full**. For example, setting Quiet returns
+`STS,OK,set,verbosity,0`.
+
+Measurements, startup metadata, command replies, warnings, errors and
+transition reports are available at every level. Normal and Full also
+provide periodic reference and PPS snapshots where supported. The level
+is held in RAM. A reset or power cycle restores Full.
+[Diagnostic output by level](../Development/Config_Defines_Guide.md#runtime-diagnostic-verbosity)
+
 ## If the IDE cannot build or upload
 
 - **GNSS menu missing or an undefined UART diagnostic symbol.** Check the

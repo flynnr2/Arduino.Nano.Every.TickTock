@@ -71,6 +71,9 @@ const TunableDescriptor REGISTRY[] = {
   TUNABLE(PARAM_PPS_CFG_REEMIT_DELAY_MS, "range 1..65535", ppsConfigReemitDelayMs, 1, 65535, Retune),
   TUNABLE(PARAM_PPS_ACQUIRE_MIN_MS, "range 1..65535", ppsAcquireMinMs, 1, 65535, Retune),
   TUNABLE(PARAM_PPS_METROLOGY_GRACE_MS, "read-only (retired)", ppsMetrologyGraceMs, 1, 86400000, Retired),
+  // Session controls follow the frozen settings prefix.
+  { "verbosity", "0 quiet, 1 normal, 2 full", 0, sizeof(Tunables::verbosity), &Tunables::verbosity,
+    Tunables::VERBOSITY_FULL, 0, TunableDescriptor::SetRule::Ordinary },
 };
 #undef TUNABLE
 
@@ -123,6 +126,11 @@ const TunableDescriptor* tunableRegistryBegin() {
 
 const TunableDescriptor* tunableRegistryEnd() {
   return &REGISTRY[0] + (sizeof(REGISTRY) / sizeof(REGISTRY[0]));
+}
+
+const TunableDescriptor* tunableSettingsEnd() {
+  constexpr size_t sessionControls = 1; // verbosity
+  return tunableRegistryEnd() - sessionControls;
 }
 
 size_t tunableRegistryCount() {

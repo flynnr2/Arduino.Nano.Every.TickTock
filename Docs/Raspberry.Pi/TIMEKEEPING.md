@@ -317,6 +317,12 @@ Direct GPS validity and Pi PPS freshness remain commissioning checks using the
 OS diagnostics above.
 Nano PPS state remains a separate display. Retain hardware commissioning evidence.
 
+For Pi recordings used to diagnose Nano timing, use Nano Normal
+(`set verbosity 1`) or Full (`set verbosity 2`) so the recorder receives
+periodic `PPS_DIAG` and, for managed GNSS, `ref` snapshots. Full also captures
+the extra diagnostics enabled in the build and is restored on every Nano boot.
+[Nano verbosity commands](../Nano.Every/Nano_Every_Setup.md#adjust-diagnostic-verbosity)
+
 ## Meaning of recorded time
 
 Chrony corrects the Pi wall clock, not Nano capture counters. Even with accurate

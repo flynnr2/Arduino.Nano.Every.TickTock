@@ -82,6 +82,11 @@ void handleSetCommand(char* name, char* val) {
     return;
   }
 
+  if (descriptor >= tunableSettingsEnd()) {
+    emitTunableCommandAck(STS_TUNABLES_SET, descriptor);
+    return;
+  }
+
   const TunableConfig candidate = getCurrentConfig();
   if (!validateConfig(candidate)) {
     applyConfig(before);

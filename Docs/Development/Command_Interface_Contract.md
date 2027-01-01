@@ -73,7 +73,8 @@ The firmware lists command usage for `help` and recognized command targets,
 including `help reference`. The `help tunables` command lists registered names,
 current values and available validation text. An unknown help target prints
 `No such command: <target>` and usage. The compiled `receiverProfile` and
-retired `ppsMetrologyGraceMs` values are read-only. Help uses the same bounded
+retired `ppsMetrologyGraceMs` values are read-only. The list includes the
+RAM-only `verbosity` control. Help uses the same bounded
 writer as capture output and services receiver input while waiting for transmit
 space.
 
@@ -108,8 +109,28 @@ intended receiver to change the ID.
 
 With `CLI_ALLOW_MUTATIONS=0`:
 
-- Any `set ...` form is rejected before arg parsing:
+- Any `set ...` form is rejected before argument validation:
   - STS: `STS,INVALID_PARAM,set disabled by build policy`
+
+### Runtime diagnostic verbosity
+
+`get verbosity` returns the current numeric level. Use `set verbosity 0`
+for Quiet, `set verbosity 1` for Normal or `set verbosity 2` for Full.
+For example, setting Quiet and reading it back gives these replies.
+
+```text
+> set verbosity 0
+STS,OK,set,verbosity,0
+> get verbosity
+STS,OK,get,verbosity,0
+```
+
+The level is held in RAM and starts at Full on every boot. It has no EEPROM
+field and does not appear in the effective-settings record. `get verbosity`
+is available on read-only CLI builds. `set verbosity` follows the normal
+`CLI_ALLOW_MUTATIONS` policy and rejects invalid values with
+`STS,INVALID_VALUE,...`. See the
+[diagnostic output by level](Config_Defines_Guide.md#runtime-diagnostic-verbosity).
 
 ### `reset defaults`
 
@@ -124,7 +145,7 @@ With `CLI_ALLOW_MUTATIONS=1`:
 
 With `CLI_ALLOW_MUTATIONS=0`:
 
-- Any `reset ...` form is rejected before arg parsing:
+- Any `reset ...` form is rejected before argument validation:
   - STS: `STS,INVALID_PARAM,reset disabled by build policy`
 
 ### `repair eeprom`
@@ -265,10 +286,11 @@ instead attempt an `INTERNAL_ERROR` response.
 These payload action tokens map to `STS_TUNABLES_GET`, `STS_TUNABLES_SET`, and `STS_TUNABLES_RESET`.
 
 `set` accepts decimal digits for unsigned settings. `fixedXcm`, `fixedYcm` and
-`fixedZcm` additionally accept signed decimal centimetres. It checks the same
-semantic rules as EEPROM loading, before applying any normalization. Invalid
-values or incompatible pairs return `INVALID_VALUE` and restore the previous
-live settings. A semantically incompatible configuration reports
+`fixedZcm` additionally accept signed decimal centimetres. For persistent
+settings, it checks the same semantic rules as EEPROM loading before applying
+any normalization. Invalid values or incompatible pairs return `INVALID_VALUE`
+and restore the previous live settings. A semantically incompatible
+configuration reports
 `STS,INVALID_VALUE,incompatible settings; check ranges and receiver timing mode`.
 For example, `set ppsUnlockCount 100` and a slow shift below the fast shift
 are rejected.
@@ -280,17 +302,16 @@ survey limits and signed fixed ECEF coordinates. These settings use the same
 verified EEPROM persistence and rollback contract. Changing saved receiver
 settings does not itself acknowledge successful receiver configuration.
 
-Success is acknowledged only after EEPROM readback verifies the header, payload
-and final commit marker. A failed write returns `INTERNAL_ERROR`, restores the
-previous live settings and preserves the other valid EEPROM slot. Change related
-thresholds in an order that keeps each intermediate configuration valid: raise
-an unlock threshold before raising its lock threshold, for example.
+For persistent settings, success is acknowledged only after EEPROM readback
+verifies the header, payload and final commit marker. A failed write returns
+`INTERNAL_ERROR`, restores the previous live settings and preserves the other
+valid EEPROM slot. Change related thresholds in an order that keeps each
+intermediate configuration valid, for example by raising an unlock threshold
+before raising its lock threshold.
 
-A success acknowledgement reports firmware-verified persistence; a host need
-not perform a second EEPROM readback to establish what that acknowledgement
-means. If the acknowledgement is lost or times out, execution is uncertain. A
-command may have completed even though the host did not receive its reply; inspect
-current settings and slot status before deciding whether to retry.
+A successful persistent-setting acknowledgement reports firmware-verified
+persistence. If the acknowledgement is lost or times out, execution is
+uncertain. Inspect current settings and slot status before retrying.
 
 `repair eeprom` restores redundancy by copying the newest valid saved settings
 into the other slot and verifying the write. It preserves live settings and
@@ -304,7 +325,8 @@ slot diagnostics from EEPROM, so the repair can be checked without rebooting.
 `reset defaults` explicitly restores and saves the default writable settings,
 including optical polarity and receiver timing mode, resets PPS runtime state,
 clears partial optical capture state, and replays CFG metadata and the
-active schema declarations. It may replace unsupported EEPROM schemas;
+active schema declarations. Verbosity remains at its current level until you
+change it again or reboot. The command may replace unsupported EEPROM schemas;
 ordinary `set` and `repair eeprom` protect them. See the
 [EEPROM migration and recovery rules](Firmware_Updates.md#eeprom-layout-and-recovery).
 

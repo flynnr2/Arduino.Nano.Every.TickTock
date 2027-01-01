@@ -13,6 +13,8 @@
 #include <cstdio>
 #include <cstring>
 
+namespace Tunables { uint8_t verbosity = 2; }
+
 namespace {
 uint32_t now;
 unsigned gnssSnapshots, usbSnapshots, acquires, sendAttempts, releases;
@@ -123,6 +125,12 @@ void testReporter() {
   assert(acquires == 5 && sendAttempts == 4 && releases == 4);
   reportAt(period - 1);
   assert(acquires == 6 && sendAttempts == 5 && releases == 5 && !formatHeld);
+
+  Tunables::verbosity = 1;
+  reportAt(2 * period - 1);
+  Tunables::verbosity = 0;
+  reportAt(3 * period - 1);
+  assert(acquires == 6 && sendAttempts == 5 && releases == 5);
 }
 }
 #endif

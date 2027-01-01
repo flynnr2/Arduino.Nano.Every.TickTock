@@ -48,9 +48,27 @@ Constraints enforced by `Config.h`:
 
 ## Optional telemetry / diagnostics surface
 
+### Runtime diagnostic verbosity
+
+Use `get verbosity` to read the current level or `set verbosity <level>` to
+change it until the next reset or power cycle. Every boot starts at Full (`2`).
+
+- **Quiet (`0`)** keeps measurements, metadata, command replies, warnings,
+  errors, and requested `reference status` output, plus transition records
+  (`REF_EVT` and `PPS_EVT`) where available.
+- **Normal (`1`)** adds periodic `ref` and `PPS_DIAG` status snapshots.
+- **Full (`2`)** also emits build-enabled latency traces and summaries
+  (`LT` and `LTS`), `stack_canary`, `BUF` and periodic `serial_diag` reports.
+
+Dedicated `RMC_FRAC` records from builds with RMC statistics are available at
+every level. The build selects eligible diagnostics and the capture record
+schemas. The runtime level controls diagnostic emission.
+See the [verbosity command contract](Command_Interface_Contract.md#runtime-diagnostic-verbosity).
+
 ### Diagnostic inventory by build profile
 
-Verify the installed profile through the reported build identity. The
+The inventory below describes Full verbosity. Verify the installed profile
+through the reported build identity. The
 `production` and `spike-only` profiles emit five-second latency summaries
 and trace retained optical tick, optical tock and PPS events at or above
 the spike threshold. `every-event` traces every retained event and includes

@@ -182,7 +182,7 @@ static void servicePpsDiagnostics(uint32_t now_ms) {
     last_pps_diagnostic_failure_ms = now_ms;
     pps_diagnostic_retry_pending = !emitPpsDiagnostic(*event, true);
     if (!pps_diagnostic_retry_pending) pps_diagnostic_events.pop();
-  } else if (elapsed32(now_ms, last_pps_diagnostic_ms) >= 5000UL) {
+  } else if (Tunables::periodicTimingReports() && elapsed32(now_ms, last_pps_diagnostic_ms) >= 5000UL) {
     last_pps_diagnostic_ms = now_ms;
     stagePpsDiagnosticEvidence();
     refreshPpsDiagnosticContext(now_ms);
@@ -573,14 +573,17 @@ static void processTcbLatencyDiagnostics(uint32_t now_ms) {
     if (ev.latency16 > bucket->max) bucket->max = ev.latency16;
     const bool is_spike = ev.latency16 >= (uint16_t)TCB_LATENCY_SPIKE_THRESHOLD_CYCLES;
     if (is_spike) bucket->spikes++;
-    if (ENABLE_TCB_LATENCY_TRACE_ALL || is_spike) {
+    // Keep draining the capture ring even when trace output is muted.
+    if (Tunables::fullDiagnostics() && (ENABLE_TCB_LATENCY_TRACE_ALL || is_spike)) {
       emit_tcb_latency_trace_event(now_ms, ev);
     }
   }
 
   if ((uint32_t)(now_ms - tcb_latency_last_summary_ms) >= (uint32_t)TCB_LATENCY_SUMMARY_PERIOD_MS) {
     tcb_latency_last_summary_ms = now_ms;
-    emit_tcb_latency_summary(now_ms, captureDroppedTcbLatencyTraceEvents(), stats);
+    if (Tunables::fullDiagnostics()) {
+      emit_tcb_latency_summary(now_ms, captureDroppedTcbLatencyTraceEvents(), stats);
+    }
     for (auto& bucket : stats) bucket = TcbLatencyStats{};
   }
 }
@@ -653,7 +656,7 @@ void pendulumLoop() {
   restartBreadcrumbsSetLoopPhase(RESTART_BC_LOOP_PHASE_PERIODIC_TELEMETRY);
 #endif
 #if ENABLE_PERIODIC_SERIAL_DIAG_STS
-  if (startup_output_ready &&
+  if (startup_output_ready && Tunables::fullDiagnostics() &&
       (uint32_t)(now_ms - last_serial_diag_telemetry_ms) >= (uint32_t)SERIAL_DIAG_PERIOD_MS) {
     last_serial_diag_telemetry_ms = now_ms;
     emitStatusSerialDiagnostics();

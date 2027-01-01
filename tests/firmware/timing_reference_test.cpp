@@ -40,6 +40,7 @@ bool uartDiagnosticsSnapshot(uint8_t instance,UartDiagnosticsSnapshot& out) {
 uint32_t tcb0NowCoherentMainLoop() { return captureTick + (now - captureMs) * 16000U; }
 namespace Tunables {
 uint8_t opticalBlockedHigh=1,receiverTimingMode=0,externalPpsQualified=0;
+uint8_t verbosity=2;
 #if GNSS_TARGET == GNSS_TARGET_ALL
 uint8_t receiverProfile=0;
 #endif
@@ -319,6 +320,23 @@ int main() {
  assert(key(statuses[0],"v")=="2" && key(statuses[0],"ref_fail")=="0000");
  assert(key(statuses[0],"ms")==std::to_string(t+5203));
  assert(std::stoul(key(statuses[0],"seq"))==std::stoul(key(events[2],"seq"))+1);
+
+ // Quiet suppresses the periodic summary, with status and transitions intact.
+ Tunables::verbosity=0;
+ service(t+10203);
+ assert(statuses.size()==1);
+ emitReferenceStatus();
+ assert(statuses.size()==2 && key(statuses.back(),"ref_fail")=="0000");
+ pinLevel=HIGH;service(t+10204);
+ assert(events.size()==4 && key(events.back(),"fail")=="0001");
+ pinLevel=LOW;service(t+10205);service(t+10235);
+ assert(events.size()==5 && key(events.back(),"fail")=="0000" && statuses.size()==2);
+ Tunables::verbosity=1;
+ service(t+15203);
+ assert(statuses.size()==3 && key(statuses.back(),"ms")==std::to_string(t+15203));
+ Tunables::verbosity=2;
+ service(t+20203);
+ assert(statuses.size()==4 && key(statuses.back(),"ms")==std::to_string(t+20203));
 
  // Shared adapter waits for the actual UART software ring and shift register
  // after sending PMTK251. It then waits for settling before re-identifying.

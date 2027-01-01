@@ -222,107 +222,69 @@ void processSerialCommands() {
       char *token = strtok_r(cmdBuf, " ", &save);
       if (token) {
         noteSerialCommandActivity();
-        bool stopProcessingCommand = false;
-        auto rejectExtraArgs = [&](const char* statusDetail) {
-          if (strtok_r(NULL, " ", &save)) {
-            sendStatus(StatusCode::InvalidParam, statusDetail);
-            return true;
-          }
-          return false;
-        };
+        // All commands accept at most one argument except set. Parse the
+        // common prefix once to keep command dispatch small on the Nano.
+        char* arg = strtok_r(nullptr, " ", &save);
+        char* value = arg ? strtok_r(nullptr, " ", &save) : nullptr;
         if (equalsIgnoreCaseAscii(token, CMD_HELP) || strcmp(token, "?") == 0) {
-          char* arg1 = strtok_r(NULL, " ", &save);
-          if (arg1 && rejectExtraArgs("help takes at most one argument")) {
-            stopProcessingCommand = true;
-          }
-          if (!stopProcessingCommand) {
-            handleHelp(arg1);
-          }
+          if (value) sendStatus(StatusCode::InvalidParam, "help takes at most one argument");
+          else handleHelp(arg);
         } else if (equalsIgnoreCaseAscii(token, CMD_GET)) {
-          char *name = strtok_r(NULL, " ", &save);
-          if (!name) {
-            handleGetCommand(name);
-            stopProcessingCommand = true;
-          }
-          if (!stopProcessingCommand &&
-              rejectExtraArgs("get requires exactly one parameter")) {
-            stopProcessingCommand = true;
-          }
-          if (!stopProcessingCommand) {
-            handleGetCommand(name);
-          }
+          if (value) sendStatus(StatusCode::InvalidParam, "get requires exactly one parameter");
+          else handleGetCommand(arg);
         } else if (equalsIgnoreCaseAscii(token, CMD_SET)) {
 #if CLI_ALLOW_MUTATIONS
-          char *name = strtok_r(NULL, " ", &save);
-          char *val  = strtok_r(NULL, " ", &save);
-          if (name && val &&
-              rejectExtraArgs("set requires exactly <param> <value>")) {
-            stopProcessingCommand = true;
-          }
-          if (!stopProcessingCommand) {
-            handleSetCommand(name, val);
-          }
+          if (value && strtok_r(nullptr, " ", &save)) {
+            sendStatus(StatusCode::InvalidParam, "set requires exactly <param> <value>");
+          } else handleSetCommand(arg, value);
 #else
           sendStatus(StatusCode::InvalidParam, "set disabled by build policy");
 #endif
         } else if (equalsIgnoreCaseAscii(token, "reference")) {
-          char* action=strtok_r(NULL," ",&save);
-          if (!action || (!equalsIgnoreCaseAscii(action,"status") && !equalsIgnoreCaseAscii(action,"restart"))) {
-            sendStatus(StatusCode::InvalidParam,"reference requires status or restart");
-          } else if (!rejectExtraArgs("reference takes one action")) {
-            if(equalsIgnoreCaseAscii(action,"status")) emitReferenceStatus();
-            else {
+          const bool status = equalsIgnoreCaseAscii(arg, "status");
+          if (!status && !equalsIgnoreCaseAscii(arg, "restart")) {
+            sendStatus(StatusCode::InvalidParam, "reference requires status or restart");
+          } else if (value) {
+            sendStatus(StatusCode::InvalidParam, "reference takes one action");
+          } else if (status) {
+            emitReferenceStatus();
+          } else {
 #if CLI_ALLOW_MUTATIONS
-              referenceBegin();
-              sendStatus(StatusCode::Ok,"reference,restart");
+            referenceBegin();
+            sendStatus(StatusCode::Ok, "reference,restart");
 #else
-              sendStatus(StatusCode::InvalidParam,"reference restart disabled by build policy");
+            sendStatus(StatusCode::InvalidParam, "reference restart disabled by build policy");
 #endif
-            }
           }
         } else if (equalsIgnoreCaseAscii(token, "repair")) {
 #if CLI_ALLOW_MUTATIONS
-          char *action = strtok_r(NULL, " ", &save);
-          if (!rejectExtraArgs("repair requires exactly eeprom")) {
-            handleRepairCommand(action);
-          }
+          if (value) sendStatus(StatusCode::InvalidParam, "repair requires exactly eeprom");
+          else handleRepairCommand(arg);
 #else
           sendStatus(StatusCode::InvalidParam, "repair disabled by build policy");
 #endif
         } else if (equalsIgnoreCaseAscii(token, CMD_RESET)) {
 #if CLI_ALLOW_MUTATIONS
-          char *action = strtok_r(NULL, " ", &save);
-          if (action &&
-              rejectExtraArgs("reset requires exactly one action")) {
-            stopProcessingCommand = true;
-          }
-          if (!stopProcessingCommand) {
-            handleResetCommand(action);
-          }
+          if (value) sendStatus(StatusCode::InvalidParam, "reset requires exactly one action");
+          else handleResetCommand(arg);
 #else
           sendStatus(StatusCode::InvalidParam, "reset disabled by build policy");
 #endif
         } else if (equalsIgnoreCaseAscii(token, CMD_EMIT)) {
-          char *sub = strtok_r(NULL, " ", &save);
-          if (!sub) {
+          const bool meta = equalsIgnoreCaseAscii(arg, CMD_EMIT_META);
+          if (!arg) {
             sendStatus(StatusCode::InvalidParam, "emit requires subcommand");
-          } else if (!equalsIgnoreCaseAscii(sub, CMD_EMIT_META) &&
-                     !equalsIgnoreCaseAscii(sub, CMD_EMIT_STARTUP)) {
-            sendStatus(StatusCode::UnknownCommand, sub);
+          } else if (!meta && !equalsIgnoreCaseAscii(arg, CMD_EMIT_STARTUP)) {
+            sendStatus(StatusCode::UnknownCommand, arg);
+          } else if (value) {
+            sendStatus(StatusCode::InvalidParam, "emit <meta|startup> takes no arguments");
+          } else if (meta) {
+            sendStatus(StatusCode::Ok, STS_EMIT_META);
+            emitMetadataNow();
           } else {
-            char *extra = strtok_r(NULL, " ", &save);
-            if (extra) {
-              sendStatus(StatusCode::InvalidParam, "emit <meta|startup> takes no arguments");
-            } else {
-              sendStatus(StatusCode::Ok,
-                         equalsIgnoreCaseAscii(sub, CMD_EMIT_META) ? STS_EMIT_META : STS_EMIT_STARTUP);
-              if (equalsIgnoreCaseAscii(sub, CMD_EMIT_META)) {
-                emitMetadataNow();
-              } else {
-                noteExplicitStartupReplayRequest();
-                emitStartupNow();
-              }
-            }
+            sendStatus(StatusCode::Ok, STS_EMIT_STARTUP);
+            noteExplicitStartupReplayRequest();
+            emitStartupNow();
           }
         } else {
           sendStatus(StatusCode::UnknownCommand, token);

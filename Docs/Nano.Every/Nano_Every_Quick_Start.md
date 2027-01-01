@@ -76,3 +76,8 @@ directory. The IDE's Upload button compiles its own image.
    Let it regain lock, then confirm `pps_state_before=2` in PPS rows and check
    sequence continuity and drop counters. For continuous recording, see the
    [Pi recording checklist](../Raspberry.Pi/SETUP_CHECKLIST.md).
+
+For a quieter serial console, send `set verbosity 0`. Capture records and
+transition reports still appear. The Nano starts in Full (`2`) on each boot,
+including after a USB connection that resets it.
+[Verbosity commands and levels](Nano_Every_Setup.md#adjust-diagnostic-verbosity)

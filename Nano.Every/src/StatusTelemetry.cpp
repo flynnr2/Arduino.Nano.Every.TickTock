@@ -358,7 +358,7 @@ void emitActiveSettings() {
   char* line = prepareStatusLineBuf();
   if (!line) return;
   int used = snprintf(line, CSV_PAYLOAD_MAX, "settings,1,%lu", (unsigned long)configSequence());
-  for (const TunableDescriptor* it=tunableRegistryBegin(); it!=tunableRegistryEnd(); ++it) {
+  for (const TunableDescriptor* it=tunableRegistryBegin(); it!=tunableSettingsEnd(); ++it) {
     referenceDrainRx();
     if (used <= 0 || used >= (int)CSV_PAYLOAD_MAX) break;
     const int n = snprintf(line+used, CSV_PAYLOAD_MAX-used, ",%ld", (long)it->currentValue());

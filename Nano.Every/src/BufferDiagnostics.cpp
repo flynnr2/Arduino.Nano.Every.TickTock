@@ -1,5 +1,6 @@
 #include "BufferDiagnostics.h"
 #if ENABLE_BUFFER_DIAGNOSTICS
+#include "Config.h"
 #include "UartDiagnostics.h"
 #include "PendulumCapture.h"
 #include "PeriodAssembler.h"
@@ -21,6 +22,7 @@ void appendHex(char*& out, const void* data, uint8_t size) {
 }
 
 void bufferDiagnosticsReportAfterLoop() {
+  if (!Tunables::fullDiagnostics()) return;
   static uint32_t lastReport;
   const uint32_t now = platformMillis();
   if (uint32_t(now - lastReport) < BUFFER_DIAGNOSTICS_PERIOD_MS) return;

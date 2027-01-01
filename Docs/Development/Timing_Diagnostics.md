@@ -6,11 +6,16 @@ version 1 for older captures. Masks are hexadecimal, other numbers are decimal,
 and `ms` is wrapping unsigned 32-bit Nano monotonic time. Host receipt UTC
 describes delivery and can lag a queued transition.
 
+Use Normal (`set verbosity 1`) or Full (`set verbosity 2`) when collecting
+periodic reference and PPS snapshots. Quiet still emits transitions and
+answers an explicit `reference status` command.
+[Runtime verbosity levels](Config_Defines_Guide.md#runtime-diagnostic-verbosity)
+
 ## Reference mask
 
 `REF_EVT` reports evaluated reference transitions. `ref` provides the periodic
-and requested reference status. Transitions are sent promptly; the compatible
-`ref` summary remains on a five-second cadence instead of duplicating each event.
+and requested reference status. Transitions are sent promptly and periodic
+`ref` summaries run on a five-second cadence in Normal and Full.
 `fail`/`prev` in an event and `ref_fail` in a
 status are four hexadecimal digits. A set bit is a blocking condition. Only
 checks relevant to the selected source, receiver and timing mode apply.
@@ -114,8 +119,9 @@ with `step`, `parse`, the UART diagnostics and the raw PPS records.
 ## PPS mask and snapshots
 
 `PPS_EVT` captures changes in the PPS failure mask or discipliner state, including
-freshness failures when no captures arrive. `PPS_DIAG` reports current state about
-every five seconds when pending transitions have drained. Masks are two hex digits.
+freshness failures when no captures arrive. At Normal or Full, `PPS_DIAG` reports
+current state about every five seconds when pending transitions have drained.
+Masks are two hex digits.
 
 | Mask | Condition                                          |
 | ---- | -------------------------------------------------- |

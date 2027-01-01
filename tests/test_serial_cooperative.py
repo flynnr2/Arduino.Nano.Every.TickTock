@@ -8,8 +8,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("trace_all", [0, 1])
-def test_serial_cooperative_transport_and_commands(tmp_path, trace_all):
+@pytest.mark.parametrize("trace_all,mutations", [(0, 1), (1, 1), (0, 0)])
+def test_serial_cooperative_transport_and_commands(tmp_path, trace_all, mutations):
     compiler = shutil.which("c++")
     if not compiler:
         pytest.skip("A host C++ compiler is required")
@@ -47,7 +47,7 @@ extern FakeSerial Serial;
     binary = tmp_path / "serial_cooperative_test"
     subprocess.run([
         compiler, "-std=c++11", "-O2", "-Wall", "-Wextra",
-        "-DF_CPU=16000000UL", f"-DENABLE_TCB_LATENCY_TRACE_ALL={trace_all}",
+        f"-DCLI_ALLOW_MUTATIONS={mutations}", "-DF_CPU=16000000UL", f"-DENABLE_TCB_LATENCY_TRACE_ALL={trace_all}",
         "-I", str(tmp_path), "-I", str(ROOT / "Nano.Every/src"),
         str(ROOT / "tests/firmware/serial_cooperative_test.cpp"),
         str(ROOT / "Nano.Every/src/SerialHelp.cpp"),

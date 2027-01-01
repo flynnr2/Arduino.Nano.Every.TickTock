@@ -384,7 +384,7 @@ uint32_t configSequence() { return currentSeq; }
 
 TunableConfig getCurrentConfig() {
   TunableConfig cfg = {};
-  for (const TunableDescriptor* it = tunableRegistryBegin(); it != tunableRegistryEnd(); ++it) {
+  for (const TunableDescriptor* it = tunableRegistryBegin(); it != tunableSettingsEnd(); ++it) {
     if (!it->runtimeValue) continue;
     memcpy((uint8_t*)&cfg + it->configOffset, it->runtimeValue, it->valueSize);
   }
@@ -394,7 +394,7 @@ TunableConfig getCurrentConfig() {
 }
 
 void applyConfig(const TunableConfig &cfg) {
-  for (const TunableDescriptor* it = tunableRegistryBegin(); it != tunableRegistryEnd(); ++it) {
+  for (const TunableDescriptor* it = tunableRegistryBegin(); it != tunableSettingsEnd(); ++it) {
     if (!it->runtimeValue) continue;
     memcpy(it->runtimeValue, (const uint8_t*)&cfg + it->configOffset, it->valueSize);
   }

@@ -581,7 +581,7 @@ void reportReferenceAt(uint32_t now) {
     if(eventRetryPending)lastEventFailure=now;
     else referenceEvents.pop();
   }
-  else if(uint32_t(now-lastReport)>=5000) {
+  else if(Tunables::periodicTimingReports() && uint32_t(now-lastReport)>=5000) {
     emitCurrentReferenceStatus();
     lastReport=now;
   }

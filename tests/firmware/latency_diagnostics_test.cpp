@@ -3,6 +3,8 @@
 #include <iostream>
 #include "PendulumTelemetry.h"
 
+namespace Tunables { uint8_t verbosity = 2; }
+
 // These checks execute extracted production functions on a host, not an MCU emulator.
 #define ATOMIC_RESTORESTATE 0
 #define ATOMIC_BLOCK(x) for (bool once=true; once; once=false)
@@ -85,4 +87,12 @@ int main() {
     bucket.spikes=UINT32_MAX;
   }
   emit_tcb_latency_summary(UINT32_MAX,UINT32_MAX,maxStats);
+
+  // The wire output must contain neither a spike nor a summary below Full.
+  Tunables::verbosity = 1;
+  tcbLatencyTracePushIsr(1, TCB_LATENCY_EDGE_TICK, 17, 100000, 1000, 1200, 200);
+  processTcbLatencyDiagnostics(30000);
+  Tunables::verbosity = 0;
+  tcbLatencyTracePushIsr(1, TCB_LATENCY_EDGE_TICK, 18, 100000, 1000, 1200, 200);
+  processTcbLatencyDiagnostics(35000);
 }

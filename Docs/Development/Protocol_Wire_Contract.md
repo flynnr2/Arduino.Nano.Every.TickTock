@@ -190,9 +190,11 @@ older build leaves this capability unknown. The `gnss-stats` profile appends
 ## Effective settings
 
 Startup, `emit meta` and `emit startup` send `build_id` and `settings` before
-the schema and configuration. Successful `set` and `reset defaults` commands
-also emit the settings after the acknowledgement. This synthetic example
-uses EEPROM sequence 42.
+the schema and configuration. Successful changes to persistent settings and
+`reset defaults` also emit the settings after the acknowledgement. The
+RAM-only `set verbosity` command sends just its acknowledgement. Its value
+is available through `get verbosity` and is excluded from the snapshot.
+This synthetic example uses EEPROM sequence 42.
 
 ```text
 STS,PROGRESS_UPDATE,settings,1,42,1,0,0,0,600,500,0,0,0,3,8,50,150,175,600,30,300,900,5,60000,2200,2200,2000,60000,120000
@@ -219,7 +221,8 @@ the active settings unknown. Request `emit meta` to refresh them. The
 ## Stack watermark telemetry
 
 Default builds paint unused SRAM before setup with a 32-byte guard below the
-current stack, and emit this best-effort status family every 10 seconds:
+current stack. At Full verbosity they emit this best-effort status family
+every 10 seconds:
 
 ```text
 STS,PROGRESS_UPDATE,stack_canary,v=1,ms=10000,painted_bytes=2900,untouched_min_bytes=2400,heap_moved=0
@@ -378,6 +381,11 @@ a reporting hold, in microseconds (1–999999). Zero means no fractional trigger
 on this transition. Treat an absent field as unknown. Periodic `ref` records
 do not include it.
 
+Normal and Full verbosity emit periodic `ref` and `PPS_DIAG` records where
+supported. Every level retains the `REF_EVT` and `PPS_EVT` transitions and
+answers `reference status`.
+[Runtime verbosity levels](Config_Defines_Guide.md#runtime-diagnostic-verbosity)
+
 See [timing diagnostic versions](Timing_Diagnostics.md#rmc-recovery-diagnostics-reference-version-2)
 for legacy masks and [RMC recovery](RMC_PPS_Recovery.md) for admission, deadlines
 and next-edge recovery.
@@ -407,7 +415,8 @@ STS,PROGRESS_UPDATE,RMC_FRAC,1,<fraction_us>,<lost>,<utc>,<ordinal>,<status>
   for `A` or `86` for `V`. A missing or multi-character status field is
   represented by `0`.
 
-Periodic `ref` status adds `rmc_seen`, `frac_seen` and `frac_lost` for the
+`RMC_FRAC` records remain available at every verbosity level. Periodic `ref`
+status at Normal or Full adds `rmc_seen`, `frac_seen` and `frac_lost` for the
 cumulative totals of parsed timestamps, parsed nonzero fractions and diagnostic
 queue drops. These statistics cover RMC input independently of the
 `REF_EVT` field `frac_us`, which records the trigger for a reporting hold.

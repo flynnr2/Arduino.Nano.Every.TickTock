@@ -288,6 +288,7 @@ int main() {
   assert(accepted.find("opticalBlockedHigh = 1; see firmware settings guide\r\n") == 0);
   assert(accepted.find("fixedXcm = -700000000; see firmware settings guide\r\n") != std::string::npos);
   assert(accepted.find("ppsMetrologyGraceMs = 120000; read-only (retired)\r\n") != std::string::npos);
+  assert(accepted.find("verbosity = 2; 0 quiet, 1 normal, 2 full\r\n") != std::string::npos);
   assert(size_t(std::count(accepted.begin(), accepted.end(), '\n')) == tunableRegistryCount());
   assert(wallUs > 60000 && rxDropped == 0 && rxDrained > 100);
   advance(10000);
@@ -321,11 +322,33 @@ int main() {
   commandInput("get a extra\nset a b extra\nreference status extra\nemit startup extra\nhelp one two\n");
   runCommands();
   assert(actions == std::vector<std::string>(5, "activity"));
+  commandInput("get verbosity\nset verbosity 0\nset verbosity 0 extra\n");
+  runCommands();
+#if CLI_ALLOW_MUTATIONS
+  assert(actions == std::vector<std::string>({"activity", "get:verbosity", "activity",
+                                               "set:verbosity:0", "activity"}));
+  assert(accepted.find("set requires exactly <param> <value>") != std::string::npos);
+  commandInput("reset defaults extra\nrepair eeprom extra\nreference restart extra\n");
+  runCommands();
+  assert(actions == std::vector<std::string>(3, "activity"));
+  commandInput("reset defaults\nrepair eeprom\nreference restart\n");
+  runCommands();
+  assert(actions == std::vector<std::string>({"activity", "reset:defaults", "activity",
+                                               "repair:eeprom", "activity", "reference:restart"}));
+#else
+  assert(actions == std::vector<std::string>({"activity", "get:verbosity", "activity", "activity"}));
+  assert(accepted.find("set disabled by build policy") != std::string::npos);
+#endif
+  commandInput("reference\nemit\nemit MeTa\n");
+  runCommands();
+  assert(actions == std::vector<std::string>({"activity", "activity", "activity", "meta"}));
+  assert(accepted.find("reference requires status or restart") != std::string::npos);
+  assert(accepted.find("emit requires subcommand") != std::string::npos);
   commandInput("get a\r\n\nreference status\nset a b\nemit startup\n");
   runCommands();
   assert(std::find(actions.begin(), actions.end(), "get:a") != actions.end());
   assert(std::find(actions.begin(), actions.end(), "reference:status") != actions.end());
-  assert(std::find(actions.begin(), actions.end(), "set:a:b") != actions.end());
+  assert((std::find(actions.begin(), actions.end(), "set:a:b") != actions.end()) == bool(CLI_ALLOW_MUTATIONS));
   assert(actions.back() == "startup");
   assert(coreMicrosCalls == 0);
   std::cout << "cooperative serial transport and command budgets passed\n";

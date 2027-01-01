@@ -2,6 +2,7 @@
 #include "PendulumProtocol.h"
 
 namespace Tunables {
+  uint8_t verbosity = VERBOSITY_FULL;
   uint8_t opticalBlockedHigh = 1;
   uint8_t receiverTimingMode = 0;
   uint8_t externalPpsQualified = 0;

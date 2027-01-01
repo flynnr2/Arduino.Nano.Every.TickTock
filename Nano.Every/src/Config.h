@@ -300,6 +300,13 @@ static_assert(RMC_RECOVERY_TOLERANCE_MS >= 0 && RMC_RECOVERY_TOLERANCE_MS < 500,
               "RMC recovery tolerance must be in [0, 500) ms");
 
 namespace Tunables {
+  // Session only. Never stored in the configuration journal or settings snapshot.
+  constexpr uint8_t VERBOSITY_NORMAL = 1;
+  constexpr uint8_t VERBOSITY_FULL = 2;
+  extern uint8_t verbosity;
+  inline bool periodicTimingReports() { return verbosity >= VERBOSITY_NORMAL; }
+  inline bool fullDiagnostics() { return verbosity == VERBOSITY_FULL; }
+
   extern uint8_t opticalBlockedHigh;
 #if GNSS_TARGET == GNSS_TARGET_ALL
   extern uint8_t receiverProfile; // Host tests exercise multiple drivers.

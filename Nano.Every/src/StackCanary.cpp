@@ -58,6 +58,7 @@ __attribute__((noinline)) void reportAfterLoop() {
          *reinterpret_cast<volatile const uint8_t*>(cursor) == marker(cursor))
     ++cursor;
   minimumUntouched = cursor - paintBegin;
+  if (!Tunables::fullDiagnostics()) return;
 
   constexpr auto owner = FormatBufferOwner::StatusTelemetry;
   char* line = tryAcquireFormatBuffer(owner);

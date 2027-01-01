@@ -425,6 +425,40 @@ static void testDiagnosticDelivery() {
 #endif
 }
 
+static void testDiagnosticVerbosity() {
+  reset();
+  Tunables::verbosity = 0;
+  servicePpsDiagnostics(5000);
+  assert(diagnostics.empty());
+
+  // A real PPS failure transition still produces its event at Quiet.
+  test_ms = 5001;
+  process_pps(0);
+  servicePpsDiagnostics(test_ms);
+  expectDiagnostic("PPS_EVT,v=1,seq=1,ms=5001,fail=21");
+  servicePpsDiagnostics(10000);
+  assert(diagnostics.size() == 1);
+
+  Tunables::verbosity = 1;
+  servicePpsDiagnostics(15000);
+  assert(diagnostics.size() == 2);
+  expectDiagnostic("PPS_DIAG,v=1,seq=1,ms=15000,fail=21");
+  Tunables::verbosity = 2;
+  servicePpsDiagnostics(20000);
+  assert(diagnostics.size() == 3);
+  expectDiagnostic("PPS_DIAG,v=1,seq=1,ms=20000,fail=21");
+
+  // Changing level during a locked run must preserve every measurement.
+  Tunables::verbosity = 0;
+  auto tick = warm();
+  for (const uint8_t level : {1, 2, 0, 2}) {
+    Tunables::verbosity = level;
+    tick += Hz;
+    feed(tick);
+    assert(gFreqDiscipliner.state() == FreqDiscipliner::DiscState::DISCIPLINED);
+  }
+}
+
 static void testRejectionDiagnostics() {
   const uint64_t t = warm();
   const uint32_t event_seq = pps_diagnostic_current.seq;
@@ -565,6 +599,7 @@ int main() {
   testStartupAndRecovery();
   testStaleBacklog();
   testDiagnosticDelivery();
+  testDiagnosticVerbosity();
   testRejectionDiagnostics();
 #if GNSS_HAS_RECEIVER
   testQueuedRejectionEvidence();

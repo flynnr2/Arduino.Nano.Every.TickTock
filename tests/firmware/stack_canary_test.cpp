@@ -10,6 +10,7 @@
 char __heap_start;
 void* __brkval;
 bool interruptsEnabled = true;
+namespace Tunables { uint8_t verbosity = 2; }
 
 namespace {
 constexpr uint8_t untouched = 0x11U;
@@ -130,6 +131,15 @@ void checkCadenceAndLowWater() {
   reportAt(afterWrap);
   checkReport(afterWrap, painted, 12, true);
   assert(stackReads == 1 && acquireAttempts == 7 && releases == 6);
+
+  Tunables::verbosity = 1;
+  reportAt(afterWrap + period);
+  Tunables::verbosity = 0;
+  reportAt(afterWrap + 2 * period);
+  assert(acquireAttempts == 7 && reports.size() == 5);
+  Tunables::verbosity = 2;
+  reportAt(afterWrap + 3 * period);
+  checkReport(afterWrap + 3 * period, painted, 12, true);
 }
 #endif
 }

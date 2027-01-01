@@ -113,6 +113,30 @@ void testPreviousSettingsImage() {
  assert(saveConfig(cfg) && !memcmp(EEPROM.bytes, record, sizeof record));
 }
 
+void testVerbosity() {
+ char name[]="VeRbOsItY";
+ handleGetCommand(name);
+ assert(status==StatusCode::Ok && message=="get,verbosity,2");
+ const auto before=getCurrentConfig();
+ const auto reads=EEPROM.reads;
+ const auto reports=tunableReports;
+ for (const char* level : {"0","1","2","0"}) {
+   resetCalls.clear();
+   set(name,level);
+   assert(status==StatusCode::Ok && message==std::string("set,verbosity,")+level);
+   assert(resetCalls==std::vector<std::string>{"ack"});
+   handleGetCommand(name);
+   assert(status==StatusCode::Ok && message==std::string("get,verbosity,")+level);
+ }
+ for (const char* invalid : {"", "3", "-1", "+1", "1.5", "full", "4294967296"}) {
+   set(name,invalid);
+   assert(status==StatusCode::InvalidValue && Tunables::verbosity==0);
+ }
+ applyConfig(before);
+ assert(Tunables::verbosity==0 && configSequence()==before.seq);
+ assert(EEPROM.reads==reads && tunableReports==reports);
+}
+
 void testReceiverReflash(const TunableConfig& defaults) {
  // Simulate a reflash from each saved receiver (including disabled), without
  // writing to EEPROM at startup or dropping unrelated settings.
@@ -243,6 +267,7 @@ int main() {
  EEPROM.reset(); Tunables::restoreDefaults();
  TunableConfig cfg=getCurrentConfig(), loaded;
  assert(validateConfig(cfg) && cfg.receiverProfile==GNSS_TARGET);
+ testVerbosity();
  testReceiverReflash(cfg);
  testPreviousSettingsImage();
  testCheckpointRedundancy();
@@ -522,6 +547,7 @@ int main() {
  expectedReset.push_back("cfg");
  expectedReset.push_back("sch");
  assert(resetCalls==expectedReset);
+ assert(Tunables::verbosity==0);
  assert(loaded.receiverProfile==GNSS_TARGET && getCurrentConfig().receiverProfile==GNSS_TARGET);
  assert(tunableReports==oldTunables+1);
  assert(ppsConfigReports==oldPps);
